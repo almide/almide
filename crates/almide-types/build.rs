@@ -1,41 +1,3 @@
-//! Embed the self-hosted stdlib with WHOLE-LINE COMMENTS BLANKED (#878).
-//!
-//! Every `stdlib/*.almd` is embedded verbatim in the compiler binary — the
-//! wasm self-host registry and the bundled-module table together carry ~1.19MB
-//! of it, which was 2.04MB of the playground's 5.8MB download. The sources are
-//! heavily commented on purpose (the comments are the design record and they
-//! belong in the repo), but a comment costs the same bytes in every embedder's
-//! binary as it does in the file.
-//!
-//! So the EMBEDDED copy blanks them: a line whose first non-space character
-//! starts `//` becomes empty. Three properties make this safe rather than a
-//! trade:
-//!
-//! * LINE COUNT is preserved exactly — a blanked line is still a line — so
-//!   every span into a bundled source (the `file:line` in a diagnostic, the
-//!   `@intrinsic` lookups, the wall reasons) points where it did before.
-//! * Only WHOLE-LINE comments are blanked. A trailing `// …` after code stays,
-//!   because finding its start needs the lexer (a `//` inside a string literal
-//!   is not a comment), and that judgement does not belong in a build script.
-//! * A whole-line `///` DOC comment is KEPT (#2436). It is the one comment
-//!   with a consumer past the repo: `almide compile <module> --json` on the
-//!   by-name route serves this embedded copy, and the interface JSON's `doc`
-//!   field (crates/almide-tools/src/interface.rs) is the `///` run above the
-//!   declaration — which docs/stdlib/*.md render. A design-note `//` line
-//!   stays free; a `///` line is a byte the author chose to ship, and
-//!   `scripts/check-embedded-size.sh` (whose awk mirrors this rule) counts
-//!   it against the #878 ratchet. Measured at landing: the stdlib carried
-//!   0 `///` lines, so the delta of this rule was 0 bytes.
-//!
-//! Measured 374234 bytes saved of 1190489 — 31%.
-//!
-//! The generated module is the COMMITTED `src/generated/embedded.rs`: one
-//! `pub const` per source plus `source_of(stem)`. Consumers `include!` it
-//! rather than `include_str!`ing the files directly. It is committed (#3361)
-//! because `stdlib/` is outside this package: a vendored or packaged
-//! almide-types builds from the committed table, and this script regenerates
-//! it only inside an almide checkout (see `buildscript/in_checkout.rs`).
-
 use std::fmt::Write as _;
 
 #[path = "buildscript/in_checkout.rs"]
@@ -44,7 +6,6 @@ mod in_checkout;
 fn main() {
     let manifest = in_checkout::manifest_dir();
     let Some(root) = in_checkout::checkout_root(&manifest) else {
-        // Standalone (vendored / packaged): the committed table is the input.
         println!("cargo:rerun-if-changed=build.rs");
         return;
     };
@@ -85,6 +46,7 @@ fn main() {
     reuse::generate(&root, &files, &manifest.join("src/generated/reuse.rs"));
     implements::generate(&root, &files, &manifest.join("src/generated/implements.rs"));
     capability_bounds::generate(&root, &files, &manifest.join("src/generated/capability_bounds.rs"));
+    modules::generate(&files, &manifest.join("src/generated/modules.rs"));
     decl_index::generate(&stripped_sources, &manifest.join("src/generated/decl_index.rs"));
 }
 
@@ -94,15 +56,15 @@ mod decl_index;
 #[path = "buildscript/capability_bounds.rs"]
 mod capability_bounds;
 
+#[path = "buildscript/modules.rs"]
+mod modules;
+
 #[path = "buildscript/reuse.rs"]
 mod reuse;
 
 #[path = "buildscript/implements.rs"]
 mod implements;
 
-/// Blank every WHOLE-LINE `//` comment, keeping the line itself so line
-/// numbers are unchanged. Trailing comments after code are left alone, and
-/// so is a whole-line `///` doc comment (#2436) — it is interface input.
 fn blank_comment_lines(src: &str) -> String {
     src.split('\n')
         .map(|line| {
@@ -114,7 +76,6 @@ fn blank_comment_lines(src: &str) -> String {
 }
 
 fn escape(s: &str) -> String {
-    // A raw string with enough hashes to clear any `"#` run in the source.
     let mut hashes = 1;
     while s.contains(&format!("\"{}", "#".repeat(hashes))) {
         hashes += 1;

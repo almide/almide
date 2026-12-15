@@ -1,16 +1,3 @@
-//! #1421: the value-position scalar match with a propagating (`!`) arm
-//! once made `lower_scalar_match_operand` emit INVALID wasm (an i32
-//! Result block where the merge expects i64 — wasmtime: "type mismatch").
-//! The A/B probe at closure (2026-08-28, guard lifted vs intact) showed
-//! the guarded branch no longer fires on ANY constructible surface form:
-//! every route now either lowers the shape correctly or DECLINES to the
-//! honest wall — which is exactly the issue's stated exit ("lower the
-//! propagation arm correctly or DECLINE it").
-//!
-//! This test pins that end state: the `?? f(..)!` forms (bind and value
-//! position) and the hand-written ARG-position match with a `!` arm run
-//! correctly on native and on the wasm leg.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -25,17 +12,12 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-// let-bound `??` with a propagating fallback (the filing's repro).
 const QQ_PROP: &str = "effect fn pick_int() -> Result[String, String] = {\n  let n = int.parse(\"x\") ?? int.parse(\"7\")!\n  ok(int.to_string(n))\n}\n\neffect fn main() -> Unit = {\n  println(pick_int() ?? \"ERR\")\n}\n";
 
-// The same `??`, value position (an argument, no let).
 const QQ_VALUE: &str = "effect fn show() -> Result[String, String] = {\n  ok(int.to_string(int.parse(\"x\") ?? int.parse(\"7\")!))\n}\n\neffect fn main() -> Unit = {\n  println(show() ?? \"ERR\")\n}\n";
 
-// The desugared match form, let-bound.
 const MATCH_LET: &str = "effect fn pick_int() -> Result[String, String] = {\n  let n = match int.parse(\"x\") { ok(v) => v, err(_) => int.parse(\"7\")! }\n  ok(int.to_string(n))\n}\n\neffect fn main() -> Unit = {\n  println(pick_int() ?? \"ERR\")\n}\n";
 
-// The match in true VALUE position (an argument) — the shape whose
-// (retired) incumbent-leg lowering was the invalid emit.
 const MATCH_ARG: &str = "effect fn pick() -> Result[String, String] = {\n  ok(int.to_string(match int.parse(\"x\") { ok(v) => v, err(_) => int.parse(\"7\")! }))\n}\n\neffect fn main() -> Unit = {\n  println(pick() ?? \"ERR\")\n}\n";
 
 fn write(name: &str, src: &str) -> std::path::PathBuf {

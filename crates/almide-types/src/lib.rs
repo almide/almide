@@ -42,7 +42,6 @@ pub mod time_units;
 pub mod fallible_hofs;
 pub mod callback_params;
 
-// Re-export almide-base for convenience
 pub use almide_base;
 pub use almide_base::intern;
 
@@ -83,6 +82,13 @@ pub mod reuse {
     pub fn of_intrinsic(symbol: &str) -> Option<&'static Reuse> {
         REUSE.iter().find(|r| r.intrinsic == symbol)
     }
+}
+
+/// What each stdlib module declares about itself on its `// @module(...)` and
+/// `// @crate` lines (#5148), read by `buildscript/modules.rs` and committed
+/// (#3361): the module tables, with no module listed anywhere by hand.
+pub mod modules {
+    include!("generated/modules.rs");
 }
 
 /// Which type parameters of a native-intrinsic stdlib function need equality

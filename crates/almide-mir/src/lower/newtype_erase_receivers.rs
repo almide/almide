@@ -1,12 +1,3 @@
-// The in-place mutator receiver fence and its var-use helper for
-// `newtype_erase.rs`'s global inlining, split out by size (included there).
-
-/// Every var used as the RECEIVER (args[0]) of an in-place `&mut` mutator anywhere in
-/// the program — the [`inline_pure_call_globals`] fence (#906). A receiver position is
-/// a WRITE target, so substituting a global's initializer there produces a temporary
-/// nobody owns; keeping the `Var` lets the receiver check name the global and the fix.
-/// Over-approximating by ignoring VarId regions is harmless: an id that is a local in
-/// one region and a top-let in another only loses an inlining opportunity.
 fn collect_inplace_mutator_receivers(
     program: &almide_ir::IrProgram,
 ) -> std::collections::HashSet<almide_ir::VarId> {
@@ -47,9 +38,6 @@ fn collect_inplace_mutator_receivers(
     v.0
 }
 
-/// True when the expression tree contains ANY `Var` node — the cross-region
-/// substitution fence: a region-local id spliced into another region would
-/// resolve to an unrelated variable.
 fn expr_contains_var(e: &almide_ir::IrExpr) -> bool {
     use almide_ir::visit::{walk_expr, IrVisitor};
     struct V(bool);

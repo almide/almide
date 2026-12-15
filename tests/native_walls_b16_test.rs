@@ -1,6 +1,3 @@
-//! v1 walls, round 16 (family B): shapes the native render refused, now rendered,
-//! each checked against its expected output on the native render and on wasm.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -33,8 +30,6 @@ fn both(src: &str, want: &str) {
     assert_eq!(run(src, Some("wasm")), want);
 }
 
-// A heap branch as a statement match's subject, with effectful arms: the
-// subject is bound once, then the arms dispatch on it.
 const BRANCH_SUBJECT: &str = r#"
 type Ctor = { name: String, nargs: Int }
 fn ctor_of(cs: List[Ctor], c: String) -> Ctor? = list.find(cs, (ci) => ci.name == c)
@@ -59,8 +54,6 @@ fn a_branch_subject_of_a_statement_match_is_bound_before_the_arms() {
     both(BRANCH_SUBJECT, "A!,_,q,B!\n");
 }
 
-// A `!` over a callee with a record err, in a loop of a String-err fn: the
-// loop err slot stores the err's text, as the propagation does elsewhere.
 const LOOP_RECORD_ERR: &str = r#"
 type LexError = { at: Int, msg: String }
 fn scan(s: String) -> Result[List[String], LexError] =
@@ -88,8 +81,6 @@ fn a_record_err_bang_in_a_loop_stores_its_text_in_the_err_slot() {
     both(LOOP_RECORD_ERR, "3\nE LexError { at: 0, msg: \"empty\" }\n");
 }
 
-// The same `!` in a statement arm: the return rule builds this fn's err from
-// the callee err's text.
 const ARM_RECORD_ERR: &str = r#"
 type LexError = { at: Int, msg: String }
 fn scan(s: String) -> Result[List[String], LexError] =

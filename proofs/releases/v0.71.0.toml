@@ -1,0 +1,27 @@
+# Release evidence seal — v0.71.0. IMMUTABLE: every [derived] field is
+# re-measured from the tag's tree by `scripts/release-seal.sh check`;
+# an edit that disagrees with the tag fails CI. [recorded] fields are
+# facts the tag cannot re-derive (fill them in before committing).
+
+[release]
+version = "0.71.0"
+tag = "v0.71.0"
+tag_commit = "5d2f18f05c03bfe3f682f7115b5aba9fc51b1a51"
+date = "2026-12-09"
+url = "https://github.com/almide/almide/releases/tag/v0.71.0"
+
+[derived]
+cargo_version = "0.71.0"
+contracts_sha256 = "6da7d77eeef6a16d6a5e243beba27a1c0204e01ef40ba5a337904eb92ea7e7b5"
+contracts_total = "485"
+contracts_flagged = "0"
+abstain_ledger_sha256 = "7a7f93ea3d0406a836e27d0aed571d172566060f10a50c1b91a60482985060a6"
+abstain_ledger_entries = "11"
+wasm_cross_fixtures = "1080"
+rust_toolchain = "1.97.0"
+wasmtime = "v50.0.1"
+
+[recorded]
+release_gate = "Tag on the merge of release PR #5158 (5d2f18f05c, develop 335b6d1b1 plus the notes commits of #5157 and the almide update --sums commits 996f66e05 and 18fdbf747); #5158 131 check-runs, 124 success, 7 skipped, 0 failed. Main CI on the merge green (run 48251271863); Trust spine on main and on the tag green (runs 48251271670, 48251314121, dossier attached); Acceptance Ring on main green (run 48251271704); Release workflow on the tag green (run 48251314210). Blocker gate before the tag: 0 (#1482). Interface diff v0.70.2 -> HEAD: additive (19 added, 0 removed) (#1488). Downstream canary against v0.70.2: run 48225581014 (one new failure, almide/porta, the intended epoch-18 break). Release-gate fuzz: fuzz-nightly run 48254331375 dispatched on the tag (5d2f18f05c); both builds green, 8 of 8 shards, verdict red on one finding: a wasm run that hung (kind Hang, seed 772069302005, index 7920), filed as #5171, open and not labeled as a release blocker."
+assets = "7: almide-linux-x86_64.tar.gz, almide-linux-aarch64.tar.gz, almide-macos-x86_64.tar.gz, almide-macos-aarch64.tar.gz, almide-windows-x86_64.zip, almide-checksums.sha256, almide-dossier-v0.71.0.md (release run 48251314210, published 2026-12-09, not a prerelease; the dossier attached by Trust spine run 48251314121)"
+known_problems = "Open at the tag: 0 issue labeled I-*/regression (blocker count 0, #1482). Found after the tag: #5165 (a native binary from the standard codegen crashed with SIGSEGV before main when a top-level let held a recursive variant with a boxed value inside a list; present since v0.70.0, fixed by #5166 in v0.71.1) and #5171 (the release-gate fuzz finding, a wasm run that hung). Known issues the notes list: the second half of #5108, #5120 (almide verify with a file place list), #5078, the playground export without a [permissions] table, and the uninspected kv and http functions (#5000)."

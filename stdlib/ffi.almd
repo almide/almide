@@ -1,3 +1,10 @@
+// @module(description = "bounds-checked memory regions shared with foreign functions", effects = "pure", registry = "bundled", host_calls = "true")
+// `ffi.read` / `ffi.write` touch memory outside Almide's values (R-ffi-02)
+// but reach no host capability: the address is the program's own memory,
+// or one an `@extern` fn handed back (and an `@extern` is already every
+// category). Memory safety is not a category: the fns say so with
+// `@memory_unsafe`, which `--profile critical` refuses (#4008).
+//
 // ffi — memory at the foreign-function boundary (R-ffi-01, #3853, ADR-0031).
 //
 // Two kinds of pointer, never one (ADR-0031 D1):

@@ -1,34 +1,16 @@
 use std::{fs, io};
 use std::path::Path;
 
-// ONE stripper, shared verbatim with the compiler's emit path (#2511). The two copies
-// used to count braces per line with no notion of a string literal, so an unbalanced
-// brace inside one (`r"a\{x"`) lost the block's end and deleted to EOF. Shared the same
-// way `fusion_parse.rs` is shared with almide-egg-lab's build script: a `#[path]` module,
-// so the file is compiled into both the build script and the library and cannot drift.
 #[path = "../src/strip_test_blocks.rs"]
 mod strip_test_blocks;
 use self::strip_test_blocks::strip_test_blocks;
 
-/// Run the stripper for its verdict only, and turn a lost block end into a BUILD failure
-/// naming the file. The runtime modules are embedded unstripped and stripped at emit, so
-/// this is the earliest point the defect can be caught — and a build error is the loud
-/// version of what used to be a silent tail deletion. For a module assembled from
-/// `include!` parts the reported line is the line in the assembled text.
 fn reject_unterminated_test_block(path: &Path, content: &str) -> io::Result<()> {
     strip_test_blocks(content, &path.display().to_string())
         .map(|_| ())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
 
-/// Refuse a crate-root `use` that BINDS a name (#4282). Every runtime module is spliced
-/// flat into the generated crate, so `use std::path::Path;` put `Path` beside the
-/// stdlib's own `pub struct Path` (value.Path) and rustc rejected the program (E0255).
-/// A runtime source names an outside item by its full path instead; the only top-level
-/// `use` forms allowed are the ones that bind nothing a later item can collide with:
-/// a trait brought in anonymously (`use std::io::Write as _;`) and a glob
-/// (`pub use almide_libm::*;`, which any crate item legally shadows). A `use` inside a
-/// function or a nested `mod` is local and unaffected.
 fn reject_name_binding_use(path: &Path, content: &str) -> io::Result<()> {
     for (n, line) in content.lines().enumerate() {
         if line.starts_with(' ') || line.starts_with('\t') {
@@ -57,12 +39,6 @@ fn reject_name_binding_use(path: &Path, content: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Read a runtime source file, INLINING any `include!("X.rs")` directive with the
-/// referenced file's content (resolved relative to this file's directory), recursively.
-/// The runtime is embedded as ONE source string per module and assembled by
-/// concatenation — it does not ship the sibling part files — so an `include!` (used to
-/// keep each on-disk file under the 1000-line limit) must be resolved at embed time, or
-/// it dangles in the generated crate (`couldn't read X.rs`).
 fn read_with_includes(path: &Path) -> io::Result<String> {
     let content = read_source(path)?;
     let dir = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("source has no parent: {}", path.display())))?;
@@ -83,9 +59,6 @@ fn read_with_includes(path: &Path) -> io::Result<String> {
     Ok(out)
 }
 
-/// File names that are `include!`d by another file (the split "part" files). They are
-/// inlined into their parent's embedded source by [`read_with_includes`], so they must
-/// NOT also be emitted as their own top-level runtime module entry.
 fn included_part_names(entries: &[fs::DirEntry]) -> io::Result<std::collections::HashSet<String>> {
     let mut parts = std::collections::HashSet::new();
     for e in entries {
@@ -116,8 +89,6 @@ pub fn generate(workspace_root: &Path, out_dir: &Path) -> io::Result<()> {
         .filter(|e| e.file_name() != "lib.rs")
         .collect();
     rust_entries.sort_by_key(|e| e.file_name());
-    // Drop the split "part" files — their content is inlined into their parent module's
-    // embedded string (see read_with_includes), so they are not standalone modules.
     let parts = included_part_names(&rust_entries)?;
     rust_entries.retain(|e| !e.file_name().to_str().is_some_and(|name| parts.contains(name)));
 
@@ -133,16 +104,10 @@ pub fn generate(workspace_root: &Path, out_dir: &Path) -> io::Result<()> {
     }
     rust_out.push_str("];\n\n");
 
-    // Auto-extract inter-module dependencies by scanning each module's
-    // source for `almide_rt_{other}_` references. No manual whitelist.
     let module_names: Vec<String> = rust_entries.iter().map(|e| {
         module_name(&e.path())
     }).collect::<io::Result<_>>()?;
 
-    // The `Almide*` types each module defines at top level: a module that
-    // names another module's (e.g. map.rs's `AlmideMap`) depends on its
-    // definer as surely as on an `almide_rt_` fn. Before #4071 `map` was in
-    // every program, so the type edge never had to be stated.
     let mut defined_types: Vec<(String, Vec<String>)> = Vec::new();
     for entry in &rust_entries {
         let stem = module_name(&entry.path())?;
@@ -181,25 +146,19 @@ pub fn generate(workspace_root: &Path, out_dir: &Path) -> io::Result<()> {
     let kernel_inline = build_kernel_inline(workspace_root)?;
     rust_out.push_str(&format!("pub const ALMIDE_KERNEL_INLINE: &str = {kernel_inline:?};\n"));
 
-    fs::write(out_dir.join("rust_runtime.rs"), &rust_out)?;
+    crate::in_checkout::write_if_changed(&out_dir.join("rust_runtime.rs"), &rust_out);
 
     write_runtime_fn_modes(&rust_entries, out_dir)?;
 
     println!("cargo:rerun-if-changed={}", rust_dir.display());
-    // The shared runtime cores (#1715): runtime/rs modules `include!` files
-    // from this crate (http.rs -> http_client_core.rs), and the resolver
-    // above inlines them — so an edit there must re-embed too, or the
-    // committed rust_runtime.rs silently desyncs (the #419 class).
     println!(
         "cargo:rerun-if-changed={}",
         workspace_root.join("crates/almide-rt-core/src").display()
     );
-    // fs.rs splices almide-base's classified errno rows (C-273) the same way.
     println!(
         "cargo:rerun-if-changed={}",
         workspace_root.join("crates/almide-base/src/fs_errno_classified.rs").display()
     );
-    // ... and, through rt-core's fs_scoped_core.rs, its bounded reader (#4201).
     println!(
         "cargo:rerun-if-changed={}",
         workspace_root.join("crates/almide-base/src/fs_read_bounded.rs").display()
@@ -207,23 +166,6 @@ pub fn generate(workspace_root: &Path, out_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Embed the almide-kernel crate as an inlinable `mod almide_kernel`.
-/// `runtime/rs/src/matrix.rs` calls `almide_kernel::…` for the SIMD hot
-/// paths, but the `almide test`/`almide build` fast paths compile the
-/// runtime as a single crate (rlib or inlined) with no `almide_kernel`
-/// extern — so matrix specs failed to resolve the crate. Embed the kernel
-/// source so emit_runtime_crate / emit_source can drop it in as a
-/// crate-local module wherever `matrix` is used; no extern, no rlib
-/// plumbing, and the cargo path gets it for free too.
-///
-/// Kernel modules reference siblings via `crate::silu` etc.; wrapped one
-/// level deep under `mod almide_kernel`, that sibling path is
-/// `super::silu`, so rewrite `crate::` → `super::`. Test blocks are
-/// stripped — the runtime is built with `--test`, so the kernel's own
-/// `#[cfg(test)]` would otherwise run inside every spec. Extracted from
-/// `generate` (cog>25 decomposition).
-/// The `Almide*` names a runtime source defines at the start of a line
-/// (`pub struct` / `pub enum` / `pub type` / `pub trait`).
 fn top_level_almide_types(content: &str) -> Vec<String> {
     content
         .lines()
@@ -238,10 +180,6 @@ fn top_level_almide_types(content: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether `content`'s CODE (`//` comments dropped — a doc line mentioning
-/// another module's type is not a use of it) contains `name` as a whole
-/// identifier (not a prefix of a longer one: `AlmideMapKey` is not
-/// `AlmideMap`).
 fn contains_ident(content: &str, name: &str) -> bool {
     let is_ident = |c: char| c == '_' || c.is_ascii_alphanumeric();
     content.lines().map(strip_line_comment).any(|line| {
@@ -253,7 +191,6 @@ fn contains_ident(content: &str, name: &str) -> bool {
     })
 }
 
-/// `line` up to its `//` comment, a `//` inside a `"…"` literal kept.
 fn strip_line_comment(line: &str) -> &str {
     let bytes = line.as_bytes();
     let mut in_str = false;
@@ -285,13 +222,6 @@ fn build_kernel_inline(workspace_root: &Path) -> io::Result<String> {
     let mut inline = String::new();
     inline.push_str("#[allow(dead_code, unused_imports, unused_variables, unused_parens, unused_mut, non_snake_case, clippy::all)]\nmod almide_kernel {\n");
     for m in &mods {
-        // `bridge` is the kernel's STANDALONE bench/ABI-glue module, written against
-        // the pre-0.28 nested `Vec<Vec<f64>>` matrix; nothing in the runtime calls
-        // `bridge::` (matrix.rs calls the kernels directly on the flat struct).
-        // Embedding it shipped a second, stale `AlmideMatrix` into every generated
-        // matrix crate — and its alias line was the exact marker the old burn
-        // splicer keyed on, so the splicer fired INSIDE the bridge and produced
-        // invalid Rust (#739). Kernel compute modules only.
         if m == "bridge" {
             continue;
         }
@@ -309,13 +239,6 @@ fn build_kernel_inline(workspace_root: &Path) -> io::Result<String> {
     Ok(inline)
 }
 
-/// Auto-extract the runtime helpers whose LAST positional parameter is a
-/// generic `F: Fn(...)` element fn (the value codec combinators —
-/// encode/decode list, option, …), and write `runtime_fn_modes.rs`. Their
-/// fn argument must stay a raw `impl Fn`, NOT the uniform `Rc<dyn Fn>`
-/// closure value. Derived from the signatures themselves (no
-/// hand-maintained allow-list) so a new codec combinator needs no codegen
-/// edit. Extracted from `generate` (cog>25 decomposition).
 fn write_runtime_fn_modes(rust_entries: &[fs::DirEntry], out_dir: &Path) -> io::Result<()> {
     let mut raw_fn_helpers: Vec<String> = Vec::new();
     let mut mut_params: Vec<(String, Vec<bool>)> = Vec::new();
@@ -389,18 +312,10 @@ fn write_runtime_fn_modes(rust_entries: &[fs::DirEntry], out_dir: &Path) -> io::
         modes_out.push_str(&format!("        \"{}\"{}\n", n, sep));
     }
     modes_out.push_str("    )\n}\n");
-    fs::write(out_dir.join("runtime_fn_modes.rs"), &modes_out)
+    crate::in_checkout::write_if_changed(&out_dir.join("runtime_fn_modes.rs"), &modes_out);
+    Ok(())
 }
 
-/// Per-parameter `&mut`-ness of every `pub fn almide_rt_*` in the native
-/// runtime, derived from the signature itself.
-///
-/// This is the GROUND TRUTH for `BorrowInferencePass`'s intrinsic seeding.
-/// Before it existed, an `@intrinsic` fn returning `Unit` was ASSUMED to
-/// mutate its first heap argument in place, which emitted `&mut x` against
-/// read-only helpers like `almide_rt_io___write_stdout(data: &Vec<u8>)` → E0596 in
-/// generated Rust (#803). A generic parameter (`x: T`) is not a reference at
-/// all, so it records `false`.
 fn extract_runtime_param_mutability(content: &str) -> Vec<(String, Vec<bool>)> {
     let mut out = Vec::new();
     let mut cursor = 0;
@@ -416,7 +331,6 @@ fn extract_runtime_param_mutability(content: &str) -> Vec<(String, Vec<bool>)> {
             continue;
         }
         let rest = content[name_end..].trim_start();
-        // Skip an optional `<generics>` clause before the parameter list.
         let after = if rest.starts_with('<') {
             match balanced(rest, '<', '>') {
                 Some(end) => rest[end + 1..].trim_start(),
@@ -441,8 +355,6 @@ fn extract_runtime_param_mutability(content: &str) -> Vec<(String, Vec<bool>)> {
     out
 }
 
-/// The generic clause of every `pub fn almide_rt_*` (empty when it has none),
-/// keyed by name — the input `send_twins` pairs threaded helpers from.
 fn extract_runtime_generics(content: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut cursor = 0;
@@ -463,10 +375,6 @@ fn extract_runtime_generics(content: &str) -> Vec<(String, String)> {
     out
 }
 
-/// #3649: a runtime helper with a `Send` bound runs its work on threads, so a
-/// value holding an `Rc` cannot reach it. Its twin is the same name with a
-/// `_seq` suffix and no `Send` bound; RustLowering routes such a value there.
-/// Pairs `(threaded, twin)`, derived from the signatures alone.
 fn send_twins(generics: &[(String, String)]) -> Vec<(String, String)> {
     generics
         .iter()
@@ -481,9 +389,6 @@ fn send_twins(generics: &[(String, String)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Names of `pub fn`s whose declared generics include a `<G>: Fn(...)` bound and
-/// whose LAST positional parameter has type exactly that generic `G`. These take a
-/// raw `impl Fn` (monomorphized), not a `Rc<dyn Fn>` closure value.
 fn extract_raw_fn_last_arg_helpers(content: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cursor = 0;
@@ -497,12 +402,6 @@ fn extract_raw_fn_last_arg_helpers(content: &str) -> Vec<String> {
     out
 }
 
-/// One `while` iteration of `extract_raw_fn_last_arg_helpers`, extracted
-/// (cog>30 decomposition). The original's mid-loop `continue`s only ever
-/// skipped pushing to `out` for THIS `pub fn` — `cursor` was already
-/// advanced past its name before any of them — so this helper returns
-/// `(new_cursor, Option<matched_name>)` instead: same "advance, maybe
-/// record" shape, not an early-exit-the-whole-function hazard.
 fn try_raw_fn_last_arg_helper_at(content: &str, cursor: usize, rel: usize) -> (usize, Option<String>) {
     let name_start = cursor + rel + "pub fn ".len();
     let name_end = content[name_start..]
@@ -513,7 +412,6 @@ fn try_raw_fn_last_arg_helper_at(content: &str, cursor: usize, rel: usize) -> (u
     let new_cursor = name_end;
 
     let rest = content[name_end..].trim_start();
-    // Optional `<generics>` then `(params)`.
     let (generics, after) = if rest.starts_with('<') {
         match balanced(rest, '<', '>') {
             Some(end) => (&rest[1..end], rest[end + 1..].trim_start()),
@@ -530,7 +428,6 @@ fn try_raw_fn_last_arg_helper_at(content: &str, cursor: usize, rel: usize) -> (u
         None => return (new_cursor, None),
     };
 
-    // Generics with a `Fn` bound: `F: Fn(...) -> _`.
     let fn_generics: Vec<&str> = split_top_level(generics)
         .into_iter()
         .filter_map(|g| {
@@ -547,7 +444,6 @@ fn try_raw_fn_last_arg_helper_at(content: &str, cursor: usize, rel: usize) -> (u
         return (new_cursor, None);
     }
 
-    // Last param's type is exactly one of those Fn generics.
     if let Some(last) = split_top_level(params).last()
         && let Some(colon) = last.rfind(':')
     {
@@ -559,9 +455,6 @@ fn try_raw_fn_last_arg_helper_at(content: &str, cursor: usize, rel: usize) -> (u
     (new_cursor, None)
 }
 
-/// Index of the close delimiter matching the open at `s[0]` (`s` must start with
-/// `open`), honoring nesting. The `>` in a `->` return arrow is NOT a closing angle
-/// bracket (e.g. `<F: Fn(T) -> Value>`). Returns None if unbalanced.
 fn balanced(s: &str, open: char, close: char) -> Option<usize> {
     let mut depth = 0i32;
     let mut prev = ' ';
@@ -583,8 +476,6 @@ fn balanced(s: &str, open: char, close: char) -> Option<usize> {
     None
 }
 
-/// Split by top-level commas, ignoring commas nested in `<>`, `()`, or `[]`. The
-/// `>` in a `->` return arrow does not close an angle bracket.
 fn split_top_level(s: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0i32;

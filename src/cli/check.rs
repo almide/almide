@@ -1,8 +1,5 @@
 use crate::{parse_file, canonicalize, check as check_mod, diagnostic, lexer, parser, resolve, project, out, err};
 
-/// `cmd_check`'s combined parse+checker error reporting and
-/// `--deny-warnings` gate. Extracted verbatim — exits the process exactly
-/// where the original code did.
 fn report_check_errors_or_exit(
     parse_errors: &[diagnostic::Diagnostic],
     diagnostics: &[diagnostic::Diagnostic],
@@ -16,7 +13,6 @@ fn report_check_errors_or_exit(
         .collect();
     all_errors.extend(checker_errors);
     if deny_warnings && !warnings.is_empty() {
-        // Treat warnings as errors
         for d in &all_errors {
             err(&format!("{}", crate::diagnostic_render::display_with_source(d, source_text)));
         }
@@ -33,23 +29,10 @@ fn report_check_errors_or_exit(
     }
 }
 
-/// Resolve dependencies, resolve imports, canonicalize, and type-check an
-/// already-parsed program — the common middle section shared by
-/// `cmd_check`/`cmd_check_json`/`cmd_check_effects`, which had near-
-/// identical copies of this pipeline. Exits the process on a dependency-
-/// fetch or import-resolution failure (matching the original
-/// `.unwrap_or_else(|e| {err;exit;})` chain at each call site). Doesn't
-/// call `parse_file` itself so each caller keeps its own parse + any
-/// pre-resolve early-exit check (`cmd_check_effects`'s parse-error gate)
-/// at exactly its original point in the control flow.
-/// When [`resolve_and_typecheck_for_check`] also lowers the whole program.
 #[derive(Clone, Copy)]
 enum WholeIr {
-    /// Never (the entry did not parse).
     No,
-    /// When the program has user modules: the gates then judge them too.
     WithModules,
-    /// Always (the project-permissions gate of `check --effects`).
     Always,
 }
 
@@ -58,8 +41,6 @@ fn resolve_and_typecheck_for_check(file: &str, program: &mut almide::ast::Progra
 
     let mut resolved = resolve::resolve_imports_with_deps(file, program, &dep_paths)
         .unwrap_or_else(|e| { err(&e); std::process::exit(1); });
-    // #4187: the modules a package's native code calls back into, as the
-    // build loads them, so the whole program judged here is the one it builds.
     let self_versioned = resolve::include_native_callback_modules(file, &dep_paths, &mut resolved)
         .unwrap_or_else(|e| { err(&e); std::process::exit(1); });
 
@@ -70,34 +51,15 @@ fn resolve_and_typecheck_for_check(file: &str, program: &mut almide::ast::Progra
     let mut checker = check_mod::Checker::from_env(canon.env);
     checker.set_source(file, source_text);
     checker.diagnostics = canon.diagnostics;
-    // #785: module top-let types must be fully inferred before the entry
-    // program reads them (drivers infer the entry FIRST; without this the
-    // readers see the registration seed — Unknown for non-literal inits).
     almide::resolve::refresh_module_toplets(&mut checker, &resolved.modules);
-    // #567: the critical profile scopes to the ENTRY program only — armed for
-    // exactly this inference call and cleared before the module loop below,
-    // so imported modules (stdlib above all — the trusted runtime BELOW the
-    // profile, full of while loops by design) are never profiled.
     if let Some(grants) = critical {
         checker.profile_critical = true;
         checker.critical_allow = grants.to_vec();
     }
     let diagnostics = checker.infer_program(program);
     checker.profile_critical = false;
-    // The entry's expression types, as the build path lowers them: it lowers
-    // the entry before any module is inferred. Module inference below writes
-    // its own expressions into the same map and overwrites entries of the
-    // entry program, so a later `lower_program(program, ..)` read the wrong
-    // types (`let f = make()!` lowered as a Float64 call with no unwrap) —
-    // invisible to a type-blind analysis, wrong for the category-set flow of
-    // ADR-0026 D1, which follows fn-typed values.
     let entry_types = checker.type_map.clone();
 
-    // The whole program's IR, for the gates that judge every module (E109,
-    // the project permissions): lowered here, in the build's order — the
-    // entry once its own inference is done, each user module right after
-    // its inference — so `check` runs the front end once (#4187; it used to
-    // parse, resolve and check every source a second time from disk).
     let has_errors = diagnostics.iter().any(|d| d.level == diagnostic::Level::Error);
     let build_whole = !has_errors && match whole_ir {
         WholeIr::No => false,
@@ -114,11 +76,6 @@ fn resolve_and_typecheck_for_check(file: &str, program: &mut almide::ast::Progra
         whole = Some(almide::lower::lower_program(program, &checker.env, &checker.type_map));
     }
 
-    // #862: an imported module's OWN body was never inferred on the check
-    // path, so an E006 (or any other body-level error) inside it stayed
-    // invisible to every importer while `almide check` reported "No errors
-    // found". Infer each user module here — the same step the build drivers
-    // run — and report its errors against its own file before the entry's.
     let sources = std::mem::take(&mut resolved.sources);
     let mut module_diags = Vec::new();
     for (name, mod_prog, pkg_id, _) in &mut resolved.modules {
@@ -145,11 +102,6 @@ fn resolve_and_typecheck_for_check(file: &str, program: &mut almide::ast::Progra
     (diagnostics, checker, whole)
 }
 
-/// One user module lowered onto the whole-program IR, or `None` when its
-/// lowering panics: a debug-build assertion in module lowering (`increment_use`
-/// on a `self.` module lowered from outside its package directory) must not
-/// turn a clean `check` into a crash — the gates then judge the entry's own
-/// IR, and the build route reports the defect.
 fn lower_module_quietly(
     checker: &mut check_mod::Checker,
     name: &str,
@@ -169,17 +121,6 @@ fn lower_module_quietly(
     lowered.ok().flatten()
 }
 
-/// Render the `--timings` per-phase breakdown (#1311).
-///
-/// TWO LINES, on stderr next to the rest of `check`'s output: a human summary,
-/// and one `almide-timings ` + JSON line for harnesses. The JSON keys are API —
-/// `scripts/check-frontend-phases.sh` ratchets phase SHARES computed from them,
-/// so renaming one silently blinds that gate.
-///
-/// `other` is the front-end work that is none of the three: reading files off
-/// disk, import resolution, canonicalization, and the IR lowering that feeds the
-/// unused-variable warnings. It is reported rather than hidden — a phase
-/// accounting whose residual is unnamed can absorb an arbitrary regression.
 fn report_timings(r: &almide_base::profile::PhaseReport, total_secs: f64) {
     use almide_base::profile::PHASE_NAMES;
     let ms = |ns: u64| ns as f64 / 1e6;
@@ -236,8 +177,6 @@ pub fn cmd_check_package(files: &[String], deny_warnings: bool, timings: bool, s
 }
 
 fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critical: Option<&[String]>, target: CheckTarget) {
-    // Arm the accounting BEFORE the first source is read; a phase counter that
-    // starts mid-pipeline reports a front end with no lexer.
     if timings {
         almide_base::profile::phase_accounting_on();
     }
@@ -247,16 +186,11 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
     let wants = if parse_errors.is_empty() { WholeIr::WithModules } else { WholeIr::No };
     let (diagnostics, checker, whole) = resolve_and_typecheck_for_check(file, &mut program, &source_text, critical, wants);
 
-    // Lower to IR for unused variable analysis (only if no parse or type errors)
     let has_type_errors = diagnostics.iter().any(|d| d.level == diagnostic::Level::Error);
     let mut effect_value_errors = Vec::new();
-    // The gates below judge the whole program (#4159 audit — a module's
-    // function was never judged by `check`): with user modules, the IR the
-    // front end lowered them into in its one pass (#4187).
     let mut whole_ir: Option<almide::ir::IrProgram> = whole;
     let unused_warnings = if parse_errors.is_empty() && !has_type_errors {
         let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
-        // E109 (#4151): the same gate the build routes run.
         effect_value_errors = almide::effect_value_gate::effect_value_diagnostics(whole_ir.as_ref().unwrap_or(&ir), file);
         let unused = almide::ir::collect_unused_var_warnings(&ir, file);
         if whole_ir.is_none() {
@@ -268,8 +202,6 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
     };
     let diagnostics: Vec<diagnostic::Diagnostic> = diagnostics.into_iter().chain(effect_value_errors).collect();
 
-    // #2159: a shebang that only runs on macOS. Text-only, so it sits with
-    // the other file-level warnings rather than in the checker.
     let shebang_warning = almide::lint_shebang::split_string_warning(file, &source_text);
 
     let mut warnings: Vec<&diagnostic::Diagnostic> = diagnostics.iter()
@@ -285,13 +217,8 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
         err(&format!("{}", crate::diagnostic_render::display_with_source(d, &source_text)));
     }
 
-    // Combine parse errors + checker errors
     report_check_errors_or_exit(&parse_errors, &diagnostics, &warnings, &source_text, deny_warnings);
 
-    // C-461: `--target native` — the native build route's verdict: a
-    // reachable `@extern` fn with no native binding and no Almide body is
-    // refused (E081), as `build` / `run` refuse it. A program for another
-    // target's host stays a clean language check without the flag.
     if target == CheckTarget::NativeRoute
         && let Some(ir) = whole_ir.as_ref()
         && super::native_extern_gate::check(ir, file).is_err()
@@ -299,10 +226,8 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
         std::process::exit(1);
     }
 
-    // Security Layer 2: the `[permissions]` of the entry file's project
-    // (the nearest almide.toml at or above it, else the working directory's).
     if let Some(proj) = project::permissions_project_for(file) {
-        if critical.is_some() && super::proc_grant_of_every_command(&proj).is_err() {
+        if critical.is_some() && (super::proc_grant_of_every_command(&proj).is_err() || super::unchecked_dependencies(&proj).is_err()) {
             std::process::exit(1);
         }
         let ir = whole_ir.unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));
@@ -311,18 +236,9 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
         }
     }
 
-    // #1922: `--target wasm` — the wasm build's ROUTING decision at check
-    // time. The same pipeline `build --target wasm` runs (front, the
-    // structural leg, the stock-p1 host-op audit) minus the write: a fn
-    // wall is E081, a shape the leg declines is E082, each with its reason. Measured, never
-    // declared, so it cannot drift from what the build does.
     if target == CheckTarget::Wasm && super::wasm_compile::compile_to_wasm_bytes(file, false, true, true, false).is_err() {
         std::process::exit(1);
     }
-    // #4913: `--target wasi` — the rustc wasm32-wasip1 route's verdict, on
-    // the same checked and linked program `build --target wasi` judges.
-    // The refusals print as they are found; any refusal, or a driver that
-    // refused the program, fails the check.
     if target == CheckTarget::Wasi {
         let verdict = wasi_route_refusals(file, |ir, package| {
             match super::wasm_compile::check_wasi_rustc_availability(ir, package) {
@@ -335,22 +251,15 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
         }
     }
 
-    // After the last front-end work, before the verdict line. Only on the clean
-    // path on purpose: a check that errored out spent its time in the diagnostic
-    // renderer, and timing that would report the wrong thing.
     if let (Some(t), Some(r)) = (total_timer.as_ref(), almide_base::profile::phase_report()) {
         report_timings(&r, t.elapsed_secs());
     }
 
-    // Reaching here means the file checked clean, which is exactly the
-    // verification a `@dialect` stamp records — so this is the only place
-    // allowed to write one.
     if stamp {
         write_dialect_stamp(file, &source_text);
     }
 }
 
-/// `--stamp`: advance the file's dialect stamp after a clean check.
 fn write_dialect_stamp(file: &str, source_text: &str) {
     use super::dialect_stamp::{plan, StampOutcome};
     let current = almide_lang::dialect::CURRENT_DIALECT;
@@ -374,20 +283,7 @@ fn write_dialect_stamp(file: &str, source_text: &str) {
     }
 }
 
-/// `cmd_check_json`'s parse step.
-///
-/// `Parser::parse` returns `Err` when NO top-level declaration survived
-/// (`parser/entry.rs`) — a whole-file syntax error — and `parse_file` renders
-/// that in human form and exits. So `almide check --json` emitted no JSON at
-/// all for a plain syntax error: the most common thing an LLM gets wrong
-/// reached the caller as prose it had to parse back, which is the failure this
-/// flag exists to prevent. The diagnostics are still on the parser, so the JSON
-/// path takes them from there.
-///
-/// Returns `None` for the program when the file did not parse at all; the
-/// diagnostics are returned in both cases.
 fn parse_for_json(file: &str) -> (Option<almide::ast::Program>, String, Vec<diagnostic::Diagnostic>) {
-    // `.json` input is an AST dump, not source — leave it on the shared path.
     if file.ends_with(".json") {
         let (program, source, errors) = parse_file(file);
         return (Some(program), source, errors);
@@ -403,10 +299,6 @@ fn parse_for_json(file: &str) -> (Option<almide::ast::Program>, String, Vec<diag
 
 pub fn cmd_check_json(file: &str, critical: Option<&[String]>, target: CheckTarget) {
     if !check_json_one(file, critical, target) {
-        // 1 = this file did not check clean, which is what `almide check`
-        // without `--json` exits on for the same program. A harness that gates
-        // on the status must not get a different answer for asking that the
-        // diagnostics be machine-readable.
         std::process::exit(1);
     }
 }
@@ -419,8 +311,6 @@ pub fn cmd_check_json(file: &str, critical: Option<&[String]>, target: CheckTarg
 pub fn cmd_check_json_package(files: &[String], critical: Option<&[String]>, target: CheckTarget) {
     let mut all_clean = true;
     for file in files {
-        // NOT `&&`: short-circuiting would stop judging at the first bad entry
-        // and the package report would lose every diagnostic after it.
         all_clean &= check_json_one(file, critical, target);
     }
     if !all_clean {
@@ -428,16 +318,6 @@ pub fn cmd_check_json_package(files: &[String], critical: Option<&[String]>, tar
     }
 }
 
-/// One file's JSON report. `false` iff the file did not check clean — the same
-/// verdict the plain path exits on in `report_check_errors_or_exit`: any parse
-/// error, or any diagnostic at `Level::Error`. Warnings alone are clean, on
-/// both paths.
-///
-/// This used to be `false` iff the file did not PARSE, so a type error was
-/// reported in the payload and then thrown away in the status (#2350). The
-/// consumer this mode exists for — an editor, a CI step, a model's harness —
-/// does the normal thing and gates on the status, so every rejected program
-/// read as accepted while the reason sat unread on stdout.
 fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) -> bool {
     let (parsed, source_text, parse_errors) = parse_for_json(file);
     let Some(mut program) = parsed else {
@@ -449,7 +329,6 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
     let wants = if parse_errors.is_empty() { WholeIr::WithModules } else { WholeIr::No };
     let (diagnostics, checker, whole) = resolve_and_typecheck_for_check(file, &mut program, &source_text, critical, wants);
 
-    // Output each diagnostic as JSON (one per line)
     for d in &parse_errors {
         out(&format!("{}", crate::diagnostic_render::to_json(d)));
     }
@@ -460,13 +339,10 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
         out(&crate::diagnostic_render::to_json(&d));
     }
 
-    // Lower to IR for unused variable warnings (skip if type errors)
     let has_type_errors = diagnostics.iter().any(|d| d.level == diagnostic::Level::Error);
     let mut clean = parse_errors.is_empty() && !has_type_errors;
     if clean {
         let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
-        // E109 (#4151): the same gate the build routes run, over every
-        // module when there are user modules.
         let effect_value_errors = almide::effect_value_gate::effect_value_diagnostics(whole.as_ref().unwrap_or(&ir), file);
         for d in &effect_value_errors {
             out(&format!("{}", crate::diagnostic_render::to_json(d)));
@@ -476,7 +352,6 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
         for d in &unused {
             out(&format!("{}", crate::diagnostic_render::to_json(d)));
         }
-        // C-461: `--target native` — the native route's refusals (E081).
         if target == CheckTarget::NativeRoute {
             let rows = super::native_extern_gate::refusals(whole.as_ref().unwrap_or(&ir), file);
             for (code, text) in &rows {
@@ -484,18 +359,14 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
             }
             clean &= rows.is_empty();
         }
-        // #4815: the `[permissions]` gate `check` runs (rows 17/18, 26), on
-        // the same whole-program IR — `check --json` is the MCP `almide_check`.
         if let Some(proj) = project::permissions_project_for(file) {
-            if critical.is_some() && super::proc_grant_of_every_command(&proj).is_err() {
+            if critical.is_some() && (super::proc_grant_of_every_command(&proj).is_err() || super::unchecked_dependencies(&proj).is_err()) {
                 clean = false;
             } else {
                 clean &= super::enforce_project_permissions_as(whole.as_ref().unwrap_or(&ir), &proj, super::run_kind_of_entry(file)).is_ok();
             }
         }
     }
-    // #4857: `--target wasm` — the wasm route's verdict (E081 / E082 / E083),
-    // the same pipeline `check --target wasm` runs, reported as JSON rows.
     if clean && target == CheckTarget::Wasi {
         match wasi_route_refusals(file, super::wasm_compile::wasi_rustc_refusals) {
             Some(rows) => {
@@ -516,8 +387,6 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
         }
         clean = built.is_ok();
     }
-    // The same predicate that gates the unused-variable pass IS the verdict:
-    // one expression, so the status cannot drift from what was emitted.
     clean
 }
 
@@ -532,8 +401,6 @@ pub enum CheckTarget {
     NativeRoute,
 }
 
-/// A route refusal's text (`error[EXXX]: message` then its indented lines)
-/// as a JSON-reportable diagnostic.
 fn route_refusal_diagnostic(file: &str, code: &'static str, text: &str, route: &str) -> diagnostic::Diagnostic {
     let mut lines = text.lines();
     let head = lines.next().unwrap_or("").to_string();
@@ -544,9 +411,6 @@ fn route_refusal_diagnostic(file: &str, code: &'static str, text: &str, route: &
     d
 }
 
-/// #4913: the program `build --target wasi` compiles (checked, lowered and
-/// linked by the native driver), handed to `judge` with the package's own
-/// modules. `None` when the driver refused the program (it printed why).
 fn wasi_route_refusals(
     file: &str,
     judge: impl FnOnce(&almide::ir::IrProgram, &std::collections::HashSet<String>) -> Vec<(&'static str, String)>,
@@ -556,9 +420,6 @@ fn wasi_route_refusals(
     Some(judge(pending.ir(), &pending.package))
 }
 
-/// `cmd_check_effects`'s `[permissions].allow` enforcement block. Extracted
-/// verbatim — reads only its parameters, exits the process exactly where
-/// the original code did.
 fn enforce_effect_permissions(
     proj: &project::Project,
     entries: &[(&String, &almide::codegen::pass_effect_inference::FunctionEffects)],
@@ -577,8 +438,6 @@ fn enforce_effect_permissions(
         let mut forbidden: Vec<_> = fe.transitive.iter()
             .filter(|e| !allowed.contains(e))
             .collect();
-        // `transitive` is a hash set: in its order the report (and the first
-        // `path:` line a reader takes) changed from run to run.
         forbidden.sort_by_key(|e| e.to_string());
         if !forbidden.is_empty() {
             err(&format!(
@@ -631,7 +490,6 @@ pub fn cmd_check_effects(file: &str) {
     }
 
     let gated = project::permissions_project_for(file).is_some();
-    // #4847 needs the whole program when there are user modules; the permissions gate always.
     let wants = if gated { WholeIr::Always } else { WholeIr::WithModules };
     let (diagnostics, checker, whole) = resolve_and_typecheck_for_check(file, &mut program, &source_text, None, wants);
 
@@ -646,12 +504,8 @@ pub fn cmd_check_effects(file: &str) {
         std::process::exit(1);
     }
 
-    // Lower to IR
     let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
 
-    // #4847: the value gate (E109, E110's flow half) every route that judges
-    // one judges both (effect_value_gate.rs) — over every module when there
-    // are user modules, as `check` runs it.
     let refused = almide::effect_value_gate::effect_value_diagnostics(whole.as_ref().unwrap_or(&ir), file);
     if !refused.is_empty() {
         for d in &refused {
@@ -661,17 +515,11 @@ pub fn cmd_check_effects(file: &str) {
         std::process::exit(1);
     }
 
-    // Run effect inference — over the WHOLE program when it has user
-    // modules: a call into one is judged by that module's body, and the
-    // entry's IR alone does not hold it (an unresolved call is unknown, so
-    // every category: decision row effect.flow-categories).
     use almide::codegen::pass_effect_inference::{EffectInferencePass, EffectMap};
     use almide::codegen::pass::NanoPass;
     let result = EffectInferencePass.run(whole.clone().unwrap_or(ir), almide::codegen::pass::Target::Rust);
     let ir = result.program;
 
-    // Display results: the entry file's own functions, as before the whole
-    // program was inferred (the imported modules' are charged to them).
     err(&format!("{}:\n", file));
     let own: std::collections::HashSet<String> = ir.functions.iter().map(|f| f.name.to_string()).collect();
     let mut entries: Vec<_> = ir.effect_map.functions.iter().filter(|(n, _)| own.contains(n.as_str())).collect();
@@ -683,17 +531,10 @@ pub fn cmd_check_effects(file: &str) {
         err(&format!("  {}  → {}{}{}", name, fe.report(), marker, returns));
     }
 
-    // A function that calls closures it is handed runs whatever they do; their
-    // categories are charged at each call site that hands one over (ADR-0026
-    // D1), so it is not counted pure (#3268).
     let (pure, dependent, effects) = EffectMap::summary_counts(entries.iter().map(|(_, fe)| *fe));
     let dependent_part = if dependent > 0 { format!(", {dependent} callback-dependent") } else { String::new() };
     err(&format!("\n{} functions: {} pure{}, {} with effects", entries.len(), pure, dependent_part, effects));
 
-    // Check permissions from the entry file's almide.toml: the per-fn
-    // report above, then (#4815) the gate `check` runs over the WHOLE
-    // program — a capability reached through an imported module, and the
-    // `proc` list.
     if let Some(proj) = project::permissions_project_for(file) {
         let whole = whole
             .unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));

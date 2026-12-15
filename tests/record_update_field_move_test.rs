@@ -1,29 +1,3 @@
-//! A functional record update moves the field it rebuilds (#3404).
-//!
-//! `fn add(b: Box, i: Int) -> Box = { ...b, m: map.set(b.m, k, v), n: b.n + 1 }`
-//! called as `b = add(b, i)` in a loop used to copy the map twice per call:
-//! `add(b.clone(), i)` at the call site (the loop variable is not rebound by
-//! the loop, so its read inside the loop always cloned) and
-//! `map_set(b.m.clone(), …)` in the body (`b` has three occurrences, so the
-//! field read was not its last use). 20 000 iterations took 22 s. Two rules
-//! remove both copies, and each is pinned here by the emitted Rust:
-//!
-//! 1. **Reassignment moves** (`insert_clones_reassign`): in `x = e`, a single
-//!    read of `x` in `e` outside every closure, loop and chain is `x`'s last
-//!    use before the statement overwrites it, so it moves even inside a loop.
-//! 2. **Partial move in an update** (`rewrite_spread`): when the update's base
-//!    moves (owned, last use), a field the literal names and the initializers
-//!    read exactly once moves out — Rust takes only the unnamed fields from
-//!    the base, so `b.m` moved and `b.n` read after it is legal.
-//!
-//! The negative cells say where the copy is still required: `b` read after
-//! the call, `b` read after the update, `b.m` read twice in the update, and a
-//! reassignment that reads `b` twice. If one of the positive assertions fails,
-//! one of the two rules is gone — fix the pass, don't relax the assertion.
-//!
-//! Skips cleanly when the `almide` binary is unavailable (CI builds it in the
-//! build step; locally run `cargo build --release` first).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -86,8 +60,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// Each call gets its own directory: two tests emit in parallel, and with one
-/// shared directory one test's cleanup removed the other's source mid-emit.
 fn emitted() -> String {
     let dir = tempfile::Builder::new().prefix("almide-record-update-move-").tempdir().unwrap();
     let src = dir.path().join("prog.almd");
@@ -100,7 +72,6 @@ fn emitted() -> String {
     String::from_utf8_lossy(&output.stdout).to_string()
 }
 
-/// The body of `pub fn <name>(` up to the first column-zero `}`.
 fn body<'a>(rust: &'a str, name: &str) -> &'a str {
     let needle = format!("pub fn {name}(");
     let start = rust.find(&needle).unwrap_or_else(|| panic!("emitted Rust has no `{needle}`"));
@@ -137,11 +108,6 @@ fn the_copy_stays_where_the_old_value_is_still_read() {
     assert!(!twice.contains("b = both(b, "), "a reassignment reading `b` twice must not move it:\n{twice}");
 }
 
-/// Rule 1 on a String accumulator: `s = s + piece` in a loop body moves `s`
-/// into the concat, which extends the owned buffer in place. Through 0.66.0
-/// it emitted `AlmideConcat::concat(s.clone(), …)`, copying the whole
-/// accumulated string per iteration: 200 000 appends took 0.69 s and doubled
-/// N cost about 3×. `s = s + s` reads `s` twice and must keep its copy.
 const STRING_PROGRAM: &str = r#"fn in_for(n: Int) -> String = { var s = ""; for i in 0..<n { s = s + "ab" }; s }
 fn in_while(n: Int) -> String = { var s = ""; var i = 0; while i < n { s = s + "ab"; i = i + 1 }; s }
 fn nested(n: Int) -> String = { var s = ""; for i in 0..<n { for j in 0..<2 { s = s + "c" } }; s }
@@ -185,7 +151,5 @@ fn the_program_prints_what_value_semantics_say() {
     let output = Command::new(almide_bin()).args(["run", src.to_str().unwrap()]).output().expect("spawn almide run");
     std::fs::remove_dir_all(&dir).ok();
     assert!(output.status.success(), "run failed:\n{}", String::from_utf8_lossy(&output.stderr));
-    // grow(3).n = 3; keep_old(grow(1)) = 2 + 1; twice(2).n = 4  → 10
-    // add_tag(grow(1), 2).n = 1; add_keep(..).0.n = 2; add_reread(..).n = map.len of the OLD map = 1 → 4
     assert_eq!(String::from_utf8_lossy(&output.stdout), "10\n4\n");
 }

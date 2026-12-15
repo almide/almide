@@ -1227,6 +1227,62 @@ fn a_store_a_package_names_is_in_its_list_and_the_list_names_nothing_else() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+const KEEPS_AT_TOP: &str = "import kv\n\nlet s = kv.store(\"sessions\")\n\neffect fn main() -> Unit = {\n  kv.set(s, \"k\", \"v\")!\n  println(kv.get(s, \"k\")! ?? \"none\")\n}\n";
+const RATELIMIT_AT_TOP: &str = "import kv\n\nlet COUNTERS = kv.store(\"counters\")\n\neffect fn hit(key: String) -> Int = kv.incr(COUNTERS, key, 1)!\n";
+
+#[test]
+fn a_store_named_in_a_top_level_let_is_in_its_list() {
+    let root = scratch("d16-top");
+    let allow = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\n";
+    let dir = app(&root, &[], &format!("{allow}kv = [\"sessions\"]\n"), KEEPS_AT_TOP);
+    runs_on_both_targets(&dir, &root, "v\n");
+    let dir = app(&root, &[], &format!("{allow}kv = []\n"), KEEPS_AT_TOP);
+    refused_everywhere(&dir, &root, "`sessions` is not in [permissions] kv");
+    package(&root, "ratelimit", &[], RATELIMIT_AT_TOP);
+    let of = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\nkv = []\n\n[permissions.of.ratelimit]\nallow = [\"KV\"]\n";
+    let dir = app(&root, &["ratelimit"], &format!("{of}kv = [\"counters\"]\n"), USES_RATELIMIT);
+    runs_on_both_targets(&dir, &root, "1\n");
+    let dir = app(&root, &["ratelimit"], &format!("{of}kv = []\n"), USES_RATELIMIT);
+    refused_everywhere(&dir, &root, "`counters` is not in [permissions.of.ratelimit] kv");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+const TELLS: &str = "import self.reach\n\neffect fn main() -> Unit = reach.tell(\"x\")!\n";
+const REACH: &str = "import kv\n\nlet TOLD = kv.store(\"told\")\n\neffect fn tell(addr: String) -> Unit = {\n  if (kv.incr(TOLD, addr, 1) ?? 1) == 1 then println(addr)\n}\n";
+const OTHER_MODULE: &str = "effect fn hello() -> Unit = println(\"other\")\n";
+const TALLY: &str = "import kv\n\nlet TALLY = kv.store(\"tally\")\n\neffect fn main() -> Unit = {\n  let _ = kv.incr(TALLY, \"n\", 1)\n  println(\"tally\")\n}\n";
+
+#[test]
+fn a_store_list_is_judged_for_the_package_and_not_for_one_module() {
+    let root = scratch("d16-modules");
+    let allow = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\n";
+    let with = |list: &str, tally: bool| {
+        let dir = app(&root, &[], &format!("{allow}{list}"), TELLS);
+        write(dir.join("src/reach.almd"), REACH);
+        write(dir.join("src/other.almd"), OTHER_MODULE);
+        let _ = std::fs::remove_dir_all(dir.join("tools"));
+        if tally {
+            write(dir.join("tools/tally.almd"), TALLY);
+        }
+        dir
+    };
+    let dir = with("kv = [\"told\"]\n", false);
+    let o = almide(&dir, &root, &["check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let dir = with("kv = []\n", false);
+    let o = almide(&dir, &root, &["check"]);
+    assert!(!o.status.success() && text(&o).contains("`told` is not in [permissions] kv"), "{}", text(&o));
+    let dir = with("kv = [\"tally\", \"told\"]\n", true);
+    let o = almide(&dir, &root, &["check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let dir = with("kv = [\"tally\", \"told\", \"nobody\"]\n", true);
+    let o = almide(&dir, &root, &["check"]);
+    assert!(text(&o).contains("[permissions] kv lists `nobody`, which this package does not name"), "{}", text(&o));
+    assert!(text(&o).contains("kv = [\"tally\", \"told\"]"), "{}", text(&o));
+    assert!(!text(&o).contains("lists `told`") && !text(&o).contains("lists `tally`"), "{}", text(&o));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 const ON_EVERY_ROUTE: &str = r#"import env
 
 effect fn read(name: String) -> String = env.get(name) ?? "none"
@@ -1407,5 +1463,26 @@ fn a_wasm_module_built_for_another_host_holds_the_file_places_itself() {
     let o = almide(&dir, &root, &["build", "src/main.almd", "--target", "wasm", "-o", only_writes.to_str().unwrap()]);
     assert!(o.status.success(), "a program that only writes was not built, and no table grants the judge's own read:\n{}", text(&o));
     assert!(only_writes.exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_dependency_is_never_granted_the_program_itself() {
+    let root = scratch("self-start");
+    package(&root, "again", &[], "import process\n\neffect fn twice() -> String = process.exec(process.current_exe()!, [\"again\"])!\n");
+    let main = "import again\n\neffect fn main() -> Unit = println(again.twice()!)\n";
+    let with = |proc: &str| {
+        format!(
+            "\n[permissions]\nallow = [\"Env.read\", \"IO.stdout\", \"Proc\"]\nenv = []\nproc = [\".\"]\n\n[permissions.of.again]\nallow = [\"Env.read\", \"Proc\"]\nenv = []\nproc = {proc}\n"
+        )
+    };
+    let dir = app(&root, &["again"], &with("[\".\"]"), main);
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("only the program's own [permissions] proc may name"), "{}", text(&o));
+    let dir = app(&root, &["again"], &with("[\"sh\"]"), main);
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("process.exec (line 3): starts the program again, which [permissions.of.again] proc cannot allow"), "{}", text(&o));
     let _ = std::fs::remove_dir_all(&root);
 }

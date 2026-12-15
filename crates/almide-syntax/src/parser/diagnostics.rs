@@ -1,13 +1,9 @@
-/// Hint integration and diagnostic helpers for parser error reporting.
-
 use crate::lexer::TokenType;
 use crate::diagnostic::Diagnostic;
 use super::Parser;
 use super::hints;
 
 impl Parser {
-    // ── Hint integration ──────────────────────────────────────────
-
     pub(crate) fn check_hint(&self, expected: Option<TokenType>, scope: hints::HintScope) -> Option<hints::HintResult> {
         let prev = if self.pos > 0 { Some(&self.tokens[self.pos - 1]) } else { None };
         let next = if self.pos + 1 < self.tokens.len() { Some(&self.tokens[self.pos + 1]) } else { None };
@@ -31,20 +27,9 @@ impl Parser {
         }
     }
 
-    // ── Diagnostic helpers ────────────────────────────────────────
-
-    /// The unknown-character error (#1308): a character no lexer rule matched
-    /// (full-width punctuation, invisible Unicode, ...). Pushes the rich
-    /// diagnostic and returns the string form for the `Err` channel — callers
-    /// that dedupe on `errors.len()` (entry.rs) will skip the string twin.
     pub(crate) fn unknown_char_error(&mut self, value: &str, line: usize, col: usize) -> String {
         let ch = value.chars().next().unwrap_or('\u{FFFD}');
         let msg = format!("Unexpected character '{}' (U+{:04X})", ch, ch as u32);
-        // A backtick reaches this arm only as a MALFORMED escape: the lexer
-        // declines an escape enclosing no identifier character, rather than
-        // building a zero-length Ident (#1457). The generic copy-paste hint
-        // would send the reader looking for an invisible character, so name the
-        // construct that actually failed.
         let compat = super::caseless::compatibility_hint(ch);
         let hint = if ch == '`' {
             "A backtick escape wraps a name that would otherwise be a keyword — \
@@ -61,17 +46,6 @@ impl Parser {
         format!("{} at line {}:{}", msg, line, col)
     }
 
-    /// The exact range `almide fix` deletes to turn an OCaml-style
-    /// `let x = e in body` into Almide's newline-chained form: the `in`
-    /// keyword plus the run of blanks up to the token that follows it on the
-    /// SAME line.
-    ///
-    /// Every column here comes from the lexer's own token positions —
-    /// nothing is derived by searching the text — so the range can only ever
-    /// name the keyword and the blanks after it. When the next token starts
-    /// on a later line there is no whitespace to absorb and the range is the
-    /// keyword alone; when the token positions are unusable the caller gets
-    /// `None` and emits no fix-it rather than guessing a span (#1312).
     pub(crate) fn letin_deletion_span(&self) -> Option<(usize, usize, usize)> {
         let tok = self.current();
         if tok.token_type != TokenType::In { return None; }
@@ -97,16 +71,6 @@ impl Parser {
         d
     }
 
-    /// E047 (#1264): reject every escape the string decoders declined instead
-    /// of letting it through as literal text.
-    ///
-    /// `"bad:\q"` used to evaluate to the two characters `\` `q` and
-    /// `"\u{110000}"` to its own ten-character spelling — no diagnostic, no
-    /// trace, the exact silent-reinterpretation shape E024 exists to forbid for
-    /// integer literals. Runs ONCE over the whole token stream rather than at
-    /// each literal's parse site, so string tokens the grammar consumes outside
-    /// expression position (test names, `@extern` symbols, import aliases) are
-    /// covered by the same pass.
     pub(crate) fn report_invalid_escapes(&mut self) {
         use crate::lexer::{EscapeIssueKind, TokenType};
         let mut diags = Vec::new();
@@ -145,14 +109,6 @@ impl Parser {
         self.errors.extend(diags);
     }
 
-    /// E101 (#4092, #4266): refuse every raw hidden character
-    /// (`lexer::is_hidden_source_char`: the bidi controls, U+2028 / U+2029,
-    /// the zero-width and other Cf characters, the Tags block, raw C0 / C1
-    /// controls other than TAB / LF / CR) anywhere in the file — comments,
-    /// string literals, heredocs, stray characters. With one in the source,
-    /// the text a reviewer reads is not the text the compiler reads (Trojan
-    /// Source, CVE-2021-42574; ASCII smuggling). The escape `\u{202E}` is
-    /// unaffected: its spelling is ASCII.
     pub(crate) fn report_hidden_chars(&mut self) {
         let found = std::mem::take(&mut self.hidden_chars);
         for (ch, line, col) in found {
@@ -174,27 +130,9 @@ impl Parser {
         }
     }
 
-    /// E101 (#4266): an identifier a reader cannot tell from another
-    /// (CVE-2021-42694, homoglyph identifiers). Two rules, both from UTS #39
-    /// and judged only for identifiers holding a non-ASCII character, as
-    /// rustc's `mixed_script_confusables` / `confusable_idents` do:
-    ///
-    /// - restriction level: a non-ASCII identifier must be at most UTS #39
-    ///   §5.2 Moderately Restrictive — one script; Latin with Han, Hiragana
-    ///   and Katakana, Han + Bopomofo or Han + Hangul; or Latin with one other
-    ///   Recommended script except Cyrillic and Greek — and every character
-    ///   must be General Security Profile `Allowed`. `pаypal` with a Cyrillic
-    ///   `а` (U+0430) is Latin + Cyrillic: refused.
-    /// - confusables: two distinct spellings in one file with the same UTS #39
-    ///   skeleton, at least one non-ASCII (`асе` all-Cyrillic beside `ace`).
-    ///   The later spelling's first occurrence is the error and names the
-    ///   earlier one.
     pub(crate) fn report_confusable_idents(&mut self) {
         use unicode_security::{RestrictionLevel, RestrictionLevelDetection};
         let idents = std::mem::take(&mut self.idents);
-        // Both refusals below need a non-ASCII spelling, so a file of ASCII
-        // identifiers has nothing to judge; skip the per-name skeletons, which
-        // cost the parse phase ~29% on the edit-loop ladder.
         if idents.iter().all(|(name, _, _)| name.is_ascii()) {
             return;
         }
@@ -272,11 +210,6 @@ impl Parser {
         } else {
             (None, None)
         };
-        // A parse-error string without an embedded marker used to land with an
-        // EMPTY hint — the one production path that defeated "hint is
-        // mandatory by type" (#1471). The targeted hints stay embedded where a
-        // site knows something specific; this floor guarantees the reader is
-        // never told nothing.
         let (message, hint) = if let Some(idx) = msg.find("\n  Hint: ") {
             (msg[..idx].to_string(), msg[idx + 9..].to_string())
         } else {
@@ -302,7 +235,6 @@ impl Parser {
     }
 }
 
-/// `` `а` U+0430 (Cyrillic), … `` for each distinct non-ASCII character of `name`.
 fn describe_non_ascii(name: &str) -> String {
     use unicode_script::UnicodeScript;
     let mut seen = Vec::new();

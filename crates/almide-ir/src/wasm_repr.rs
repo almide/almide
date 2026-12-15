@@ -1,9 +1,5 @@
-/// WASM ABI type representation class.
-/// Used by monomorphization to check whether a type substitution changes the WASM calling convention.
-
 use almide_lang::types::Ty;
 
-/// WASM value type classification (without depending on wasm-encoder).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WasmRepr {
     I32,
@@ -18,7 +14,6 @@ fn ty_wasm_repr(ty: &Ty) -> WasmRepr {
         Ty::Float => WasmRepr::F64,
         Ty::Bool => WasmRepr::I32,
         Ty::Unit | Ty::Never => WasmRepr::Void,
-        // All heap types (String, Bytes, Matrix, List, Record, etc.) use i32 pointers
         _ => WasmRepr::I32,
     }
 }

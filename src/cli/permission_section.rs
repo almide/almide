@@ -1,36 +1,3 @@
-//! The permissions a build checked, stated in the wasm artifact it writes
-//! (ADR-0042, the stated half of ADR-0041 Open 17).
-//!
-//! When the `[permissions]` gate passes for a program, the gate records the
-//! tables it judged. Packaging then appends them to the module or component
-//! as one custom section, `almide.permissions`, whose payload is UTF-8 JSON
-//! (format 1, below). Nothing else writes the section: a build whose gate did
-//! not run (no manifest) or did not pass (no artifact at all) carries none.
-//!
-//! Format 1:
-//!
-//! ```json
-//! {
-//!   "format": 1,
-//!   "almide": "0.71.0",
-//!   "manifest": "sha256:<hex of the almide.toml bytes the gate read>",
-//!   "program": {
-//!     "allow": ["FS.read", "IO.stdout"],
-//!     "fs": { "read": ["./data"], "write": [] },
-//!     "net": ["api.example.com:443"],
-//!     "env": ["HOME"],
-//!     "proc": [], "kv": [], "native": []
-//!   },
-//!   "packages": [ { "package": "fetcher", "allow": […], "fs": …, … } ],
-//!   "except": { "fs": [], "net": [], "env": [] }
-//! }
-//! ```
-//!
-//! `allow` holds leaf names only, sorted. A place list is as the manifest
-//! writes it, except that a network place is `host` or `host:port` in lower
-//! case (a url is read as the gate reads it). `"*"` is every place. A list
-//! the manifest does not write is `[]`.
-
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -42,8 +9,6 @@ pub(crate) const SECTION: &str = "almide.permissions";
 pub(crate) const FORMAT: u64 = 1;
 
 thread_local! {
-    /// The entry whose program last passed the gate on this thread, and the
-    /// payload stating what it was judged against.
     static CHECKED: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
@@ -51,13 +16,10 @@ fn key(entry: &str) -> PathBuf {
     std::fs::canonicalize(entry).unwrap_or_else(|_| PathBuf::from(entry))
 }
 
-/// Forget any earlier record: called before the gate judges, so a gate that
-/// refuses, or a program with no manifest, leaves nothing to state.
 pub(crate) fn forget() {
     CHECKED.with(|c| *c.borrow_mut() = None);
 }
 
-/// The gate passed `entry` against `proj`'s program tables.
 pub(crate) fn record_checked(entry: &str, proj: &Project) {
     let payload = match crate::project::manifest_for_entry(entry).map(|m| std::fs::read(&m)) {
         Some(Ok(manifest)) => payload(proj, &manifest),
@@ -66,8 +28,6 @@ pub(crate) fn record_checked(entry: &str, proj: &Project) {
     CHECKED.with(|c| *c.borrow_mut() = Some((key(entry), payload)));
 }
 
-/// `bytes`, with the section appended when the gate passed `entry` on this
-/// thread; unchanged otherwise.
 pub(crate) fn sealed(entry: &str, mut bytes: Vec<u8>) -> Vec<u8> {
     let recorded = CHECKED.with(|c| c.borrow().as_ref().filter(|(at, _)| *at == key(entry)).map(|(_, p)| p.clone()));
     if let Some(payload) = recorded {
@@ -109,7 +69,6 @@ fn except(e: &Exceptions) -> Value {
     json!({ "fs": e.fs, "net": net, "env": e.env })
 }
 
-/// The section's payload for `proj`, whose manifest's bytes are `manifest`.
 pub(crate) fn payload(proj: &Project, manifest: &[u8]) -> Vec<u8> {
     use sha2::Digest;
     let digest: String = sha2::Sha256::digest(manifest).iter().map(|b| format!("{b:02x}")).collect();
@@ -123,8 +82,6 @@ pub(crate) fn payload(proj: &Project, manifest: &[u8]) -> Vec<u8> {
             Value::Object(t)
         })
         .collect();
-    // `proc` is held apart from the place lists on the project: the gate
-    // reads it from there (`enforce_proc_allowlist`).
     let places = Places { proc: proj.proc_allow.clone().or_else(|| proj.places.proc.clone()), ..proj.places.clone() };
     let doc = json!({
         "format": FORMAT,
@@ -149,8 +106,6 @@ fn leb128(mut n: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// A custom section (id 0): its size, its name, its bytes. Valid at the end of
-/// a core module and at the top level of a component alike.
 pub(crate) fn custom_section(name: &str, payload: &[u8]) -> Vec<u8> {
     let mut body = Vec::with_capacity(name.len() + payload.len() + 5);
     leb128(name.len(), &mut body);
@@ -166,7 +121,6 @@ pub(crate) fn custom_section(name: &str, payload: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// The payloads of every top-level section named [`SECTION`] in `bytes`.
     fn read_back(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
         let mut found = Vec::new();
         let mut depth = 0usize;

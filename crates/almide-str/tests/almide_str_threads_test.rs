@@ -1,7 +1,3 @@
-//! The thread-shared mark (ADR-0013 design point 3): a marked block is cloned
-//! and dropped from several scoped threads at once, its count stays exact, and
-//! it frees exactly once. CI runs this under Miri with the rest of the crate,
-//! which checks the atomic path for data races as well as the block handling.
 use almide_str::{almide_str_mark_reachable, AlmideStr};
 
 const THREADS: usize = 4;

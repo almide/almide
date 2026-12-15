@@ -1,12 +1,3 @@
-//! Every `fs.read_*` variant (and `fs.stat`, the other read that stages a
-//! host buffer) leaves no heap block live on wasm, on its ok and its err
-//! path, and prints what native prints (#3677).
-//!
-//! `fs.read_bytes` and `fs.read_bytes_if_exists` pulled the file into a
-//! staging block, decoded it into the returned value, and never
-//! released the staging block: one leaked block per successful read.
-//! `fs.stat` did the same with its 32-byte stat buffer. The same defect as
-//! #3629 (`io.read_n_bytes`) and #3631 (`io.read_byte`).
 use std::process::Command;
 
 fn run(dir: &std::path::Path, name: &str, wasm: bool) -> (String, String) {
@@ -21,7 +12,6 @@ fn run(dir: &std::path::Path, name: &str, wasm: bool) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), err)
 }
 
-/// `call` answers a Result; `ok` renders its payload `v` as a String.
 fn probe(call: &str, ok: &str) -> String {
     format!(
         "import fs\neffect fn main() -> Unit = {{\n  match {call} {{\n    ok(v) => println(\"ok \" + ({ok})),\n    err(e) => println(\"err \" + e),\n  }}\n}}\n"
@@ -38,9 +28,6 @@ fn fs_reads_leave_no_block_live_on_wasm() {
     let blen = "int.to_string(bytes.len(v))";
     let opt_blen = "match v { some(b) => int.to_string(bytes.len(b)), none => \"none\" }";
     let opt_text = "v ?? \"none\"";
-    // (name, call, ok-render): ok paths read sub/f.txt; err paths read a
-    // missing file, or for the if-exists twins (whose missing file is
-    // ok(none)) a directory.
     let cases: Vec<(&str, String, &str)> = vec![
         ("read_text_ok", "fs.read_text(\"sub/f.txt\")".into(), "v"),
         ("read_text_err", "fs.read_text(\"nope\")".into(), "v"),

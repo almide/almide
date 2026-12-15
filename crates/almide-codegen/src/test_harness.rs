@@ -1,7 +1,3 @@
-//! Native libtest framing shared by the Rust generators. Test bodies and
-//! their witnesses belong to the caller; names, completion records and the
-//! ignored abort-site entry must follow the same harness protocol.
-
 use crate::template::TemplateSet;
 
 /// A module that the native builder can move into a separate source file.

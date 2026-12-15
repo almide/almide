@@ -42,10 +42,6 @@ fn rewrite_tuple_match(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -> Opti
     if n == 0 || arms.is_empty() {
         return None;
     }
-    // The column source. A `Var` subject is re-read per column via a side-effect-free `t.<c>` index; a
-    // TUPLE LITERAL of pure elements (`match ($a, $b) { .. }` — what a multi-field variant regroup
-    // produces) uses each element directly. Any other subject (a call) is left to
-    // `desugar_match_subject_hoist` to bind first.
     let pure_elems: Option<Vec<IrExpr>> = match &subject.kind {
         IrExprKind::Tuple { elements }
             if elements.len() == n
@@ -67,7 +63,6 @@ fn rewrite_tuple_match(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -> Opti
         return None;
     }
     let result_ty = arms[0].body.ty.clone();
-    // `t.<c>` (Var subject) or the c-th tuple-literal element.
     let elem = |c: usize| match &pure_elems {
         Some(elems) => elems[c].clone(),
         None => IrExpr {
@@ -80,7 +75,6 @@ fn rewrite_tuple_match(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -> Opti
             def_id: None,
         },
     };
-    // Recursively fold the arms into a right-nested `if`/`else` chain.
     fn build(
         arms: &[almide_ir::IrMatchArm],
         n: usize,
@@ -89,14 +83,11 @@ fn rewrite_tuple_match(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -> Opti
         result_ty: &Ty,
     ) -> Option<IrExpr> {
         let (first, rest) = arms.split_first()?;
-        // Build the literal `==` tests and the bind substitution for this arm.
         let mut conds: Vec<IrExpr> = Vec::new();
         let mut subst: Vec<(VarId, IrExpr)> = Vec::new();
         match &first.pattern {
-            // A whole-tuple catch-all: `_` binds nothing, a binder maps to the whole subject.
             IrPattern::Wildcard => {}
             IrPattern::Bind { var, .. } => subst.push((*var, subject.clone())),
-            // A `(c0, c1, ..)` tuple pattern: each scalar column contributes a test or a bind.
             IrPattern::Tuple { elements } if elements.len() == n => {
                 for (c, col) in elements.iter().enumerate() {
                     match col {
@@ -112,13 +103,12 @@ fn rewrite_tuple_match(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -> Opti
                         }),
                         IrPattern::Bind { var, .. } => subst.push((*var, elem(c))),
                         IrPattern::Wildcard => {}
-                        _ => return None, // a nested column — a later brick
+                        _ => return None,
                     }
                 }
             }
             _ => return None,
         }
-        // Apply the bind substitution to the guard + body.
         let apply = |e: &IrExpr| -> IrExpr {
             let mut out = e.clone();
             for (v, rep) in &subst {
@@ -131,10 +121,8 @@ fn rewrite_tuple_match(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -> Opti
             conds.push(apply(g));
         }
         if conds.is_empty() {
-            // A trivially-true arm (all binds/wildcards, no guard) — the catch-all terminator.
             return Some(body);
         }
-        // cond = conds[0] && conds[1] && ...
         let cond = conds
             .into_iter()
             .reduce(|a, b| IrExpr {
@@ -163,12 +151,6 @@ fn rewrite_tuple_match(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -> Opti
     build(arms, n, subject, &elem, &result_ty)
 }
 
-
-/// Does `e` introduce any BINDER (a `let` bind, lambda, `for..in`, or a binding
-/// match pattern)? Used by [`desugar_tuple_variant_match`] to keep VarIds unique:
-/// the catch-all body is DUPLICATED per conditional component, and a duplicated
-/// binder would give two textual binds the same VarId (the lowering's `value_of`
-/// map assumes one bind site per VarId).
 fn introduces_binder(e: &IrExpr) -> bool {
     use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
     fn pattern_binds(p: &almide_ir::IrPattern) -> bool {
@@ -225,26 +207,11 @@ fn introduces_binder(e: &IrExpr) -> bool {
     v.found
 }
 
-/// Rewrite a TWO-ARM match over a TUPLE subject whose first arm tests variant/list
-/// components (`match (list.get(xs,0), list.get(ys,0)) { (some(a), some(b)) =>
-/// some((a, b)), _ => none }`) into per-component temps + NESTED single-subject
-/// matches — each component match then rides the proven Option/Result/custom-variant
-/// machinery. The catch-all body is DUPLICATED into each conditional component's
-/// wildcard arm (branch-exclusive, so it RUNS at most once; desugar-before-both
-/// keeps the caps `mir == ir` count exact). To keep VarIds unique under that
-/// duplication, the rewrite declines when >1 conditional component and the
-/// catch-all body introduces binders ([`introduces_binder`]). The last arm must be
-/// `_` or a tuple of Wildcard / `none` / fieldless-ctor components (no binds —
-/// exhaustiveness is the frontend's guarantee, the same last-arm-else discipline
-/// as every match lowering).
-/// Hoist each non-Var tuple component ONCE into a temp; a Var component
-/// is used direct. Returns the hoist binds and the per-component refs.
 fn hoist_tuple_components(
     elements: &[IrExpr],
     next: &mut u32,
     span: &Option<almide_ir::Span>,
 ) -> (Vec<IrStmt>, Vec<IrExpr>) {
-    // Hoist each non-Var component ONCE into a temp (a Var component is used direct).
     let mut stmts: Vec<IrStmt> = Vec::new();
     let mut refs: Vec<IrExpr> = Vec::new();
     for c in elements {
@@ -287,8 +254,6 @@ pub fn desugar_tuple_variant_match(body: &IrExpr) -> Option<IrExpr> {
         ) || matches!(p, IrPattern::List { elements, rest: None } if elements.is_empty())
     }
 
-    /// The nesting context of [`nest_conditional_columns`] — the match being
-    /// rewritten and the per-column material, which only travel together.
     struct NestCtx<'a> {
         e: &'a IrExpr,
         span: Option<almide_ir::Span>,
@@ -298,10 +263,7 @@ pub fn desugar_tuple_variant_match(body: &IrExpr) -> Option<IrExpr> {
         conditional: fn(&IrPattern) -> bool,
     }
 
-    /// Nest the conditional components right-to-left (leftmost test
-    /// outermost) around `inner`.
     fn nest_conditional_columns(cx: NestCtx<'_>, mut inner: IrExpr) -> IrExpr {
-        // Nest the conditional components right-to-left (leftmost test outermost).
         for (i, p) in cx.pats.iter().enumerate().rev() {
             if !(cx.conditional)(p) {
                 continue;
@@ -330,9 +292,6 @@ pub fn desugar_tuple_variant_match(body: &IrExpr) -> Option<IrExpr> {
         inner
     }
 
-    /// Count the conditional columns of arm 1 and gate arm 2 as a valid
-    /// default (bare `_`, or an all-trivial tuple of the same width). `None`
-    /// = the shape declines.
     fn refinement_column_census(
         pats: &[IrPattern],
         default_pat: &IrPattern,
@@ -362,10 +321,6 @@ pub fn desugar_tuple_variant_match(body: &IrExpr) -> Option<IrExpr> {
         Some(cond_n)
     }
 
-    /// One tuple-refinement rewrite at `e` (the 2-arm conditional-column
-    /// shape): hoist each non-Var component once, bind the unconditional
-    /// components, and nest the conditional columns right-to-left. True =
-    /// rewritten in place.
     fn rewrite_tuple_refinement(
         e: &mut IrExpr,
         next: &mut u32,
@@ -389,7 +344,6 @@ pub fn desugar_tuple_variant_match(body: &IrExpr) -> Option<IrExpr> {
             }
             let span = e.span.clone();
             let (stmts, refs) = hoist_tuple_components(elements, next, &span);
-            // Innermost THEN: arm-1's body prefixed by its unconditional component binds.
             let mut binds: Vec<IrStmt> = Vec::new();
             for (i, p) in pats.iter().enumerate() {
                 if let IrPattern::Bind { var, ty } = p {

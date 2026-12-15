@@ -1,9 +1,3 @@
-//! A generic stdlib fn passed by name (`list.map(rows, list.len)`) checks
-//! clean, so it must also render on the walker route (`--target rust`, what
-//! `almide test` and every program the v1 render walls on use). The eta
-//! expansion kept the fn's own type parameter `A`, and ConcretizeTypes then
-//! refused `__eta_0: List[A]` as a compiler bug (#4745). The expansion is now
-//! typed from the call site, as the written lambda is.
 use std::process::Command;
 
 const SOURCES: &[(&str, &str)] = &[
@@ -39,9 +33,6 @@ fn a_generic_stdlib_fn_by_name_renders_on_the_walker_route() {
     }
 }
 
-/// #4747: the by-name form printed `[4, 4]` on wasm for `List[List[Int]]`
-/// (the expansion's unresolved `A` read 8-byte elements as 4-byte slots).
-/// Every route answers what the written lambda answers.
 #[test]
 fn a_generic_stdlib_fn_by_name_answers_the_lambda_on_every_route() {
     let by_name = "fn run(xs: List[List[Int]]) -> List[Int] = list.map(xs, list.len)\n\nfn main() -> Unit = {\n  println(\"${run([[3, 1], [1, 2]])}\")\n  println(\"${list.map([map.from_list([(1, 2), (3, 4)])], map.len)}\")\n  println(\"${option.map(some([1, 2, 3]), list.len)}\")\n  println(\"${list.max_by([[1], [1, 2]], list.len)}\")\n}\n";

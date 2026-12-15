@@ -1,19 +1,5 @@
-//! #2919: `list.pop(h.f)` on a record var's list FIELD inside an executing
-//! loop body or unit arm, on the wasm leg, compared with native.
-//!
-//! The two-level record+field COW rebound the var to its copy through
-//! `value_of`. That rebind is frame-local, so each later iteration re-read
-//! the block the first iteration had already released: the ownership witness
-//! went `a(id)(d)` (the proven checker rejects it), the program trapped, and
-//! an alias taken before the loop could read the popped list's contents.
-//! Inside a real loop or arm the rebind is now drop-old + `SetLocal` on the
-//! var's stable local. The defect was the retired incumbent leg's (#2752);
-//! the programs stay as a native-vs-wasm pin of the field COW in a loop.
-
 use std::process::Command;
 
-/// Push and pop through the field in ONE loop body — the combined shape
-/// (`i(idd)` before the fix).
 const PUSH_POP_SAME_LOOP: &str = r#"
 type Item = { id: Int, kids: List[Int] }
 effect fn main() -> Unit = {
@@ -26,8 +12,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A push loop, then a pop loop whose pop is a `match` subject (`a(id)(d)`
-/// before the fix).
 const POP_LOOP_AFTER_PUSH_LOOP: &str = r#"
 type Item = { id: Int, kids: List[Int] }
 effect fn main() -> Unit = {
@@ -48,10 +32,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The pop inside one arm of an `if` in the loop, with a snapshot taken
-/// before the loop: the snapshot must keep the pre-loop list (C-033). Before
-/// the fix the incumbent printed the MUTATED list for the snapshot, then
-/// trapped.
 const POP_IN_ARM_WITH_SNAPSHOT: &str = r#"
 type Item = { id: Int, kids: List[Int] }
 effect fn main() -> Unit = {
@@ -68,8 +48,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Popping past empty inside the loop: `none` from the empty field, and the
-/// field stays empty.
 const POP_PAST_EMPTY: &str = r#"
 type Item = { id: Int, kids: List[Int] }
 effect fn main() -> Unit = {
@@ -95,8 +73,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Run on native, then on the wasm leg; assert both exit 0 with identical
-/// stdout, and return it.
 fn agree_on_wasm(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");

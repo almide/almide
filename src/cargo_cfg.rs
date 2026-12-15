@@ -1,23 +1,3 @@
-//! The platform key of a `[target.<key>.native-deps]` table (#3350), checked
-//! the way Cargo checks the key of `[target.<key>.dependencies]`: either a
-//! `cfg(...)` expression or a target name. The key is copied verbatim into the
-//! generated Cargo.toml, so anything Cargo would refuse is refused here, on
-//! the manifest line that writes it, instead of as a Cargo error about a file
-//! the author never wrote.
-//!
-//! The grammar is Cargo's (`cargo-platform`):
-//!
-//! ```text
-//! key   := "cfg(" expr ")" | name
-//! expr  := "all(" list ")" | "any(" list ")" | "not(" expr ")"
-//!        | ident | ident "=" string
-//! list  := [ expr ("," expr)* [","] ]
-//! ident := [A-Za-z_][A-Za-z0-9_]*
-//! name  := one or more of [A-Za-z0-9_.-]
-//! ```
-//!
-//! A string is `"` … `"` with no escapes.
-
 /// Check a `[target.<key>]` key. `Err` says what is wrong in Cargo's terms.
 pub fn validate_target_key(key: &str) -> Result<(), String> {
     if let Some(inner) = key.strip_prefix("cfg(").and_then(|k| k.strip_suffix(')')) {
@@ -152,7 +132,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Check the expression inside `cfg( … )`.
 fn validate_cfg_expr(inner: &str) -> Result<(), String> {
     let mut parser = Parser { tokens: tokenize(inner)?, pos: 0 };
     parser.expr()?;

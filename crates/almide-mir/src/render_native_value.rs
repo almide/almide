@@ -1,12 +1,5 @@
-//! Interpret a fresh Value's Null initialization, never an arbitrary header
-//! mutation. The declared type distinguishes its tag from a list's length.
-
 use super::*;
 
-/// The contiguous allocation/initialization window has no intervening use or
-/// branch. All operands must match, and the allocation must be declared Value.
-/// Its native default is Null (render_native_rec), so only this first tag store
-/// can be erased. Ownership, call and bounds verification still see every op.
 pub(super) fn null_initializers(func: &MirFunction, recs: &BTreeMap<ValueId, u16>) -> BTreeSet<ValueId> {
     func.ops.windows(7).filter_map(|ops| {
         let [
@@ -59,17 +52,13 @@ mod tests {
         let _guard = crate::render_native_rec::install(vec![]);
         let value = S::Rec(crate::render_native_rec::value_index());
         assert!(render(constructor(), value).is_ok());
-        // Identical bytes on a list describe a length mutation, not a Null.
         assert!(render(constructor(), S::ListI64).unwrap_err().to_string().contains("Store{4}"));
-        // Neither another tag nor an unexpected block size is a Null init.
         for (at, n) in [(5, 1), (0, 2), (3, 8)] {
             let mut f = constructor();
             let Op::ConstInt { value: literal, .. } = &mut f.ops[at] else { unreachable!() };
             *literal = n;
             assert!(render(f, value).is_err());
         }
-        // Even another zero written through the same address is not the
-        // initialization. A changed tag after it must not be swallowed either.
         for tag in [0, 1] {
             let mut f = constructor();
             f.ops.push(Op::ConstInt { dst: ValueId(6), value: tag });

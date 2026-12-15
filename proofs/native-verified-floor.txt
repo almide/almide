@@ -1,7 +1,7 @@
 # spec/wasm_cross fixtures the verified native renderer (v1 trust spine,
 # almide_mir::pipeline::try_render_rust_source) renders, #4006. GROW-ONLY; re-anchor with
 # ALMIDE_UPDATE_NATIVE_VERIFIED_FLOOR=1 cargo test --test native_verified_floor_test
-# rendered: 1079 of 1080
+# rendered: 1083 of 1084
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
 spec/wasm_cross/adr0005_operator_equivalence.almd
@@ -178,6 +178,7 @@ spec/wasm_cross/edge_string_unicode.almd
 spec/wasm_cross/effect_assign_unwrap.almd
 spec/wasm_cross/effect_branch_keeps_result.almd
 spec/wasm_cross/effect_call_arg_credit.almd
+spec/wasm_cross/effect_closure_from_plain_fn.almd
 spec/wasm_cross/effect_dispatcher_many_arms.almd
 spec/wasm_cross/effect_fn_value.almd
 spec/wasm_cross/effect_fn_value_slot_family.almd
@@ -367,6 +368,7 @@ spec/wasm_cross/guard_chain_cons_list.almd
 spec/wasm_cross/guard_else_exit_code.almd
 spec/wasm_cross/guard_err_in_call_arg_block.almd
 spec/wasm_cross/guard_jump_in_value_fn.almd
+spec/wasm_cross/guard_leaves_the_callback.almd
 spec/wasm_cross/guard_let_early_exit_from_branch_arm.almd
 spec/wasm_cross/guard_let_forms.almd
 spec/wasm_cross/guard_let_forms_typed_err.almd
@@ -675,6 +677,7 @@ spec/wasm_cross/native_wall_shapes.almd
 spec/wasm_cross/negative_count_rule.almd
 spec/wasm_cross/negative_float_literal_sized.almd
 spec/wasm_cross/negative_offset_and_width_totality.almd
+spec/wasm_cross/nested_abort_arms.almd
 spec/wasm_cross/nested_box_guard_binder.almd
 spec/wasm_cross/nested_ctor_pattern.almd
 spec/wasm_cross/nested_ctor_swap_two_types.almd
@@ -1003,6 +1006,7 @@ spec/wasm_cross/to_fixed_wide_precision.almd
 spec/wasm_cross/to_option_owned_carrier_release.almd
 spec/wasm_cross/to_result_custom_e.almd
 spec/wasm_cross/to_result_nested_share.almd
+spec/wasm_cross/toml_parse_document.almd
 spec/wasm_cross/top_let_case_distinct_names.almd
 spec/wasm_cross/top_let_closure_eager.almd
 spec/wasm_cross/top_let_closure_record.almd
@@ -1073,6 +1077,7 @@ spec/wasm_cross/variant_pair_result_return.almd
 spec/wasm_cross/variant_record_literal_equality.almd
 spec/wasm_cross/variant_result_credit_shapes.almd
 spec/wasm_cross/variant_result_one_credit_churn.almd
+spec/wasm_cross/wasm_surface_binaries.almd
 spec/wasm_cross/while_loops.almd
 spec/wasm_cross/whilep_str.almd
 spec/wasm_cross/wide_function_body.almd

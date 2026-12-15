@@ -1,0 +1,9 @@
+import json
+import jsonschema
+
+effect fn main() -> Unit = {
+  let schema = json.parse("{\"type\": \"object\", \"required\": [\"path\"]}")!
+  let args = json.parse("{\"path\": \"a.txt\"}")!
+  let errs = jsonschema.errors(schema, args)!
+  println(int.to_string(list.len(errs)))
+}

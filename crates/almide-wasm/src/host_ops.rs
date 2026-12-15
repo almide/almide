@@ -1,18 +1,3 @@
-//! The embedded-host op number space (#4338): every op an `almide.fs_call`
-//! carries belongs to exactly one family, and every family's range is
-//! declared HERE, once. The guest emitter, the stock-WASI transform and the
-//! embedded host read their ranges from these constants, so a family exists
-//! only through this table.
-//!
-//! [`FAMILIES`] is generated from the declarations by the macro (no second
-//! list to keep in step), and the build refuses two families that share an
-//! op: the const assertion below fails to compile. Two PRs that both took
-//! 140..=145 (the udp family and the `process.start` child) were caught only
-//! by reading the diffs; with the table, the second one does not build.
-//!
-//! A one-op family is a range of one. A retired op stays inside its family's
-//! range, so its number is never handed to another family.
-
 use std::ops::RangeInclusive;
 
 macro_rules! op_families {
@@ -41,17 +26,12 @@ pub enum OpCaps {
 
 use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV as CAP_KV, NET, PROC as CAP_PROC, STDIN, STDOUT};
 
-/// The first block's ops (fs.rs, fs_meta.rs).
 fn fs_core_caps(op: i32) -> Option<&'static [u32]> {
     Some(match op {
         1 | 4..=6 | 11..=14 | 22..=25 | 38 | 39 => &[FS_READ],
         2 | 3 | 7..=10 | 15 | 16 | 20 | 21 => &[FS_WRITE],
         19 => &[FS_READ, FS_WRITE],
         26 | 28 | 29 | 33 | 37 => &[ENV],
-        // env.os (C-189) is declared a plain `fn`: the host answers the
-        // platform's fixed name ("wasi" on wasm), no environment read, so the
-        // op reaches no capability — what the checker admits in a plain fn,
-        // the certificate admits too (a test below holds the declaration).
         27 => &[],
         30 => &[STDOUT],
         32 => &[ENTROPY],
@@ -61,29 +41,14 @@ fn fs_core_caps(op: i32) -> Option<&'static [u32]> {
     })
 }
 
-/// The http string client: 50 (framed raw-bytes http) is retired.
 fn http_string_caps(op: i32) -> Option<&'static [u32]> {
     (op != 50).then_some(&[NET][..])
 }
 
-/// The http call handle's ops (#2633): open, state, wait, read, cancel and
-/// step reach the network. 59 is the handle's DROP — the release routine the
-/// emitter runs wherever the last copy of an `HttpCall` dies, in any function,
-/// as native runs `Drop` (#4877). It only cancels and forgets a call the
-/// program already opened, charged `NET` at its open (53) in the `effect fn`
-/// that made it; a plain fn that lets a handle it was handed go out of scope
-/// reaches no capability, which is what the checker admits.
 fn http_call_caps(op: i32) -> Option<&'static [u32]> {
     Some(if op == crate::fs_meta::OP_HTTP_CALL_DROP { &[] } else { &[NET] })
 }
 
-/// testing.assert_aborts's site pair (ADR-0029, #3792): op 117 runs a site
-/// on a fresh instance — a child, the native leg's re-exec — and op 118
-/// reads which site this instance was launched to run.
-/// The unix family (ops 104..=116, `net_call.rs`): `connect` (104) looks the
-/// socket file up, `listen` (105) makes it, `shm_create` (113) makes its
-/// backing file and reaches no network (C-460); the rest act on an open
-/// descriptor.
 fn unix_shm_caps(op: i32) -> Option<&'static [u32]> {
     Some(match op {
         104 => &[NET, FS_READ],
@@ -98,10 +63,12 @@ fn abort_site_caps(op: i32) -> Option<&'static [u32]> {
     Some(if op == 117 { &[CAP_PROC] } else { &[ENV] })
 }
 
-/// The rooted family's descriptor ops (#4084, fs_root.rs): read text, read
-/// bytes, list, exists read; write text and remove write.
 fn fs_root_caps(op: i32) -> Option<&'static [u32]> {
     Some(if op >= 124 { &[FS_WRITE] } else { &[FS_READ] })
+}
+
+fn proc_bytes_caps(op: i32) -> Option<&'static [u32]> {
+    Some(if op == 163 { &[CAP_PROC, FS_WRITE] } else { &[CAP_PROC] })
 }
 
 /// The capabilities `op` reaches, from its family's declaration; `None` for
@@ -115,66 +82,45 @@ pub fn caps_of(op: i32) -> Option<&'static [u32]> {
 }
 
 op_families! {
-    /// The first block: fs, env, args, the raw stdout, entropy, cwd, the wall
-    /// clock, stdin, sleep, env.set, fs.stat / fs.glob (fs.rs, fs_meta.rs).
-    /// 17 / 18 are retired inside it.
     FS_CORE = 1..=39 => OpCaps::PerOp(fs_core_caps);
-    /// The fan prefetch protocol.
     FAN_PREFETCH = 40..=42 => OpCaps::All(&[FS_READ]);
-    /// The http string client and the framed requests (50 retired).
     HTTP_STRING = 43..=50 => OpCaps::PerOp(http_string_caps);
-    /// fs.fold_lines / fs.for_each_line.
     FS_LINES = 51..=52 => OpCaps::All(&[FS_READ]);
-    /// The http call handle (#2633).
     HTTP_CALL = 53..=59 => OpCaps::PerOp(http_call_caps);
-    /// The monotonic clock (also the fuel meter's deadline clock).
     CLOCK_MONO = 60..=60 => OpCaps::All(&[CLOCK]);
-    /// The bounded line walks and the raw-bytes readers.
     FS_RANGE = 61..=64 => OpCaps::All(&[FS_READ]);
-    /// The full-response http leaf (ADR-0023 step 4).
     HTTP_RESPONSE = 65..=65 => OpCaps::All(&[NET]);
-    /// fs.append_bytes: op 16's true append under its own call name
-    /// ([`FS_APPEND_BYTES_CALL`], #4382).
     FS_APPEND_BYTES = 66..=66 => OpCaps::All(&[FS_WRITE]);
-    /// http.serve's bind / next / reply (#2650).
+    FS_APPEND_SYNCED = 164..=164 => OpCaps::All(&[FS_WRITE]);
     SERVE = 70..=72 => OpCaps::All(&[NET]);
-    /// The raw stderr append (#2769).
     STDERR_RAW = 73..=73 => OpCaps::All(&[STDOUT]);
-    /// The instance-parallel fan offer (#3003). It reaches nothing itself: the
-    /// chunk it runs is the program's own exported function, counted where the
-    /// call graph reaches it.
     FAN_PAR = 74..=74 => OpCaps::All(&[]);
-    /// The contained serve loop (#4203).
     SERVE_RUN = 75..=75 => OpCaps::All(&[NET]);
-    /// A deliberate exit's mark (#4203).
     EXIT_MARK = 76..=76 => OpCaps::All(&[]);
-    /// env.vars' environ frames (#3908).
     ENV_VARS = 77..=77 => OpCaps::All(&[ENV]);
-    /// `almide:process/spawn`'s enum op, case index = op − 80 (ADR-0025).
     PROC = 80..=90 => OpCaps::All(&[CAP_PROC]);
-    /// The tcp family (#3620).
     TCP = 91..=103 => OpCaps::All(&[NET]);
-    /// The interim unix-socket and shm ops (#3620): inter-process channels,
-    /// accounted as the network capability; the ones that reach a file entry
-    /// count its fs capability too (C-460).
     UNIX_SHM = 104..=116 => OpCaps::PerOp(unix_shm_caps);
-    /// `testing.assert_aborts`'s site pair (ADR-0029).
     ABORT_SITE = 117..=118 => OpCaps::PerOp(abort_site_caps);
-    /// The rooted fs family by descriptor (#4084).
     FS_ROOT = 120..=125 => OpCaps::PerOp(fs_root_caps);
-    /// udp and name lookup (#4306).
     UDP = 140..=145 => OpCaps::All(&[NET]);
-    /// The `process.start` child (#4308): the WIT cases after `run-with`.
     PROC_CHILD = 146..=151 => OpCaps::All(&[CAP_PROC]);
-    /// `kv`'s get / put / delete / begin / commit and the test runner's
-    /// per-block reset (ADR-0020 §4, ADR-0040, #2699): the embedded host
-    /// keeps the stores; no stock artifact carries them.
     KV = 152..=157 => OpCaps::All(&[CAP_KV]);
+    PROC_BYTES = 162..=163 => OpCaps::PerOp(proc_bytes_caps);
 }
+
+/// The numbers of families that were removed whole (158..=161 and
+/// 165..=170): no host serves them, every host answers them as an unknown
+/// operation, and no family may take them again.
+pub const RETIRED: &[RangeInclusive<i32>] = &[158..=161, 165..=170];
 
 /// The call [`FS_APPEND_BYTES`] answers for: every leg's error names it,
 /// declared here beside its op rather than in a table of fs call names.
 pub const FS_APPEND_BYTES_CALL: &str = "fs.append_bytes";
+
+/// The call [`FS_APPEND_SYNCED`] answers for (#5132): every leg's error names
+/// it, declared beside its op as [`FS_APPEND_BYTES_CALL`] is.
+pub const FS_APPEND_SYNCED_CALL: &str = "fs.append_text_synced";
 
 /// The first pair of families (indexes into [`FAMILIES`]) that share an op,
 /// or that declare an empty range (it is reported as overlapping itself).
@@ -247,10 +193,6 @@ pub const fn nth(family: RangeInclusive<i32>, k: i32) -> i32 {
 mod tests {
     use super::*;
 
-    /// Every family carries its capabilities (the macro makes FAMILY_CAPS
-    /// from the same declarations), and every op of a family resolves —
-    /// none falls to the projector's sentinel except an op its own family
-    /// leaves unassigned (a retired number).
     #[test]
     fn every_family_declares_the_capabilities_its_ops_reach() {
         assert_eq!(FAMILY_CAPS.len(), FAMILIES.len());
@@ -259,11 +201,8 @@ mod tests {
         for (name, r) in FAMILIES {
             assert!(r.clone().any(|op| caps_of(op).is_some()), "{name} reaches no declared capability on any op");
         }
-        // The families #4338 moved into the table reach the network.
         for op in TCP.chain(UNIX_SHM).chain(UDP) {
             let want: &[u32] = match op {
-                // C-460: unix connect / listen reach a socket file, shm_create
-                // makes its backing file and reaches no network.
                 104 => &[NET, FS_READ],
                 105 => &[NET, FS_WRITE],
                 113 => &[FS_WRITE],
@@ -274,13 +213,16 @@ mod tests {
         assert_eq!(caps_of(119), None, "an op no family declares");
     }
 
-    /// env.os's op carries no capability exactly because env.os is declared
-    /// a plain `fn` (stdlib/env.almd): an effect declaration there would make
-    /// the empty row a hidden capability.
+    #[test]
+    fn no_family_claims_a_retired_number() {
+        for op in RETIRED.iter().flat_map(|r| r.clone()) {
+            assert_eq!(family_of(op), None, "op {op} is retired");
+            assert_eq!(caps_of(op), None, "op {op} is retired");
+        }
+    }
+
     #[test]
     fn the_env_os_op_is_capability_free_because_env_os_is_declared_pure() {
-        // The embedded copy of stdlib/env.almd (a shipped crate never reads
-        // the checkout, #3361).
         let src = almide_types::embedded::SRC_ENV;
         let decl = src.lines().find(|l| l.contains(" os(") && l.contains("fn ")).expect("env.os declared");
         assert!(!decl.contains("effect"), "env.os is declared `{decl}`: an effect fn's op must name its capability");
@@ -294,8 +236,6 @@ mod tests {
         }
     }
 
-    /// The checker itself: two ranges that share an op are found, adjacent
-    /// ones are not, and an empty range is refused.
     #[test]
     fn the_overlap_check_finds_a_shared_op() {
         assert_eq!(first_overlap(&[("a", 140..=145), ("b", 145..=150)]), Some((0, 1)));

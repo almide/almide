@@ -1,3 +1,5 @@
+// @module(description = "priority queue (least first)", effects = "pure")
+//
 // heap — a min-first priority queue (R-heap-01, R-L1-02), in pure Almide.
 //
 // A binary heap in a list: slot 0 is the root, slot i's children are 2i + 1

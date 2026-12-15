@@ -47,6 +47,11 @@ The release workflow (`.github/workflows/release.yml`, triggered by `v*` tag pus
 Correct flow:
 
 1. Bump `Cargo.toml` version on `develop`, commit, push
+   - **Refresh the bundled ledger** (ADR-0047) in the same push:
+     `bash scripts/gen-almide-ledger.sh <a released almide>` rewrites
+     `src/almide_ledger.txt` with every tag of the `github.com/almide` packages
+     that almide can fetch; commit the diff. A tag published after this is
+     outside the ledger until the next release.
 2. Wait for `develop` CI to be green
 3. PR `develop → main`, merge (requires green CI — do not force-merge releases)
 4. `git tag vX.Y.Z <merge-commit>` and `git push origin vX.Y.Z`
@@ -133,6 +138,17 @@ gate failure that a hook would have caught in seconds costs a CI round (30–56 
 instead — measured 2026-09-21, three rounds in one night. `which lefthook` before
 the first push of a session.
 
+`.tool-versions` names the lefthook version for mise / asdf. Hooks installed since
+2026-12-12 FAIL when lefthook cannot be found; older ones print a line and pass, so
+run `lefthook install` again in an existing clone. `bash scripts/preflight.sh` runs
+the no-build gates over your commits against `origin/develop` without lefthook
+(about 40 s); the pre-push hook runs the same script.
+
+**A red nobody is waiting on becomes an issue (#3033).** A workflow on a schedule or
+on develop needs a row in `.github/red-routes.toml` saying what its red means;
+`red-route.yml` opens, updates and closes one `gate-red` issue from it, and
+`scripts/check-red-routes.py` refuses a workflow without a row.
+
 Submodules (`actions/checkout` does NOT fetch them, so CI never sees these — they are
 local-only conveniences and nothing in the build depends on them):
 
@@ -147,7 +163,7 @@ Almide is a programming language (.almd files) compiled via a pure-Rust compiler
 
 - **Architecture**: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — compiler pipeline, module map
 - **Language reference**: [docs/CHEATSHEET.md](./docs/CHEATSHEET.md) — syntax, stdlib, idioms (for AI code generation)
-- **Stdlib**: self-hosted `.almd` modules in `stdlib/` — registry in `crates/almide-types/src/stdlib_info.rs`, per-module docs in [docs/stdlib/](./docs/stdlib/)
+- **Stdlib**: self-hosted `.almd` modules in `stdlib/` — each module's own `// @module` line registers it, per-module docs in [docs/stdlib/](./docs/stdlib/)
 - **Module system**: [docs/specs/module-system.md](./docs/specs/module-system.md) — import, サブモジュール, ダイヤモンド依存
 - **Package system**: [docs/specs/package-system.md](./docs/specs/package-system.md) — 依存管理, MVS, バージョン共存
 
@@ -241,7 +257,7 @@ When adding or modifying stdlib functions (the stdlib is self-hosted — `stdlib
 - Write the implementation in pure Almide in `stdlib/<module>[_<part>].almd`
 - For WASM/v1 coverage, declare the body: `@implements("module.fn")` directly above its `fn` in `stdlib/<module>_<part>.almd`. The build generates the registry row (`crates/almide-types/src/generated/implements.rs`), and a body whose file never reaches `prim.` is admitted on the wasm leg without a list entry. Do NOT add rows to `self_host_registry.rs` or names to `crates/almide-wasm/src/whitelist.rs`: both are legacy name lists that only shrink (`tests/name_keyed_sites_test.rs`). Adjust `crates/almide-mir/src/purity.rs` if needed. Unlinked stdlib calls are a wall error in the wasm renderer
 - Only if a native intrinsic is required: implement `almide_rt_*` in `runtime/rs/src/<module>.rs` and declare it with `@intrinsic("almide_rt_*")` in the module's `.almd`
-- New modules: update `STDLIB_MODULES` / `BUNDLED_MODULES` / `bundled_source()` (and `AUTO_IMPORT_BUNDLED` if auto-imported) in `crates/almide-types/src/stdlib_info.rs`
+- New modules: open `stdlib/<module>.almd` with a `// @module(description = "…", effects = "…")` line (#5148; the keys are in `crates/almide-types/buildscript/modules.rs`, and `// @crate` lines name the crates its native runtime uses). The build generates the module tables from it. An auto-imported one also joins `AUTO_IMPORT_BUNDLED` in `crates/almide-types/src/stdlib_info.rs`
 - Write a test in `spec/stdlib/` (as `*_test.almd` or inline `test` block); add the almide-interp bridge glue so the 3-way oracle covers it
 - **API families are extended by matrix, never point-wise.** If the function belongs to a family (numeric conversion trio `to_T`/`to_T_saturating`/`to_T_checked`, per-type bounds, Codec coverage, …), state the family's completeness rule (which cells must exist, which omissions are intentional — e.g. lossy⇒trio, lossless⇒plain only) and land/extend the executable matrix gate that asserts it in the SAME PR. A surface with a hand-maintained shape will drift; a gated matrix cannot
 

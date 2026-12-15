@@ -3,7 +3,7 @@
 // One row per normative ALS section — the contracts citing it, and the executable fixtures
 // exercising each, with how CI runs them. Unlike the README table, evidence here is filtered
 // to `fixture` / `exhaustive` only.
-import toml
+import ledger_toml
 import counts
 
 // Zero-pad the section number so a STRING sort orders `ALS-T10` after `ALS-T9`.
@@ -38,34 +38,34 @@ fn how_ci_runs(path: String) -> String =
   else if string.starts_with(path, "tests/") and string.ends_with(path, ".rs") then "cargo gate" else "other"
 
 // Only fixture/exhaustive evidence appears in this report.
-fn executable_paths(t: toml.Table) -> List[String] = t.array_items |> list.filter((it) => {
-  let c = toml.inline_get(it, "class")
+fn executable_paths(t: ledger_toml.Table) -> List[String] = t.array_items |> list.filter((it) => {
+  let c = ledger_toml.inline_get(it, "class")
   c == "fixture" or c == "exhaustive"
-}) |> list.map((it) => toml.inline_get(it, "path")) |> list.filter((p) => p != "")
+}) |> list.map((it) => ledger_toml.inline_get(it, "path")) |> list.filter((p) => p != "")
 
 fn cell_for(path: String) -> String = "`" + path + "` (" + how_ci_runs(path) + ")"
 
 // The distinct spec keys, in ALS order.
-fn sections_of(tables: List[toml.Table]) -> List[String] = tables |> list.filter((t) => toml.table_get(t, "id") != "") |> list.map((t) => toml.table_get(t, "spec")) |> list.unique |> list.sort_by((s) => als_sort_key(s))
+fn sections_of(tables: List[ledger_toml.Table]) -> List[String] = tables |> list.filter((t) => ledger_toml.table_get(t, "id") != "") |> list.map((t) => ledger_toml.table_get(t, "spec")) |> list.unique |> list.sort_by((s) => als_sort_key(s))
 
-fn row(tables: List[toml.Table], spec: String) -> String = {
-  let members = tables |> list.filter((t) => toml.table_get(t, "id") != "" and toml.table_get(t, "spec") == spec)
-  let cids = members |> list.map((t) => toml.table_get(t, "id")) |> list.join(", ")
+fn row(tables: List[ledger_toml.Table], spec: String) -> String = {
+  let members = tables |> list.filter((t) => ledger_toml.table_get(t, "id") != "" and ledger_toml.table_get(t, "spec") == spec)
+  let cids = members |> list.map((t) => ledger_toml.table_get(t, "id")) |> list.join(", ")
   // De-dup fixtures shared between contracts of one section, KEEPING first-seen order —
   // `list.unique` preserves order, which is what the Python's seen-set loop does.
   let cells = members |> list.flat_map((t) => executable_paths(t)) |> list.unique |> list.map((p) => cell_for(p))
   "| " + spec + " | " + cids + " | " + list.join(cells, "<br>") + " |"
 }
 
-fn distinct_fixture_count(tables: List[toml.Table]) -> Int = tables |> list.flat_map((t) => executable_paths(t)) |> list.unique |> list.len
+fn distinct_fixture_count(tables: List[ledger_toml.Table]) -> Int = tables |> list.flat_map((t) => executable_paths(t)) |> list.unique |> list.len
 
 // The two totals, measured — the port of `generate-conformance.sh --measure`, which is what
 // `gen-ledger-counts.sh` stamps into the record. The report itself never calls this.
-fn measure(tables: List[toml.Table]) -> String = int.to_string(list.len(sections_of(tables))) + " " + int.to_string(distinct_fixture_count(tables))
+fn measure(tables: List[ledger_toml.Table]) -> String = int.to_string(list.len(sections_of(tables))) + " " + int.to_string(distinct_fixture_count(tables))
 
 // `record` is the stamped record (proofs/ledger-counts.toml, as lines): the totals line renders
 // from it inside the dated counts block, the rows are derived from the ledger every run.
-fn report_body(tables: List[toml.Table], record: List[String]) -> String = {
+fn report_body(tables: List[ledger_toml.Table], record: List[String]) -> String = {
   let secs = sections_of(tables)
   let rows = secs |> list.map((s) => row(tables, s)) |> list.join("\n")
   let totals = counts.get(record, "conformance_sections") + " normative sections; " + counts.get(

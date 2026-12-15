@@ -1,6 +1,3 @@
-//! Unit tests for `js_host.rs` (#3352, #3354): the wrapper plan follows the
-//! boundary ABI the emitter recorded, or the build refuses.
-
 use super::exports::{plan_export, ParamPlan, RetPlan};
 use super::*;
 use almide_lang::types::constructor::TypeConstructorId;
@@ -18,10 +15,6 @@ fn option(t: Ty) -> Ty {
     Ty::Applied(TypeConstructorId::Option, vec![t].into())
 }
 
-/// The #3352 cells: an effect fn's Result block is unwrapped for every
-/// scalar type, and a record that disagrees with the source type is refused
-/// by name — the #3352 shape (an effect fn read as a plain String) can no
-/// longer be emitted even if the emitter's convention moved.
 #[test]
 fn the_return_plan_is_the_recorded_abi_or_a_refusal() {
     let cells = [
@@ -49,10 +42,6 @@ fn the_return_plan_is_the_recorded_abi_or_a_refusal() {
     assert!(plan_export(&effect, Some(&[]), Some(&rec)).is_err(), "an err the host cannot read as a message");
 }
 
-/// #4376: a declared scalar effect fn's export is the ok value itself (the
-/// module traps on err), so the wrapper reads the wasm value as a plain fn's
-/// does, and no Result block, String helper or allocator ships for it. A
-/// plain fn recorded so, or a heap ok, is refused.
 #[test]
 fn a_declared_scalar_effect_export_reads_the_ok_value() {
     let cells = [
@@ -68,7 +57,6 @@ fn a_declared_scalar_effect_export_reads_the_ok_value() {
         assert_eq!(plan_export(&effect, Some(&[]), Some(&rec)).map(|p| p.ret), Ok(plan), "{ty:?}");
         let surface = HostSurface { exports: vec![effect.clone()], ..HostSurface::default() };
         assert!(!surface.needs_string_abi(), "{ty:?}: a declared scalar effect export needs no String ABI");
-        // The same fn exported implicitly keeps the Result block.
         effect.declared = false;
         let surface = HostSurface { exports: vec![effect], ..HostSurface::default() };
         assert!(surface.needs_string_abi(), "{ty:?}: an implicit effect export unwraps a block");
@@ -80,9 +68,6 @@ fn a_declared_scalar_effect_export_reads_the_ok_value() {
     assert!(plan_export(&s, Some(&[]), Some(&ExportRet::OkValue(AbiShape::Str))).is_err(), "a heap ok is never an ok value");
 }
 
-/// #3354: Bytes, List, Option and records are blocks read by the recorded
-/// layout, as params and returns; a shape that disagrees with the source
-/// type, or that holds something unsupported, is refused naming the slot.
 #[test]
 fn block_shapes_plan_from_the_record_and_refuse_a_disagreement() {
     let ints = AbiShape::List { el: Box::new(AbiShape::Int), stride: 8 };
@@ -104,12 +89,10 @@ fn block_shapes_plan_from_the_record_and_refuse_a_disagreement() {
         let plan = plan_export(&e, Some(&[]), Some(&ExportRet::Result(shape.clone(), AbiShape::Str))).expect("an effect fn over a block shape plans");
         assert_eq!(plan.ret, RetPlan::Unwrap(shape.clone()), "{ty:?}");
     }
-    // A List[Int] source recorded as List[Float]: refused, naming the param.
     let f = export("f", vec![list(Ty::Int)], Ty::Unit, false);
     let floats = AbiShape::List { el: Box::new(AbiShape::Float), stride: 8 };
     let e = plan_export(&f, Some(&[floats]), Some(&ExportRet::Void)).unwrap_err();
     assert!(e.contains("cannot wrap parameter `a0` of `f`"), "{e}");
-    // A record of another name, and a variant: refused.
     let other = AbiShape::Record { name: "Other".into(), size: 0, fields: vec![] };
     let named = Ty::Named(almide_base::intern::sym("Point"), Default::default());
     let f = export("f", vec![named.clone()], Ty::Unit, false);
@@ -117,6 +100,5 @@ fn block_shapes_plan_from_the_record_and_refuse_a_disagreement() {
     let variant = AbiShape::Other("variant `Shape`".into());
     let e = plan_export(&f, Some(&[variant]), Some(&ExportRet::Void)).unwrap_err();
     assert!(e.contains("variant `Shape`"), "{e}");
-    // A parameter count that disagrees with the source.
     assert!(plan_export(&f, Some(&[]), Some(&ExportRet::Void)).is_err());
 }

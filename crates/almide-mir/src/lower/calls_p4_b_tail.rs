@@ -1,15 +1,4 @@
-// ── tail of calls_p4_b.rs, include!-spliced back at module level ──
-//
-// A pure code move: this file continues its parent verbatim. The split exists
-// only so the parent stays under the 800-line ceiling the codopsy gate holds
-// this crate to; there is no boundary of meaning here, and `include!` at module
-// level is the one splice Rust allows (an impl-item position rejects it).
-
 impl LowerCtx {
-    /// The refusal for a `!` no rewrite gave a continuation, in a fn whose err belongs
-    /// to a caller (`bang_dies` off): on the native render the two paths left for it
-    /// would end the process or drop the err. `None` = the path may run (the other
-    /// render, or a fn where the err ends the process anyway).
     fn unrewritten_bang_wall(&mut self, position: &'static str, at: &IrExpr) -> Option<LowerError> {
         if !crate::lower::owned_tco_slots() || self.bang_dies {
             return None;
@@ -25,15 +14,10 @@ impl LowerCtx {
         ))
     }
 
-    /// The fn-level verdict of [`Self::unrewritten_bang_wall`], read once the body is lowered.
     pub(crate) fn refused_bang(&self) -> Result<(), LowerError> {
         self.bang_refused.map_or(Ok(()), |(position, span)| Err(Self::bang_wall(position, span)))
     }
 
-    /// A discarded `inner!` whose callee returns a real carrier, in statement position.
-    /// Where an err ends the process it is the die match the statement rewrite builds
-    /// for the void `main` (`match inner { err(e) => <die>, ok(_) => () }`); anywhere
-    /// else it is refused.
     fn lower_discarded_unwrap(&mut self, inner: &IrExpr) -> Result<(), LowerError> {
         if let Some(wall) = self.unrewritten_bang_wall("statement", inner) {
             return Err(wall);
@@ -50,9 +34,6 @@ impl LowerCtx {
         }
     }
 
-    /// L9's total callback has no propagation channel. Reuse the ordinary
-    /// Option match with a real abort on its none arm; the some arm owns
-    /// the same scalar extraction and carrier release as `??`.
     fn lower_scalar_option_abort_unwrap(&mut self, inner: &IrExpr) -> Option<ValueId> {
         let message = mk_at(inner, IrExprKind::LitStr { value: "Error: none\n".into() }, Ty::String);
         let handle = mk_at(inner, IrExprKind::Call {
@@ -66,24 +47,8 @@ impl LowerCtx {
         self.try_lower_option_unwrap_or(inner, &abort, false)
     }
 
-    /// Extracted from `Self::lower_scalar_binop_shortcircuit_or_int` (eighth-round split,
-    /// cog reduction): the final eager `IntBinOp` fallback (with the narrow
-    /// signed-division-overflow guard), verbatim (only reached when the operator is NOT
-    /// `and`/`or` over Bool).
-    /// Extracted from `Self::lower_scalar_binop_int_fallback` (ninth-round split, cog
-    /// reduction): the pure `BinOp` + operand-shape → `IntOp` lookup, verbatim (a static
-    /// value computation, no `&mut self` needed).
-    /// Disjoint `BinOp` case (the 5 arithmetic ops, unguarded) of
-    /// [`Self::scalar_binop_int_op`] below — split out (codopsy cc); every arm here
-    /// is TOTAL once matched (no internal failure after a guard commits), so unlike
-    /// the guard-then-possibly-fail routers elsewhere, chaining via `.or_else()` is
-    /// safe: neither half can partially match and fall through wrongly.
     fn scalar_binop_int_arith_op(op: &almide_ir::BinOp, left_ty: &Ty) -> Option<crate::IntOp> {
         use almide_ir::BinOp;
-        // The unsigned 64-bit lane (#872): a `UInt64` operand's i64 slot
-        // carries the u64 bit pattern — add/sub/mul wrap identically in
-        // two's complement, but division/remainder must interpret it
-        // unsigned (the signed op computed `u64::MAX / 2` as `-1 / 2 = 0`).
         let u64_lane = matches!(left_ty, Ty::UInt64);
         Some(match op {
             BinOp::AddInt => crate::IntOp::Add,
@@ -97,15 +62,8 @@ impl LowerCtx {
         })
     }
 
-    // Ordering comparisons (the `if` condition) — INT or BOOL operands (Bool is an i64 0/1,
-    // and v0's bool Ord is false < true = 0 < 1, so the i64 compare is bit-exact). A Float
-    // compare uses the prim float floor above; String ordering is the cmp-call above. Gate on
-    // the operand type. Disjoint `BinOp` case, split out (codopsy cc) of
-    // `scalar_binop_int_cmp_op` below.
     fn scalar_binop_int_ord_op(op: &almide_ir::BinOp, left_ty: &Ty) -> Option<crate::IntOp> {
         use almide_ir::BinOp;
-        // `UInt64` ordering is unsigned (#872): the signed compare put the
-        // upper half of the domain below zero.
         if matches!(left_ty, Ty::UInt64) {
             return Some(match op {
                 BinOp::Lt => crate::IntOp::LtU,
@@ -124,11 +82,6 @@ impl LowerCtx {
         })
     }
 
-    // Equality — INT or BOOL operands. A `Bool` is an i64 0/1 (a Var loads its 0/1, a
-    // `LitBool` materializes `ConstInt 0/1` above), so the SAME `IntOp::Eq`/`Ne` render is
-    // bit-exact for `b == false` / `b1 != b2` as for `n == 0`. (Ordering on Bool is undefined
-    // in v0, so it is NOT admitted; a Float/String/compound `==` still needs a distinct op.)
-    // Disjoint `BinOp` case, split out (codopsy cc) of `scalar_binop_int_cmp_op` below.
     fn scalar_binop_int_eq_op(op: &almide_ir::BinOp, left_ty: &Ty) -> Option<crate::IntOp> {
         use almide_ir::BinOp;
         Some(match op {
@@ -138,16 +91,10 @@ impl LowerCtx {
         })
     }
 
-    /// The comparison-op case (ordering + equality, INT/BOOL-operand-gated) of
-    /// [`Self::scalar_binop_int_op`] below — a thin router over the two disjoint-guard
-    /// helpers above (disjoint `BinOp` patterns from the arithmetic half too).
     fn scalar_binop_int_cmp_op(op: &almide_ir::BinOp, left_ty: &Ty) -> Option<crate::IntOp> {
         Self::scalar_binop_int_ord_op(op, left_ty).or_else(|| Self::scalar_binop_int_eq_op(op, left_ty))
     }
 
-    // (Logical `and`/`or` are SHORT-CIRCUITED via control flow above — they never reach this
-    // eager `IntBinOp` path. Native + interp evaluate the RHS lazily. Pow, Float, concat,
-    // non-Int/Bool compares: defer — neither half above matches, so `None` falls through.)
     fn scalar_binop_int_op(op: &almide_ir::BinOp, left_ty: &Ty) -> Option<crate::IntOp> {
         Self::scalar_binop_int_arith_op(op, left_ty)
             .or_else(|| Self::scalar_binop_int_cmp_op(op, left_ty))
@@ -159,9 +106,6 @@ impl LowerCtx {
         left: &IrExpr,
         right: &IrExpr,
     ) -> Option<ValueId> {
-        // Either operand may be the one carrying the declared `UInt64` — a
-        // literal operand records the checker's default `Int` (#872), so
-        // asking only the left one missed `u64::MAX / 2`.
         let lane_ty = if matches!(right.ty, Ty::UInt64) { &right.ty } else { &left.ty };
         let iop = Self::scalar_binop_int_op(op, lane_ty)?;
         let a = self.lower_scalar_value(left)?;
@@ -172,19 +116,6 @@ impl LowerCtx {
         Some(self.narrow_wrap(dst, lane_ty, iop))
     }
 
-    /// Re-wrap an arithmetic result to its DECLARED narrow width (#889).
-    ///
-    /// The MIR carries every integer in one i64, so `Int8 127 + 1` computes
-    /// `128` in the lane; native emits real `i8` arithmetic and wraps to
-    /// `-128`, so the wasm leg printed a value OUTSIDE the type's range and
-    /// the two targets disagreed. Wrapping at the declared width is the
-    /// documented semantics ("narrowing wraps rather than trapping",
-    /// stdlib/int8.almd), so re-apply it here for the ops that can leave the
-    /// range: signed → shift left then ARITHMETIC shift right (sign-extends
-    /// the truncated value), unsigned → mask. Comparisons and Int/Int64
-    /// (already the carrier's own width) are untouched, and `/`/`%` cannot
-    /// leave the range once their operands are in it — the one exception,
-    /// `MIN / -1`, already aborts via `emit_narrow_div_overflow_guard`.
     fn narrow_wrap(&mut self, v: ValueId, ty: &Ty, iop: crate::IntOp) -> ValueId {
         if !matches!(
             iop,
@@ -195,17 +126,6 @@ impl LowerCtx {
         self.wrap_to_declared_width(v, ty)
     }
 
-    /// Wrap `v` to `ty`'s declared width — [`Self::narrow_wrap`] without the
-    /// which-operator gate, for a producer that is not an `IntBinOp`.
-    ///
-    /// The `^` OPERATOR needs it: on wasm it lowers to a `math.__pow` CALL, so it
-    /// never passed through the `IntBinOp` path that wraps, and `Int32 999997 ^ 2`
-    /// printed the full i64 `999994000009` while native — which computes at the
-    /// base's own width — printed the wrapped `-733379959`. `*` and `+` at the same
-    /// type already agreed, so the divergence was the operator's, not the type's.
-    /// Wrapping once at the end is exactly wrapping at each step: two's-complement
-    /// multiplication is congruent mod 2^bits, so a product of wrapped factors and
-    /// the wrap of the full product are the same value.
     pub(crate) fn wrap_to_declared_width(&mut self, v: ValueId, ty: &Ty) -> ValueId {
         let Some((bits, signed)) = crate::lower::narrow_int_width(ty) else { return v };
         if signed {
@@ -226,14 +146,7 @@ impl LowerCtx {
         }
     }
 
-    /// Extracted from `Self::lower_scalar_binop_int_fallback` (ninth-round split, cog
-    /// reduction): the narrow signed-division-overflow guard injection, verbatim.
     fn emit_narrow_div_overflow_guard(&mut self, iop: crate::IntOp, left_ty: &Ty, a: ValueId, b: ValueId) {
-        // NARROW signed division overflow (`Int8` MIN ÷ -1 — int8_div_overflow):
-        // the operands live in the i64 model, so the preamble's checked helper
-        // only catches i64::MIN ÷ -1; the narrow MIN wraps silently (v0 aborts
-        // "Error: integer overflow" + exit 1). Inject the width guard as MIR ops:
-        // if (a == MIN_w) & (b == -1) → prim.die with the SAME message bytes.
         if !matches!(iop, crate::IntOp::Div | crate::IntOp::Mod) {
             return;
         }
@@ -266,18 +179,9 @@ impl LowerCtx {
         self.ops.push(Op::Prim { kind: crate::PrimKind::Die, dst: None, args: vec![mh] });
         self.ops.push(Op::Else { val: None });
         self.ops.push(Op::EndIf { val: None });
-        // the message block is dead on the non-abort path — release it
         self.ops.push(Op::Drop { v: msg });
     }
 
-    /// Lower a `prim.*` PRIMITIVE-FLOOR call. `prim` is not user surface (E085,
-    /// #3025); the calls that reach here are a linked self-host body's (the
-    /// native self-host link lowers stdlib bodies into MIR, #4006), the ones
-    /// lowering itself synthesizes (`prim.handle`/`prim.die` in the main-die and
-    /// unwrap-die desugars) and the frontend's `almide_rt_prim_budget_*` /
-    /// `timeout_*` RuntimeCalls. A prim fn's op is read from its `@prim_op`
-    /// declaration ([`crate::prim_ops`]), never from its name. Returns the result
-    /// `dst`, or `None` for a Unit op.
     pub(crate) fn lower_prim_call(
         &mut self,
         func: &str,
@@ -295,9 +199,6 @@ impl LowerCtx {
 
 
 impl LowerCtx {
-    /// The plain unwrap's Err arm uses the same diagnostic line as the
-    /// effect-return and main wrappers. The payload is a borrowed String;
-    /// all formatting temporaries belong to this terminating branch.
     fn emit_error_abort(&mut self, payload: ValueId) {
         use crate::{CallArg, PrimKind};
         let repr = crate::Repr::Ptr { layout: crate::PLACEHOLDER_LAYOUT };

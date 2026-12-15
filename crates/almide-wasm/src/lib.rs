@@ -102,12 +102,9 @@ fn unsup<T>(what: &str) -> Result<T, EmitError> {
 mod bytes;
 mod bytes_append;
 mod kmp;
-/// #4610: a remainder by a power of two compared against zero.
 mod rem_test;
-/// #4278 B1: a runtime helper's declared RC signature and its body's log.
 pub(crate) mod helper_sig;
 mod runtime_push;
-/// #4278 B1: an arm's own RC, logged where it is emitted.
 mod arm_rc;
 mod fan_par;
 pub mod decline_site;
@@ -117,7 +114,6 @@ mod bytes_rw;
 mod bytes_decl;
 mod equal_run;
 mod bytes_in_place;
-/// #5014: the exact short copy of the Bytes window movers.
 mod bytes_copy;
 mod bytes_recv;
 mod bytes_split;
@@ -148,6 +144,7 @@ mod collect;
 mod collections;
 mod collections_hof;
 mod group_count;
+mod guard_callback;
 mod global_constants;
 mod collections_set;
 mod map_inplace;
@@ -208,6 +205,7 @@ mod stmts;
 mod stmts_index;
 mod stmts_append;
 mod writeback_move;
+mod carrier_release;
 mod rebind_move;
 mod tail_append;
 mod concat_dying;
@@ -231,7 +229,6 @@ mod host_read_all;
 mod host_text;
 mod host_read_line;
 mod newtype;
-// ADR-0031 D3: a Region argument of a wasm import crosses as (base, len).
 mod extern_region;
 mod region_export;
 mod arg_rebind;
@@ -255,6 +252,7 @@ mod fs_range;
 mod testing;
 mod tco;
 mod types_table;
+mod used_locals;
 mod value;
 pub use value::{EMITTER_IMPLIED_SURFACES, VALUE_HELPER_ANCHOR, VALUE_SELFHOST_HELPERS};
 pub use whitelist::registry_impl_admitted;
@@ -271,47 +269,16 @@ use runtime::*;
 use runtime_str::*;
 use types_table::TypeTable;
 
-// ── fixed memory map ────────────────────────────────────────────────────
-
-/// itoa scratch region: digits are written back-to-front ending here.
-/// 32 bytes ≥ the longest rendering, `-9223372036854775808` (20 bytes).
 const ITOA_END: u32 = 48;
-/// Free-list heads (RC-2): 16 slots × 4B at `[48,112)`, 13 in use. Class c
-/// holds freed blocks whose TOTAL (header+payload, 4-aligned) is in
-/// `[16<<c, 32<<c)` — filed by floor, taken by ceil, so a taken block
-/// always fits the request without rounding the bump path.
 const FREELIST_BASE: u32 = ITOA_END;
-// 13 classes cover blocks up to 64 KiB; a freed block above the ceiling joins
-// the exact-size large list (runtime_large.rs, #3348: split + coalesce, so a
-// peak is bounded by live data, not by call count). The ceiling is part of
-// the PROVEN runtime core (StructuralAlloc.v `CLASSES`, LargeTree.v, the
-// StructuralDecode.v byte transcription and the tree pin). The head table
-// keeps its 16 slots so the pool does not move; slots 13..16 stay zero.
 const FREELIST_CLASSES: u32 = 13;
-/// The pool starts right after the scratch + free-list table: null
-/// guard `[0,PAYLOAD)`, padding to 16, scratch `[16,48)`, free-list
-/// heads `[48,112)`.
 const POOL_START: u32 = FREELIST_BASE + 16 * 4;
-/// The line buffer's FIXED room beyond the pool — a floor, not a
-/// ceiling: a build that outgrows it relocates to a heap arena
-/// (`$line_grow`, runtime_line.rs, #1826) and continues, so an
-/// interpolation of any length renders. The room sits between the pool
-/// and the heap, which is why it cannot simply `memory.grow`.
 const LINE_BUF_MIN: u64 = 65536;
-
-// ── function / type / global indices ────────────────────────────────────
 
 const F_PRINTLN_IMPORT: u32 = 0;
 const F_EPRINTLN_IMPORT: u32 = 1;
 const F_EXIT_IMPORT: u32 = 2;
-/// `almide.fs_call(op, a_ptr, a_len, b_ptr, b_len) -> i64` — the fs host
-/// boundary: the HARNESS runs the same std::fs code the native runtime
-/// runs (io_err = Display, so error strings match verbatim) and parks
-/// result bytes in its buffer; negative return = err, else the payload
-/// meaning is per-op (len / flag / scalar).
 const F_FS_CALL: u32 = 3;
-/// `almide.host_read(dst_ptr)` — copy the parked result buffer into
-/// guest memory (the guest allocated `len` bytes first).
 const F_HOST_READ: u32 = 4;
 const F_PRINTLN_BLOCK: u32 = 5;
 const F_EPRINTLN_BLOCK: u32 = 6;
@@ -340,128 +307,43 @@ const F_STR_SLICE: u32 = 28;
 const F_STR_REPEAT: u32 = 29;
 const F_STR_CMP: u32 = 30;
 const F_STR_REPLACE: u32 = 31;
-/// `$copy(dst, src, len)` — the tiny-aware copy: len < 16 walks bytes
-/// (wasmtime's memory.copy is an out-of-line libcall whose fixed cost
-/// dwarfs small moves), else one memory.copy.
 const F_COPY: u32 = 32;
-/// `$free(block)` — file a dead block into its size-class free list
-/// (RC-2). Callers must OWN the block outright; the only emitters today
-/// are the sort machinery's private scratch buffers.
 const F_FREE: u32 = 33;
-/// `$inc(block)` / `$dec_flat(block)` — the RC-3 ownership pair: inc on
-/// borrow-shares, dec at binding death; both no-op below the heap floor
-/// so pool statics are untouchable. dec frees FLAT blocks at rc zero.
 const F_INC: u32 = 34;
 const F_DEC_FLAT: u32 = 35;
-/// `$cow(block)` — the copy-on-write judge at in-place mutation entries
-/// (RC-5): shared blocks copy, unique ones pass through.
 const F_COW: u32 = 36;
-/// `$str_append(dst, src) -> i32`: the growing-accumulator window —
-/// `acc = acc + s` appends IN PLACE when the accumulator is an owned heap
-/// block (rc == 1) with class-slack headroom, else concats and releases
-/// the outgrown block. Ownership transfers through the call (the C-132
-/// write-back shape the Assign dec-skip was built for).
 const F_STR_APPEND: u32 = 37;
-/// `$bytes_push(b, v) -> i32`: byte append with the list-push growth
-/// discipline — cap fast path in place, geometric grow on overflow, the
-/// outgrown block released. The old per-push `emit_copy_grow(b, 1)`
-/// reallocated len+1 EVERY push and never freed the outgrown block, so n
-/// pushes retained Σn ≈ n²/2 bytes — `bytes.zeros(0)` + 69k pushes OOM'd
-/// where native and the incumbent complete (#1689).
 const F_BYTES_PUSH: u32 = 38;
-/// `$line_grow(cur, len)`: relocate the line-buffer region to a heap
-/// arena with room for `len` more bytes at logical cursor `cur`
-/// (#1826) — the append helpers call it instead of trapping.
 const F_LINE_GROW: u32 = 39;
-/// `$line_println(start, cur)` / `$line_eprintln(start, cur)`: flush a
-/// finished statement-position build to the stream import from its
-/// PHYSICAL address (`start + G_LINE_DELTA`).
 const F_LINE_PRINTLN: u32 = 40;
 const F_LINE_EPRINTLN: u32 = 41;
-/// First program-function index; `main` sits after every program function.
 const F_FN_BASE: u32 = 42;
-/// Fixed type indices: 0 print(ptr,len)→(), 1 block-print(i32)→(),
-/// 2 append_copy, 3 append_i64, 4 main ()→(), 5 (i32,i32)→i32
-/// (append_bool/concat/str_eq), 6 (i64)→i32 (itoa/int_to_string),
-/// 7 (i32)→i32 (alloc); program-function types start after.
 const T_MAIN: u32 = 4;
-/// (i32,i64)→i32: list_get_8 / list_push_8; 9: (i32)→i64 str_len_chars;
-/// 10: (i32,i32,i32,i64)→i32 scan_w64; 11: (i32,i32,i32,i32)→i32 scan_w32/str;
-/// 12: (i32)→f64 f16_to_f64; 13: (i32,i64)→i32 cp_off/str_repeat;
-/// 14: (i32,i64,i64)→i32 str_slice.
 const T_FN_BASE: u32 = 18;
-/// Immutable i32 global: the line-buffer start (= align16(pool end)) —
-/// the LOGICAL origin every build cursor is measured from (#1826:
-/// `$line_grow` copies `[line_start, cur)` and re-bases the delta on it).
 const G_LINE_START: u32 = 0;
-/// Mutable i32 global: the bump-allocator head.
 const G_HEAP: u32 = 1;
-/// Mutable i32 global: the line-buffer BUILD CURSOR — stack-disciplined so
-/// interpolation builds NEST (a value-position `"${...}"` inside another
-/// build starts after the outer's partial content and restores on exit).
 const G_LINE_CURSOR: u32 = 2;
-/// Immutable i32 global: one past the FIXED line room (= heap start) —
-/// the heap FLOOR the `$inc`/`$dec_flat`/`$cow` guards and the
-/// `$str_append` window test against. The append helpers no longer trap
-/// against it: the room's live end is `G_LINE_ROOM` (#1826).
 const G_LINE_END: u32 = 3;
-/// Deterministic meter (ALS-DT2, mirrors the interp's det_* cells):
-/// remaining fuel units (i64, starts at i64::MAX — outside a region the
-/// wrapping decrements never cut).
 const G_DET_FUEL: u32 = 4;
-/// The active region's entry units (i64).
 const G_DET_ENTRY: u32 = 5;
-/// T5-1 wall deadline (i64, i64::MAX = unarmed), the hit flag (i32)
-/// and the persisted verdict (i64) — globals 9/10/11.
 const G_T_DEADLINE: u32 = 9;
 const G_T_HIT: u32 = 10;
 const G_T_VERDICT: u32 = 11;
-/// Last region's exhausted verdict (i64 0/1).
 const G_DET_VERDICT: u32 = 6;
-/// Last region's consumed units (i64).
 const G_DET_SPEND: u32 = 7;
-/// Region nesting depth (i32) — the cut condition needs depth > 0.
 const G_DET_DEPTH: u32 = 8;
-/// Mutable i32 global: physical − logical for the line buffer (#1826).
-/// 0 while the region lives in the fixed room; after `$line_grow`
-/// relocates it to a heap arena, `arena_payload − line_start`. Every
-/// write to a cursor adds it; cursors themselves stay logical, so the
-/// `start` locals of nested builds never go stale.
 const G_LINE_DELTA: u32 = 12;
-/// Mutable i32 global: one past the LOGICAL room (`line_start +
-/// capacity`) — starts at the heap floor, moves up with each grow.
 const G_LINE_ROOM: u32 = 13;
-/// Mutable i32 global: the keyed-lookup index family's side table
-/// (#1219 stage 2, map_index.rs) — 0 until the first indexed lookup
-/// allocates it; a heap block address after.
 const G_MAPIDX: u32 = 14;
-/// Fixed runtime globals above; top-let globals start here.
-/// #1961: the heap HIGH-WATER mark. `G_HEAP` rewinds at a region
-/// window's close, so the alloc ledger's "final bump = allocation total"
-/// reading needs the peak kept separately; RegionRestore raises it
-/// before rewinding, and `__heap_high` is exported only when a window
-/// was emitted (the host reads max(__heap, __heap_high)).
 const G_HEAP_HIGH: u32 = 15;
 const G_FIXED_COUNT: u32 = 16;
 
-// ── slice value model ───────────────────────────────────────────────────
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Scalar {
-    /// Almide Int/Int64 — wasm i64.
     Int,
-    /// Almide Float — wasm f64 (bit-exact with the oracle's f64; the
-    /// numeric-determinism obligation is carried by using the SAME
-    /// self-hosted Dragon4 formatting the oracle uses, never a host
-    /// printf).
     Float,
-    /// Almide Bool — wasm i32, 0/1.
     Bool,
-    /// Almide String — wasm i32 holding the block BASE address.
     Str,
-    /// Almide Bytes — a byte-packed block (String's twin without the
-    /// UTF-8 reading); len = byte count. In-place `set_*` is sound under
-    /// the bind-deep-copy doctrine (a local's block is uniquely its own).
     Bytes,
 }
 
@@ -474,7 +356,6 @@ impl Scalar {
         }
     }
 
-    /// Byte width of this scalar's slot inside a sum block.
     fn slot_size(self) -> u32 {
         match self {
             Scalar::Int | Scalar::Float => 8,
@@ -483,9 +364,6 @@ impl Scalar {
     }
 }
 
-/// Interned handle to an element `SliceTy` in the `TypeTable`'s arena.
-/// Deduplicated on intern, so handle equality IS type equality — which
-/// keeps `SliceTy`'s derived `==` exact across arbitrary nesting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ETy(u32);
 
@@ -502,53 +380,16 @@ impl ETy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum SliceTy {
     Scalar(Scalar),
-    /// `Option[T]` — i32, NULL_ADDR = none; `some` is a block whose slot
-    /// holds T's word. Nesting is fine: `some(none)` is a block holding
-    /// NULL_ADDR, distinct from the outer NULL_ADDR.
     Option(ETy),
-    /// `Result[ok, err]` — i32 tagged block.
     Result(ETy, ETy),
-    /// `List[T]` — i32 block; payload = the element array, block len
-    /// = count × stride (stride = T's slot size). No COW is needed
-    /// because in-place mutation (IndexAssign) is refused — every list
-    /// op yields a fresh block, so sharing is unobservable; the bind
-    /// deep-copy copies ONE level, sound because inner blocks are never
-    /// mutated in place (push needs a plain var, member/index are reads).
     List(ETy),
-    /// `Map[K, V]` — i32 block; payload = INSERTION-ORDERED (k, v) entries
-    /// (the oracle's semantics), entry layout from `pack_fields`. Keys are
-    /// scalars (equality must be defined); values any slice type. Same
-    /// no-in-place-mutation doctrine: binds deep-copy, the in-place
-    /// `m[k] = v` form is a var write-back.
     Map(ETy, ETy),
-    /// `Set[T]` — i32 block; an insertion-ordered element vector with the
-    /// dedup-on-insert invariant (layout-identical to List[T]).
     Set(ETy),
-    /// A tuple — i32 block of positional fields packed by `pack_fields`;
-    /// the shape lives in the TypeTable's tuple arena (interned, so
-    /// handle equality is shape equality).
     Tuple(u32),
-    /// A user-defined record or variant — i32 block; the definition lives
-    /// in the `TypeTable` at this index. Records are field blocks laid
-    /// out by `almide_layout::pack_fields`; variants are tagged blocks
-    /// (SUM_TAG + fields packed after SUM_FIELD's 8-byte pad). In-place
-    /// field mutation (FieldAssign) is refused, so sharing addresses is
-    /// unobservable — the same doctrine as List.
     Named(u32),
-    /// A function VALUE — an i32 funcref-table slot (+1-biased so 0 is
-    /// the null/trap slot, W-1). The signature lives in the TypeTable's
-    /// fn-sig arena. Only value-referenced functions enter the table.
     Fn(u32),
-    /// `Unit` as a VALUE (a bind, a param, an effect ok payload): one
-    /// i32 zero. Pure fns returning Unit keep the void convention (ret
-    /// None) — this variant only appears where Unit must FLOW.
     Unit,
-    /// The dynamic `Value` (Codec/json data model) — a 16-byte tagged
-    /// block in THIS backend's layout (ratified rebuild; the incumbent's
-    /// len-as-tag convention stays behind). See value.rs.
     Value,
-    /// A matrix — a FLAT block `[rows:i32][cols:i32][f64 data…]` (see
-    /// matrix.rs; no row-pointer array).
     Matrix,
 }
 
@@ -575,11 +416,6 @@ impl SliceTy {
         }
     }
 
-    /// A parameter of this type holds a heap block's base (#4005 A4: the
-    /// linear certificate binds it to a block): `Some(stride)` then, the
-    /// stride its len word counts in when it counts payload units (a
-    /// String's or Bytes' bytes, a list's slots), else `Some(None)`. Unit
-    /// and closures are left out: no self-host body addresses them.
     fn heap_param(self, types: &TypeTable) -> Option<Option<u32>> {
         match self {
             SliceTy::Scalar(Scalar::Str | Scalar::Bytes) => Some(Some(1)),
@@ -596,10 +432,6 @@ impl SliceTy {
         }
     }
 
-    /// Slot width of this value inside an aggregate (record field, variant
-    /// case field, option slot, list element). Every 8-byte VALUE type is
-    /// an 8-byte slot — f64 included (the two-way version silently gave
-    /// Float slots 4 bytes and the parity net caught zeroed float lists).
     fn slot_size(self) -> u32 {
         match self.val_type() {
             ValType::I64 | ValType::F64 => 8,
@@ -608,14 +440,10 @@ impl SliceTy {
     }
 }
 
-// ── literal pool ────────────────────────────────────────────────────────
-
 fn len_memarg() -> MemArg {
     MemArg { offset: u64::from(almide_layout::LEN.offset), align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None }
 }
 
-/// Payload-relative slot address as an absolute-from-base MemArg. All
-/// block bases and slots are 4-aligned by the allocator, so align hint 2.
 fn slot_memarg(payload_relative: u32) -> MemArg {
     MemArg {
         offset: u64::from(almide_layout::PAYLOAD + payload_relative),
@@ -630,121 +458,61 @@ pub fn strided_loops_emitted() -> u64 {
     stride::fired()
 }
 
-// ── program-function table ──────────────────────────────────────────────
-
 struct FnInfo {
     wasm_index: u32,
     params: Vec<SliceTy>,
     ret: Option<SliceTy>,
-    /// Why call sites must refuse this function (None = callable).
     refuse: Option<String>,
-    /// Per param: does the CALLEE own it (the site shares, the exit plan
-    /// releases) or only borrow it — param_borrow.rs (#2028).
     param_owned: Vec<bool>,
-    /// An Int address of a heap block can come out (#3420, exit_plan.rs).
     yields_address: bool,
-    /// Per param: was it declared `mut` (#2503), on a non-effect callee?
-    /// The C-132 rewrite keeps each parameter's marker, so a CALL SITE can
-    /// tell which argument the callee writes into and hands back, and makes
-    /// that var unique first (`emit_read_mut_var_cow`): an alias bound
-    /// before the call keeps its pre-write value (C-033).
     param_mut: Vec<bool>,
-    /// Per param: declared `mut`, effect callee or not (writeback_move.rs).
     param_mut_decl: Vec<bool>,
-    /// `@extern(wasm, module, name)` (#2275): a declared import the host
-    /// serves — its stub leaves the module in `imports::declare`.
     import: Option<(String, String)>,
-    /// The outlined body of a `scoped { … }` block (#1997): every call to
-    /// it is a DECLARED region boundary — `region.rs` opens the window
-    /// there unconditionally, tail position and `ALMIDE_REGION_OFF`
-    /// notwithstanding, or reports a compiler defect.
     scoped_entry: bool,
-    /// Control never comes back from a call to it (diverge.rs `diverging_fns`).
     diverges: bool,
 }
 
 struct FnTable {
     by_name: HashMap<String, usize>,
-    /// Module functions ALSO indexed by their simple name, for the
-    /// self-host registry's surface→implementation resolution.
     impl_index: HashMap<String, usize>,
     infos: Vec<FnInfo>,
 }
 
-/// The immutable per-program context every function lowering shares.
 pub(crate) struct Ctx<'a> {
     pub(crate) table: &'a FnTable,
     pub(crate) types: &'a TypeTable,
     pub(crate) work: &'a FnWork,
-    /// Top-let vars (root + module) as WASM GLOBALS: (space, VarId) →
-    /// (global index, slice type). Functions read them across function
-    /// boundaries — the class main-local top-lets could never serve.
     pub(crate) globals: &'a HashMap<GVar, (u32, SliceTy)>,
-    /// Hints only: a runtime equality guard is required before specialization.
     pub(crate) global_constants: &'a HashMap<crate::GVar, i64>,
-    /// Source name of a variable, by (var space, VarId) — for the E083
-    /// diagnostic (`value: local \`x\``). None for synthetic vars.
     pub(crate) var_name: &'a dyn Fn(u32, VarId) -> Option<String>,
 }
 
-/// Function-VALUE work discovered during lowering: funcref-table entries
-/// (+1-biased slots), call_indirect type interning (indices assigned
-/// eagerly after the per-fn types), and non-capturing lambdas lifted into
-/// extra functions (lowered by the fixed-point loop in `emit_program`).
 #[derive(Clone, Hash, PartialEq, Eq)]
 pub(crate) enum TableEntry {
-    /// A program function referenced as a value — its table slot holds a
-    /// SHIM `(env, params...) -> ret` forwarding to the plain fn (the
-    /// uniform closure convention: env is arg 0 everywhere, W-2).
     Fn(usize),
-    /// An ok-wrapping adapter: a PURE fn filling an EFFECT slot (C-221).
     Adapter { target: usize, raw: SliceTy },
-    /// A lifted non-capturing lambda (index into `FnWork::lifted`).
     Lambda(u32),
-    /// A function index placed in the table AS IS — a closure env's drop
-    /// glue (`Helper::DropEnv`, #2010), reached through `$drop_fn`'s
-    /// `call_indirect (i32) -> ()`, never through the closure convention.
     Direct(u32),
 }
 
 #[derive(Clone)]
 pub(crate) struct LiftedLambda {
-    /// A #1627 synthetic initializer's top-let: the name its walls report.
     pub(crate) site_name: Option<String>,
     pub(crate) params: Vec<(VarId, SliceTy)>,
     pub(crate) ret: Option<SliceTy>,
     pub(crate) effect_raw: Option<SliceTy>,
     pub(crate) body: IrExpr,
-    /// Captured outer locals: (var, type, closure-block payload offset). The lifted
-    /// fn's prelude loads each from env (raw param 0) into a fresh local — a snapshot.
     pub(crate) captures: Vec<(VarId, SliceTy, u32, bool)>,
-    /// The variable space the body's VarIds index (the lifting fn's own
-    /// space — a lambda inside a module fn reads module-space globals).
     pub(crate) var_space: u32,
-    /// The module whose bare Named calls the body resolves first: the creating fn's
-    /// (`None` from an entry fn), or the owning module for #1627 initializer entries.
     pub(crate) cur_module: Option<String>,
-    /// Closure hops charge one meter unit at entry; a #1627 synthetic
-    /// initializer does NOT — its call is a lowering artifact, and native
-    /// charges nothing for reaching a top-let's value.
     pub(crate) charge_hop: bool,
 }
 
-/// Closure env payload layout (#2010, ruling B — the Roc erased-callable
-/// shape): `[code slot: i32 @0][drop slot: i32 @ENV_DROP_OFF][captures…]`.
-/// The code slot stays at 0 (every `call_indirect` site reads it there);
-/// the drop slot is the +1-biased funcref slot of the env's `DropEnv`
-/// glue. A pool-static Fn block (named fn, capture-free lambda) is only
-/// the code slot: it is immortal, so `$drop_fn` never reads a drop slot.
 pub(crate) const ENV_DROP_OFF: u32 = 4;
 
-/// A call_indirect signature at the wasm value-type level.
 type WasmSig = (Vec<ValType>, Option<ValType>);
-/// A lifted lambda's lowered form: wasm sig halves, body, callee set.
 type LoweredLifted = (Vec<ValType>, Option<ValType>, Function, HashSet<usize>);
 
-/// The registry's implementation-symbol set (unique by design — they are
-/// the self-host linkage names).
 fn registry_impl_names() -> &'static std::collections::HashSet<&'static str> {
     use std::sync::OnceLock;
     static NAMES: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
@@ -757,14 +525,10 @@ fn registry_impl_names() -> &'static std::collections::HashSet<&'static str> {
     })
 }
 
-// ── reason-string helpers ───────────────────────────────────────────────
-
 fn pattern_irrefutable(p: &IrPattern) -> bool {
     match p {
         IrPattern::Wildcard | IrPattern::Bind { .. } => true,
-        // An as-pattern is exactly as refutable as its inner pattern.
         IrPattern::As { inner, .. } => pattern_irrefutable(inner),
-        // A tuple of irrefutable positions always matches.
         IrPattern::Tuple { elements } => elements.iter().all(pattern_irrefutable),
         _ => false,
     }
@@ -772,8 +536,6 @@ fn pattern_irrefutable(p: &IrPattern) -> bool {
 
 pub(crate) use almide_ir::top_let_storage::GVar;
 
-/// One top-let initializer for main's prelude: the space its body's VarIds
-/// index and the module whose fns it may call by bare name (None = root).
 #[derive(Clone)]
 pub(crate) struct InitLet {
     pub(crate) space: u32,

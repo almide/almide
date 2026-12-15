@@ -1,9 +1,3 @@
-//! The embedded host's http call table (ops 53..=59) and serve ops (70..=72)
-//! driven directly, below the guest: the start-frame parser, the answer
-//! encodings and the error answers, against loopback peers only. The
-//! end-to-end fixtures that reach these through a guest are release-only
-//! and network-bound, so without these the coverage job never runs them.
-
 use crate::host_serve::{self, ServeState, OP_SERVE_BIND, OP_SERVE_NEXT, OP_SERVE_REPLY};
 use crate::http_call_host::{by_id, open, HttpCalls};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -38,7 +32,6 @@ fn text(r: (i64, Vec<u8>)) -> (i64, String) {
     (status(r.0), String::from_utf8(r.1).expect("the payload is UTF-8"))
 }
 
-/// Decode `u32 LE len + bytes` frames.
 fn unframe(mut b: &[u8]) -> Vec<String> {
     let mut out = Vec::new();
     while !b.is_empty() {
@@ -49,19 +42,16 @@ fn unframe(mut b: &[u8]) -> Vec<String> {
     out
 }
 
-/// A loopback listener and the `http://127.0.0.1:<port>/` URL that reaches it.
 fn loopback() -> (TcpListener, String) {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let url = format!("http://127.0.0.1:{}/", l.local_addr().expect("a bound listener has an address").port());
     (l, url)
 }
 
-/// The one connection a peer serves.
 fn accept(l: &TcpListener) -> TcpStream {
     l.accept().expect("the client connects").0
 }
 
-/// Read the request head off `s` (through the blank line, or to EOF).
 fn skip_head(s: &TcpStream) {
     let mut r = BufReader::new(s.try_clone().expect("clone the peer stream"));
     loop {
@@ -76,8 +66,6 @@ fn join<T>(h: thread::JoinHandle<T>) -> T {
     h.join().expect("the peer thread finished")
 }
 
-/// One-connection peer that reads the request head, then writes `reply` in
-/// the given pieces and closes.
 fn peer(pieces: Vec<&'static [u8]>) -> (String, thread::JoinHandle<()>) {
     let (l, url) = loopback();
     let h = thread::spawn(move || {
@@ -102,12 +90,10 @@ fn a_malformed_start_frame_is_answered_as_an_error() {
         (b"9\nGET".to_vec(), "malformed http call frame (short cell)"),
         (start_frame("GET", "", "soon", "0", &[]), "malformed http call frame (bad limit)"),
         (start_frame("GET", "", "0", "never", &[]), "malformed http call frame (bad limit)"),
-        // A header key with no value cell.
         ([start_frame("GET", "", "0", "0", &[]), cell("k").into_bytes()].concat(), "malformed http call frame (missing length)"),
     ] {
         assert_eq!(text(open(&calls, url, &frame)), (1, want.to_string()));
     }
-    // A well-formed frame the core refuses: the core's own message.
     let (st, m) = text(open(&calls, url, &start_frame("GET", "", "-1", "0", &[])));
     assert_eq!(st, 1);
     assert!(m.starts_with("invalid limits:"), "{m}");
@@ -137,7 +123,6 @@ fn a_call_answers_state_wait_read_and_step() {
     let (ret, _) = open(&calls, &url, &frame);
     assert_eq!(status(ret), 0);
     let id = len(ret) as u32;
-    // Wait: [status, body, k1, v1, …] in wire order.
     let (st, payload) = by_id(&calls, 55, id);
     assert_eq!(status(st), 0);
     let items = unframe(&payload);
@@ -145,7 +130,6 @@ fn a_call_answers_state_wait_read_and_step() {
     assert_eq!(items[2..].iter().filter(|s| *s == "x-a").count(), 2);
     assert_eq!(text(by_id(&calls, 54, id)), (0, "1".to_string()));
     assert_eq!(text(by_id(&calls, 56, id)), (0, "héll".to_string()));
-    // The call is over: one step answers `o` with an empty cell.
     assert_eq!(text(by_id(&calls, 58, id)), (0, "o0\n".to_string()));
     assert_eq!(text(by_id(&calls, 57, id)), (0, String::new()));
     join(h);
@@ -179,7 +163,6 @@ fn a_live_call_is_cancelled_when_the_table_drops() {
     let (l, url) = loopback();
     let h = thread::spawn(move || {
         let mut s = accept(&l);
-        // The client's cancel shuts the connection: the read ends.
         let mut buf = Vec::new();
         let _ = s.read_to_end(&mut buf);
     });
@@ -189,8 +172,6 @@ fn a_live_call_is_cancelled_when_the_table_drops() {
     drop(calls);
     join(h);
 }
-
-// ── serve ops ──
 
 fn frames(items: &[String]) -> Vec<u8> {
     let mut b = Vec::new();
@@ -225,9 +206,7 @@ fn serve(st: &Mutex<ServeState>, op: i32, a: &str) -> (i64, Vec<u8>) {
     serve_with_body(st, op, a, &[])
 }
 
-/// A reply's body crosses as bytes beside its cells (#4311).
 fn serve_with_body(st: &Mutex<ServeState>, op: i32, a: &str, body: &[u8]) -> (i64, Vec<u8>) {
-    // No live stdout: the harness never arms shutdown signals.
     host_serve::dispatch(st, None, op, a, body, frames, parse_cells)
 }
 
@@ -241,17 +220,11 @@ fn serve_ops_refuse_out_of_order_calls_and_a_bad_port() {
     assert!(m.starts_with("bind failed: "), "{m}");
 }
 
-/// The bind operand as (port, max_in_flight, request_timeout_ms,
-/// max_body_bytes, host).
 fn bound(a: &str) -> (i64, usize, u64, usize, &str) {
     let (port, limits, host) = host_serve::bind_operand(a);
     (port, limits.max_in_flight, limits.request_timeout_ms, limits.max_body_bytes, host)
 }
 
-/// The bind op reads two forms: `http.serve`'s port alone, with whatever
-/// blanks surround it, and `http.serve_with_limits`'s five cells (C-475). A
-/// port read as 0 would bind a port the caller did not name, and the server
-/// would wait on it for a request nobody can send.
 #[test]
 fn the_bind_operand_is_a_port_alone_or_a_port_three_limits_and_a_host() {
     let default = (64, 30_000, 1 << 20, "0.0.0.0");
@@ -259,20 +232,24 @@ fn the_bind_operand_is_a_port_alone_or_a_port_three_limits_and_a_host() {
         assert_eq!(bound(a), (port, default.0, default.1, default.2, default.3), "{a:?}");
     }
     assert_eq!(bound("8080 2 500 16 127.0.0.1"), (8080, 2, 500, 16, "127.0.0.1"));
-    // The limits' floors are the native server's: 1, 1 and 0.
     assert_eq!(bound("8080 0 -5 -1 ::1"), (8080, 1, 1, 0, "::1"));
-    // The host is the rest of the operand, blanks and all; the bind refuses it.
     assert_eq!(bound("8080 2 500 16 a b "), (8080, 2, 500, 16, "a b "));
     assert_eq!(bound("8080 2 500 16 "), (8080, 2, 500, 16, ""));
-    // Fewer cells than five, or a limit that is not a number: not the five-cell
-    // form, so no port is read out of it.
     for a in ["8080 2 500", "8080 2 x 16 127.0.0.1", " 8080 2 500 16 127.0.0.1"] {
         assert_eq!(bound(a), (0, default.0, default.1, default.2, default.3), "{a:?}");
     }
 }
 
-/// A PUT whose answer is read to the close, then a GET left unanswered
-/// (its reply carries unparsable cells).
+#[test]
+fn the_keep_operand_is_for_the_next_bind_alone() {
+    let st = Mutex::new(ServeState::default());
+    assert_eq!(text(serve(&st, OP_SERVE_BIND, "keep 5000")), (0, String::new()));
+    assert_eq!(text(serve(&st, OP_SERVE_NEXT, "")), (1, "http.serve: no listener bound".to_string()));
+    assert_eq!(st.lock().expect("state").keep_alive_ms, 5000);
+    assert_eq!(text(serve(&st, OP_SERVE_BIND, "99999")).0, 1);
+    assert_eq!(st.lock().expect("state").keep_alive_ms, 0);
+}
+
 fn put_then_get(port: u16) -> std::io::Result<Vec<u8>> {
     let mut s = TcpStream::connect(("127.0.0.1", port))?;
     s.write_all(b"PUT /x HTTP/1.1\r\nHost: a\r\nX-K: v\r\nContent-Length: 2\r\n\r\nhi")?;
@@ -285,7 +262,6 @@ fn put_then_get(port: u16) -> std::io::Result<Vec<u8>> {
 
 #[test]
 fn serve_ops_bind_take_a_request_and_reply() {
-    // Find a free port, then bind it through the op (it binds 0.0.0.0).
     let port = loopback().0.local_addr().expect("a bound listener has an address").port();
     let st = Mutex::new(ServeState::default());
     assert_eq!(serve(&st, OP_SERVE_BIND, &format!(" {port} ")), (0, Vec::new()));
@@ -293,7 +269,6 @@ fn serve_ops_bind_take_a_request_and_reply() {
     let (ret, payload) = serve(&st, OP_SERVE_NEXT, "");
     assert_eq!(status(ret), 0);
     assert_eq!(unframe(&payload), ["PUT", "/x", "hi", "Host", "a", "X-K", "v", "Content-Length", "2"]);
-    // The body is bytes that are not UTF-8: they reach the client exactly (#4311).
     let reply = [cell("201"), cell(""), cell("X-R"), cell("1")].concat();
     assert_eq!(serve_with_body(&st, OP_SERVE_REPLY, &reply, b"m\xffde"), (0, Vec::new()));
     assert_eq!(join(client), b"HTTP/1.1 201 Created\r\nX-R: 1\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: 4\r\n\r\nm\xffde");

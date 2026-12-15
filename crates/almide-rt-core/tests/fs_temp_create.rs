@@ -1,15 +1,7 @@
-//! #4113 (C-397): temp files and directories are created exclusively under an
-//! OS-entropy name, private to their owner. Its own test binary: the
-//! `[permissions] fs` scope is process-wide, and tests/fs_scoped_core.rs
-//! installs one.
 #![cfg(unix)]
 
 use almide_rt_core::fs_beneath_core::*;
 
-/// #4113: a temp name already taken — by a symlink another user planted at
-/// it — is never followed or truncated: the create is exclusive (O_EXCL),
-/// the next name is tried, and the planted target is untouched. Negative
-/// control: the pre-#4113 `std::fs::write(path, "")` truncated the target.
 #[test]
 fn a_planted_symlink_at_the_temp_name_is_skipped_never_written_through() {
     let t = tempfile::tempdir().unwrap();
@@ -28,10 +20,8 @@ fn a_planted_symlink_at_the_temp_name_is_skipped_never_written_through() {
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
     assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
-    // Every name taken: the last try's EEXIST, nothing created.
     let r = fs_temp_create_in(&base, "tmp", false, &mut || "AAAA".to_string());
     assert!(matches!(&r, Err((p, e)) if p.ends_with("/tmpAAAA") && e.kind() == std::io::ErrorKind::AlreadyExists), "{r:?}");
-    // Two fresh names from the OS source differ and are 16 hex digits.
     let (a, b) = (fs_temp_suffix(), fs_temp_suffix());
     assert!(a != b && a.len() == 16 && a.chars().all(|c| c.is_ascii_hexdigit()), "{a} {b}");
 }

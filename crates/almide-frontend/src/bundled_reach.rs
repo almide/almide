@@ -1,38 +1,3 @@
-//! Which auto-imported bundled stdlib modules a program REACHES (#4071).
-//!
-//! Auto-import is a naming convenience: `list.map(xs, f)` and `xs.map(f)`
-//! work without `import list`. It used to be a loading rule as well — every
-//! module in `AUTO_IMPORT_BUNDLED` was parsed, checked and lowered into every
-//! program, hello-world included, so the stdlib's size was a fixed cost of
-//! every compile and every native emit carried every Almide-bodied stdlib
-//! function. Now a module is loaded exactly when something already loaded
-//! names it, and this file is the one place that says what "names it" means.
-//! The resolver (`src/resolve.rs`), the single-file harness resolver
-//! (`almide-mir::pipeline::bundled_self_modules`) and, through the resolver,
-//! the spine and the structural wasm leg all ask [`reached_auto_bundled`], so
-//! the native and wasm legs link the same module set.
-//!
-//! The rule is an over-approximation read off the SPELLED program, never a
-//! list of module names: module `M` is reached when a loaded source spells
-//!
-//! - the identifier `M` (`M.f(..)`, `M.f` passed as a value, `|> M.f`, a
-//!   test `where M.f = ..` override, a `M.T` type) — a qualified reference
-//!   reaches `M` and only `M`, or
-//! - a member name `f` that `M` declares as a function, on a receiver that
-//!   is not a module name (UFCS: `xs.f(..)` resolves by receiver type, which
-//!   is not known before checking, so every module declaring `f` is
-//!   reached). A module name that the sources also BIND (`let list = "s"`)
-//!   is read as a receiver, so `list.trim()` there reaches `string`, or
-//! - a type or variant constructor that `M` declares.
-//!
-//! What `M` declares is read from `M`'s own embedded source — its function
-//! names off the declaration index and its types off its type declarations
-//! (`almide_types::decl_index`, #4458), so an unreached module is never
-//! parsed whole. The closure is
-//! transitive: a reached module's body is a loaded source too (`int8` calls
-//! `int.*`). An over-approximation only costs time; a miss is a missing body,
-//! which is why every position the parser keeps a name in is walked.
-
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -45,48 +10,19 @@ use almide_lang::stdlib_info::{bundled_source, AUTO_IMPORT_BUNDLED};
 mod live;
 pub use live::{compiler_called_fns, live_bundled, reach_within, LiveBundled, COMPILER_INSERTED, REWRITE_INSERTED, TEST_SYNTHESIZED};
 
-/// The names one source spells, split by the position they can reach a
-/// module from.
 #[derive(Default)]
 struct Spelled {
-    /// Bare identifiers, type names, constructor names — a declared
-    /// type/ctor, or (in type position) a module qualifier.
     idents: HashSet<String>,
-    /// Member names on a receiver that is not a bare name (`f(x).g()`,
-    /// `p.q.r`) — a UFCS method candidate.
     members: HashSet<String>,
-    /// `a.f` on a bare name `a`: a qualified call when `a` is a module, a
-    /// UFCS call when `a` is a binding (`let list = "s"; list.len()` is
-    /// `string.len`).
     qualified: HashSet<(String, String)>,
-    /// Every name the source binds (params, lets, patterns, loop vars). A
-    /// module name a source binds anywhere is read as a binding wherever that
-    /// source spells it — and only there: `string.split(list: ...)` binding
-    /// `list` says nothing about `list.min(..)` in another module.
     binders: HashSet<String>,
-    /// `a.f` read as a call into module `a`, classified by the binders of the
-    /// source that spells it (`absorb`).
     module_calls: HashSet<(String, String)>,
-    /// The declaration's type parameters bounded by a built-in protocol, with
-    /// those protocols (`T` -> `[Text]` in `fn join[T: Text]`). Local to one
-    /// declaration: `absorb` reads it to classify `T.f`.
     protocol_params: std::collections::HashMap<String, Vec<String>>,
-    /// `T.f` on a type parameter bounded by built-in protocol `P`, as
-    /// `(P, f)`: a requirement call that dispatches to the module of
-    /// whichever conforming type `T` is bound to (#4289).
     protocol_members: HashSet<(String, String)>,
-    /// The `a` nodes of `a.f` whose `a` is a module name (#4695): the
-    /// qualifier of a call, never a bare name of its own. Counted as an
-    /// ident it named every sibling function called `a` in every reached
-    /// module — `map.set(..)` woke `bytes.map`, which entered the bytes
-    /// self-host source. `absorb` still reads the pair as a module call or,
-    /// when `a` is a binding, as a member.
     qualifier_nodes: HashSet<*const Expr>,
 }
 
 impl Spelled {
-    /// Fold one source's names in: its `a.f` pairs become module calls or
-    /// UFCS members by THAT source's binders.
     fn absorb(&mut self, local: Spelled) {
         for (a, m) in &local.qualified {
             if let Some(protocols) = local.protocol_params.get(a) {
@@ -99,33 +35,22 @@ impl Spelled {
                 self.members.insert(m.clone());
             }
         }
-        // A bare name the same declaration BINDS (`fn replace(b, from, to)`'s
-        // `from`) is that binding, never a call to a sibling fn of that name —
-        // counting it named `int.from[S: Numeric]` and loaded every number
-        // module into any program that reached `bytes`.
         let binders = local.binders;
         self.idents.extend(local.idents.into_iter().filter(|i| !binders.contains(i)));
         self.members.extend(local.members);
         self.protocol_members.extend(local.protocol_members);
     }
 
-    /// Is `a` in `a.f` (certainly) a module rather than a binding?
     fn is_module_qualifier(&self, a: &str) -> bool {
         !self.binders.contains(a) && is_module_name(a)
     }
 }
 
-/// What an auto-imported module declares: its function names (the UFCS
-/// surface) and its type and constructor names.
 struct Surface {
     fns: HashSet<String>,
     types: HashSet<String>,
 }
 
-/// Every auto-imported bundled module's surface, built once per process.
-/// The function names come from the declaration index and the type and
-/// constructor names from the module's type declarations alone (#4458): a
-/// module is parsed whole only once something reaches it ([`auto_program`]).
 fn auto_modules() -> &'static [(&'static str, Surface)] {
     static CELL: OnceLock<Vec<(&'static str, Surface)>> = OnceLock::new();
     CELL.get_or_init(|| {
@@ -151,7 +76,6 @@ fn auto_modules() -> &'static [(&'static str, Surface)] {
     })
 }
 
-/// An auto-imported module's parsed program, parsed when first reached.
 fn auto_program(name: &str) -> &'static Program {
     bundled_source(name)
         .and_then(almide_lang::parse_cached)
@@ -169,12 +93,6 @@ pub fn reached_auto_bundled<'a>(roots: impl IntoIterator<Item = &'a Program>) ->
     }
     let modules = auto_modules();
     let mut reached: HashSet<&'static str> = HashSet::new();
-    // A reached module's function bounded on a built-in protocol
-    // (`int.from[S: Numeric]`) calls the protocol's requirements through its
-    // type variable (`x.__trunc()`), which reach every conforming type's
-    // module. Its body is spelled only once the function itself is named, so
-    // `int.to_string` does not load the twelve other number modules that
-    // `int.from` may dispatch into.
     let mut deferred: Vec<(&'static str, &'static Program, &'static Decl)> = Vec::new();
     loop {
         let mut grew = false;
@@ -207,11 +125,6 @@ pub fn reached_auto_bundled<'a>(roots: impl IntoIterator<Item = &'a Program>) ->
     modules.iter().map(|(n, ..)| *n).filter(|n| reached.contains(n)).collect()
 }
 
-/// The built-in protocol requirement `module`'s function `d` satisfies for
-/// one of its built-in conformers, as `(protocol, requirement)` — read off the
-/// conformance table (`builtin_conformance_requirements`: each protocol's
-/// declared conformers and requirements, and the function the checker
-/// resolves each to), never off the function's spelling.
 fn requirement_of(module: &str, d: &Decl) -> Option<&'static (&'static str, String)> {
     static TABLE: OnceLock<std::collections::HashMap<(String, String), (&'static str, String)>> = OnceLock::new();
     let Decl::Fn { name, .. } = d else { return None };
@@ -225,28 +138,18 @@ fn requirement_of(module: &str, d: &Decl) -> Option<&'static (&'static str, Stri
         .get(&(module.to_string(), name.as_str().to_string()))
 }
 
-/// #4311: a conformer's requirement function is spelled only once its
-/// requirement is called — on a type variable bounded by the protocol
-/// (`body.__self_to_bytes()` in `http.response[B: Body]`) or as a member — or
-/// once it is named itself ([`fn_is_named`]). Spelled with its module, the
-/// body of String's `Body` requirement (`bytes.from_string`) loaded `bytes`,
-/// and through it `int`, `float`, `math` and `map`, into every program that
-/// used a string function (the #4289 fan-out).
 fn requirement_called(spelled: &Spelled, module: &str, d: &Decl) -> bool {
     requirement_of(module, d).is_some_and(|(protocol, requirement)| {
         spelled.protocol_members.contains(&(protocol.to_string(), requirement.clone())) || spelled.members.contains(requirement)
     })
 }
 
-/// A function generic over a built-in protocol bound (`[S: Numeric]`).
 fn is_protocol_generic_fn(d: &Decl) -> bool {
     let Decl::Fn { generics: Some(gs), .. } = d else { return false };
     gs.iter().flat_map(|g| g.bounds.iter().flatten())
         .any(|b| crate::canonicalize::protocols::builtin_protocol(b.as_str()).is_some())
 }
 
-/// Does a loaded source name function `d` of `module` — qualified
-/// (`int.from`), as a member (`xs.sum()`), or bare (a sibling call)?
 fn fn_is_named(spelled: &Spelled, module: &str, d: &Decl) -> bool {
     let Decl::Fn { name, .. } = d else { return false };
     let f = name.as_str();
@@ -257,8 +160,6 @@ fn fn_is_named(spelled: &Spelled, module: &str, d: &Decl) -> bool {
 
 fn reaches(spelled: &Spelled, name: &str, surface: &Surface) -> bool {
     let qualified_here = spelled.module_calls.iter().any(|(a, _)| a == name);
-    // A member on a binding (or on anything that is not a module name) may
-    // be a UFCS call into any module declaring it.
     let ufcs = |f: &String| spelled.members.contains(f);
     qualified_here
         || spelled.idents.contains(name)
@@ -267,19 +168,6 @@ fn reaches(spelled: &Spelled, name: &str, surface: &Surface) -> bool {
         || spelled.protocol_members.iter().any(|(p, f)| surface.fns.contains(f) && conformer_live(spelled, p, name))
 }
 
-/// Can a value of a type that conforms to built-in protocol `protocol`
-/// through module `module` exist in the program? A requirement call on a
-/// protocol-bounded type parameter (`T.__join` in `list.join[T: Text]`)
-/// dispatches only into the module of the type `T` is bound to, and `T` is
-/// bound to a type some value of the program has. A type with a literal
-/// (`Int`, `Float`, `String`, `Bool`, the collections) has values nobody
-/// spells; every other conformer (`Bytes`, the sized numbers, a
-/// runtime-backed stdlib type) gets a value only through a signature, an
-/// annotation or a declaration that spells its name — or through its own
-/// module, which then reaches by the other rules. Before this, naming
-/// `list.join` from `string` loaded `bytes` and, through it, `int`, `float`,
-/// `math` and five collection modules into every program that used a string
-/// function, doubling `check` (#4289).
 fn conformer_live(spelled: &Spelled, protocol: &str, module: &str) -> bool {
     use crate::types::Ty;
     let Some(p) = crate::canonicalize::protocols::builtin_protocol(protocol) else { return true };
@@ -310,9 +198,6 @@ fn variant_case_name(c: &VariantCase) -> &str {
     }
 }
 
-/// Spell `decls` of source `p` into `out`, classifying each `a.f` by the
-/// names in scope where it is spelled: the declaration's own bindings
-/// (params, lets, patterns) and the source's top-level `let`s.
 fn spell_unit<'d>(p: &Program, decls: impl Iterator<Item = &'d Decl>, out: &mut Spelled) {
     let top: HashSet<String> = p.decls.iter().filter_map(|d| match d {
         Decl::TopLet { name, .. } => Some(name.to_string()),
@@ -325,8 +210,6 @@ fn spell_unit<'d>(p: &Program, decls: impl Iterator<Item = &'d Decl>, out: &mut 
     }
 }
 
-/// Exhaustive over `Decl` with no wildcard: a new declaration form fails to
-/// compile here until the names it can spell are walked.
 fn spell_decl(d: &Decl, out: &mut Spelled) {
     match d {
         Decl::Fn { generics, params, return_type, body, .. } => {
@@ -431,7 +314,6 @@ fn spell_test_wheres(wheres: &[TestWhere], out: &mut Spelled) {
     }
 }
 
-/// A type name, split at its qualifier: `M.T` spells `M` and `T`.
 fn spell_type_name(name: &str, out: &mut Spelled) {
     for seg in name.split('.') {
         out.idents.insert(seg.to_string());
@@ -537,14 +419,10 @@ fn spell_pattern(p: &Pattern, out: &mut Spelled) {
     }
 }
 
-/// A stdlib or bundled module's name.
 fn is_module_name(a: &str) -> bool {
     almide_lang::stdlib_info::is_any_stdlib(a) || almide_lang::stdlib_info::is_bundled_module(a)
 }
 
-/// Every expression through the shared read-only visitor; the per-node
-/// callback adds the names the visitor does not descend into (types,
-/// patterns, statement annotations).
 fn spell_expr(e: &Expr, out: &mut Spelled) {
     almide_lang::ast::visit_expr(e, &mut |x: &Expr| spell_node(x, out));
 }
@@ -558,10 +436,6 @@ fn spell_node(x: &Expr, out: &mut Spelled) {
                 out.qualified.insert((name.to_string(), field.to_string()));
                 out.qualifier_nodes.insert(&**object as *const Expr);
             }
-            // A type name receiver (`T.__join(xs, sep)` on a type parameter)
-            // classifies like a bare name: `absorb` reads it as a protocol
-            // requirement call when `T` is a protocol-bounded parameter, and
-            // as a UFCS member otherwise, as before.
             ExprKind::Ident { name } | ExprKind::TypeName { name } => {
                 out.qualified.insert((name.to_string(), field.to_string()));
             }
@@ -611,8 +485,6 @@ fn spell_node(x: &Expr, out: &mut Spelled) {
     }
 }
 
-/// The names a statement keeps outside its expressions: `let x: T` (its
-/// type and its binder), a destructuring pattern, a `guard let` binder.
 fn spell_stmt_types(stmts: &[Stmt], out: &mut Spelled) {
     for s in stmts {
         match s {
@@ -646,18 +518,12 @@ mod tests {
 
     #[test]
     fn a_qualified_call_reaches_only_its_module() {
-        // `int.to_string` is a call into `int`, not a UFCS `to_string` on
-        // every module that declares one.
         let r = reached("fn main() -> Unit = println(int.to_string(1))\n");
         assert!(!r.contains(&"int8") && !r.contains(&"float64"), "{r:?}");
     }
 
     #[test]
     fn a_protocol_generic_body_loads_its_conformers_only_when_named() {
-        // `int.from[S: Numeric]` dispatches into whichever number module `S`
-        // is, so naming it reaches every conformer a value of the program
-        // can have: `float` for the literal, `int8` once `Int8` is spelled;
-        // `int.to_string` names none of it.
         let r = reached("fn main() -> Unit = println(int.to_string(int.from(2.5)))\n");
         assert!(r.contains(&"float"), "{r:?}");
         let r = reached("fn f(x: Int8) -> Int = int.from(x)\n");
@@ -666,9 +532,6 @@ mod tests {
         assert!(!r.contains(&"int8"), "{r:?}");
     }
 
-    /// #4311, the negative control of the deferred requirement bodies: a
-    /// program that calls `Body`'s requirement (`http.response` over a
-    /// String) reaches String's requirement body and, through it, `bytes`.
     #[test]
     fn calling_a_requirement_spells_its_conformer_body() {
         let entry = almide_lang::parser::Parser::new(almide_lang::lexer::Lexer::tokenize(
@@ -683,11 +546,6 @@ mod tests {
 
     #[test]
     fn a_requirement_call_reaches_a_spelled_only_conformer_only_when_spelled() {
-        // `list.join[T: Text]` answers through `T.__join`: String has
-        // literals, so `string` is reached; `bytes` only when `Bytes` is
-        // spelled, since no value of it can exist otherwise (#4289: every
-        // string function used to load bytes, int, float, math and five
-        // collection modules through this edge).
         let r = reached("fn f(xs: List[String]) -> String = list.join(xs, \",\")\n");
         assert!(r.contains(&"string") && !r.contains(&"bytes"), "{r:?}");
         let r = reached("fn f(xs: List[Bytes], sep: Bytes) -> Bytes = list.join(xs, sep)\n");
@@ -698,9 +556,6 @@ mod tests {
 
     #[test]
     fn a_binding_spelled_like_a_module_in_the_stdlib_does_not_fan_out() {
-        // `int.parse_radix` once bound its code list as `bytes`, so its
-        // `bytes.to_list(..)` read as a UFCS `to_list` and reached every
-        // module declaring one (#4289). Pinned on the closure of one call.
         let r = reached("fn f(x: Int) -> String = int.to_string(x)\n");
         for m in ["option", "result", "set", "deque", "heap"] {
             assert!(!r.contains(&m), "{m} reached: {r:?}");
@@ -709,14 +564,12 @@ mod tests {
 
     #[test]
     fn a_param_named_like_a_generic_fn_does_not_name_it() {
-        // `from` here is the parameter, not `int.from[S: Numeric]`.
         let r = reached("fn f(from: Int) -> Int = int.abs(from)\n");
         assert!(!r.contains(&"int8"), "{r:?}");
     }
 
     #[test]
     fn a_binding_named_like_a_module_is_a_ufcs_receiver() {
-        // `list` is a String here: `list.trim()` is `string.trim`.
         let r = reached("fn f(list: String) -> String = list.trim()\n");
         assert!(r.contains(&"string"), "{r:?}");
     }
@@ -734,15 +587,12 @@ mod tests {
 
     #[test]
     fn a_ufcs_method_reaches_every_module_declaring_it() {
-        // `sum` has an Almide body in list.almd; the receiver type is not
-        // known before checking, so the member name alone must reach list.
         let r = reached("fn f(xs: List[Int]) -> Int = xs.sum()\n");
         assert!(r.contains(&"list"), "{r:?}");
     }
 
     #[test]
     fn a_reached_module_reaches_what_its_body_names() {
-        // int8's bodies call `int.*`: reaching int8 reaches int.
         let r = reached("fn f(x: Int8) -> Int8 = int8.abs(x)\n");
         assert!(r.contains(&"int8") && r.contains(&"int"), "{r:?}");
     }
@@ -767,9 +617,6 @@ mod tests {
 
     #[test]
     fn a_rewrite_inserted_function_waits_for_its_trigger() {
-        // The directed JSON reader replaces a `json.parse` site only; its body
-        // names `bytes` and `float`. Loading `json` to stringify must not keep
-        // it, or every json program parses and checks those modules.
         let l = live_with_json("import json\nfn main() -> Unit = println(json.stringify(value.int(1)))\n");
         assert!(is_live(&l, "json", "__array_text"), "{:?}", l.live_fns.get("json"));
         assert!(!is_live(&l, "json", "__spans") && !is_live(&l, "json", "__rows"), "{:?}", l.live_fns.get("json"));
@@ -786,8 +633,6 @@ mod tests {
 
     #[test]
     fn a_reached_module_keeps_only_the_functions_named() {
-        // #4328: `list.map` loads `list`, but `list.sort_by` stays out of the
-        // checker and the lowering.
         let l = live("fn main() -> Unit = println(int.to_string(list.len(list.map([1], (x) => x + 1))))\n");
         assert!(is_live(&l, "list", "map") && is_live(&l, "list", "len"), "{:?}", l.live_fns.get("list"));
         assert!(!is_live(&l, "list", "sort_by"), "{:?}", l.live_fns.get("list"));
@@ -795,10 +640,6 @@ mod tests {
 
     #[test]
     fn a_module_qualifier_names_no_function_of_its_name() {
-        // #4695: `map.set` qualifies a call into `map`; it is not a bare
-        // `map`, so a reached `bytes` keeps `bytes.map` out (and with it the
-        // bytes self-host source it would enter). A qualified call still
-        // keeps its own function live.
         let l = live("fn f(b: Bytes, m: Map[String, Int]) -> Int = bytes.len(b) + map.len(map.set(m, \"k\", 1))\n");
         assert!(is_live(&l, "bytes", "len"), "{:?}", l.live_fns.get("bytes"));
         assert!(!is_live(&l, "bytes", "map"), "{:?}", l.live_fns.get("bytes"));
@@ -809,8 +650,6 @@ mod tests {
 
     #[test]
     fn a_live_body_keeps_what_it_names_in_another_module() {
-        // `list.sum[A: Numeric]` calls `A.__sum`: the requirement each
-        // reached number module implements stays live with its module.
         let l = live("fn main() -> Unit = println(int.to_string(list.sum([1, 2])))\n");
         assert!(is_live(&l, "list", "sum"), "{:?}", l.live_fns.get("list"));
         assert!(is_live(&l, "int", "__sum"), "{:?}", l.live_fns.get("int"));
@@ -818,9 +657,6 @@ mod tests {
 
     #[test]
     fn a_self_hosted_body_keeps_the_bundled_functions_it_calls() {
-        // The wasm leg links `json.parse`'s self-hosted body, which decodes
-        // `\u` escapes through `string.from_codepoint`; nothing the program
-        // spells names it.
         let tokens = almide_lang::lexer::Lexer::tokenize(
             "import json\nfn main() -> Unit = println(json.stringify(json.parse(\"1\") ?? value.null()))\n",
         );
@@ -831,11 +667,6 @@ mod tests {
         assert!(is_live(&l, "string", "from_codepoint"), "{:?}", l.live_fns.get("string"));
     }
 
-    /// #4311 at function granularity: String's `Body` requirement body
-    /// (`bytes.from_string`) stays dormant while nothing calls `Body`'s
-    /// requirement, so a string program loads no `bytes`; a program that
-    /// builds a response over a String calls it, and its body is live with
-    /// `bytes` loaded (the negative control).
     #[test]
     fn a_dispatch_only_requirement_body_waits_for_its_requirement_call() {
         let l = live("fn main() -> Unit = println(string.trim(\" x \"))\n");

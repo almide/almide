@@ -1,27 +1,7 @@
-//! A list, map or tuple literal with a heap `??` element binds the element first (#2739 B2).
-//!
-//! The literal builders materialize an element that is a variable or a
-//! literal; a heap `??` (`o ?? "none"` over an `Option[String]`) in element
-//! position is neither, so the literal walls wherever it stands — a call
-//! argument, a `let`, a tail, a match arm. The same element bound by a `let`
-//! first lowers. [`bind_heap_unwrap_or_literal_elems`] makes that rewrite:
-//!
-//! ```text
-//! ["X-Echo": o ?? "none", "K": "v"]  ≡  { let e = o ?? "none"; ["X-Echo": e, "K": "v"] }
-//! ```
-//!
-//! Only when every other element (and every map key) is a variable or a
-//! literal, so no element with effects is reordered past another; the `??`
-//! elements keep their order. No call is added or removed (the caps
-//! `mir == ir` count is unchanged). The block it leaves in a call argument is
-//! absorbed by `hoist_block_call_args`, which runs after it.
-
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::{IrExpr, IrExprKind, IrStmt, IrStmtKind, Mutability, VarTable};
 use almide_lang::intern::sym;
 
-/// A variable or a literal: evaluating it has no effect and reads no state a
-/// hoisted element could change.
 fn is_plain(e: &IrExpr) -> bool {
     matches!(
         e.kind,
@@ -33,15 +13,10 @@ fn is_plain(e: &IrExpr) -> bool {
     )
 }
 
-/// A `??` producing a heap value.
 fn is_heap_unwrap_or(e: &IrExpr) -> bool {
     matches!(e.kind, IrExprKind::UnwrapOr { .. }) && crate::lower::is_heap_ty(&e.ty)
 }
 
-/// The element slots of a list, map or tuple literal, in evaluation order. A
-/// tuple literal standing as an element contributes its own slots, so a list
-/// of pairs (`[("X-Echo", o ?? "none")]`, the list-headers shape) binds the
-/// `??` inside its pairs as the map literal it replaced did.
 fn elements_mut(e: &mut IrExpr) -> Option<Vec<&mut IrExpr>> {
     fn leaves<'a>(e: &'a mut IrExpr, out: &mut Vec<&'a mut IrExpr>) {
         if !matches!(e.kind, IrExprKind::Tuple { .. }) {
@@ -71,8 +46,6 @@ fn elements_mut(e: &mut IrExpr) -> Option<Vec<&mut IrExpr>> {
     Some(out)
 }
 
-/// Bind each heap `??` element of the literal `e` to a fresh `let`, returning
-/// the binds in order; empty when the literal does not qualify.
 fn bind_elements(e: &mut IrExpr, vt: &mut VarTable) -> Vec<IrStmt> {
     let Some(elems) = elements_mut(e) else { return Vec::new() };
     if !elems.iter().any(|x| is_heap_unwrap_or(x)) || !elems.iter().all(|x| is_plain(x) || is_heap_unwrap_or(x)) {
@@ -95,9 +68,6 @@ struct Walk<'a> {
 }
 
 impl IrMutVisitor for Walk<'_> {
-    // Outermost literal first: a list of pairs binds the `??` inside its
-    // pairs before the pairs themselves are visited (each would otherwise
-    // become a block, which the list does not take as a plain element).
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         let stmts = bind_elements(e, self.vt);
         if !stmts.is_empty() {

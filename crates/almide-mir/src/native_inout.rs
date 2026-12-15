@@ -1,36 +1,3 @@
-//! In-out `mut` parameters on the native render: the caller lends its buffer
-//! (`&mut` in the rendered Rust) instead of the C-132 move-mode convention's
-//! value round trip (the callee returning the buffer in a tuple and every
-//! call site writing it back).
-//!
-//! The move-mode form is right on every leg, but on this render it moves the
-//! buffer through several locals per call: `fn add(mut acc, x) { list.push(acc,
-//! x) }` called in a loop copied the `Vec` header param → local → tuple →
-//! caller on every push, where the standard codegen pushes through the
-//! caller's own `&mut Vec`. An in-out param keeps the buffer where the caller
-//! has it.
-//!
-//! The convention, end to end:
-//!
-//! - **IR** ([`select`], native only, before the move-mode rewrite): a user
-//!   fn whose one `mut` param is a heap buffer that its body only reads,
-//!   rebinds (`acc = …`, the in-place mutators' functional rebinds) or lends
-//!   on to another in-out position, and whose every call site lends a plain
-//!   local `var` (or the caller's own `mut` param), keeps its source
-//!   signature: neither it nor its call sites take the tuple rewrite.
-//! - **MIR** (`lower`): the param is an owned SLOT of the body — every
-//!   rebind releases the old object and `SetLocal`s the slot in place, on any
-//!   path, the loop-carried slot discipline — and every exit hands the slot
-//!   back with a `Consume` (`MirFunction::inout_params`). The caller passes the
-//!   argument as a plain handle and keeps it.
-//! - **Certificate**: the param's line opens with the `i` of the lent
-//!   reference and closes with the hand-back `m`; the native-calls witness
-//!   states the param borrowed (mode 0), as the caller neither moves nor copies.
-//! - **Render**: the param is `&mut T`, a rebind is `*p = new` (or the in-place
-//!   push window), a call lends `&mut v`.
-//!
-//! Anything outside that subset keeps the move-mode convention.
-
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
 use almide_ir::visit_mut::{walk_expr_mut, walk_stmt_mut, IrMutVisitor};
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, IrStmt, IrStmtKind, Mutability, VarId};
@@ -40,21 +7,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 thread_local! {
-    /// Whether a native render is in progress ([`ProgramScope`]): the only
-    /// time [`INOUT`] is read or written, so no other leg ever sees it.
     static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// fn name → its in-out param positions, for the program being rendered.
     static INOUT: RefCell<BTreeMap<String, Vec<usize>>> = const { RefCell::new(BTreeMap::new()) };
-    /// The in-out param vars of the function being lowered.
     static LOWERING: RefCell<HashSet<VarId>> = RefCell::new(HashSet::new());
-    /// The non-generic record types the program declares, for [`select`].
     static RECORDS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static FN_TYPES: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static FN_GLOBAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The in-out candidates: fn name → its in-out param positions.
 type Cands = BTreeMap<String, Vec<usize>>;
 
-/// One native render: the in-out registry exists only inside it.
 pub(crate) struct ProgramScope(bool);
 
 impl ProgramScope {
@@ -71,7 +33,6 @@ impl Drop for ProgramScope {
     }
 }
 
-/// The in-out param positions of `name`, if it takes any.
 pub(crate) fn positions(name: &str) -> Option<Vec<usize>> {
     if !ACTIVE.with(|a| a.get()) {
         return None;
@@ -79,12 +40,6 @@ pub(crate) fn positions(name: &str) -> Option<Vec<usize>> {
     INOUT.with(|m| m.borrow().get(name).cloned())
 }
 
-/// The registry the render reads: each lowered fn's own in-out params
-/// (`MirFunction::inout_params`, what a call lends `&mut` by), whatever a
-/// prepare nested in this one left behind. With the registry emptied, a
-/// render-time reader (a lent buffer is rebound, never a stack literal, a
-/// mutable argument) took a lent buffer for unchanged: `var s = "  hi  "` lent
-/// to `f(mut s)` printed the literal after the call.
 pub(crate) fn register_lowered(functions: &[crate::MirFunction]) {
     let lowered = functions
         .iter()
@@ -97,17 +52,14 @@ pub(crate) fn register_lowered(functions: &[crate::MirFunction]) {
     INOUT.with(|m| *m.borrow_mut() = lowered);
 }
 
-/// Is position `k` of a call to `name` an in-out param?
 pub(crate) fn is_inout_position(name: &str, k: usize) -> bool {
     positions(name).is_some_and(|ks| ks.contains(&k))
 }
 
-/// Is `v` an in-out param var of the function being lowered?
 pub(crate) fn is_lowering_inout_var(v: VarId) -> bool {
     LOWERING.with(|s| s.borrow().contains(&v))
 }
 
-/// The in-out vars of one function's lowering, cleared when dropped.
 pub(crate) struct LoweringScope;
 
 impl LoweringScope {
@@ -123,16 +75,12 @@ impl Drop for LoweringScope {
     }
 }
 
-/// A buffer type a caller can lend: a list, string, map or set, or a
-/// declared non-generic record. (Bytes keep the move-mode convention: their
-/// in-place appends render through floor calls that answer no value.)
 fn lendable(ty: &Ty) -> bool {
     matches!(ty, Ty::String)
         || matches!(ty, Ty::Applied(TypeConstructorId::List | TypeConstructorId::Map | TypeConstructorId::Set, _))
         || is_record(ty)
 }
 
-/// A declared non-generic record type ([`RECORDS`]).
 fn is_record(ty: &Ty) -> bool {
     let name = match ty {
         Ty::Named(n, args) if args.is_empty() => n.to_string(),
@@ -142,22 +90,14 @@ fn is_record(ty: &Ty) -> bool {
     RECORDS.with(|r| r.borrow().contains(&name))
 }
 
-/// A field write the in-out convention carries: a scalar value stored into
-/// the record in place (`p.f = e`); a heap value rebinds the place to the
-/// record with that field replaced, its other fields moved over.
 fn field_write_ok(_value: &IrExpr) -> bool {
     true
 }
 
-/// The in-place mutator call (`list.push(p, x)`, `string.push`, the clears,
-/// the byte appends) whose functional rebind targets `p`.
 fn rebinds(e: &IrExpr, p: VarId) -> bool {
     crate::lower::inplace_rebind_target(e) == Some(p)
 }
 
-/// An operand the lowering evaluates in place: no `!`/`?` and no branch the
-/// operand-order ANF would lift out of the call — lifting one snapshots every
-/// earlier operand, the lent place included, and the write lands in the copy.
 fn simple_operand(e: &IrExpr) -> bool {
     struct S(bool);
     impl IrVisitor for S {
@@ -177,9 +117,6 @@ fn simple_operand(e: &IrExpr) -> bool {
     s.0
 }
 
-/// The var a lent place names: the var itself, or the record var a field
-/// path (`st.budget`, `st.a.b`) starts from; the caller's place either way,
-/// lent `&mut` whole or by field (`crate::native_inout_field`).
 fn place_root(e: &IrExpr) -> Option<VarId> {
     match &e.kind {
         IrExprKind::Var { id } => Some(*id),
@@ -209,9 +146,6 @@ fn mentions(e: &IrExpr, p: VarId) -> bool {
 
 include!("native_inout_uses.rs");
 
-/// Every call to a candidate in `e` lends a var of `ok_vars` at the in-out
-/// position, outside any closure and named by no other argument; returns the
-/// candidates some call refuses.
 fn refused_sites(e: &IrExpr, cands: &Cands, ok_vars: &HashSet<VarId>, refused: &mut BTreeSet<String>) {
     struct S<'a> {
         cands: &'a Cands,
@@ -220,8 +154,6 @@ fn refused_sites(e: &IrExpr, cands: &Cands, ok_vars: &HashSet<VarId>, refused: &
         in_lambda: usize,
     }
     impl S<'_> {
-        /// Operands evaluated side by side: a lend inside one while another
-        /// reads the same place would hold a borrow of it across the lend.
         fn sibling_lends(&mut self, e: &IrExpr) {
             let siblings: Vec<&IrExpr> = match &e.kind {
                 IrExprKind::StringInterp { parts } => parts
@@ -237,15 +169,12 @@ fn refused_sites(e: &IrExpr, cands: &Cands, ok_vars: &HashSet<VarId>, refused: &
             };
             for (j, sib) in siblings.iter().enumerate() {
                 for (name, r) in nested_lends(sib, self.cands) {
-                    // A sibling whose value is a scalar holds no borrow once evaluated.
                     if siblings.iter().enumerate().any(|(i, o)| i != j && crate::lower::is_heap_ty(&o.ty) && reads_besides_lends(o, r, self.cands)) {
                         self.refused.insert(name);
                     }
                 }
             }
         }
-        /// A call to a candidate: refused unless it lends an `ok_vars` place
-        /// that no other argument names, outside any closure.
         fn call_site(&mut self, target: &CallTarget, args: &[IrExpr]) {
             let name = match target {
                 CallTarget::Named { name } => name.to_string(),
@@ -260,8 +189,6 @@ fn refused_sites(e: &IrExpr, cands: &Cands, ok_vars: &HashSet<VarId>, refused: &
                 self.refused.insert(name);
             }
         }
-        /// Argument `k` is a place rooted at an `ok_vars` var that no other
-        /// argument names or branches around.
         fn lends_place(&self, args: &[IrExpr], k: usize) -> bool {
             match args.get(k).and_then(place_root) {
                 Some(id) => {
@@ -271,7 +198,6 @@ fn refused_sites(e: &IrExpr, cands: &Cands, ok_vars: &HashSet<VarId>, refused: &
                 None => false,
             }
         }
-        /// Why a candidate's call site is refused (the trace's words).
         fn refusal(&self, module: bool, ks: &[usize], args: &[IrExpr]) -> String {
             if module {
                 return "a module path".to_string();
@@ -315,9 +241,6 @@ fn refused_sites(e: &IrExpr, cands: &Cands, ok_vars: &HashSet<VarId>, refused: &
     s.visit_expr(e);
 }
 
-/// Wrap an in-place mutator of an in-out param that sits in expression
-/// position (`fn add(mut xs, x) -> Unit = list.push(xs, x)`, an arm's tail)
-/// as the statement the lowering rebinds from: `{ list.push(xs, x); () }`.
 fn statement_mutators(f: &mut IrFunction, p: VarId) {
     struct W(VarId);
     impl IrMutVisitor for W {
@@ -354,14 +277,10 @@ fn statement_mutators(f: &mut IrFunction, p: VarId) {
     W(p).visit_expr_mut(&mut f.body);
 }
 
-/// Whether a call to `name` sits in a tail position of `e` (a block's
-/// tail, an `if` or `match` arm in tail position), the self-call shape the
-/// lowering turns into a loop.
 fn tail_calls_named(e: &IrExpr, name: &str) -> bool {
     match &e.kind {
         IrExprKind::Call { target: CallTarget::Named { name: n }, .. }
         | IrExprKind::TailCall { target: CallTarget::Named { name: n }, .. } => n.as_str() == name,
-        // `let r = f(..); r` returns the call's result unchanged: a tail call too.
         IrExprKind::Block { stmts, expr: Some(tail) } => {
             tail_calls_named(tail, name)
                 || matches!((&tail.kind, stmts.last().map(|s| &s.kind)),
@@ -373,9 +292,6 @@ fn tail_calls_named(e: &IrExpr, name: &str) -> bool {
     }
 }
 
-/// Whether every self call in `e` passes each in-out param `ps[i]` at its own
-/// position: the tail-call loop then carries none of them (the place stays
-/// where the caller lent it, the same on every iteration).
 fn self_calls_pass_places(e: &IrExpr, name: &str, ps: &[(usize, VarId)]) -> bool {
     struct S<'a>(&'a str, &'a [(usize, VarId)], bool);
     impl IrVisitor for S<'_> {
@@ -414,7 +330,6 @@ fn calls_named(e: &IrExpr, name: &str) -> bool {
     n.1
 }
 
-/// The vars `e` passes to a `mut` position of a user fn outside `cands`.
 fn tuple_written_vars(e: &IrExpr, writes: &HashMap<String, Vec<usize>>, cands: &Cands) -> HashSet<VarId> {
     struct T<'a>(&'a HashMap<String, Vec<usize>>, &'a Cands, HashSet<VarId>);
     impl IrVisitor for T<'_> {
@@ -436,9 +351,6 @@ fn tuple_written_vars(e: &IrExpr, writes: &HashMap<String, Vec<usize>>, cands: &
     t.2
 }
 
-/// Choose the program's in-out functions (see the module doc), record them,
-/// and take them out of the move-mode rewrite (their `mutated_params` are
-/// cleared; the param keeps `is_mut`).
 pub(crate) fn select(ir: &mut IrProgram) {
     INOUT.with(|m| m.borrow_mut().clear());
     if !ACTIVE.with(|a| a.get()) || !ir.modules.is_empty() {
@@ -452,14 +364,13 @@ pub(crate) fn select(ir: &mut IrProgram) {
             .map(|d| d.name.to_string())
             .collect()
     });
+    note_fn_holders(ir);
     let mut names: HashMap<String, usize> = HashMap::new();
     for f in &ir.functions {
         *names.entry(f.name.to_string()).or_insert(0) += 1;
     }
     let mut cands: Cands =
         ir.functions.iter().filter_map(|f| Some((f.name.to_string(), candidate_positions(f, &names)?))).collect();
-    // Every caller is a direct call site: a candidate no function calls is
-    // reached some other way (the host, an export) and keeps its convention.
     cands.retain(|n, _| ir.functions.iter().any(|f| calls_named(&f.body, n)));
     bind_operands_before_lends(ir, &cands);
     prune(ir, &mut cands);
@@ -475,8 +386,33 @@ pub(crate) fn select(ir: &mut IrProgram) {
     INOUT.with(|m| *m.borrow_mut() = cands);
 }
 
-/// [`select`]'s shape test: `f`'s written `mut` params, each a lendable
-/// buffer, where `f` is a plain, uniquely named, non-generic user fn.
+fn note_fn_holders(ir: &IrProgram) {
+    use almide_ir::{IrTypeDeclKind, IrVariantKind};
+    FN_TYPES.with(|s| s.borrow_mut().clear());
+    loop {
+        let mut found = Vec::new();
+        for d in &ir.type_decls {
+            let holds = match &d.kind {
+                IrTypeDeclKind::Record { fields } => fields.iter().any(|f| has_fn(&f.ty)),
+                IrTypeDeclKind::Variant { cases, .. } => cases.iter().any(|c| match &c.kind {
+                    IrVariantKind::Unit => false,
+                    IrVariantKind::Tuple { fields } => fields.iter().any(has_fn),
+                    IrVariantKind::Record { fields } => fields.iter().any(|f| has_fn(&f.ty)),
+                }),
+                IrTypeDeclKind::Alias { target } => has_fn(target),
+            };
+            if holds && !FN_TYPES.with(|s| s.borrow().contains(d.name.as_str())) {
+                found.push(d.name.to_string());
+            }
+        }
+        if found.is_empty() {
+            break;
+        }
+        FN_TYPES.with(|s| s.borrow_mut().extend(found));
+    }
+    FN_GLOBAL.with(|g| g.set(ir.top_lets.iter().any(|t| t.mutable && has_fn(&t.ty))));
+}
+
 fn candidate_positions(f: &IrFunction, names: &HashMap<String, usize>) -> Option<Vec<usize>> {
     let name = f.name.as_str();
     let mut ks = f.mutated_params.clone();
@@ -485,29 +421,17 @@ fn candidate_positions(f: &IrFunction, names: &HashMap<String, usize>) -> Option
     if ks.is_empty() || !ks.iter().all(|&k| f.params.get(k).is_some_and(|p| p.is_mut && lendable(&p.ty))) {
         return None;
     }
-    // A program module's fn (`kernel.spend`) is as plain as an entry fn; a
-    // library module's keeps its own convention.
     let library = name.split_once('.').is_some_and(|(m, _)| almide_lang::stdlib_info::is_any_stdlib(m));
     let plain = !library && !name.starts_with("__") && name != "main" && names.get(name) == Some(&1);
     let generic = f.generics.as_ref().is_some_and(|g| !g.is_empty());
-    // A self tail call becomes the loop rewrite's carried params, which this
-    // convention does not carry: it stays out unless every self call passes
-    // each place on as itself (the loop then carries none of them). A
-    // non-tail self call lends the place on, as a call to any other
-    // candidate does.
     let places: Vec<(usize, VarId)> = ks.iter().map(|&k| (k, f.params[k].var)).collect();
     let recursive = tail_calls_named(&f.body, name) && !self_calls_pass_places(&f.body, name, &places);
-    // A function the host's native code calls back keeps the move-mode
-    // convention its callback adapter writes back from.
     let host_called = crate::native_callbacks::is_root(name);
     let attrs = f.extern_attrs.is_empty() && f.export_attrs.is_empty();
     (plain && !generic && !recursive && !host_called && !f.is_test && attrs).then_some(ks)
 }
 
-/// [`select`]'s fixpoint: drop every candidate whose body or one of whose
-/// call sites leaves the subset, until none does.
 fn prune(ir: &IrProgram, cands: &mut Cands) {
-    // The positions every user fn writes back through (`mut` params).
     let writes: HashMap<String, Vec<usize>> = ir
         .functions
         .iter()
@@ -529,9 +453,6 @@ fn prune(ir: &IrProgram, cands: &mut Cands) {
     }
 }
 
-/// One function's share of a [`prune`] round: refuse it if its body keeps an
-/// in-out param out of the convention, and refuse every candidate one of its
-/// call sites cannot lend to.
 fn prune_fn(f: &IrFunction, cands: &Cands, writes: &HashMap<String, Vec<usize>>, dbg: bool, refused: &mut BTreeSet<String>) {
     if let Some(ks) = cands.get(f.name.as_str()) {
         let ok = ks.iter().all(|&k| {
@@ -543,12 +464,7 @@ fn prune_fn(f: &IrFunction, cands: &Cands, writes: &HashMap<String, Vec<usize>>,
             refused.insert(f.name.to_string());
         }
     }
-    // A var the move-mode convention writes back (a `mut` position of
-    // a non-candidate) holds a borrowed payload of the returned tuple
-    // afterwards, not a buffer of its own to lend.
     let mut ok_vars = lendable_vars(f, writes);
-    // A candidate's own in-out param passed `body_uses_ok`: every
-    // closure that captures it only reads it for one call's length.
     for &k in cands.get(f.name.as_str()).into_iter().flatten() {
         ok_vars.insert(f.params[k].var);
     }
@@ -564,8 +480,6 @@ fn prune_fn(f: &IrFunction, cands: &Cands, writes: &HashMap<String, Vec<usize>>,
     }
 }
 
-/// Every exit of an in-out function hands its slots back: a `Consume` of each
-/// before every `Return` and at the end of the body.
 pub(crate) fn hand_back(ops: Vec<crate::Op>, slots: &BTreeSet<crate::ValueId>) -> Vec<crate::Op> {
     if slots.is_empty() {
         return ops;
@@ -582,17 +496,13 @@ pub(crate) fn hand_back(ops: Vec<crate::Op>, slots: &BTreeSet<crate::ValueId>) -
 }
 
 thread_local! {
-    /// The in-out param values of the function being rendered.
     static RENDERING: RefCell<BTreeSet<crate::ValueId>> = const { RefCell::new(BTreeSet::new()) };
 }
 
-/// Is `v` an in-out param of the function being rendered (a `&mut T` name)?
 pub(crate) fn is_rendering_inout(v: crate::ValueId) -> bool {
     RENDERING.with(|s| s.borrow().contains(&v))
 }
 
-/// The in-out params of one function's render; the enclosing render's set
-/// comes back when dropped.
 pub(crate) struct RenderScope(BTreeSet<crate::ValueId>);
 
 impl RenderScope {
@@ -609,7 +519,6 @@ impl Drop for RenderScope {
     }
 }
 
-/// The values `func` lends to an in-out param of a call.
 pub(crate) fn lent_values(func: &crate::MirFunction) -> Vec<crate::ValueId> {
     let mut out = Vec::new();
     for op in &func.ops {
@@ -626,14 +535,6 @@ pub(crate) fn lent_values(func: &crate::MirFunction) -> Vec<crate::ValueId> {
     out
 }
 
-/// Whether the field `place` (`v0.fK`) of the in-out param `base`, read at
-/// `ops[at]`, may move out of the caller's record: on the straight path
-/// after `at` the place is rebound whole (`SetLocal`) before anything reads
-/// that field again, reads the record other than through the addresses of
-/// its other fields, or hands it back. The spread rebind of a field write
-/// (`p.f = op(p.f, ..)` ≡ `p = { ...p, f: op(p.f, ..) }`) is this shape: each
-/// field leaves the old record once, into the op or the new record, and
-/// `*p = ..` writes the new one over what is left.
 pub(crate) fn field_moves_out(func: &crate::MirFunction, at: usize, base: crate::ValueId, place: &str) -> bool {
     use crate::Op;
     if !func.inout_params.contains(&base) {
@@ -645,7 +546,6 @@ pub(crate) fn field_moves_out(func: &crate::MirFunction, at: usize, base: crate:
     let offset = i64::from(crate::lower::layout::BLOCK_HEADER) + k * i64::from(crate::lower::layout::SLOT_SIZE);
     let consts: HashMap<crate::ValueId, i64> =
         func.ops.iter().filter_map(|op| if let Op::ConstInt { dst, value } = op { Some((*dst, *value)) } else { None }).collect();
-    // Address values rooted at `base` → their byte offset into the block.
     let mut addrs: HashMap<crate::ValueId, Option<i64>> = HashMap::new();
     let mut reads = Vec::new();
     for op in &func.ops[at + 1..] {
@@ -664,8 +564,6 @@ pub(crate) fn field_moves_out(func: &crate::MirFunction, at: usize, base: crate:
                 addrs.insert(*dst, at_off);
                 continue;
             }
-            // The hand-back is a read by the caller; the release of the old
-            // record before the rebind frees what the moves left.
             Op::Consume { v } | Op::Borrow { v } if *v == base => return false,
             _ if crate::render_native_move::bookkeeping(op) => continue,
             _ => {}
@@ -675,8 +573,6 @@ pub(crate) fn field_moves_out(func: &crate::MirFunction, at: usize, base: crate:
         if reads.contains(&base) {
             return false;
         }
-        // A read through an address of the moved field, or of an address
-        // whose offset is unknown, sees the emptied slot.
         if reads.iter().any(|r| addrs.get(r).is_some_and(|o| o.is_none_or(|o| o == offset))) {
             return false;
         }

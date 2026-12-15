@@ -1,7 +1,3 @@
-//! Hold the emitted `$copy` helper to Rust's `copy_within` (memmove) for
-//! every length on either side of its 16-byte inline cutoff, every source
-//! and destination alignment, an overlapping move toward lower addresses,
-//! and blocks that end at the last byte of linear memory.
 use wasm_encoder::{
     CodeSection, ExportKind, ExportSection, FunctionSection, MemorySection, MemoryType, Module,
     TypeSection, ValType,
@@ -56,10 +52,6 @@ impl Probe {
         Probe { store, memory, copy }
     }
 
-    /// Fill `[lo, lo + span)` with a pattern no two cases share, run
-    /// `$copy(dst, src, len)`, and compare the whole window with the same
-    /// move done by `copy_within` — a byte written outside the destination
-    /// fails the case as surely as a byte missing from it.
     fn check(&mut self, lo: usize, span: usize, dst: usize, src: usize, len: usize, seed: usize) {
         let mut expected: Vec<u8> = (0..span).map(|i| ((i * 151 + seed * 37 + 11) % 251) as u8).collect();
         self.memory.write(&mut self.store, lo, &expected).expect("the window is inside the memory");
@@ -81,7 +73,6 @@ fn emitted_copy_matches_memmove_for_disjoint_blocks_at_every_alignment() {
         for s in 0..8 {
             for d in 0..8 {
                 seed += 1;
-                // destination below the source and above it
                 p.check(1024, 2048, 1024 + 8 + d, 2048 + s, len, seed);
                 p.check(1024, 2048, 2048 + d, 1024 + 8 + s, len, seed);
             }
@@ -109,9 +100,7 @@ fn emitted_copy_reads_and_writes_no_byte_past_the_end_of_memory() {
     let mut p = Probe::new();
     for len in 0..=40 {
         let lo = PAGE - 256;
-        // source ends at the last byte of memory
         p.check(lo, 256, lo + 8, PAGE - len, len, len);
-        // destination ends at the last byte of memory
         p.check(lo, 256, PAGE - len, lo + 8, len, len + 100);
     }
 }

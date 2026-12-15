@@ -1,16 +1,3 @@
-//! `[permissions]` bound every route (the #4151–#4159 audit).
-//!
-//! Three gaps let a program the manifest forbids run:
-//! - the manifest was read from the working directory, not the entry file's
-//!   project, so `almide run proj/src/main.almd` from elsewhere had none;
-//! - `almide check` lowered only the entry file, so an operation inside a
-//!   user module was never charged;
-//! - the wasm test lane (`almide test --target wasm`, and the wasm-first
-//!   default) ran the test without consulting the manifest.
-//!
-//! Each route is refused under `allow = ["IO", "Abort"]` for a file read,
-//! and the control grants `FS` and sees the same program pass.
-
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -44,23 +31,17 @@ fn text(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// `(working directory, args)` for each route.
 fn routes(root: &Path) -> Vec<(std::path::PathBuf, Vec<&'static str>)> {
     let proj = root.join("proj");
     let elsewhere = root.join("elsewhere");
     vec![
-        // The entry file's project, from outside it.
         (elsewhere.clone(), vec!["check", "../proj/src/main.almd"]),
         (elsewhere.clone(), vec!["run", "../proj/src/main.almd"]),
         (elsewhere.clone(), vec!["run", "../proj/src/main.almd", "--target", "wasm"]),
         (elsewhere, vec!["../proj/src/main.almd", "--target", "rust"]),
-        // `check` judges the module's function.
         (proj.clone(), vec!["check", "src/main.almd"]),
-        // #4815: `check --json` (the MCP `almide_check`) and `check --effects`
-        // judge it too.
         (proj.clone(), vec!["check", "src/main.almd", "--json"]),
         (proj.clone(), vec!["check", "src/main.almd", "--effects"]),
-        // Both test lanes.
         (proj.clone(), vec!["test", "src/reads_test.almd"]),
         (proj, vec!["test", "src/reads_test.almd", "--target", "wasm"]),
     ]
@@ -79,8 +60,6 @@ fn every_route_applies_the_entry_files_permissions() {
     }
 }
 
-/// The control: granting `FS` admits the same program on every route (the
-/// test's assertion then fails on the file's contents, which is the read).
 #[test]
 fn granting_fs_admits_every_route() {
     let td = tempfile::TempDir::new().unwrap();
@@ -97,11 +76,6 @@ fn granting_fs_admits_every_route() {
     }
 }
 
-/// #4829: a manifest `parse_toml` refuses was read as "no manifest", so its
-/// `[permissions]` were dropped and the program ran unbounded. Each way it
-/// can fail — a hyphenated name, a non-list `native`, a key written twice
-/// (checked from outside the project, where the working-directory gate does
-/// not see it) — now ends every route with the manifest's error.
 #[test]
 fn a_manifest_that_does_not_parse_refuses_every_route() {
     let cases = [

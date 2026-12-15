@@ -1,0 +1,2 @@
+expects_error = "module 'wasmhost' not found"
+hint_substring = "Create wasmhost.almd"

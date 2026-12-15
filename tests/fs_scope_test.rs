@@ -1,17 +1,3 @@
-//! #4022: file access bounded by directory, on both targets.
-//!
-//! - The rooted family (`fs.open_root`, `fs.root_*`, C-392) refuses a path
-//!   that leaves its root through a symlink anywhere along it with the same
-//!   `fs: path escapes root: <path>` on native and on the embedded wasm host.
-//!   The stdlib cannot make a symlink, so the tree is built here;
-//!   `spec/wasm_cross/fs_root_escape.almd` holds the `..` and absolute cases.
-//! - `[permissions] fs` (C-393) bounds every fs call of the program: a path
-//!   whose resolved place (symlinks followed) lies outside the granted roots
-//!   is refused with `fs: "<path>" is outside [permissions] fs`, the
-//!   predicates answer false, and both targets print the same bytes. Without
-//!   the key nothing is bounded, as before.
-//! - The p3 component host (a program naming the full-response http family)
-//!   preopens only the granted roots, not `/`.
 use std::path::Path;
 use std::process::Command;
 
@@ -53,9 +39,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A project dir `proj/` with `data/sub/a.txt`, `data/link -> ../../outside`,
-/// `data/flink -> outside/s.txt`, a dangling `data/dangling`, and the probe;
-/// `outside/s.txt` beside it.
 fn tree(manifest: Option<&str>) -> (tempfile::TempDir, std::path::PathBuf) {
     let t = tempfile::tempdir().expect("scratch");
     let base = std::fs::canonicalize(t.path()).expect("canonical scratch");
@@ -114,7 +97,6 @@ fn a_symlink_inside_a_root_pointing_outside_is_refused_alike_on_both_targets() {
         "link exists: err fs: path escapes root: flink",
         "link remove: err fs: path escapes root: flink",
         "dotdot: err fs: path escapes root: sub/../../outside/s.txt",
-        // No `fs` key: the plain calls are not bounded, as before.
         "plain outside: ok secret",
         "plain link: ok secret",
         "exists outside: true",
@@ -126,10 +108,6 @@ fn a_symlink_inside_a_root_pointing_outside_is_refused_alike_on_both_targets() {
     assert!(proj.join("data/flink").is_symlink(), "a refused rooted remove took the link");
 }
 
-/// #4084: the stock-runtime artifact (`almide build --target wasm`, the p1 fs
-/// service) refuses the same symlinks with the same bytes: its walk opens
-/// each segment from the previous directory's descriptor with lookupflags 0.
-/// Needs the `wasmtime` CLI; without it the leg is reported and skipped.
 #[test]
 fn the_stock_wasm_artifact_refuses_rooted_symlinks_alike() {
     let (_t, proj) = tree(None);
@@ -149,8 +127,6 @@ fn the_stock_wasm_artifact_refuses_rooted_symlinks_alike() {
         eprintln!("SKIP: no wasmtime CLI on PATH");
         return;
     };
-    // The rooted lines only: a plain call through an absolute link is the
-    // stock runtime's own preopen bound (cap-std refuses it), not the root's.
     let rooted = |s: &str| s.lines().filter(|l| !l.starts_with("plain ")).map(str::to_string).collect::<Vec<_>>();
     let stock = String::from_utf8_lossy(&o.stdout).to_string();
     assert_eq!(rooted(&stock), rooted(&native), "stderr: {}", String::from_utf8_lossy(&o.stderr));
@@ -168,13 +144,24 @@ fn permissions_fs_bounds_every_fs_call_alike_on_both_targets() {
         "plain link: err fs: \"data/link/s.txt\" is outside [permissions] fs",
         "plain dangling: err fs: \"data/dangling\" is outside [permissions] fs",
         "exists outside: false",
-        // Every call is judged by where its path leads, the no-follow
-        // predicate included: a link that points out cannot be asked about.
         "is_symlink link: false",
     ] {
         assert!(native.lines().any(|l| l == line), "missing `{line}` in:\n{native}");
     }
     assert!(!proj.join("../outside/made-through-link.txt").exists(), "a write followed a dangling link out");
+}
+
+#[test]
+fn a_refused_path_is_written_with_its_control_characters_escaped_on_both_targets() {
+    let (_t, proj) = tree(Some("[package]\nname = \"proj\"\n\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"./data\"] }\n"));
+    std::fs::write(
+        proj.join("main.almd"),
+        "import fs\n\neffect fn main() -> Unit = {\n  match fs.read_text(list.join([\"../a\", \"forged\\u{1b}[31m\"], \"\\n\")) {\n    ok(_) => println(\"read\"),\n    err(e) => println(e),\n  }\n}\n",
+    )
+    .expect("write");
+    for args in [&[][..], &["--target", "wasm"]] {
+        assert_eq!(run(&proj, args), "fs: \"../a\\nforged\\u{1b}[31m\" is outside [permissions] fs\n", "{args:?}");
+    }
 }
 
 const COMPONENT: &str = r#"import fs
@@ -197,10 +184,6 @@ fn the_component_host_preopens_only_the_granted_roots() {
     std::fs::write(proj.join("main.almd"), COMPONENT).expect("write");
     let wasm = run(&proj, &["--target", "wasm"]);
     assert_eq!(wasm, "false\nhello\n\nunreadable\nfalse\n", "the component host reached outside its preopens");
-    // Without the key the component host preopens the cwd and the temp dir —
-    // not `/`. (Whether the scratch tree's sibling is reachable depends on
-    // whether the platform's temp dir spells the cwd's prefix, so only the
-    // cwd read and the `/etc` read are asserted.)
     std::fs::remove_file(proj.join("almide.toml")).expect("rm manifest");
     let wasm = run(&proj, &["--target", "wasm"]);
     let lines: Vec<&str> = wasm.lines().collect();
@@ -233,11 +216,6 @@ fn test_run(dir: &Path, args: &[&str]) -> (bool, String) {
     (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
 }
 
-/// #4084: a test harness build has no `main`, and `[permissions] fs` used to
-/// hang on it — `almide test` ran unbounded. The scope is now resolved on the
-/// first fs call (native) and set for the test run (the embedded wasm host),
-/// so a test file is bounded like `almide run`, on both legs. Without the
-/// key the same file fails: the outside read succeeds.
 #[test]
 fn almide_test_is_bounded_by_permissions_fs_on_both_targets() {
     let (_t, proj) = tree(Some(READS_AND_WRITES));
@@ -279,15 +257,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// #4084: a thread flips `data/sub` between the directory and a symlink to
-/// the outside while the program reads `sub/a.txt` through its root, 3000
-/// times, on each target. The rooted call never answers the outside bytes:
-/// it holds each directory by descriptor and refuses a symlink it meets. The
-/// program also runs the pre-#4084 shape (an `is_symlink` check, then the
-/// plain read) and prints how often THAT leaked — printed, not asserted: it
-/// shows the flips landed inside the run, and depends on timing.
-/// tests/fs_beneath_core.rs (almide-rt-core) holds the deterministic
-/// version, with the swap placed between the walk's own steps.
 #[test]
 fn a_directory_flipped_to_a_symlink_during_rooted_reads_never_leaks_on_either_target() {
     let (_t, proj) = tree(None);
@@ -337,18 +306,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// #4084: under `[permissions] fs = ["./data"]`, a thread flips `data/sub`
-/// between the directory and a symlink to the outside while the program
-/// reads `data/sub/a.txt` with the PLAIN `fs.read_text`, 3000 times, on each
-/// target. The scope's check passes on the intact tree and the call then runs
-/// beneath `data`'s held descriptor, so the outside bytes are never answered:
-/// a flip that lands after the check is refused by the call itself (with the
-/// check's own refusal text). The test then runs the pre-#4084 guard shape
-/// in this process during the same flipping — resolve the path, check it is
-/// under `data`, then the plain read, 20000 times — and prints how often THAT leaked:
-/// printed, not asserted (it shows the window, and depends on timing).
-/// crates/almide-rt-core/tests/fs_scoped_core.rs holds the deterministic
-/// version, with the swap placed between the decision and the call.
 #[test]
 fn a_directory_flipped_to_a_symlink_under_permissions_fs_never_leaks_on_either_target() {
     let (_t, proj) = tree(Some(READS));
@@ -371,7 +328,6 @@ fn a_directory_flipped_to_a_symlink_under_permissions_fs_never_leaks_on_either_t
             })
         };
         let out = run(&proj, args);
-        // The pre-#4084 guard: decide on the path, then the plain call.
         let (data, path) = (proj.join("data"), proj.join("data/sub/a.txt"));
         let mut checked_leaks = 0;
         for _ in 0..20_000 {
@@ -420,9 +376,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// #4832 (C-393): `unix.listen` / `unix.connect` take a path, and the scope
-/// judges it as it judges an fs call — the same refusal on both targets, and
-/// no socket file outside the granted directories.
 #[test]
 fn unix_socket_paths_are_bounded_by_permissions_fs_on_both_targets() {
     let mut outs = Vec::new();
@@ -454,9 +407,6 @@ effect fn main() -> Unit = match unix.shm_create(8) {
 }
 "#;
 
-/// C-393: `unix.shm_create` takes no path; it is judged by the directory its
-/// unnamed file is made in — `$XDG_RUNTIME_DIR` when that names a directory,
-/// else the temp dir — with the same refusal on both targets.
 #[test]
 fn shm_create_is_bounded_by_permissions_fs_on_both_targets() {
     let mut outs = Vec::new();
@@ -464,7 +414,6 @@ fn shm_create_is_bounded_by_permissions_fs_on_both_targets() {
         let (_t, proj) = tree(Some(WRITES));
         std::fs::write(proj.join("main.almd"), SHM).expect("write");
         let base = proj.parent().expect("base").to_path_buf();
-        // A directory no test author named: the decision cannot be a list.
         let outside = base.join(novel::ident("rundir"));
         let inside = proj.join("data").join(novel::ident("rt"));
         std::fs::create_dir_all(&outside).expect("mkdir");
@@ -481,9 +430,6 @@ fn shm_create_is_bounded_by_permissions_fs_on_both_targets() {
     assert_eq!(outs[0], outs[1], "native and wasm differ");
 }
 
-/// net.unix-path-unscoped (C-393): a socket path in a directory no test
-/// author named, outside the grant, is refused on both targets before any
-/// socket file is made; the same fresh name inside the grant binds.
 #[test]
 fn novel_a_socket_path_in_a_fresh_directory_outside_the_grant_is_refused() {
     let mut outs = Vec::new();

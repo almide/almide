@@ -1,15 +1,3 @@
-//! Sequential stdin composition across the whole read family (#1598's io
-//! tail): `read_byte` / `read_line` / `read_n_bytes` / `read_all` share ONE
-//! stdin cursor on the structural wasm leg (host op 35 — incremental take)
-//! exactly as native's shared stdin handle, so interleaved reads see the
-//! stream in order. Before this, the leg's only stdin op drained the whole
-//! stream on first read: `read_n_bytes(3)` answered EVERYTHING and a second
-//! read answered nothing, and read_line/read_byte walled to the incumbent.
-//!
-//! Stdin-reading programs cannot live in the spec suites (the harness does
-//! not pipe per-file stdin), so this Command-with-stdin test is the
-//! executable evidence, the io_read_all_test pattern.
-
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -36,7 +24,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// CRLF + LF lines, a byte prefix, an unterminated tail, then EOF probes.
 const STDIN: &str = "ABCDone\r\ntwo\nrest-bytes";
 
 const EXPECTED: &str =
@@ -82,8 +69,6 @@ fn stdin_reads_compose_on_one_cursor_native_and_structural() {
     assert_eq!(code, 0, "native run failed:\n{stderr}");
     assert_eq!(native, EXPECTED, "native output drifted from the pinned contract");
 
-    // Forced-structural: a wall is a hard error, so success proves the
-    // structural leg itself served every read off its op-35 cursor.
     let (code, wasm, stderr) = run_with_stdin(&file, true, STDIN);
     assert_eq!(
         code, 0,

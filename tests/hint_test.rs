@@ -1,8 +1,6 @@
 use almide::lexer::{Token, TokenType};
 use almide::parser::hints::*;
 
-// ---- Helpers ----
-
 fn tok(tt: TokenType, value: &str) -> Token {
     Token { token_type: tt, value: value.to_string(), line: 1, col: 1, end_col: 1 + value.len(), raw: None }
 }
@@ -32,10 +30,6 @@ fn assert_no_hint(ctx: &HintContext) {
         result.map(|r| r.hint).unwrap_or_default()
     );
 }
-
-// ============================================================
-// missing_comma
-// ============================================================
 
 #[test]
 fn missing_comma_list_int() {
@@ -85,10 +79,6 @@ fn missing_comma_not_triggered_wrong_scope() {
     let ctx = HintContext { expected: None, got: &got, prev: None, next: None, scope: HintScope::Block };
     assert_no_hint(&ctx);
 }
-
-// ============================================================
-// operator
-// ============================================================
 
 #[test]
 fn operator_pipe_pipe() {
@@ -145,10 +135,6 @@ fn operator_angle_vs_bracket() {
     let ctx = HintContext { expected: Some(TokenType::RParen), got: &got, prev: None, next: None, scope: HintScope::Expression };
     assert_hint_match(&ctx, "[]");
 }
-
-// ============================================================
-// keyword_typo
-// ============================================================
 
 #[test]
 fn keyword_typo_function() {
@@ -217,10 +203,8 @@ fn keyword_typo_return_toplevel() {
 fn keyword_typo_not_triggered_wrong_scope() {
     let got = tok(TokenType::Ident, "function");
     let ctx = HintContext { expected: None, got: &got, prev: None, next: None, scope: HintScope::Expression };
-    // keyword_typo only fires at TopLevel — expression scope should not match keyword_typo
     let result = check_hint(&ctx);
     if let Some(r) = result {
-        // May match syntax_guide instead, which is fine — just shouldn't be keyword_typo's message
         assert!(
             !r.hint.contains("'fn'") || r.message.as_deref() != Some("'function' is not a keyword in Almide"),
             "keyword_typo should not fire in Expression scope"
@@ -235,18 +219,10 @@ fn keyword_typo_import_after_decls() {
     assert_hint_match(&ctx, "imports must come before");
 }
 
-// ============================================================
-// delimiter
-// ============================================================
-
 #[test]
 fn delimiter_missing_rparen() {
     let got = tok(TokenType::Ident, "x");
     let ctx = HintContext { expected: Some(TokenType::RParen), got: &got, prev: None, next: None, scope: HintScope::Expression };
-    // operator.rs might catch RParen+LAngle, but plain Ident should go to delimiter
-    // Actually operator catches RParen+LAngle specifically; for other got types, delimiter fires
-    // But operator has Else catch-all for RParen... no, only RParen+LAngle. Let me check.
-    // operator: (RParen, LAngle) → generics hint. Other RParen cases fall through to delimiter.
     assert_hint_match(&ctx, "')'");
 }
 
@@ -284,10 +260,6 @@ fn delimiter_no_match_for_unknown() {
     let ctx = HintContext { expected: Some(TokenType::Colon), got: &got, prev: None, next: None, scope: HintScope::Expression };
     assert_no_hint(&ctx);
 }
-
-// ============================================================
-// syntax_guide
-// ============================================================
 
 #[test]
 fn syntax_guide_return() {
@@ -351,7 +323,6 @@ fn syntax_guide_let_mut_needs_let_prev() {
     let prev = tok(TokenType::Ident, "x");
     let got = tok(TokenType::Mut, "mut");
     let ctx = HintContext { expected: Some(TokenType::Mut), got: &got, prev: Some(&prev), next: None, scope: HintScope::Block };
-    // "mut" after a non-let token should not trigger the let mut hint
     let result = check_hint(&ctx);
     if let Some(r) = result {
         assert!(
@@ -380,21 +351,10 @@ fn syntax_guide_block_scope() {
 fn syntax_guide_not_triggered_wrong_scope() {
     let got = tok(TokenType::Ident, "return");
     let ctx = HintContext { expected: None, got: &got, prev: None, next: None, scope: HintScope::TopLevel };
-    // TopLevel "return" is handled by keyword_typo, not syntax_guide
-    // Either way a hint should fire — just verifying it works
     let result = check_hint(&ctx);
     assert!(result.is_some(), "should hint about return at top level too");
 }
 
-// ============================================================
-// Phase 4: new syntax_guide hints
-// ============================================================
-
-/// #1590: `self` is a LEGAL identifier (the bare receiver parameter and
-/// every convention-method-body use), so the hint system must NOT reject
-/// it — the old entry fired on `match self { … }` and called a valid
-/// spelling "not valid in Almide". Misuse outside a method is the
-/// checker's E003, not a parser rejection.
 #[test]
 fn syntax_guide_self_is_not_rejected() {
     let got = tok(TokenType::Ident, "self");
@@ -472,10 +432,6 @@ fn syntax_guide_lambda() {
     assert_hint_match(&ctx, "(x) => expr");
 }
 
-// ============================================================
-// Phase 4: operator — |x| closure via next token
-// ============================================================
-
 #[test]
 fn operator_pipe_closure_with_next() {
     let got = tok(TokenType::Pipe, "|");
@@ -507,20 +463,12 @@ fn operator_pipe_no_closure_with_non_ident_next() {
     assert_no_hint(&ctx);
 }
 
-// ============================================================
-// Phase 4: operator — semicolons
-// ============================================================
-
 #[test]
 fn operator_semicolon() {
     let got = tok(TokenType::Semicolon, ";");
     let ctx = HintContext { expected: None, got: &got, prev: None, next: None, scope: HintScope::Expression };
     assert_hint_match(&ctx, "newlines");
 }
-
-// ============================================================
-// Phase 4: catalog
-// ============================================================
 
 #[test]
 fn catalog_has_all_modules() {

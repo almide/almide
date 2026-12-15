@@ -1,12 +1,3 @@
-//! Which runtime symbols a program CALLS, read from the IR (#3486).
-//!
-//! The CLI used to ask the generated Rust text — `rs_code.contains(
-//! "almide_rt_prim_budget_")` — whether a program uses the metered prims, and a
-//! user string literal is emitted into that text verbatim: `println(
-//! "almide_rt_prim_budget_x")` refused a working program on the native
-//! fallback. A `RuntimeCall` node is built only by the compiler, so its symbol
-//! is a fact a literal cannot forge.
-
 use crate::visit::{walk_expr, IrVisitor};
 use crate::{IrExpr, IrExprKind, IrFunction, IrProgram, IrTopLet};
 use almide_lang::types::Ty;
@@ -93,9 +84,6 @@ pub enum MeteredBoundary {
 pub fn metered_boundary(ty: &Ty) -> Option<MeteredBoundary> {
     use almide_lang::types::constructor::TypeConstructorId as C;
     match ty {
-        // Float is NOT spliced: the v1 region render types a Float region's
-        // locals as `i64` (`wrapping_add` on an f64, #3782), so a Float region
-        // takes the codegen meter instead — the same meter as wasm.
         Ty::Int => Some(MeteredBoundary::Same),
         Ty::Bool => Some(MeteredBoundary::Bool),
         Ty::String => Some(MeteredBoundary::Str),

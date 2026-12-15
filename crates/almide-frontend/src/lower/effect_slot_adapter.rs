@@ -1,17 +1,3 @@
-// The effect-slot ok(...) adapter (#1148). `include!`d by
-// expressions_access.rs (the 800-line file budget); it shares that file's
-// scope and imports.
-
-/// A PURE fn value flowing into an `effect (A) -> B` slot must become a
-/// carrier-returning closure — the slot's runtime shape is
-/// `(A) -> Result[B, String]` (ALS-M15, #1148). Wraps the value as
-/// `(a0..an) => ok(value(a0..an))`. No-op when the slot is not an effect
-/// slot (read through its alias: `HttpHandler`) or the value already returns
-/// the carrier (a named effect fn's value, which the checker bakes —
-/// `fn_value_ty`). A value that is an `if` / `match` / block is adapted ARM by
-/// arm: one arm may already be an effect handler while another is a pure
-/// lambda, and the branch as a whole then types as the effect handler, so a
-/// whole-value check would leave the pure arm unwrapped.
 pub(super) fn adapt_fn_value_to_effect_slot(ctx: &mut LowerCtx, val: IrExpr, slot: &Ty) -> IrExpr {
     let slot = ctx.env.resolve_named(slot);
     if !matches!(slot, Ty::Fn { is_effect: true, .. }) {
@@ -20,7 +6,6 @@ pub(super) fn adapt_fn_value_to_effect_slot(ctx: &mut LowerCtx, val: IrExpr, slo
     adapt_arms_to_effect_slot(ctx, val)
 }
 
-/// A pure fn type that does not already return the carrier.
 fn needs_carrier(ty: &Ty) -> bool {
     matches!(ty, Ty::Fn { ret, is_effect: false, .. } if !ret.is_result())
 }
@@ -59,7 +44,6 @@ fn adapt_boxed(ctx: &mut LowerCtx, slot: &mut Box<IrExpr>) {
     **slot = adapt_arms_to_effect_slot(ctx, slot.as_ref().clone());
 }
 
-/// `(a0..an) => ok(val(a0..an))` for a pure fn value; anything else unchanged.
 fn wrap_in_carrier(ctx: &mut LowerCtx, val: IrExpr) -> IrExpr {
     if !needs_carrier(&val.ty) {
         return val;

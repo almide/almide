@@ -1,10 +1,3 @@
-//! #1423 stage 3 — the check-time availability diagnostic (E081): a call
-//! to a declared BOTH-LEGS-wall fn on `--target wasm` errs at check time
-//! with the reason (and alternative where declared), instead of the late
-//! generic render wall. E081 fires only on the wasm target and lives in
-//! the BUILD path, so it is pinned here rather than through the
-//! check-harness fixtures (the E054 precedent).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -57,7 +50,6 @@ fn declared_unavailable_call_errs_at_check_time_with_the_reason() {
         "must point at the availability matrix:\n{log}"
     );
 
-    // The native target is untouched.
     let o = Command::new(almide_bin())
         .args(["check", src.to_str().unwrap()])
         .output()

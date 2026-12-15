@@ -1,3 +1,5 @@
+// @module(description = "integer utilities", effects = "pure")
+//
 // int — bundled-Almide stdlib module (Stdlib Declarative Unification Stage 2).
 //
 // All int fns live here as pure-Almide declarations. Each routes the

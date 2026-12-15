@@ -1,20 +1,3 @@
-//! The native⇄EMBEDDED-lane cross net (#1710 increment 1). The stock
-//! sweeps (`spec/wasm_cross` + the WASI/browser gates) cannot cover a
-//! host op the p1 shim does not serve — the build-path op audit refuses
-//! those artifacts by design. This net covers the lane those fns DO run
-//! on: every `spec/embedded_cross/*.almd` fixture runs `almide run`
-//! native and `almide run --target wasm` (the embedded almide.* host)
-//! and must be byte-identical — stdout AND exit code. Deterministic by
-//! construction: the fixtures probe closed ports and invalid names, no
-//! live network.
-//!
-//! The reference interpreter is the third vote where it can evaluate a
-//! fixture (`embedded_lane_fixtures_the_interpreter_evaluates_match_native`):
-//! it runs the linked IR before any target lowering, so an answer both
-//! targets share through a common pass does not pass it.
-
-// interp_leg.rs also serves the wasm_cross oracle and its ledger; this net
-// reads the single-fixture entry only.
 #![allow(dead_code)]
 
 use std::path::Path;
@@ -37,9 +20,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// C-462: the corpus runs whose wasm certificate is still INCOMPLETE, as
-/// proofs/incomplete-verification.toml lists them for `route` — those carry
-/// `--allow-incomplete-verification`, every other run is refused if it is.
 fn incomplete_allowed(route: &str) -> Vec<String> {
     let ledger = Path::new(env!("CARGO_MANIFEST_DIR")).join("proofs/incomplete-verification.toml");
     let text = std::fs::read_to_string(&ledger).expect("proofs/incomplete-verification.toml");
@@ -68,19 +48,14 @@ fn embedded_lane_fixtures_match_native_byte_for_byte() {
         if path.extension().and_then(|e| e.to_str()) != Some("almd") {
             continue;
         }
-        // A fixture that never returns fails here by name (120 s per run,
-        // build included) instead of holding the job until its timeout.
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let run = |extra: &[&str]| {
             let mut c = Command::new(almide_bin());
             c.arg("run").arg(&path).args(extra);
             capped_run::output_capped(c, Duration::from_secs(120))
                 .unwrap_or_else(|e| panic!("{} {:?}: {e}", path.display(), extra))
         };
-        // #4350: a fixture that does not check fails the same way on both
-        // legs (empty stdout, exit 1), so the comparison below would pass
-        // and prove nothing. Check it first: it must check clean unless its
         // own header declares it a compile-error fixture (`// @check-error:`).
-        let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let mut check = Command::new(almide_bin());
         check.arg("check").arg(&path);
         let checked_out = capped_run::output_capped(check, Duration::from_secs(120))
@@ -105,7 +80,6 @@ fn embedded_lane_fixtures_match_native_byte_for_byte() {
         let rel = format!("spec/embedded_cross/{}", path.file_name().expect("name").to_string_lossy());
         let wasm = if incomplete.contains(&rel) {
             let out = run(&["--target", "wasm", "--allow-incomplete-verification"]);
-            // A listed run that certifies now is a stale row (C-462).
             if !String::from_utf8_lossy(&out.stderr).contains("warning[verification-incomplete]") {
                 refused.push(format!("{name}: listed in proofs/incomplete-verification.toml but its run is no longer INCOMPLETE — delete the row and lower the ceiling"));
             }
@@ -140,9 +114,6 @@ fn embedded_lane_fixtures_match_native_byte_for_byte() {
     );
 }
 
-/// The interpreter's answer for one fixture, or a skip when it is still
-/// running at the cap: an in-process evaluation cannot be killed, so the wait
-/// is what ends.
 fn interp_capped(source: &str, cap: Duration) -> InterpLeg {
     let (done, answer) = std::sync::mpsc::channel();
     let source = source.to_string();
@@ -154,28 +125,12 @@ fn interp_capped(source: &str, cap: Duration) -> InterpLeg {
         .unwrap_or_else(|_| InterpLeg::Skip(format!("the interpreter was still running after {}s", cap.as_secs())))
 }
 
-/// The fixtures on which the interpreter is known to dissent from native,
-/// each with the open issue that tracks it. Held both ways: a dissent that is
-/// not listed fails, and so does a listed fixture once the interpreter
-/// agrees — delete its row then. No fixture is listed today.
 const KNOWN_DISSENT: &[(&str, &str)] = &[];
 
-/// The modules a fixture imports, read from its `import` lines.
 fn imports(source: &str) -> Vec<&str> {
     source.lines().filter_map(|l| l.trim().strip_prefix("import ")).map(|m| m.split_whitespace().next().unwrap_or("")).collect()
 }
 
-/// The third vote on the embedded lane. The test above holds the embedded
-/// host to native; here the reference interpreter, which evaluates the linked
-/// IR before any target lowering, must print what native prints and exit as
-/// it exits wherever it evaluates the fixture at all. Most of this corpus
-/// reaches sockets, subprocesses or http, which the interpreter does not
-/// serve: it abstains there, by its own report, and each abstain is listed.
-///
-/// A fixture that imports `kv` may not abstain (C-467, C-468, C-471): the
-/// interpreter restates the store (crates/almide-interp/src/kv_bridge.rs)
-/// apart from the one native and the embedded host share, and that second
-/// implementation is the vote those contracts cite.
 #[cfg_attr(debug_assertions, ignore = "embedded-cross sweep is release-only (CI: release-shape job)")]
 #[test]
 fn embedded_lane_fixtures_the_interpreter_evaluates_match_native() {
@@ -255,11 +210,6 @@ fn embedded_lane_fixtures_the_interpreter_evaluates_match_native() {
     );
 }
 
-/// #4996: the interpreter answers `fs.stat` itself, with the lines native
-/// prints. The sweep above passes on a fixture the interpreter abstains on,
-/// so this holds the fixture that was its one known dissent to a vote: it
-/// must run to the end, and its `fs.stat` lines are read here. In-process,
-/// so it runs in a debug build too; the errno text is the unix one.
 #[cfg(unix)]
 #[test]
 fn the_interpreter_votes_on_the_fs_stat_fixture_with_the_lines_native_prints() {
@@ -280,8 +230,6 @@ fn the_interpreter_votes_on_the_fs_stat_fixture_with_the_lines_native_prints() {
     }
 }
 
-/// The first line on which two outputs differ (a missing line reads as
-/// `<end>`), so a divergence past line 1 names itself.
 fn first_difference(a: &[u8], b: &[u8]) -> (String, String) {
     let (a, b) = (String::from_utf8_lossy(a), String::from_utf8_lossy(b));
     let (mut la, mut lb) = (a.lines(), b.lines());
@@ -295,8 +243,6 @@ fn first_difference(a: &[u8], b: &[u8]) -> (String, String) {
 }
 
 /// A compile-error fixture says so in its own header: a `// @check-error:`
-/// line naming the error it expects (#4350). Read from the file, never from a
-/// list of names here.
 fn declares_check_error(source: &str) -> bool {
     source.lines().any(|l| l.trim_start().starts_with("// @check-error:"))
 }

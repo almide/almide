@@ -1,28 +1,8 @@
-//! The self-host procedure checker — the Rust mirror of `proofs/RoutineProcs.v`'s
-//! `pcheck` / `procs_ok` through `proofs/RoutineProcsCert.v`'s byte format
-//! (#4005 A4 items 4–5).
-//!
-//! A stretch of the program's `bounds` witness that begins with `P` is one
-//! procedure: `P<id>{ groups | known | counts | nonneg | body }` (bounds.rs
-//! hands it here). The witness's procedures form one table keyed by id; the
-//! witness is accepted when no id repeats and every body is accepted under
-//! its precondition, each call proving its callee's. Body items:
-//!
-//! - `hX,O,W` / `HX,O,W`, `aX,S,O,W` / `wX,S,O,W`, `nN,X,S` — as RoutineBounds;
-//! - `cX,N,S` / `CX,N,S` — the unsigned / signed test; `eX,N,S` / `EX,N,S` — a
-//!   loop's exit test, unsigned / signed;
-//! - `sX`, `kX,C` (X := C), `tX,Y,C,S` (X := Y + C);
-//! - `L{ … }`, `B{ … | … }`, `F<id>{ P:X … }` (a call, callee slot : caller slot).
-//!
-//! Coq's program is a continuation chain; here it is the flat item list
-//! walked with a loop (an exit's state met with the sequence's final one, as
-//! rbounds.rs does), every number a normalized decimal (`Nat`).
-
 use crate::nat::Nat;
 use std::collections::BTreeSet;
 
-type Fact = (Nat, Nat); // (slot, stride)
-type Count = (Nat, Nat, Nat); // (count, representative slot, stride)
+type Fact = (Nat, Nat);
+type Count = (Nat, Nat, Nat);
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Item {
@@ -39,8 +19,6 @@ pub(crate) enum Item {
     Call(Nat, Vec<(Nat, Nat)>),
 }
 
-/// One procedure: groups (slot, representative), known, counts (count,
-/// parameter slot, stride), not-negative slots, body.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Proc {
     groups: Vec<(Nat, Nat)>,
@@ -82,13 +60,11 @@ fn nums(s: &[u8], mut i: usize, k: usize) -> Option<(Vec<Nat>, usize)> {
     Some((out, i))
 }
 
-/// `expect c`: whitespace, then `c`.
 fn expect(s: &[u8], i: usize, c: u8) -> Option<usize> {
     let i = skip(s, i);
     (s.get(i) == Some(&c)).then_some(i + 1)
 }
 
-/// `seq_at item`: items up to the first `|` or `}` (not consumed).
 fn seq_at<T>(s: &[u8], mut i: usize, item: impl Fn(&[u8], usize) -> Option<(T, usize)>) -> Option<(Vec<T>, usize)> {
     let mut out = Vec::new();
     loop {
@@ -121,8 +97,6 @@ fn triple_item(s: &[u8], i: usize) -> Option<(Count, usize)> {
     Some(((a, b, c), e))
 }
 
-/// `pprog_at`: the items from `i` to the first `}`, `|` or `;` (not
-/// consumed) or the end.
 fn pprog_at(s: &[u8], mut i: usize) -> Option<(Vec<Item>, usize)> {
     let mut items = Vec::new();
     loop {
@@ -200,8 +174,6 @@ fn pprog_at(s: &[u8], mut i: usize) -> Option<(Vec<Item>, usize)> {
     }
 }
 
-/// One procedure after its `P`: its id, its entry, and the index past it
-/// (trailing whitespace skipped).
 pub(crate) fn parse_proc(s: &[u8], i: usize) -> Option<((Nat, Proc), usize)> {
     let (id, e) = number(s, i)?;
     let i = expect(s, e, b'{')?;
@@ -236,7 +208,6 @@ fn in_hdr(o: &Nat, w: &Nat) -> bool {
     positive(w) && o.add(w) <= Nat::from_digits(b"12")
 }
 
-/// `gof`: the slot's representative (its first group pair), else itself.
 fn gof(gs: &[(Nat, Nat)], x: &Nat) -> Nat {
     gs.iter().find(|(a, _)| a == x).map_or_else(|| x.clone(), |(_, r)| r.clone())
 }
@@ -306,8 +277,6 @@ fn plook<'a>(p: &'a Table, f: &Nat) -> Option<&'a Proc> {
     p.iter().find(|(id, _)| id == f).map(|(_, d)| d)
 }
 
-/// `pre_met`: the caller (groups `gs`, state `st`) proves the callee's
-/// precondition of the slots it passes.
 fn pre_met(gs: &[(Nat, Nat)], st: &St, args: &[(Nat, Nat)], callee: &Proc) -> bool {
     let agree = args.iter().all(|a1| {
         args.iter().all(|a2| gof(&callee.groups, &a1.0) != gof(&callee.groups, &a2.0) || gof(gs, &a1.1) == gof(gs, &a2.1))
@@ -321,8 +290,6 @@ fn pre_met(gs: &[(Nat, Nat)], st: &St, args: &[(Nat, Nat)], callee: &Proc) -> bo
         && callee.nonneg.iter().all(|y| amap(args, y).is_some_and(|x| st.nonneg(x)))
 }
 
-/// `pcheck`: the state after `items`, or `None` when an access is not
-/// justified.
 fn pcheck(p: &Table, gs: &[(Nat, Nat)], mut st: St, items: &[Item]) -> Option<St> {
     let mut left: Vec<St> = Vec::new();
     for it in items {
@@ -395,8 +362,6 @@ fn pcheck(p: &Table, gs: &[(Nat, Nat)], mut st: St, items: &[Item]) -> Option<St
     Some(st)
 }
 
-/// The witness's procedures accepted: no id twice, every body under its
-/// precondition (`nodup_ids` and `procs_ok`).
 pub(crate) fn procs_ok(p: &Table) -> bool {
     let ids: BTreeSet<&Nat> = p.iter().map(|(id, _)| id).collect();
     ids.len() == p.len()
@@ -416,7 +381,6 @@ mod tests {
 
     const COPY: &str = "P7{ 3:2 | | 1,2,8 | 2 | B{ | C2,1,8 a2,8,0,8 t3,2,1,8 F7{1:1 2:3} } }";
 
-    // The Examples of proofs/RoutineProcsCert.v, verdict for verdict.
     #[test]
     fn the_coq_examples() {
         assert!(check_bounds_cert(b"c0 a0 c1 a1 w0 w1"));
@@ -434,20 +398,13 @@ mod tests {
         assert!(!check_bounds_cert(b"P7{ | | | | B{ }"));
     }
 
-    // RoutineProcs.v's controls, through the byte format.
     #[test]
     fn the_routine_procs_controls() {
-        // the step past its stride: the recursive call's not-negative fact fails
         assert!(!check_bounds_cert(b"P0{ 3:2 | | 1,2,8 | 2 | B{ | C2,1,8 a2,8,0,8 t3,2,16,8 F0{1:1 2:3} } }"));
-        // a count the caller does not have
         assert!(!check_bounds_cert(b"P0{ 3:2 | | 1,2,8 | 2 | B{ | C2,1,8 a2,8,0,8 t3,2,1,8 F0{1:4 2:3} } }"));
-        // the step's slot outside the counter's group
         assert!(!check_bounds_cert(b"P0{ | | 1,2,8 | 2 | B{ | C2,1,8 a2,8,0,8 t3,2,1,8 F0{1:1 2:3} } }"));
-        // a procedure reading with no test
         assert!(!check_bounds_cert(b"P0{ | | | | a0,8,0,8 }"));
-        // a header read needs nothing
         assert!(check_bounds_cert(b"P0{ | | | | h0,4,4 }"));
-        // groups agree / disagree (the caller is itself a procedure here)
         let callee = "P0{ 4:2 | | 1,2,8 | 4 | C4,1,8 a4,8,0,8 }";
         assert!(check_bounds_cert(format!("{callee} ; P1{{ 5:2 | | | | n1,2,8 k5,0 F0{{1:1 2:2 4:5}} }}").as_bytes()));
         assert!(!check_bounds_cert(format!("{callee} ; P1{{ | | | | n1,2,8 k5,0 F0{{1:1 2:2 4:5}} }}").as_bytes()));

@@ -1,14 +1,3 @@
-//! #4918: on `--target wasi` (the rustc-wasip1 leg) a stdlib fn whose
-//! runtime reaches a call wasm32-wasip1's std aborts on is refused whether or
-//! not proofs/target-availability.toml declares it — derived from the runtime
-//! source (`almide::codegen::runtime_reach`), not from a list of fn names.
-//!
-//! Novel: a fresh runtime symbol reaching `std::process::id` through a fresh
-//! helper, declared by a fresh module's fresh fn, is found; the control twin
-//! (the same shapes with the aborting call replaced by an `Unsupported`-err
-//! call) is not. The check-route test: a program reaching the derived fn is
-//! refused by `check --target wasi` with the derived reason.
-
 #[path = "support/novel.rs"]
 mod novel;
 
@@ -32,23 +21,21 @@ fn novel_a_fresh_intrinsic_reaching_an_aborting_call_is_derived_unavailable() {
         let fns = intrinsic_fns_reaching(&[(module.as_str(), src.as_str())], &reached);
         assert!(fns.contains_key(&format!("{module}.{func}")), "{call}: a fresh fn reaching it was not derived: {fns:?}");
     }
-    // The control: an err-returning platform call is served, not derived.
     let (rt, src, module, _) = shapes("std::net::TcpStream::connect(\"a:1\").map_or(0, |_| 1)");
     let reached = reaching_fns(&[("rtmod", rt.as_str())], WASIP1_ABORTING_CALLS);
     assert!(intrinsic_fns_reaching(&[(module.as_str(), src.as_str())], &reached).is_empty());
 }
 
-/// The public call that reaches each derived fn: a private leaf is never
-/// called by a program, so the route is exercised through the stdlib fn that
-/// wraps it. A derived fn with no row here fails the test — the table cannot
-/// fall behind the derivation.
 const PUBLIC_CALLS: &[(&str, &str, &str)] = &[
     ("process.pid", "process", "let _ = process.pid()"),
+    (
+        "process.__os_spawn_detached",
+        "process",
+        "let _ = process.spawn_detached(process.ProcessCommand { cmd: \"/bin/true\", args: [] }, \"detached.log\")!",
+    ),
     ("unix.__os_shm_create", "unix", "let _ = unix.shm_create(4096)!"),
 ];
 
-/// Every derived fn is refused by `check --target wasi` through its public
-/// call, on the real binary.
 #[test]
 fn every_derived_fn_is_refused_by_check_on_the_wasi_route() {
     let fns = wasip1_aborting_fns();
@@ -62,9 +49,6 @@ fn every_derived_fn_is_refused_by_check_on_the_wasi_route() {
     }
 }
 
-/// Calibration (#4918): the subprocess family starts its child before any pipe
-/// thread, and wasm32-wasip1 refuses that spawn with an err the program sees,
-/// so exec / output are served on this route, not refused.
 #[test]
 fn exec_and_output_are_not_refused_on_the_wasi_route() {
     let fns = wasip1_aborting_fns();
@@ -75,7 +59,6 @@ fn exec_and_output_are_not_refused_on_the_wasi_route() {
     assert!(ok, "exec / output refused on the wasi route:\n{text}");
 }
 
-/// `almide check p.almd --target wasi` on `src`: (success, stdout + stderr).
 fn check_wasi(src: &str) -> (bool, String) {
     let d = std::env::temp_dir().join(format!("almide-4918-{}-{}", novel::ident("d"), std::process::id()));
     std::fs::create_dir_all(&d).unwrap();

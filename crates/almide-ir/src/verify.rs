@@ -1,14 +1,3 @@
-// ── IR integrity verification (post-pass) ───────────────────────
-//
-// Debug-only pass that catches internal compiler errors before codegen.
-// Runs after lowering + optimization, before monomorphization.
-//
-// Checks:
-//   1. VarId bounds — every referenced VarId exists in VarTable
-//   2. Mutability — only `var` variables appear in Assign/IndexAssign/FieldAssign
-//   3. Loop context — Break/Continue only inside ForIn/While
-//   4. Operator–type consistency — BinOp variant matches operand types
-
 use super::*;
 use super::visit::{IrVisitor, walk_expr, walk_stmt, walk_pattern};
 use almide_lang::types::Ty;
@@ -31,14 +20,7 @@ impl std::fmt::Display for IrVerifyError {
     }
 }
 
-/// The call-target surface a `Verifier` validates against, computed once per
-/// program and shared by every function-, module- and top-let-level verifier.
 struct KnownNames {
-    /// Known module→function mappings for CallTarget::Module validation.
-    ///
-    /// `Named` targets are deliberately NOT collected — see
-    /// [`Verifier::check_call_target`] for why gating them would be a
-    /// false-positive factory.
     module_functions: std::collections::HashMap<String, std::collections::HashSet<String>>,
 }
 
@@ -48,17 +30,7 @@ struct Verifier<'a> {
     in_loop: bool,
     errors: Vec<IrVerifyError>,
     known: &'a KnownNames,
-    /// Every VarId below this bound is pre-defined: the whole VarTable at
-    /// construction time is trusted as the source of truth, because some
-    /// vars are introduced implicitly (open record fields, monomorphization)
-    /// without explicit Bind stmts. Kept as a bound rather than a
-    /// materialized `HashSet` of `0..len` — after `UnifyVarTablesPass` the
-    /// table is program-wide, so building that set per function was
-    /// O(functions × table): the single dominant codegen cost on
-    /// many-function programs.
     predefined: u32,
-    /// VarIds at or above `predefined` that have been defined during the
-    /// walk (by Bind, param, pattern, lambda, for-in).
     defined_vars: std::collections::HashSet<u32>,
 }
 
@@ -87,7 +59,6 @@ impl<'a> Verifier<'a> {
     }
 
     fn check_var_defined(&mut self, id: VarId, span: Option<Span>) {
-        // Skip if already out of bounds (reported by check_var_id)
         if (id.0 as usize) >= self.var_table.len() {
             return;
         }
@@ -99,15 +70,9 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    // Note: mutability checking is intentionally omitted here.
-    // The optimizer's `demote_unused_mut` pass may have already
-    // demoted `Var` to `Let` for variables that are assigned but
-    // whose assignments were eliminated by DCE. Checking mutability
-    // after optimization would produce false positives.
 }
 
 impl<'a> Verifier<'a> {
-    /// `Break`/`Continue`: legal only inside a loop body.
     fn check_loop_context(&mut self, expr: &IrExpr) {
         if !self.in_loop {
             let kind = if matches!(expr.kind, IrExprKind::Break) { "break" } else { "continue" };
@@ -115,9 +80,6 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    /// Walk a `ForIn`/`While` node with `in_loop` set, restoring it after —
-    /// so `Break`/`Continue` anywhere in the body verifies, and one after the
-    /// loop does not.
     fn walk_in_loop(&mut self, expr: &IrExpr) {
         let prev = self.in_loop;
         self.in_loop = true;
@@ -125,7 +87,6 @@ impl<'a> Verifier<'a> {
         self.in_loop = prev;
     }
 
-    /// `ForIn` binders: the loop var, plus each element of a destructured tuple.
     fn define_loop_vars(&mut self, var: VarId, var_tuple: Option<&Vec<VarId>>, span: Option<Span>) {
         self.check_var_id(var, span);
         self.define_var(var);
@@ -135,7 +96,6 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    /// `Lambda` binders: every parameter is in scope for the body.
     fn define_lambda_params(&mut self, params: &[(VarId, Ty)], span: Option<Span>) {
         for (var, _) in params {
             self.check_var_id(*var, span);
@@ -143,15 +103,6 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    /// `Call` target validation.
-    ///
-    /// `Named` is intentionally NOT gated: it covers stdlib functions,
-    /// builtins (println, assert_eq), constructors and user functions alike,
-    /// and several of those are only resolved at codegen time — gating here
-    /// would be a false-positive factory. `Module` is gated only for modules
-    /// present in `known.module_functions` (stdlib modules are absent and
-    /// handled by codegen). `Method`/`Computed` are validated structurally,
-    /// by walking their object/callee.
     fn check_call_target(&mut self, target: &CallTarget, span: Option<Span>) {
         let CallTarget::Module { module, func, .. } = target else { return };
         let absent = self
@@ -164,9 +115,6 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    /// `IndexAccess`/`MapAccess` must agree with the object's type: list
-    /// indexing on a Map (or map lookup on a non-Map) means an earlier pass
-    /// picked the wrong node.
     fn check_indexing(&mut self, object: &IrExpr, want_map: bool, span: Option<Span>) {
         if is_unresolved(&object.ty) || object.ty.is_map() == want_map {
             return;
@@ -183,13 +131,11 @@ impl<'a> Verifier<'a> {
 impl<'a> IrVisitor for Verifier<'a> {
     fn visit_expr(&mut self, expr: &IrExpr) {
         match &expr.kind {
-            // ── Variables ──
             IrExprKind::Var { id } => {
                 self.check_var_id(*id, expr.span);
                 self.check_var_defined(*id, expr.span);
             }
 
-            // ── Operators: check type consistency ──
             IrExprKind::BinOp { op, left, right } => {
                 verify_binop_types(*op, left, right, self, expr.span);
             }
@@ -197,27 +143,22 @@ impl<'a> IrVisitor for Verifier<'a> {
                 verify_unop_types(*op, operand, self, expr.span);
             }
 
-            // ── Loop context ──
             IrExprKind::Break | IrExprKind::Continue => self.check_loop_context(expr),
 
-            // ── Loops own their walk: the body must see `in_loop` ──
             IrExprKind::ForIn { var, var_tuple, .. } => {
                 self.define_loop_vars(*var, var_tuple.as_ref(), expr.span);
                 self.walk_in_loop(expr);
-                return; // already walked
+                return;
             }
             IrExprKind::While { .. } => {
                 self.walk_in_loop(expr);
-                return; // already walked
+                return;
             }
 
-            // ── Lambda: check param VarIds, define them, before walking body ──
             IrExprKind::Lambda { params, .. } => self.define_lambda_params(params, expr.span),
 
-            // ── Call target validation ──
             IrExprKind::Call { target, .. } => self.check_call_target(target, expr.span),
 
-            // ── Access: type constraints ──
             IrExprKind::IndexAccess { object, .. } => self.check_indexing(object, false, expr.span),
             IrExprKind::MapAccess { object, .. } => self.check_indexing(object, true, expr.span),
 
@@ -279,11 +220,6 @@ pub fn verify_program(program: &IrProgram) -> Vec<IrVerifyError> {
         verify_top_let(tl, &program.var_table, "<top-level>".into(), &known, &mut errors);
     }
 
-    // Verify imported modules. All module-scoped VarIds live in
-    // `program.var_table` after `UnifyVarTablesPass` merges them, so
-    // the verifier reuses the program-level table rather than the
-    // module's now-empty one. Pre-unification callers still have
-    // per-module tables and fall through to them below.
     for m in &program.modules {
         verify_module(m, &program.var_table, &known, &mut errors);
     }
@@ -292,20 +228,6 @@ pub fn verify_program(program: &IrProgram) -> Vec<IrVerifyError> {
     errors
 }
 
-/// Every local is bound in exactly ONE function: a VarId that is a param or
-/// a binder of two bodies is an error. The ownership passes annotate locals
-/// by VarId (`borrowed_loop_vars`, `shared_mut_vars`, `tco_owned_params`,
-/// the clone pass's use counts), and an annotation can only mean one thing
-/// if the id has one binding site. The optimizer's branch-lift helpers used
-/// to reuse the enclosing fn's ids as their params (#2186), and every reader
-/// of those annotations grew a "fn-local truth" gate to survive it. A
-/// top-level let is a global, not a local, and is not a binder here; the
-/// binders INSIDE its initializer (a lambda's params) are.
-///
-/// Ids are compared within one VarTable: before `UnifyVarTablesPass` every
-/// module indexes its own table, so a module fn and a root fn may spell the
-/// same number for different locals; after it (the module table is empty)
-/// everything indexes the program table and the check spans all of them.
 fn verify_binder_ownership(program: &IrProgram, errors: &mut Vec<IrVerifyError>) {
     let mut owner: std::collections::HashMap<(String, VarId), String> = std::collections::HashMap::new();
     let mut claim = |table: &str, id: VarId, scope: &str, span: Option<Span>, errors: &mut Vec<IrVerifyError>| {
@@ -342,12 +264,6 @@ fn verify_binder_ownership(program: &IrProgram, errors: &mut Vec<IrVerifyError>)
     }
 }
 
-/// module name → the function names a `module.func` call may legally name.
-///
-/// Bundled stdlib modules are skipped entirely: their `module.func` calls
-/// intermix bundled fns with TOML-backed runtime fns, and the latter are not
-/// in `m.functions`. Codegen handles dispatch — verify must not gate on an
-/// incomplete view of the module surface.
 fn collect_known_module_functions(
     program: &IrProgram,
 ) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
@@ -356,11 +272,6 @@ fn collect_known_module_functions(
         if almide_lang::stdlib_info::is_bundled_module(m.name.as_str()) {
             continue;
         }
-        // A duplicate module NAME must not silently overwrite: two IrModules
-        // sharing a name (a dependency's root and a sibling, #884) would leave
-        // the map holding whichever came last, and every call into the other
-        // would report unknown. Merge instead — the union is the honest
-        // surface, and the gate still catches a genuinely absent name.
         known
             .entry(m.name.to_string())
             .or_insert_with(std::collections::HashSet::new)
@@ -369,25 +280,6 @@ fn collect_known_module_functions(
     known
 }
 
-/// The names a call into `m` may legally spell: its surviving functions, the
-/// generic BASE name behind every monomorphized instance, and its declared
-/// exports.
-///
-/// MONOMORPHIZATION renames a generic module fn to its specialized instances
-/// (`get` → `get__Int`, …) and the ORIGINAL disappears from `m.functions`,
-/// while a call site that mono did not rewrite still names the generic (#884:
-/// `ceangal.cell.get` reported unknown while the non-generic `is_dirty` in the
-/// same module verified fine — and only when the module was reached through a
-/// consumer's import graph, which is what made it look import-order dependent).
-/// An instance's name records its base ([`crate::mono_instance_base`]), and
-/// the base is what a not-yet-rewritten call spells.
-///
-/// The EXPORTS are the module's DECLARED surface, captured at lowering — before
-/// monomorphization, which drops a generic fn that no reachable call
-/// instantiated. A dependency module linked but never reached from the
-/// consumer's entry still has its body verified, and its calls into a sibling's
-/// generic fn then named something mono had removed. The declared surface is
-/// the right question for "does this function exist".
 fn module_call_surface(m: &IrModule) -> std::collections::HashSet<String> {
     let mut funcs: std::collections::HashSet<String> =
         m.functions.iter().map(|f| f.name.to_string()).collect();
@@ -403,9 +295,6 @@ fn module_call_surface(m: &IrModule) -> std::collections::HashSet<String> {
     funcs
 }
 
-/// Verify one module's type decls, functions and top-level lets. `program_vt`
-/// is the merged program table used when the module's own table is empty
-/// (post-`UnifyVarTablesPass`).
 fn verify_module(
     m: &IrModule,
     program_vt: &VarTable,
@@ -423,9 +312,6 @@ fn verify_module(
     }
 }
 
-/// Verify one top-level let's binder and value. Every VarId in `var_table` is
-/// pre-defined: a top-let value may reference any other top-let regardless of
-/// declaration order.
 fn verify_top_let(
     tl: &IrTopLet,
     var_table: &VarTable,
@@ -460,14 +346,10 @@ fn verify_function(
         in_loop: false,
         errors: Vec::new(),
         known,
-        // Pre-populate defined_vars with all VarIds in VarTable.
-        // Some vars are introduced implicitly (open record fields, monomorphization)
-        // without explicit Bind stmts, so we trust the VarTable as the source of truth.
         predefined: var_table.len() as u32,
         defined_vars: std::collections::HashSet::new(),
     };
 
-    // Check parameter VarIds are valid and unique
     let mut seen_param_ids = std::collections::HashSet::new();
     for p in &f.params {
         v.check_var_id(p.var, None);
@@ -513,19 +395,11 @@ fn verify_type_decls(decls: &[IrTypeDecl], module: &str, errors: &mut Vec<IrVeri
     }
 }
 
-// ── Operator–type consistency ─────────────────────────────────────
-
-/// Check that a BinOp variant is consistent with its operand types.
-/// Only flags clear contradictions (e.g., AddInt on String operands).
 fn verify_binop_types(op: BinOp, left: &IrExpr, right: &IrExpr, v: &mut Verifier, span: Option<Span>) {
     let lt = &left.ty;
     let rt = &right.ty;
 
-    // Skip if either side is Unknown (error recovery) or TypeVar (generic)
     if is_unresolved(lt) || is_unresolved(rt) { return; }
-    // A diverging operand fits any operand slot (#3144). The strict ones are
-    // cut away before codegen (`diverge`); the short-circuit side of `and` /
-    // `or` keeps its `Never`.
     let fits = |t: &Ty, want: &Ty| *t == Ty::Never || ty_matches(t, want);
 
     let expected = match op {
@@ -534,7 +408,6 @@ fn verify_binop_types(op: BinOp, left: &IrExpr, right: &IrExpr, v: &mut Verifier
         BinOp::AddFloat | BinOp::SubFloat | BinOp::MulFloat
         | BinOp::DivFloat | BinOp::PowFloat => Some(Ty::Float),
         BinOp::ConcatStr => Some(Ty::String),
-        // ConcatList, Eq, Neq, comparisons, And, Or — operand types vary
         _ => None,
     };
 
@@ -550,7 +423,6 @@ fn verify_binop_types(op: BinOp, left: &IrExpr, right: &IrExpr, v: &mut Verifier
         }
     }
 
-    // And/Or require Bool
     if matches!(op, BinOp::And | BinOp::Or)
         && (!fits(lt, &Ty::Bool) || !fits(rt, &Ty::Bool))
     {
@@ -593,11 +465,6 @@ fn is_unresolved(ty: &Ty) -> bool {
 
 fn ty_matches(actual: &Ty, expected: &Ty) -> bool {
     if is_unresolved(actual) { return true; }
-    // Sized Numeric Types (Stage 1c): every sized integer is accepted
-    // wherever `Ty::Int` is expected, and `Ty::Float32` where `Ty::Float`
-    // is expected. The BinOp variants in IR (`AddInt`, `AddFloat`, ...)
-    // are not width-parameterized; the actual WASM / Rust op is chosen
-    // at emit time from the operand's ty.
     if expected == &Ty::Int
         && matches!(
             actual,
@@ -607,7 +474,6 @@ fn ty_matches(actual: &Ty, expected: &Ty) -> bool {
     {
         return true;
     }
-    // `Int64` / `Float64` are `Int` / `Float` at runtime (#4055).
     if expected == &Ty::Float && matches!(actual, Ty::Float32 | Ty::Float64) {
         return true;
     }

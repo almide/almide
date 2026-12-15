@@ -1,14 +1,8 @@
-//! The init witness's sites against the shipped bytes (lib.rs, INIT): a
-//! fixed site's allocation and stores, a loop fill's exact countdown.
-
 use wasmparser::{BlockType, Operator as Op};
 
 use crate::decode::{branch_target, store_width, Body};
 use crate::{parse_at, At, Ctx, Report};
 
-/// A fill site's anchor row: header bytes `hdr`, element width `w`, the
-/// count local `k`, the counter local `l`, the cursor stride `s`, and the
-/// site (`a`) and fill (`f`) anchors.
 struct Fill {
     hdr: u64,
     w: u64,
@@ -79,8 +73,6 @@ impl<'a> Ctx<'_, 'a> {
             last = at.op;
         }
         self.stays(b, a.op, last, d0, "site")?;
-        // None unrecorded: every store in the window addressed through the
-        // block's local is one of the site's.
         for k in a.op + 1..last {
             if store_width(&b.ops[k]).is_some() && !seen.contains(&k) {
                 if let Some(p) = b.addr[k] {
@@ -95,8 +87,6 @@ impl<'a> Ctx<'_, 'a> {
         Ok(stores.len())
     }
 
-    /// The store at `s` takes its address from `local.get l`, pushed after
-    /// `from` with `l` unwritten in between.
     fn address_is(
         &self,
         b: &Body<'a>,
@@ -206,10 +196,6 @@ impl<'a> Ctx<'_, 'a> {
         Ok(())
     }
 
-    /// The fill loop's body (`body`): no branch, no write to the block,
-    /// cursor, counter or count local (`locals`, the cursor second), and
-    /// every store `w` bytes wide at offset 0, addressed by the cursor.
-    /// Answers how many stores it holds.
     fn fill_body_stores(
         b: &Body,
         body: std::ops::Range<usize>,
@@ -284,13 +270,10 @@ pub fn check_init(
             return Err(what("too short".into()));
         }
         let (h, w) = (num(t[0], 'h').map_err(what)?, num(t[1], 'w').map_err(what)?);
-        // A site with no anchor is one this check cannot hold to the bytes:
-        // REFUSED, not counted (bounds.rs `stretch`).
         if g.iter().all(Option::is_none) {
             return Err(what("carries no anchor".into()));
         }
         if t[2].starts_with('v') {
-            // `h H w W v K r R f L t S`
             if t.len() != 6 || g.len() != 2 {
                 return Err(what(
                     "a fill site is `h w v r f t`, with two anchors".into(),

@@ -1,33 +1,3 @@
-//! Callback splitting at a self-hosted leg's boundary (R-map-09, dialect epoch 15).
-//!
-//! The surface hands a callback one TUPLE where an element is a pair:
-//! `map.filter(m, f: ((K, V)) -> Bool)`, `map.fold(m, init, f: (A, (K, V)) -> A)`.
-//! The frontend lowers the usual `((k, v)) => body` as ONE runtime parameter
-//! destructured on entry. The two legs that link a self-hosted implementation
-//! (the v1 native render in almide-mir, the structural wasm leg) implement some
-//! of these surfaces with the tuple's elements as SEPARATE parameters: the
-//! `map_core` / `map_skv` / `map_str` bodies call `f(k, v)` and
-//! `f(acc, k, v)`, and the wasm emitter's inline map arms load the key and the
-//! value of an entry into two locals.
-//!
-//! This pass adapts a call to that protocol before either leg lowers it. Which
-//! calls, and how, is read from the declarations, never from a list of names:
-//! a call is adapted when the self-hosted body registered for its surface
-//! (`self_host_registry`) declares a callback parameter with MORE parameters
-//! than the argument's function type, and spreading the argument's tuple
-//! parameters reaches exactly that count. Every other call is left alone, so a
-//! body that takes the tuple as declared keeps it.
-//!
-//! The adapted callback:
-//! - `((k, v)) => body`, the destructure-on-entry form: its parameters become
-//!   `k, v` and the destructure is dropped — the IR the legs lowered before
-//!   the surface changed, so no pair is built per entry;
-//! - any other lambda `(e) => body`: `(k, v) => { let e = (k, v); body }`;
-//! - a function value `f`: `(k, v) => f((k, v))`.
-//!
-//! The interpreter and the codegen-v3 native leg read the tuple form as the
-//! surface declares it and do not run this pass.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -65,8 +35,6 @@ pub fn split_entry_callbacks(program: &mut IrProgram) -> usize {
     n
 }
 
-/// `module.fn` → (embedded source, implementing fn) for every registered
-/// self-hosted body.
 fn registry() -> &'static HashMap<&'static str, (&'static str, &'static str)> {
     static CELL: OnceLock<HashMap<&'static str, (&'static str, &'static str)>> = OnceLock::new();
     CELL.get_or_init(|| {
@@ -80,8 +48,6 @@ fn registry() -> &'static HashMap<&'static str, (&'static str, &'static str)> {
     })
 }
 
-/// The parameter count of the callback the self-hosted body for `surface`
-/// declares at parameter `i`, or `None` when that parameter is not a function.
 fn impl_callback_arity(surface: &str, i: usize) -> Option<usize> {
     let (src, impl_fn) = *registry().get(surface)?;
     let prog = almide_lang::parse_cached(src)?;
@@ -122,7 +88,6 @@ impl IrMutVisitor for Split<'_> {
     }
 }
 
-/// How many separate parameters a parameter of this type spreads into.
 fn tuple_width(t: &Ty) -> usize {
     match t {
         Ty::Tuple(es) if es.len() >= 2 => es.len(),
@@ -149,7 +114,6 @@ impl Split<'_> {
         self.var_table.alloc_fresh("__entry", ty.clone(), Mutability::Let, None)
     }
 
-    /// Rewrite one callback argument to take its tuple parameters spread.
     fn split(&mut self, arg: &mut IrExpr, mask: &[bool]) -> bool {
         let Ty::Fn { params: ptys, ret, is_effect } = arg.ty.clone() else { return false };
         let spread_tys: Vec<Ty> = ptys
@@ -189,8 +153,6 @@ impl Split<'_> {
                         }
                     }
                     None => {
-                        // `(e) => body`: the elements arrive separately and `e`
-                        // is rebuilt from them.
                         let parts: Vec<VarId> = es.iter().map(|t| self.fresh(t)).collect();
                         let tuple = IrExpr {
                             kind: IrExprKind::Tuple {
@@ -226,7 +188,6 @@ impl Split<'_> {
             arg.ty = new_ty;
             return true;
         }
-        // A function value: `(k, v) => f((k, v))`.
         let callee = std::mem::take(arg);
         let mut new_params: Vec<(VarId, Ty)> = Vec::new();
         let mut call_args: Vec<IrExpr> = Vec::new();
@@ -275,9 +236,6 @@ impl Split<'_> {
     }
 }
 
-/// When `body` opens with `let (a, b, …) = <pair>` — the frontend's lowering of
-/// a tuple-pattern parameter — and reads `pair` nowhere else, remove that
-/// statement and answer what each element binds (`None` for a wildcard).
 fn take_entry_destructure(body: &mut IrExpr, pair: VarId, width: usize) -> Option<Vec<Option<VarId>>> {
     let IrExprKind::Block { stmts, expr } = &mut body.kind else { return None };
     let first = stmts.first()?;

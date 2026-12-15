@@ -1,47 +1,3 @@
-//! Host operations — every stdlib call that reaches the host, certified as an
-//! ORDINARY call whose capability is counted at the call site (#2739 ruling A,
-//! #3302).
-//!
-//! # What the certificate covers
-//! The ownership certificate covers how Almide hands a host op its arguments
-//! and takes its result, not what the host does with them. A host op is
-//! therefore lowered exactly like any other `Op::CallFn`: every heap argument
-//! is BORROWED (a `CallArg::Handle` — live-checked, refcount unchanged, the
-//! caller keeps and later drops its own reference) and a heap result is a
-//! FRESH OWNED value the caller binds, moves out or drops. That is the
-//! ordinary-call contract `proofs/CallModes.v` already assumes for a dotted
-//! callee (`pipeline::program_witnesses`); no new mode exists for host ops.
-//!
-//! # One table, one matrix
-//! [`HOST_OPS`] is the only place an effectful stdlib call is admitted into the
-//! lowering (`lower::calls::is_admitted_effectful_pure_module_call` reads
-//! nothing else). The runtime surface is audited as a MATRIX: every
-//! `@intrinsic` declared by a capability-bearing module ([`CAP_MODULES`]) is
-//! exactly one of
-//!   - a host op (a row here, its capabilities counted),
-//!   - a pure function (`crate::purity` admits it: no host reach), or
-//!   - walled ([`WALLED`], with the reason it is not lowered at all).
-//! `tests/host_ops_contract.rs` derives the intrinsic list from
-//! `stdlib/<module>.almd` and fails on an unclassified cell, so a new
-//! capability-bearing intrinsic cannot ride in as capability-free — the
-//! #3302 class (`datetime.now_ms` / `datetime.now` read the clock while counting
-//! nothing on the native classifier). The same test holds every row to its
-//! stdlib `@intrinsic` and its `runtime/rs/src` signature (no `&mut`, no owned
-//! heap parameter outside [`HostOp::by_value`], no returned reference), and
-//! the corpus classifier refuses any lowered dotted call into a capability
-//! module that resolves to neither a row nor a pure function.
-//!
-//! # Capabilities
-//! [`crate::certificate::cap_witness`] counts a row's capabilities at the
-//! `CallFn` (a dotted name is otherwise capability-free). The ids follow the
-//! structural wasm leg (`almide_wasm::cert_project::op_caps`): clock reads and
-//! the sleep reach `Clock`; argv and environment reads/writes `CliArgs` (the
-//! manifest's `Env`); entropy `Entropy`; stdout `Stdout`; stdin `Stdin`; the
-//! filesystem `FsRead` / `FsWrite`; the http client `Net`; starting a child
-//! (`testing.assert_aborts`'s run, ADR-0029) `Process`, the projection's
-//! private process id. A function that reaches a capability it does not
-//! declare stays caps-unverified.
-
 use crate::Capability;
 
 /// One admitted host op.
@@ -116,13 +72,7 @@ impl HostOp {
     }
 }
 
-/// `fs.remove` removes a file or an empty directory: the one lookup of the
-/// path's own kind picks `remove_file` or `remove_dir` (a link to a directory
-/// stays a refusal, not an unlink), and it reads nothing but the entry the
-/// call removes, which the write grant already names.
 const REMOVE_KIND_STAT: &[(Capability, &str)] = &[(FsRead, "the kind lookup of the entry being removed is part of removing it; it reads no content")];
-/// The temp entry's random name is part of creating it: the program receives
-/// only the created path, never the random value, and cannot draw on it.
 const TEMP_NAME_ENTROPY: &[(Capability, &str)] = &[(Entropy, "the random name is part of creating the temp entry; the program sees only the created path")];
 
 use Capability::{CliArgs, Clock, Entropy, FsRead, FsWrite, Kv, Net, Process, Stdin, Stdout};
@@ -144,59 +94,37 @@ const KV: &[Capability] = &[Kv];
 /// Every admitted host op. Adding one is adding a row; the contract gate then
 /// checks it against the stdlib declaration and the runtime signature.
 pub const HOST_OPS: &[HostOp] = &[
-    // ── env: argv, the environment, the clock ──
     op("env", "args", "almide_rt_env_args", ENV),
     op("env", "get", "almide_rt_env_get", ENV),
-    // `env.set` is an Almide body that refuses the pairs no environment holds
-    // (#4200) before it reaches its private op `__set`.
     wrapper("env", "set", "__set", "almide_rt_env___set", ENV).result(),
     op("env", "__set", "almide_rt_env___set", ENV),
-    // `env.remove` hands `__set` the value NUL, `set`'s refused value, as the
-    // unset mark (#3908); `env.vars` keys and sorts `__environ`'s entries.
     wrapper("env", "remove", "__set", "almide_rt_env___set", ENV).result(),
     wrapper("env", "vars", "__environ", "almide_rt_env___environ", ENV),
     op("env", "__environ", "almide_rt_env___environ", ENV),
-    // `env.cwd` reads PWD: an environment read.
     op("env", "cwd", "almide_rt_env_cwd", ENV).result(),
     op("env", "sleep_ms", "almide_rt_env_sleep_ms", CLOCK),
-    // ── datetime: the two clock reads (the rest of the module is pure) ──
     op("datetime", "now", "almide_rt_datetime_now", CLOCK),
     op("datetime", "monotonic_ns", "almide_rt_datetime_monotonic_ns", CLOCK),
-    // `datetime.now_ms` (R-datetime-01): the millisecond wall-clock read.
     op("datetime", "now_ms", "almide_rt_datetime_now_ms", CLOCK),
-    // ── random ──
     op("random", "int", "almide_rt_random_int", ENTROPY),
     op("random", "float", "almide_rt_random_float", ENTROPY),
     op("random", "choice", "almide_rt_random_choice", ENTROPY).routed(),
     op("random", "shuffle", "almide_rt_random_shuffle", ENTROPY).routed().by_value(&[0]),
-    // `random.bytes` (C-394): the OS CSPRNG on native, `random_get` on wasm.
     op("random", "bytes", "almide_rt_random_bytes", ENTROPY),
-    // `uuid.v7`'s process-wide stamp: the clock it was handed, made strictly
-    // increasing by the runtime's last-stamp cell.
     op("uuid", "__v7_stamp", "almide_rt_uuid___v7_stamp", CLOCK),
-    // ── kv: the five leaves every public function is an Almide body over
-    // (ADR-0020 §4, ADR-0040). `__begin` takes a key for an update and the
-    // `__commit` that follows gives it back. Each answers a Result: a write
-    // a limit refuses is an err ──
     op("kv", "__get", "almide_rt_kv___get", KV).result(),
     op("kv", "__put", "almide_rt_kv___put", KV).result(),
     op("kv", "__delete", "almide_rt_kv___delete", KV).result(),
     op("kv", "__begin", "almide_rt_kv___begin", KV).result(),
     op("kv", "__commit", "almide_rt_kv___commit", KV).result(),
-    // The test runner's per-block reset (`kv.__almd_test_enter`).
     op("kv", "__scope", "almide_rt_kv___scope", KV).result(),
-    // ── io ──
     op("io", "print", "almide_rt_io_print", OUT),
-    // stderr rides the output capability, as the eprintln self-host does.
     op("io", "eprint", "almide_rt_io_eprint", OUT),
-    // The streams' leaves under `io.write(io.stdout() | io.stderr(), b)` and
-    // `io.read(io.stdin(), n)` (R-io-05).
     op("io", "__write_stdout", "almide_rt_io___write_stdout", OUT),
     op("io", "__write_stderr", "almide_rt_io___write_stderr", OUT),
     op("io", "read_line", "almide_rt_io_read_line", IN),
     op("io", "read_all", "almide_rt_io_read_all", IN),
     op("io", "__read_stdin_bytes", "almide_rt_io___read_stdin_bytes", IN),
-    // ── fs: reads ──
     op("fs", "read_text", "almide_rt_fs_read_text", READ).result(),
     op("fs", "read_bytes", "almide_rt_fs_read_bytes", READ).result(),
     op("fs", "read_lines", "almide_rt_fs_read_lines", READ).result(),
@@ -211,58 +139,47 @@ pub const HOST_OPS: &[HostOp] = &[
     op("fs", "is_symlink", "almide_rt_fs_is_symlink", READ),
     op("fs", "walk", "almide_rt_fs_walk", READ).result(),
     op("fs", "glob", "almide_rt_fs_glob", READ).result(),
-    // The streaming walkers: the accumulator is handed over by value, the
-    // callback is a closure the walker invokes and drops.
     op("fs", "fold_lines", "almide_rt_fs_fold_lines", READ).routed().by_value(&[1]).result(),
     op("fs", "fold_lines_chunked", "almide_rt_fs_fold_lines_chunked", READ).routed().by_value(&[2]).result(),
     op("fs", "fold_lines_range", "almide_rt_fs_fold_lines_range", READ).routed().by_value(&[3]).result(),
     op("fs", "for_each_line", "almide_rt_fs_for_each_line", READ).result(),
     op("fs", "__fallible_fold_lines", "almide_rt_fs_fold_lines_effect", READ).routed().by_value(&[1]).result(),
     op("fs", "__fallible_for_each_line", "almide_rt_fs_for_each_line_effect", READ).result(),
-    // The rooted family's descriptor calls (#4084): `fs.root_*` reach them.
     op("fs", "__root_read_text", "almide_rt_fs___root_read_text", READ).result(),
     op("fs", "__root_read_bytes", "almide_rt_fs___root_read_bytes", READ).result(),
     op("fs", "__root_list_dir", "almide_rt_fs___root_list_dir", READ).result(),
     op("fs", "__root_exists", "almide_rt_fs___root_exists", READ).result(),
-    // `fs.temp_dir` honours $TMPDIR (C-189): an environment read.
     op("fs", "temp_dir", "almide_rt_fs_temp_dir", ENV),
-    // ── fs: writes ──
     op("fs", "write_text", "almide_rt_fs_write", WRITE).result(),
     op("fs", "write_bytes", "almide_rt_fs_write_bytes", WRITE).result(),
     op("fs", "mkdir_p", "almide_rt_fs_mkdir_p", WRITE).result(),
     op("fs", "remove_all", "almide_rt_fs_remove_all", WRITE).result(),
     op("fs", "__root_write_text", "almide_rt_fs___root_write_text", WRITE).result(),
     op("fs", "rename", "almide_rt_fs_rename", WRITE).result(),
-    // Read-then-write compositions, and the unique-name creators (entropy suffix).
     op("fs", "copy", "almide_rt_fs_copy", READ_WRITE).result(),
-    // A true append (#4382): opened O_APPEND, never read.
     op("fs", "append_text", "almide_rt_fs_append", WRITE).result(),
     op("fs", "append_bytes", "almide_rt_fs_append_bytes", WRITE).result(),
+    op("fs", "append_text_synced", "almide_rt_fs_append_synced", WRITE).result(),
+    op("fs", "append_text_private", "almide_rt_fs_append_private", WRITE).result(),
     op("fs", "remove", "almide_rt_fs_remove", WRITE).subsumes(REMOVE_KIND_STAT).result(),
     op("fs", "__root_remove", "almide_rt_fs___root_remove", WRITE).subsumes(REMOVE_KIND_STAT).result(),
     op("fs", "create_temp_dir", "almide_rt_fs_create_temp_dir", WRITE).subsumes(TEMP_NAME_ENTROPY).result(),
     op("fs", "create_temp_file", "almide_rt_fs_create_temp_file", WRITE).subsumes(TEMP_NAME_ENTROPY).result(),
-    // ── http: the client (R-http-01) — get / request answer the body text,
-    // get_response / send the whole response; the header-taking forms call
-    // their flat-header leaf ──
     op("http", "get", "almide_http_get", NET).result(),
     wrapper("http", "request", "__request", "almide_http_request", NET).result(),
     op("http", "__request", "almide_http_request", NET).result(),
     op("http", "get_response", "almide_http_get_response", NET).result(),
     wrapper("http", "send", "__request_response", "almide_http_request_response", NET).result(),
     op("http", "__request_response", "almide_http_request_response", NET).result(),
-    // The call handle (#2631): start and the four verbs over it.
     wrapper("http", "start", "__call_start", "almide_rt_http___call_start", NET).result(),
     op("http", "__call_start", "almide_rt_http___call_start", NET).result(),
     op("http", "poll", "almide_http_call_poll", NET),
     op("http", "read_new", "almide_http_call_read_new", NET),
     op("http", "wait", "almide_http_call_wait", NET).result(),
     op("http", "cancel", "almide_http_call_cancel", NET),
-    // The listener invokes an effect-typed callback; its own return is Unit.
     op("http", "serve", "almide_rt_http_serve", NET).by_value(&[1]),
-    // `http.serve_with_limits`, its `ServeLimits` as the record's fields (C-475).
     op("http", "__serve_with", "almide_rt_http___serve_with", NET).by_value(&[1]),
-    // ── process and sockets: borrowed inputs, freshly owned results ──
+    op("http", "__serve_keep_alive", "almide_rt_http___serve_keep_alive", NET).by_value(&[1]),
     op("process", "exec", "almide_rt_process_exec", PROCESS).result(),
     op("process", "kill", "almide_rt_process_kill", PROCESS).result(),
     op("process", "__os_output", "almide_rt_process___os_output", PROCESS).result(),
@@ -274,6 +191,7 @@ pub const HOST_OPS: &[HostOp] = &[
     op("process", "__os_read_new", "almide_rt_process___os_read_new", PROCESS),
     op("process", "__os_child_pid", "almide_rt_process___os_child_pid", PROCESS),
     op("process", "pid", "almide_rt_process_pid", ENV),
+    op("process", "current_exe", "almide_rt_process_current_exe", ENV).result(),
     op("net", "__os_tcp_connect", "almide_rt_net___os_tcp_connect", NET).result(),
     op("net", "__os_tcp_read", "almide_rt_net___os_tcp_read", NET).result(),
     op("net", "__os_tcp_write", "almide_rt_net___os_tcp_write", NET).result(),
@@ -292,14 +210,6 @@ pub const HOST_OPS: &[HostOp] = &[
     op("net", "__os_udp_recv_from", "almide_rt_net___os_udp_recv_from", NET).result(),
     op("net", "__os_udp_close", "almide_rt_net___os_udp_close", NET).result(),
     op("net", "__os_lookup_host", "almide_rt_net___os_lookup_host", NET).result(),
-    // ── unix: Unix-domain sockets and shared-memory files (R-unix-01) ──
-    // Native-only (no WASI floor: a stock wasm artifact refuses them, E081);
-    // the embedded wasm host serves the same core as interim ops 104..=116.
-    // The native render serves them from the runtime's `unix` module as the
-    // NATIVE UNIX HOST CALLS (proofs/TRUSTED_BASE.md). Every op is local
-    // inter-process I/O, counted as `Net` like the tcp ops above; the ones
-    // that reach a file entry count its fs capability too (C-460): connect
-    // looks the socket file up, listen and shm_create make a file.
     op("unix", "__os_connect", "almide_rt_unix___os_connect", NET_READ).result(),
     op("unix", "__os_listen", "almide_rt_unix___os_listen", NET_WRITE).result(),
     op("unix", "__os_accept", "almide_rt_unix___os_accept", NET).result(),
@@ -312,11 +222,6 @@ pub const HOST_OPS: &[HostOp] = &[
     op("unix", "__os_shm_resize", "almide_rt_unix___os_shm_resize", NET).result(),
     op("unix", "__os_shm_write", "almide_rt_unix___os_shm_write", NET).result(),
     op("unix", "__os_shm_read", "almide_rt_unix___os_shm_read", NET).result(),
-    // ── testing: assert_aborts's site pair (ADR-0029, #3792), test builds only ──
-    // The child run starts a child — a re-exec of the native test binary, a
-    // fresh instance on the embedded host (op 117) — so it counts Process. The
-    // selector reads how this run was launched (ALMIDE_ABORT_SITE natively,
-    // op 118 on the embedded host): an environment read.
     op("testing", "__abort_site_run", "almide_rt_test_abort_site_run", PROCESS).runner(
         "the child that runs only the site the test wrote; ADR-0041's review charges a test helper's inside to no table",
     ),
@@ -371,6 +276,8 @@ pub const NATIVE_FS_HOST_CALLS: &[&str] = &[
     "almide_rt_fs_for_each_line_effect",
     "almide_rt_fs_fold_lines_range",
     "almide_rt_fs_fold_lines_chunked",
+    "almide_rt_fs_append_synced",
+    "almide_rt_fs_append_private",
 ];
 
 /// The NATIVE UNIX HOST CALLS (proofs/TRUSTED_BASE.md, "Native unix host
@@ -478,9 +385,10 @@ pub fn native_host_id(symbol: &str) -> Option<usize> {
 
 /// The modules whose surface reaches the host. Each one's `@intrinsic`s form
 /// the audited matrix; a stdlib module outside this list must be wholly pure
-/// (`crate::purity::PURE_MODULES` — the contract test checks the partition).
-pub const CAP_MODULES: &[&str] =
-    &["args", "datetime", "env", "ffi", "fs", "http", "io", "kv", "net", "process", "random", "testing", "unix", "uuid", "zlib"];
+/// (`crate::purity::is_pure_module`). Read from the modules' own `// @module`
+/// lines (#5148): the ones with effects, and the pure ones that declare
+/// `host_calls`.
+pub use almide_lang::stdlib_info::HOST_CALL_MODULES as CAP_MODULES;
 
 /// The capability-module intrinsics that are NEITHER a host op NOR pure: they
 /// are refused by the lowering outright, so they never reach a certificate.
@@ -554,11 +462,6 @@ pub fn is_uncounted_host_call(name: &str) -> bool {
     }
     let base = func.strip_suffix("_x").unwrap_or(func);
     if !CAP_MODULES.contains(&module) {
-        // Any other module (decision row purity.host-ops-classify): a stdlib
-        // call whose serving body reaches a floor host op (`@prim_op(host)`,
-        // directly or through what it calls) and has no host-op row is
-        // uncounted — read off the bodies, never the module's list. A user
-        // module's call has no stdlib body and is scanned on its own.
         return almide_ir::host_reach::stdlib_fn_reaches_host(module, base);
     }
     !crate::purity::is_pure(module, base)
@@ -580,7 +483,6 @@ mod tests {
         }
     }
 
-    /// The clock readers of #3302 count Clock; the structural leg's mapping holds.
     #[test]
     fn the_clock_readers_count_clock() {
         for name in ["datetime.now", "datetime.monotonic_ns", "datetime.now_ms", "env.sleep_ms"] {
@@ -591,9 +493,6 @@ mod tests {
         assert_eq!(host_op_capabilities("fs.copy"), &[Capability::FsRead, Capability::FsWrite]);
     }
 
-    /// testing.assert_aborts's site pair (ADR-0029, #3792) is admitted: the
-    /// child run counts Process (ADR-0025's child-start id, 10), the selector
-    /// reads the launch environment and counts CliArgs.
     #[test]
     fn the_abort_site_pair_is_admitted_and_counted() {
         assert_eq!(classify("testing", "__abort_site_run"), Cell::HostOp);
@@ -612,7 +511,6 @@ mod tests {
         assert_eq!(host_op_for_call_name("fs.__fallible_fold_lines_x").map(|o| o.func), Some("__fallible_fold_lines"));
         assert_eq!(host_op_for_call_name("fs.read_bytes").map(|o| o.func), Some("read_bytes"));
         assert_eq!(host_op_for_call_name("env.sleep_ms_x").map(|o| o.func), Some("sleep_ms"));
-        // An unrouted row takes no typed suffix, and a pure fn never resolves.
         assert!(host_op_for_call_name("env.sleep_ms_str").is_none());
         assert!(host_op_for_call_name("http.header").is_none());
         assert!(host_op_for_call_name("list.map").is_none());
@@ -620,20 +518,16 @@ mod tests {
 
     #[test]
     fn an_uncounted_host_call_is_reported() {
-        // A walled or unknown capability-module call, emitted anyway, is uncounted.
         assert!(is_uncounted_host_call("process.unregistered_host"));
         assert!(!is_uncounted_host_call("process.exec"));
         assert!(is_uncounted_host_call("net.tcp_connect"));
         assert!(is_uncounted_host_call("env.some_future_reader"));
-        // Host ops, pure fns and non-capability modules are accounted for.
         assert!(!is_uncounted_host_call("env.sleep_ms"));
         assert!(!is_uncounted_host_call("datetime.add_days"));
         assert!(!is_uncounted_host_call("http.header"));
         assert!(!is_uncounted_host_call("list.map"));
     }
 
-    /// The call site counts the op's capability: an effect fn that reaches `Net`
-    /// without declaring it is not caps-verified.
     #[test]
     fn the_capability_witness_counts_a_host_call() {
         let call = |name: &str| crate::Op::CallFn { dst: None, name: name.into(), args: Vec::new(), result: None };

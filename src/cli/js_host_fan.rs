@@ -1,32 +1,8 @@
-//! The fan overlap protocol on `--host js` (#3383): the glue side of
-//! `crates/almide-wasm/src/fan_js_async.rs`.
-//!
-//! A `fan` whose every element is one call of an async hook (`@extern(wasm,
-//! "js", NAME, returns: promise)`, #3371) imports three functions of
-//! `almide:fan` (`host_exports::FAN_MODULE`) instead of suspending once per
-//! element:
-//!
-//! - `start:NAME(args…) -> slot` — a plain import: decodes the arguments,
-//!   calls the hook and keeps its Promise in a slot;
-//! - `wait()` — the ONLY Suspending import: awaits every started slot, and
-//!   settles each as its value or its rejection;
-//! - `take:NAME(slot) -> ret` — a plain import: the settled value, encoded
-//!   as the hook's own answer is (`imports::hook_body`) — a rejection is the
-//!   err of a fallible extern and abandons the instance for an infallible
-//!   one, as the hook's direct call does (#3356).
-//!
-//! The export-side inference is unchanged: an export whose call graph reaches
-//! `wait` is entered through `WebAssembly.promising` (js_host_async.rs).
-//! Design: docs/wasm/JS-HOST-ASYNC-IMPORTS.md, "Fan overlap".
-
 use super::*;
 use almide_wasm::host_exports::FAN_MODULE;
 
-/// The protocol runtime: the slot table and the three entry points the
-/// generated imports call. Shipped only when the module names the protocol.
 pub(super) const JS_FAN_RUNTIME: &str = include_str!("js_host_fan.js");
 
-/// A protocol import's role, by name.
 enum Proto<'a> {
     Start(&'a str),
     Wait,
@@ -43,12 +19,10 @@ fn proto(name: &str) -> Option<Proto<'_>> {
     name.strip_prefix("take:").map(Proto::Take)
 }
 
-/// The async extern a protocol import names.
 fn async_extern<'s>(surface: &'s HostSurface, hook: &str) -> Option<&'s HostExtern> {
     surface.externs.iter().find(|e| e.module == "js" && e.import == hook && surface.async_imports.iter().any(|n| n == hook))
 }
 
-/// Does the glue serve `module.name` as part of the protocol?
 pub(super) fn serves(module: &str, name: &str, surface: &HostSurface) -> bool {
     module == FAN_MODULE
         && match proto(name) {
@@ -58,7 +32,6 @@ pub(super) fn serves(module: &str, name: &str, surface: &HostSurface) -> bool {
         }
 }
 
-/// One protocol import's line of `imports()`.
 pub(super) fn import_js(name: &str, sig: &WasmSig, surface: &HostSurface, import_rets: &ImportRets) -> Result<String, String> {
     let unknown = || format!("error: --host js has no fan protocol import `{}.{name}` (#3383)", FAN_MODULE);
     let (hook, start) = match proto(name).ok_or_else(unknown)? {
@@ -82,8 +55,6 @@ pub(super) fn import_js(name: &str, sig: &WasmSig, surface: &HostSurface, import
     Ok(format!("  fanImports[\"{name}\"] = (s) => {{ {body} }};\n"))
 }
 
-/// The protocol's part of the import object (empty without one). An
-/// `@extern` naming the protocol's module is refused: the glue owns it.
 pub(super) fn object_js(fan_js: &str, surface: &HostSurface) -> Result<String, String> {
     if let Some(e) = surface.externs.iter().find(|e| e.module == FAN_MODULE) {
         return Err(format!(

@@ -1,12 +1,3 @@
-//! `.almdi` file format: Almide Module Interface artifacts.
-//!
-//! A `.almdi` file contains two sections:
-//! 1. **Interface** — public API surface (types, functions, constants)
-//! 2. **IR** — full type-checked intermediate representation
-//!
-//! External tools (binding generators, IDEs) read only the interface section.
-//! `almide build` reads the IR section to skip re-parsing and re-checking.
-
 use std::io::Write;
 use std::path::Path;
 use std::collections::HashSet;
@@ -109,9 +100,6 @@ pub fn write_almdi(path: &Path, iface: &ModuleInterface, ir: &IrProgram) -> Resu
     Ok(true)
 }
 
-// ── Header layout ──
-// MAGIC (6) + FORMAT_VERSION (2) + CONTENT_HASH (8) + IFACE_LEN (8) + IR_LEN (8) = 32 bytes
-
 fn header_size() -> usize { 6 + 2 + 8 + 8 + 8 }
 
 fn read_header(data: &[u8]) -> Result<(u64, u64, u64), String> {
@@ -125,10 +113,6 @@ fn read_header(data: &[u8]) -> Result<(u64, u64, u64), String> {
     if version != FORMAT_VERSION {
         return Err(format!("unsupported .almdi format version {} (expected {})", version, FORMAT_VERSION));
     }
-    // The `data.len() < header_size()` guard above already proves every window
-    // below is exactly 8 bytes, but say so with `?` rather than `unwrap` so a
-    // future header-layout edit surfaces as an error instead of a panic on a
-    // truncated file.
     let le_u64 = |lo: usize| -> Result<u64, String> {
         data.get(lo..lo + 8)
             .and_then(|w| <[u8; 8]>::try_from(w).ok())
@@ -138,10 +122,7 @@ fn read_header(data: &[u8]) -> Result<(u64, u64, u64), String> {
     Ok((le_u64(8)?, le_u64(16)?, le_u64(24)?))
 }
 
-/// Rebuild transient fields that are `#[serde(skip)]` on IrProgram.
-/// These are populated during lowering but lost during serialization.
 fn rebuild_transient_fields(ir: &mut IrProgram) {
-    // Rebuild effect_fn_names from function declarations
     let mut effect_names: HashSet<Sym> = HashSet::new();
     for func in &ir.functions {
         if func.is_effect {
@@ -158,13 +139,10 @@ fn rebuild_transient_fields(ir: &mut IrProgram) {
     }
     ir.effect_fn_names = effect_names;
 
-    // type_registry: rebuild from type_decls
     for td in &ir.type_decls {
         let name = td.name.to_string();
         let arity = td.generics.as_ref().map_or(0, |g| g.len());
         ir.type_registry.register_user_type(&name, arity);
     }
 
-    // effect_map and codegen_annotations are populated by the nanopass pipeline
-    // during codegen, so they don't need pre-population here.
 }

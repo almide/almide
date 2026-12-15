@@ -31,10 +31,6 @@ pub fn rewrite_runtime_backed_interps(program: &mut almide_ir::IrProgram) {
     let mut variants: HashMap<String, Vec<Ty>> = HashMap::new();
     let decls = program.type_decls.iter().chain(program.modules.iter().flat_map(|m| m.type_decls.iter()));
     for td in decls {
-        // Generic declarations are kept: a field of a fixed runtime-backed type
-        // (`Got(T, HttpRequest)`) mentions one whatever the arguments are, and a
-        // field of a type parameter mentions nothing by itself (the arguments are
-        // asked separately). Only the literal flattening needs no arguments.
         match &td.kind {
             almide_ir::IrTypeDeclKind::Record { fields } => {
                 records.insert(
@@ -42,9 +38,6 @@ pub fn rewrite_runtime_backed_interps(program: &mut almide_ir::IrProgram) {
                     fields.iter().map(|f| (f.name, f.ty.clone())).collect(),
                 );
             }
-            // A variant's payloads, every case's in one list (#4230): the
-            // question asked of a declaration is only "does any field mention a
-            // runtime-backed type", so the case a field belongs to is irrelevant.
             almide_ir::IrTypeDeclKind::Variant { cases, .. } => {
                 let payloads = cases.iter().flat_map(|c| match &c.kind {
                     almide_ir::IrVariantKind::Unit => Vec::new(),
@@ -74,9 +67,7 @@ pub fn rewrite_runtime_backed_interps(program: &mut almide_ir::IrProgram) {
 }
 
 struct RbInterp<'a> {
-    /// Record declarations: name → declaration-ordered fields.
     records: &'a HashMap<String, Vec<(almide_lang::intern::Sym, Ty)>>,
-    /// Variant declarations: name → the payload types of all cases.
     variants: &'a HashMap<String, Vec<Ty>>,
 }
 
@@ -105,10 +96,6 @@ impl almide_ir::visit_mut::IrMutVisitor for RbInterp<'_> {
 }
 
 impl RbInterp<'_> {
-    /// Does `ty` mention a runtime-backed type anywhere (through containers,
-    /// declared record fields and variant payloads, #4230)? `seen` holds the record declarations already on
-    /// the path: a recursive record (`kids: List[Node]`) adds nothing on re-entry,
-    /// so it mentions one only if some non-recursive field does.
     fn mentions_rb(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
         match ty {
             Ty::Named(name, args) => {
@@ -129,7 +116,6 @@ impl RbInterp<'_> {
                 seen.pop();
                 hit
             }
-            // A structural variant type carries its cases' payloads inline.
             Ty::Variant { cases, .. } => cases.iter().any(|c| match &c.payload {
                 almide_lang::types::VariantPayload::Unit => false,
                 almide_lang::types::VariantPayload::Tuple(ts) => ts.iter().any(|t| self.mentions_rb(t, seen)),
@@ -143,8 +129,6 @@ impl RbInterp<'_> {
         }
     }
 
-    /// The text parts of a TOP-LEVEL interpolation part that mentions a
-    /// runtime-backed type, or `None` (the caller walls it).
     fn top_part(&self, e: &IrExpr) -> Option<Vec<IrStringPart>> {
         if let Some((module, func)) = rb_repr(&e.ty) {
             return Some(vec![IrStringPart::Expr { expr: to_string_call(&module, &func, e.clone()) }]);
@@ -152,10 +136,6 @@ impl RbInterp<'_> {
         self.literal_container(e)
     }
 
-    /// The display of an ELEMENT nested in a container: a runtime-backed value
-    /// shows its repr (the same text as bare), a String shows quoted, an Int /
-    /// Bool shows as at the top level, a nested literal container recurses.
-    /// `None` for anything else.
     fn nested(&self, e: &IrExpr) -> Option<Vec<IrStringPart>> {
         if let Some((module, func)) = rb_repr(&e.ty) {
             return Some(vec![IrStringPart::Expr { expr: to_string_call(&module, &func, e.clone()) }]);
@@ -167,7 +147,6 @@ impl RbInterp<'_> {
         }
     }
 
-    /// A tuple / list / `some(..)` / named-record LITERAL, flattened.
     fn literal_container(&self, e: &IrExpr) -> Option<Vec<IrStringPart>> {
         let lit = |s: &str| IrStringPart::Lit { value: s.to_string() };
         let seq = |open: &str, elems: &[&IrExpr], close: &str| -> Option<Vec<IrStringPart>> {
@@ -191,8 +170,6 @@ impl RbInterp<'_> {
                     return None;
                 }
                 let decl = self.records.get(name.as_str())?;
-                // Only the DECLARATION-ordered literal: then the display order is
-                // the evaluation order, and no field is defaulted or missing.
                 if decl.len() != fields.len() || decl.iter().zip(fields.iter()).any(|((d, _), (f, _))| d != f) {
                     return None;
                 }
@@ -213,8 +190,6 @@ impl RbInterp<'_> {
     }
 }
 
-/// `(module, func)` of the declared repr when `ty` IS a runtime-backed type
-/// (`stdlib_info::runtime_backed_repr_surface`, derived from its row).
 fn rb_repr(ty: &Ty) -> Option<(String, String)> {
     let Ty::Named(name, args) = ty else { return None };
     if !args.is_empty() {

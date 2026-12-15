@@ -1,12 +1,3 @@
-//! #4661: a heap param read only through an accessor that returns it.
-//!
-//! `uuid.to_bytes(u)` is an erased newtype's accessor: its body returns its
-//! parameter. Every call of it took the parameter over (a move param), up the
-//! chain to the callback a `list.all` lends each element to, so the closure
-//! dispatch copied every element per callback. The call is now the copy it
-//! amounts to (`native_identity_calls.rs`), and a param whose one copy is only
-//! lent stays borrowed (`render_native_borrow_read::lent_param_copy`).
-//! Both targets print the same; the native text lends the element.
 use std::process::Command;
 
 fn almide() -> String {

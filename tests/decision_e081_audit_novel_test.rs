@@ -1,18 +1,3 @@
-//! Row `verify.wasm-e081-availability` (owner ruling 2026-11-26): a stdlib fn
-//! the availability table has no row for is decided by the stock-p1 audit of
-//! the ops the module EMITS (`almide::wasm_route::stock_p1_unserved`), not
-//! admitted for want of a row.
-//!
-//! - An op no stock preview-1 runtime serves is refused, a FRESH op number no
-//!   table or shim names included; a served op and the subprocess family
-//!   (host-capability, ADR-0025: built with the private import and a note,
-//!   as for a listed process fn) are not.
-//! - End to end, with the table disarmed (`ALMIDE_NO_AVAIL_CHECK`, so the
-//!   call is a fn no row names as far as the check knows), a program in a
-//!   fresh file that calls `unix.connect` (ops a stock runtime cannot serve)
-//!   is refused by the audit at build and at `check --target wasm`, while a
-//!   program whose ops are all served builds.
-
 #[path = "support/novel.rs"]
 mod novel;
 

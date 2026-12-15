@@ -167,6 +167,52 @@ effect fn main() -> Unit = {
 [1, 2, 3]
 ```
 
+### `fs.append_text_synced(path: String, content: String) -> Result[Unit, String]`
+
+Append text as `fs.append_text` does, then wait until the data is on disk
+before answering `ok` (`fdatasync` natively, WASI `fd_datasync` on the wasm
+targets). For a log whose lines must be written before the program goes on:
+a run that stops in the middle leaves every line it was told about.
+
+```almd run
+import fs
+
+effect fn main() -> Unit = {
+  let dir = fs.create_temp_dir("fs-doc-")!
+  let log = "${dir}/run.log"
+  fs.append_text_synced(log, "started\n")!
+  fs.append_text_synced(log, "finished\n")!
+  println(string.trim_end(fs.read_text(log)!))
+  fs.remove_all(dir)!
+}
+```
+```output
+started
+finished
+```
+
+### `fs.append_text_private(path: String, content: String) -> Result[Unit, String]`
+
+Append text as `fs.append_text` does, to a file for its owner alone: a file
+this call makes has mode `0600`, and a symbolic link at `path` is an `err`
+rather than followed to wherever it points. For a log or a record whose text is
+nobody else's to read. A file that is already there keeps the mode it has, and a
+link in a directory on the way is followed, as in any path.
+
+Native only, on Linux and macOS: WASI gives a file no mode, so `--target wasm`
+refuses the call at check time (E081), and on Windows it is an `err`.
+
+```almd check
+import fs
+
+effect fn main() -> Unit = {
+  fs.append_text_private("audit.log", "asked example.com\n")!
+}
+```
+
+To replace a private file whole, append to a new name beside it and
+`fs.rename` it into place.
+
 ### `fs.mkdir_p(path: String) -> Result[Unit, String]`
 
 Create a directory and all parent directories
@@ -567,9 +613,15 @@ effect fn main() -> Unit = {
 true
 ```
 
-### `fs.stat(path: String) -> Result[{size: Int, is_dir: Bool, is_file: Bool, modified: Int}, String]`
+### `fs.stat(path: String) -> Result[FileStat, String]`
 
-Get file metadata: size, type, and modification time
+Get file metadata: its size, its kind, its modification time in Unix
+seconds (`modified`), and (#5133) what names the file and when it changed to
+the nanosecond: `device` and `inode` (0 where the platform has none),
+`modified_ns` (the content's last change) and `changed_ns` (the metadata's
+last change, 0 where the platform has none). A file rewritten in the same
+second has a later `modified_ns`; another file renamed over the path has
+another `inode`.
 
 ```almd check
 import fs
@@ -577,8 +629,8 @@ import fs
 effect fn main() -> Unit = {
   let dir = fs.create_temp_dir("fs-doc-")!
   fs.write_text("${dir}/file.txt", "hello")!
-  let info = fs.stat("${dir}/file.txt")! // {size, is_dir, is_file, modified}
-  println("${info.size} ${info.is_dir} ${info.is_file} ${info.modified > 0}")
+  let info = fs.stat("${dir}/file.txt")!
+  println("${info.size} ${info.is_dir} ${info.is_file} ${info.modified > 0} ${info.modified_ns > 0}")
   fs.remove_all(dir)!
 }
 ```
@@ -661,7 +713,7 @@ not a symlink
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (37 functions)
+## Signature index (39 functions)
 
 ```
 // Whole regular file (<= 1 GiB) as UTF-8; err if missing or not UTF-8.
@@ -687,6 +739,14 @@ effect fs.append_text(path: String, content: String) -> Unit
 // Appends data verbatim; creates the file if missing.
 // @since unreleased
 effect fs.append_bytes(path: String, data: Bytes) -> Unit
+
+// Appends content as append_text does and returns once the data is on disk.
+// @since unreleased
+effect fs.append_text_synced(path: String, content: String) -> Unit
+
+// Appends content to a file only its owner can read (made so if missing); err at a symlink.
+// @since unreleased
+effect fs.append_text_private(path: String, content: String) -> Unit
 
 // Creates dir and parents; ok if it exists.
 // @since 0.5.0 or earlier
@@ -764,7 +824,7 @@ effect fs.remove_all(path: String) -> Unit
 // @since 0.5.0 or earlier
 effect fs.temp_dir() -> String
 
-// Size, kind and mtime; err if missing.
+// Size, kind, times and identity; err if missing.
 // @since 0.5.0 or earlier
 effect fs.stat(path: String) -> FileStat
 
@@ -816,9 +876,9 @@ effect fs.root_remove(root: FsRoot, path: String) -> Unit
 ## Type index (1 types)
 
 ```
-// Path metadata; modified is Unix seconds.
+// Path metadata; modified is Unix seconds. device and inode name the file (0 where the platform has none); modified_ns and changed_ns are the content's and the metadata's last change in Unix nanoseconds (changed_ns 0 where the platform has none).
 // @since 0.15.0 or earlier
-type fs.FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
+type fs.FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->

@@ -1,3 +1,5 @@
+// @module(description = "JSON parsing and querying", effects = "pure")
+//
 // json — the FORMAT over the `value.*` data model: parse / stringify /
 // stringify_pretty. Constructors and accessors live on `value.*` — the second
 // names (`json.null`, `json.as_int`, `value.get`, …) were dropped after

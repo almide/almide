@@ -1,44 +1,3 @@
-//! SharedCellBorrowPass (#1143): borrow a captured cell's value in place for
-//! reads a statement proves safe, instead of `.get()`-cloning it per read.
-//!
-//! A closure-captured mutable heap local (`var stats: Map[...]` used from a
-//! lambda) lowers to a `AlmideSharedMut` cell (`Rc<RefCell<T>>`). A READ of it in
-//! borrow position emitted `&cap.get()` — a deep clone of the whole value
-//! per read, which made every `map.get` through a closure clone the Map
-//! (~5x on the onebrc aggregation loop). A mutating access already writes
-//! in place (`&mut *cap.borrow_mut()`); this pass lets the safe reads do
-//! the same (`&*cap.borrow()`).
-//!
-//! MARKER, not a schema change: a qualifying read `Borrow { Var v }` is
-//! rewritten to `Borrow { Deref { Var v } }` — a shape that cannot
-//! otherwise occur on a `AlmideSharedMut` var (the cell type has no `Deref`
-//! impl, so the generic `&*v` render would not compile) — and the walker's
-//! borrow renderer turns exactly that shape into `&*v.borrow()`. Unmarked
-//! reads keep the owned `.get()` snapshot.
-//!
-//! Safety argument — a marked statement cannot RefCell-panic:
-//! - marking requires EVERY use of the var in the statement's subtree to be
-//!   a shared, non-mutable `Borrow` in direct call-argument position; the
-//!   resulting guards are all shared borrows of the same cell, `RefCell`
-//!   admits any number of overlapping shared borrows, and every guard dies
-//!   at the statement's semicolon.
-//! - the statement's subtree must contain no lambda literal, no
-//!   computed-callee call, no `for`/`while`, no `match` with a non-Var
-//!   subject, and no pre-rendered code — the shapes under which a closure
-//!   aliasing the same cell could run (and take a mut borrow) while a
-//!   guard is live, or whose temporary-lifetime extension keeps a guard
-//!   alive into arm/body code. Named user fns cannot hold the cell:
-//!   `AlmideSharedMut` exists only as a closure-capture representation, and a
-//!   nested statement (its own semicolon scope) is still visited and
-//!   marked independently.
-//! - a `match f(read) { .. }` whose SUBJECT holds the reads is first
-//!   hoisted to `{ let s = f(read); match s { .. } }`: the bind ends the
-//!   guard before the arms run, and the bind statement then qualifies on
-//!   its own.
-//!
-//! v0/Rust-target only: the v1 MIR path has its own ownership model, and
-//! the interpreter consumes the pre-codegen IR — neither sees this marker.
-
 use std::collections::{HashMap, HashSet};
 use almide_ir::*;
 use almide_ir::visit::{walk_expr, IrVisitor};
@@ -56,7 +15,6 @@ impl NanoPass for SharedCellBorrowPass {
         Some(vec![Target::Rust])
     }
 
-    /// Reads the final call and borrow forms of every fn in the root.
     fn depends_on(&self) -> Vec<&'static str> { vec!["IrLinkFlatten", "CloneInsertion", "CaptureClone"] }
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
@@ -66,9 +24,6 @@ impl NanoPass for SharedCellBorrowPass {
             .iter()
             .filter(|v| {
                 let ty = &program.var_table.get(**v).ty;
-                // Copy cells stay on the cheap `Cell.get()` path; String cells
-                // stay on `.get()` because their borrow sites may need `&str`
-                // (`as_str`), which `&*cell.borrow()` does not produce.
                 !top_let_storage::capture_copy_cell(ty)
                     && !matches!(ty, almide_lang::types::Ty::String)
             })
@@ -79,11 +34,6 @@ impl NanoPass for SharedCellBorrowPass {
         }
         let mut changed = false;
         let mut fns = std::mem::take(&mut program.functions);
-        // A cell is a local of exactly one function (`verify_ir` holds that
-        // line; the branch-lift helpers that used to share their captured
-        // vars' ids are gone, #2186) — so the program-wide set is the truth
-        // in every body, and a body that mentions none of them is skipped
-        // by the summaries below.
         let fn_cells: Vec<VarId> = {
             let mut v: Vec<VarId> = cells.iter().copied().collect();
             v.sort_by_key(|v| v.0);
@@ -101,13 +51,6 @@ impl NanoPass for SharedCellBorrowPass {
     }
 }
 
-// ── Step 1: hoist match subjects that hold cell reads ────────────────────
-
-/// `match f(&cell) { arms }` extends the subject's temporaries across the
-/// arms, so a borrow guard in the subject would overlap the arms'
-/// `borrow_mut`. Rewrite to `{ let __scb = f(&cell); match __scb { arms } }`
-/// — the guard ends at the bind, and the bind statement can then qualify
-/// for the borrow marking on its own.
 fn hoist_match_subjects(
     expr: IrExpr,
     cells: &[VarId],
@@ -149,7 +92,6 @@ fn hoist_match_subjects(
     }
 }
 
-/// Does the subtree contain a `Var` naming any of the cell vars?
 fn touches_any(expr: &IrExpr, cells: &[VarId]) -> bool {
     struct Touch<'a> {
         cells: &'a [VarId],
@@ -174,25 +116,6 @@ fn touches_any(expr: &IrExpr, cells: &[VarId]) -> bool {
     t.found
 }
 
-// ── Step 2: per-statement summaries, then marking ────────────────────────
-//
-// The per-statement decision (reject on any hard-to-reason shape in the
-// subtree, then, per cell var, require every use to be a shared borrow in
-// direct call-arg position) used to be three subtree scans per statement
-// per cell — and a statement nested k levels deep was rescanned by each of
-// its k enclosing statements. Every quantity the decision reads is a SUM
-// over the subtree's nodes (disqualifying nodes, `Var v` nodes, good
-// call-arg reads of `v`), so one walk keeping running totals gives each
-// statement its summary as "counters after minus counters before" (#1232).
-// The marking is then a second single walk: a read is rewritten iff some
-// enclosing statement qualified for its var — which is what visiting every
-// statement with a fresh rescan computed, since the marker is idempotent
-// and invisible to the counts (`shared_cell_read_of` accepts both forms).
-
-/// Which cells each statement qualifies for, keyed by the statement's heap
-/// address — the same keying as `pass_clone.rs`'s `BranchCounts` (#1230):
-/// the marking walk mutates borrow nodes in place and never moves a
-/// statement, so every key still names its original statement.
 struct StmtSummaries {
     qualifying: HashMap<*const IrStmt, Vec<VarId>>,
 }
@@ -212,17 +135,11 @@ impl StmtSummaries {
     }
 }
 
-/// The running-total walk behind [`StmtSummaries`].
 struct Summarize<'a> {
     cells: &'a [VarId],
-    /// Disqualifying nodes seen so far (see [`is_disqualifying_shape`]).
     disq: u32,
-    /// Per cell slot: `Var v` nodes seen so far.
     total: Vec<u32>,
-    /// Per cell slot: good call-arg reads seen so far (see `count_good`).
     good: Vec<u32>,
-    /// Snapshots of the three counters at each open statement, flat:
-    /// `disq`, then `total`, then `good` — no allocation per statement.
     stack: Vec<u32>,
     qualifying: HashMap<*const IrStmt, Vec<VarId>>,
 }
@@ -232,11 +149,6 @@ impl Summarize<'_> {
         self.cells.iter().position(|c| *c == id)
     }
 
-    /// The `good` contribution of one call node: each argument sitting in
-    /// the exact safe shape (a shared `Borrow` directly on a cell var, or
-    /// the already-marked `&*v` form) counts once for that var. Each such
-    /// argument contains exactly one `Var v` node, so `good == total` over a
-    /// statement means no use of `v` escapes the safe shape.
     fn count_good(&mut self, args: &[IrExpr]) {
         for a in args {
             if let Some(k) = shared_cell_read_of(a).and_then(|id| self.slot(id)) {
@@ -245,8 +157,6 @@ impl Summarize<'_> {
         }
     }
 
-    /// The cells `stmt` qualifies for, given the counters snapshotted at
-    /// `base` when the statement was entered.
     fn qualifying_cells(&self, stmt: &IrStmt, base: usize) -> Vec<VarId> {
         let n = self.cells.len();
         if self.disq != self.stack[base] {
@@ -292,7 +202,6 @@ impl IrVisitor for Summarize<'_> {
     }
 }
 
-/// Shapes this pass refuses to reason about within one statement scope.
 fn is_disqualifying_shape(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::Lambda { .. }
@@ -305,7 +214,6 @@ fn is_disqualifying_shape(e: &IrExpr) -> bool {
     }
 }
 
-/// Statement-kind write targets are VarIds, invisible to the expr walk.
 fn stmt_writes_var(stmt: &IrStmt, v: VarId) -> bool {
     match &stmt.kind {
         IrStmtKind::Assign { var, .. } | IrStmtKind::Bind { var, .. } => *var == v,
@@ -316,8 +224,6 @@ fn stmt_writes_var(stmt: &IrStmt, v: VarId) -> bool {
     }
 }
 
-/// `&v` (shared, not `&mut`) directly on a var — or the already marked `&*v`
-/// form from an earlier marking — returns that var.
 fn shared_cell_read_of(arg: &IrExpr) -> Option<VarId> {
     let IrExprKind::Borrow { expr: inner, mutable: false, .. } = &arg.kind else {
         return None;
@@ -332,10 +238,6 @@ fn shared_cell_read_of(arg: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// The marking walk: a shared `Borrow { Var v }` becomes the
-/// `Borrow { Deref { Var v } }` marker iff `v` is ACTIVE — some enclosing
-/// statement qualified for it. `active[k]` counts the open statements that
-/// qualified for cell slot `k`, so nesting composes by increment/decrement.
 struct MarkActive<'a> {
     cells: &'a [VarId],
     qualifying: &'a StmtSummaries,

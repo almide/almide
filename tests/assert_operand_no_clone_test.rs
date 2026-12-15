@@ -1,11 +1,3 @@
-//! A `testing` assert outside a test block reads a variable operand in place.
-//!
-//! The desugar (C-381) bound every operand to an `__assert_<i>` temp so the
-//! failure block never re-runs it. For an operand that is already a variable
-//! the temp was a second owner, and the native leg cloned the value into it
-//! on every call: `assert_some(x)` over a `some(<string of n chars>)` copied
-//! the n chars per call. The stdlib inspection measured it at O(n) per call
-//! on native against O(1) on wasm.
 use std::process::Command;
 
 fn native_allocs(src: &str) -> (String, u64) {
@@ -44,13 +36,10 @@ fn an_assert_over_a_variable_does_not_copy_it_per_call() {
         );
         let (out, allocs) = native_allocs(&src);
         assert_eq!(out, "ok\n", "{call}");
-        // A copy per call is 2000 allocations; the program itself needs a handful.
         assert!(allocs < 200, "{call}: {allocs} native allocations over 2000 calls — the operand is copied per call");
     }
 }
 
-/// The same copy in user code: a `match` on a variable that stays live after
-/// it cloned the whole value to match on it, though no arm binds anything.
 #[test]
 fn a_match_on_a_live_variable_does_not_copy_it() {
     for (ty, init, arms) in [

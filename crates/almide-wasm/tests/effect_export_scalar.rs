@@ -1,14 +1,3 @@
-//! #4376 (C-451): an `@export(wasm)` `effect fn` whose declared return is a
-//! scalar crosses as the value itself. The raw export's one result is the ok
-//! `Int` (i64), `Float` (f64) or `Bool` (i32), and a `Unit` export has none,
-//! where it used to be the address of a `Result` block (#3352) that only the
-//! `--host js` glue unwrapped. An `err` writes its message to stderr and
-//! traps, as a Region export's err does (C-446).
-//!
-//! The module is spec/wasm_host_js/effect_export_scalar.almd, driven by
-//! wasmtime directly with the `almide.*` imports served here, so the
-//! boundary the test sees is the module's own: what a Rust or C host gets.
-
 use std::sync::{Arc, Mutex};
 
 use wasmtime::{Caller, Engine, Extern, Linker, Module, Store, ValType};
@@ -45,7 +34,6 @@ impl Run {
         let mut linker: Linker<Arc<Mutex<Host>>> = Linker::new(&engine);
         linker
             .func_wrap("almide", "println", |mut c: Caller<'_, Arc<Mutex<Host>>>, p: i32, n: i32| {
-                // The import is handed the line without its newline.
                 let t = text(&mut c, p, n);
                 let mut h = c.data().lock().expect("host");
                 h.out.push_str(&t);
@@ -58,7 +46,6 @@ impl Run {
                 c.data().lock().expect("host").err.push_str(&t);
             })
             .expect("wasmtime");
-        // A `panic` writes its line through the raw-stderr host op (73).
         linker
             .func_wrap("almide", "fs_call", |mut c: Caller<'_, Arc<Mutex<Host>>>, op: i32, _a: i32, _b: i32, p: i32, n: i32| -> wasmtime::Result<i64> {
                 if op != 73 {
@@ -93,10 +80,6 @@ impl Run {
     }
 }
 
-/// The raw export's results are the scalar's own wasm type: i64 for an
-/// `Int`, f64 for a `Float`, i32 for a `Bool`, none for `Unit` — never the
-/// i32 address of a Result block. A lent Region parameter still crosses as
-/// two i32 (C-446).
 #[test]
 fn a_scalar_effect_export_returns_the_scalars_own_type() {
     let mut r = Run::new();
@@ -111,8 +94,6 @@ fn a_scalar_effect_export_returns_the_scalars_own_type() {
     assert!(matches!(ty.results().collect::<Vec<_>>()[..], [ValType::I32, ValType::I32]), "{ty:?}");
 }
 
-/// The issue's repro: the host writes 42 at the address `put` handed out,
-/// and the raw `first()` answers 42 (it answered a block address, 393776).
 #[test]
 fn the_host_reads_back_the_byte_it_wrote_as_the_raw_result() {
     let mut r = Run::new();
@@ -129,7 +110,6 @@ fn the_host_reads_back_the_byte_it_wrote_as_the_raw_result() {
     release.call(&mut r.store, p).expect("release");
 }
 
-/// Each scalar crosses as its value, and the Unit export runs for its effect.
 #[test]
 fn every_scalar_crosses_as_its_value() {
     let mut r = Run::new();
@@ -144,8 +124,6 @@ fn every_scalar_crosses_as_its_value() {
     assert!(r.host.lock().expect("host").out.ends_with("note 7\nnote 3\n"));
 }
 
-/// The export frees the Result block it unwrapped: many calls leave the
-/// memory where a few left it.
 #[test]
 fn a_scalar_export_frees_its_result_block() {
     let mut r = Run::new();
@@ -163,8 +141,6 @@ fn a_scalar_export_frees_its_result_block() {
     assert_eq!(r.memory_pages(), settled, "memory grew: a scalar export leaks its Result block");
 }
 
-/// An `err` has no slot in a scalar result: the export writes the message
-/// to stderr and traps, for every scalar type.
 #[test]
 fn an_err_traps_with_its_message() {
     for (name, arg) in [("scaled", 101), ("half", 102), ("even", 103), ("note", 104)] {
@@ -177,9 +153,6 @@ fn an_err_traps_with_its_message() {
     }
 }
 
-/// Scope: a pure fn export, a declared `effect fn` returning a heap value or
-/// a declared `Result`, and an effect fn exported only by being `pub` keep
-/// the ABI they had.
 #[test]
 fn only_a_declared_scalar_effect_export_changes() {
     let src = "local fn check(n: Int) -> Result[Int, String] = if n > 1 then err(\"big\") else ok(n)\n\n\

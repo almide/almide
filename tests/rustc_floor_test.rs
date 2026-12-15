@@ -1,17 +1,3 @@
-//! #4110: a native build refuses a rustc below `MIN_RUSTC`
-//! (src/cli/rustc_floor.rs). An old toolchain re-opens fixed std
-//! vulnerabilities in every binary it builds (CVE-2024-24576: Windows
-//! `Command` + .bat/.cmd argument injection, fixed in 1.77.2).
-//!
-//! A fake `rustc` first on PATH (a compiled stub, so it is `rustc.exe` on
-//! Windows — the platform CVE-2024-24576 is about; CI's Windows leg runs this
-//! test) answers `--version` / `-vV` with a chosen version and hands every other
-//! invocation to the real rustc. Reporting 1.77.1 (and one
-//! patch below the floor) the build is refused before anything compiles;
-//! reporting the floor itself the build runs to a working binary. The
-//! control is the accepted case's twin: the refusal comes from the version
-//! alone, not from the stub.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,7 +8,6 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// `MIN_RUSTC` read from its one definition.
 fn floor() -> (u32, u32, u32) {
     let src = std::fs::read_to_string(root().join("src/cli/rustc_floor.rs")).unwrap();
     let line = src.lines().find(|l| l.starts_with("pub(crate) const MIN_RUSTC")).expect("MIN_RUSTC");
@@ -43,15 +28,12 @@ fn the_floor_includes_the_cve_fix_and_the_docs_and_ci_agree_with_it() {
         let text = std::fs::read_to_string(root().join(doc)).unwrap();
         assert!(text.contains(&format!("rustc {}", dotted(f))), "{doc} does not state the rustc floor {} (MIN_RUSTC)", dotted(f));
     }
-    // The floor is never above what CI verifies the generated code with.
     let ci = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap();
     let pin = ci.lines().find_map(|l| l.trim().strip_prefix("RUST_TOOLCHAIN: \"")).and_then(|r| r.split('"').next()).expect("RUST_TOOLCHAIN in ci.yml");
     let p: Vec<u32> = pin.split('.').map(|x| x.parse().unwrap()).collect();
     assert!((p[0], p[1], p[2]) >= f, "CI pins {pin}, below MIN_RUSTC {}", dotted(f));
 }
 
-/// The real rustc (the toolchain's own binary, not the rustup proxy), which
-/// the stub hands every non-version invocation to.
 fn real_rustc() -> PathBuf {
     let o = Command::new("rustc").args(["--print", "sysroot"]).output().expect("no rustc on PATH");
     let sysroot = String::from_utf8(o.stdout).unwrap();
@@ -60,13 +42,6 @@ fn real_rustc() -> PathBuf {
     p
 }
 
-/// A toolchain whose `bin/rustc` (`rustc.exe` on Windows) answers `--version` /
-/// `-vV` with `<dir>/version` when that file exists, else
-/// $ALMIDE_FAKE_RUSTC_VERSION; `--print sysroot` with `<dir>/redirect` when
-/// that file exists (a proxy that picks another toolchain), else `<dir>`
-/// itself; and runs $ALMIDE_REAL_RUSTC for anything else. It is compiled from
-/// Rust so the same test runs on Windows, where the CVE this floor exists for
-/// lives: a shell script is no `rustc.exe`. Returns `<dir>/bin`.
 fn fake_rustc(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let src = dir.join("fake_rustc.rs");
@@ -115,7 +90,6 @@ fn fake_rustc(dir: &Path) -> PathBuf {
 
 fn build_with(bin: &Path, version: &str) -> (bool, String, PathBuf, tempfile::TempDir) {
     let tmp = tempfile::tempdir().unwrap();
-    // A program no build cache has seen, so the build really compiles.
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let src = tmp.path().join("p.almd");
     std::fs::write(&src, format!("effect fn main() -> Unit = {{\n  println(\"floor {nonce}\")\n}}\n")).unwrap();
@@ -156,8 +130,6 @@ fn a_rustc_below_the_floor_is_refused_and_the_floor_itself_builds() {
     assert!(String::from_utf8_lossy(&run.stdout).starts_with("floor "), "the accepted build does not run");
 }
 
-/// `almide build` of a fresh program with `envs` set and the real toolchain
-/// first on PATH: (succeeded, stderr).
 fn build_env(envs: &[(&str, &std::ffi::OsStr)]) -> (bool, String) {
     let tmp = tempfile::tempdir().unwrap();
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -179,8 +151,6 @@ fn build_env(envs: &[(&str, &std::ffi::OsStr)]) -> (bool, String) {
     (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
-/// #4839: the rustc cargo would run is judged too, whichever spelling names
-/// it, and a rustc whose version cannot be read is refused, not skipped.
 #[test]
 fn every_spelling_of_the_build_rustc_is_judged() {
     let stub = tempfile::tempdir().unwrap();
@@ -190,20 +160,12 @@ fn every_spelling_of_the_build_rustc_is_judged() {
         assert!(!ok, "{key}=<rustc 1.70.0> was accepted:\n{err}");
         assert!(err.contains("rustc 1.70.0 is too old"), "{key}: no refusal naming 1.70.0:\n{err}");
     }
-    // A program that is no rustc at all: its version cannot be read.
     let not_rustc = stub.path().join("fake_rustc.rs");
     let (ok, err) = build_env(&[("RUSTC", not_rustc.as_os_str())]);
     assert!(!ok, "a RUSTC whose version cannot be read was accepted:\n{err}");
     assert!(err.contains("could not read the rustc version"), "{err}");
 }
 
-/// toolchain.rustc-floor (decision row; its c2 novel item): a `rustc` that is
-/// a proxy — it answers the floor's own version where the build starts, but
-/// hands the build a toolchain of its choosing (a `rust-toolchain.toml` in the
-/// generated crate's directory, a directory override) — is judged by the
-/// toolchain binary its sysroot names, the one every route then runs. A
-/// fresh toolchain below the floor behind a proxy that reports the floor is
-/// refused by its own version.
 #[test]
 fn a_rustc_proxy_is_judged_by_the_toolchain_it_selects() {
     let f = floor();

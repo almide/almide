@@ -1,19 +1,3 @@
-//! #5013 — a `mut`-parameter fn that also answers a scalar hands the scalar
-//! back through a module-level register instead of a heap tuple
-//! (src/scalar_answer.rs).
-//!
-//! The first test is the claim itself, as a COUNT (no clock): a thousand
-//! more calls allocate nothing more. Every other test is a way the register
-//! could be read stale, written by the wrong activation, or left out of a
-//! path — each run on the wasm leg and on the interpreter and pinned to the
-//! text the released compiler's tuple form printed.
-//!
-//! Since src/mut_inline.rs a site under a loop is written out in the loop
-//! and never reaches this form, so every case is emitted TWICE: as shipped,
-//! and with the calls kept (`emit_keeping_mut_calls`) — the form a site
-//! takes when the fn is not admitted there (a `guard`, recursion, a large
-//! body). The counts below are of the kept form.
-
 mod harness;
 use harness::run_wasm;
 
@@ -41,7 +25,6 @@ fn with_put(rest: &str) -> String {
     format!("{PUT}\n{rest}")
 }
 
-/// `calls` calls of a two-byte writer that answers the next position.
 fn writer_loop(calls: usize) -> String {
     with_put(&format!(
         r#"fn main() -> Unit = {{
@@ -56,10 +39,6 @@ fn writer_loop(calls: usize) -> String {
     ))
 }
 
-/// The relation: the two runs differ by a thousand calls and nothing else,
-/// so the difference of their counters is the per-call cost with every
-/// fixed allocation (the buffer, the printed line) cancelled. The tuple form
-/// allocated and freed one block per call.
 #[test]
 fn a_mut_call_that_answers_a_scalar_allocates_nothing() {
     let _guard = almide_wasm::alloc_count::CountGuard::set();
@@ -75,8 +54,6 @@ fn a_mut_call_that_answers_a_scalar_allocates_nothing() {
     assert_eq!(two.frees, one.frees, "frees per call must be zero: {one} → {two}");
 }
 
-/// Sites in a `for` body and a `while` body, the answer assigned back into
-/// the position the next call reads.
 #[test]
 fn the_answer_feeds_the_next_call_in_both_loop_forms() {
     check(
@@ -101,8 +78,6 @@ fn the_answer_feeds_the_next_call_in_both_loop_forms() {
     );
 }
 
-/// A Float answer and a Bool answer each take their own register; the Bool
-/// one is read as a condition straight from the site.
 #[test]
 fn float_and_bool_answers_ride_their_own_registers() {
     check(
@@ -138,8 +113,6 @@ fn main() -> Unit = {
     );
 }
 
-/// A `guard` leaves the fn early with its own answer: that exit stores the
-/// register too, and the buffer it hands back is the one written so far.
 #[test]
 fn a_guard_exit_answers_through_the_register() {
     check(
@@ -168,8 +141,6 @@ fn main() -> Unit = {
     );
 }
 
-/// Recursion: an outer activation reads the inner one's answer before it
-/// stores its own, so one register serves the whole chain.
 #[test]
 fn a_recursive_answer_is_read_before_the_outer_one_is_stored() {
     check(
@@ -191,8 +162,6 @@ fn main() -> Unit = {
     );
 }
 
-/// Two sites in one expression, and a site as another site's argument: each
-/// answer is taken out of the register before the next call can store it.
 #[test]
 fn two_answers_in_one_expression_do_not_overwrite_each_other() {
     check(
@@ -211,12 +180,9 @@ fn two_answers_in_one_expression_do_not_overwrite_each_other() {
     );
 }
 
-/// A fn that forwards its `mut` parameter to `put` in tail position: that
-/// call is not a destructured site, so `put` keeps the tuple form at every
-/// site — the all-or-nothing rule — and the program prints the same.
 #[test]
-fn a_forwarding_tail_call_keeps_the_tuple_form_whole() {
-    check(
+fn a_forwarding_tail_call_answers_through_the_callees_register() {
+    check_form(
         "answer_forward",
         &with_put(
             r#"fn stamp(mut out: Bytes, at: Int) -> Int = put(out, at, 513)
@@ -231,12 +197,11 @@ fn main() -> Unit = {
 "#,
         ),
         "6 [1, 2, 2, 0, 1, 2]\n",
+        0,
+        1,
     );
 }
 
-/// The buffer still moves into the call and back (the Unit form's site
-/// convention): an alias taken before the calls keeps its bytes, and the
-/// second call writes the block the first one handed back.
 #[test]
 fn an_alias_taken_before_the_calls_keeps_its_bytes() {
     check(
@@ -255,9 +220,6 @@ fn an_alias_taken_before_the_calls_keeps_its_bytes() {
     );
 }
 
-/// The write-back's other places: a record field and a tuple slot. Their
-/// write-backs are several statements (a holder read, a store, a store
-/// back); the register is read after all of them.
 #[test]
 fn a_field_place_and_a_tuple_slot_place_write_back_before_the_read() {
     check(
@@ -280,8 +242,6 @@ fn a_field_place_and_a_tuple_slot_place_write_back_before_the_read() {
     );
 }
 
-/// A module-level `var` as the buffer: the register is one more global
-/// beside it, and neither store disturbs the other.
 #[test]
 fn a_module_level_buffer_and_the_register_stay_apart() {
     check(
@@ -301,13 +261,6 @@ fn a_module_level_buffer_and_the_register_stay_apart() {
     );
 }
 
-/// The host's view does not move. `put` is an export under its own name
-/// (every entry-program fn is), and what it hands the host is still the
-/// tuple: the host passes that block to `unpack`, a fn of the same module
-/// that takes a `(Int, Bytes)` apart, and gets the answer and the written
-/// bytes back. Had the export become the worker, `unpack` would be reading a
-/// byte buffer as a tuple. `hidden` is `local`, so it has no export and no
-/// adapter; `drive_hidden` shows the in-place conversion answers the same.
 #[test]
 fn the_export_still_hands_the_host_a_tuple() {
     let src = with_put(
@@ -371,8 +324,6 @@ fn host_sees_a_tuple(bytes: &[u8]) {
     assert_eq!(call("unpack", &[pair]).unwrap_i64(), 4 * 65536 + 4 * 256 + 3, "the export's result read as (Int, Bytes)");
 }
 
-/// A `local` fn is converted in place (no adapter): its calls allocate
-/// nothing either.
 #[test]
 fn a_local_fn_is_converted_in_place() {
     let _guard = almide_wasm::alloc_count::CountGuard::set();
@@ -389,7 +340,6 @@ fn a_local_fn_is_converted_in_place() {
     assert_eq!(two.allocs, one.allocs, "allocations per call must be zero: {one} → {two}");
 }
 
-/// The module's defined globals.
 fn globals(src: &str) -> u32 {
     let ir = almide_spine::s5::lower_to_ir("answer_registers.almd", src).expect("lowers");
     let bytes = almide_wasm::emit_keeping_mut_calls(&ir).expect("emits");
@@ -402,17 +352,12 @@ fn globals(src: &str) -> u32 {
         .unwrap_or(0)
 }
 
-/// [`check`], and the number of answer registers the module declares: its
-/// globals beyond an empty program's and its own `own` top-level bindings.
-/// A case that prints the right text because its fn quietly kept the tuple
-/// form would pass `check` alone; the count says which form ran.
 fn check_form(name: &str, src: &str, expected: &str, own: u32, registers: u32) {
     check(name, src, expected);
     let declared = globals(src) - globals("fn main() -> Unit = ()\n") - own;
     assert_eq!(declared, registers, "{name}: answer registers declared");
 }
 
-/// The outer site and the site that is its argument write the SAME buffer.
 #[test]
 fn a_site_as_the_argument_of_a_site_on_the_same_buffer() {
     check_form(
@@ -434,8 +379,6 @@ fn a_site_as_the_argument_of_a_site_on_the_same_buffer() {
     );
 }
 
-/// A Float answer whose fn calls an Int-answering fn on the way, both in one
-/// expression: two registers, neither read in place of the other.
 #[test]
 fn a_float_answer_built_over_an_int_answer() {
     check_form(
@@ -459,7 +402,6 @@ fn main() -> Unit = {
     );
 }
 
-/// An early exit from inside the callee's own loop, taken and not taken.
 #[test]
 fn a_guard_inside_the_callees_loop() {
     check_form(
@@ -485,8 +427,6 @@ fn main() -> Unit = {
     );
 }
 
-/// Two recursive sites in one body, a store between them: the first answer
-/// is held in a local across the second call, which overwrites the register.
 #[test]
 fn two_recursive_sites_with_a_store_between() {
     check_form(
@@ -511,9 +451,6 @@ fn main() -> Unit = {
     );
 }
 
-/// A module-level record as the place, two fields deep: the write-back is a
-/// holder read, a field store and a store back, and the buffer's own global
-/// is the program's one top-level binding.
 #[test]
 fn a_place_two_fields_deep_in_a_module_level_record() {
     check_form(
@@ -535,8 +472,6 @@ fn a_place_two_fields_deep_in_a_module_level_record() {
     );
 }
 
-/// Sites inside a closure a combinator runs, then a site of the same fn
-/// outside it.
 #[test]
 fn sites_inside_a_closure_and_after_it() {
     check_form(
@@ -560,13 +495,8 @@ fn sites_inside_a_closure_and_after_it() {
     );
 }
 
-/// The all-or-nothing rule, seen from outside. A call in a branch arm is not
-/// a destructured site (its write-back is hoisted out of the branch as a
-/// whole), so `put` keeps the tuple form at EVERY site of this program, and
-/// `pick`, whose body now ends in a tuple-typed branch, keeps it too: no
-/// register is declared, and the text is the same.
 #[test]
-fn a_call_in_a_branch_arm_keeps_the_tuple_form_whole() {
+fn each_arm_of_a_branch_answers_through_the_register() {
     check_form(
         "answer_branch_arm",
         &with_put(
@@ -582,6 +512,6 @@ fn main() -> Unit = {
         ),
         "-5 4 [5, 0, 6, 0]\n",
         0,
-        0,
+        1,
     );
 }

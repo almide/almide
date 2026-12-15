@@ -1,27 +1,13 @@
-// `include!`d part of wasi_p3.rs (ADR-0023 step 2): the http shim's error
-// classes. Every text piece is taken from almide-rt-core's
-// http_error_core.rs — the table native and the embedded host render from
-// — and laid out once as a data segment; `$http_quote` twins
-// `http_quote` byte for byte. So a classified failure reads the same on
-// native, the embedded lane and this component (C-328, C-370).
-
-/// Where the texts live: the park span's fifth page, which the p1 layout
-/// gives the env overlay log (OVL) and the p3 shim leaves unused.
 const HTTP_TEXT: u64 = 4 * 65536;
 
-/// A text piece's absolute address and length.
 #[derive(Clone, Copy, Default)]
 struct Piece {
     at: i32,
     len: i32,
 }
 
-/// Bytes of one entry of the error-code table: four pieces (head, tail,
-/// the case name, the closing text), each (address, length).
 const EC_ENTRY: i32 = 32;
 
-/// The texts and tables the http shim renders from, laid out at
-/// `park + HTTP_TEXT`.
 struct HttpErrTexts {
     blob: Vec<u8>,
     base: u64,
@@ -29,29 +15,19 @@ struct HttpErrTexts {
     url_no_scheme: Piece,
     url_slashes: [Piece; 2],
     url_scheme: [Piece; 2],
-    /// `: invalid port ` and its tail, around the quoted port (#4231).
     url_port: [Piece; 2],
-    /// `[name, value, forbidden]` × `[head, tail]`.
     hdr: [[Piece; 2]; 3],
     too_large: [Piece; 3],
     key_timeout: Piece,
     key_max: Piece,
-    /// 128 bytes: 1 where the ASCII byte is an RFC 9110 tchar.
     tchar: i32,
-    /// (address, length) of the managed header names, then of the names the
-    /// client frames (`HTTP_FORBIDDEN_HEADERS` ++ `HTTP_FRAMING_HEADERS`).
     forbidden: i32,
-    /// One `EC_ENTRY` per error-code case, in discriminant order.
     ec_table: i32,
-    /// The entry an unusable request line answers with.
     ec_uri_invalid: i32,
-    /// The URL's userinfo as rt-core sends it: the field name, its
-    /// lowercase (the caller's-copy check), `Basic `, the base64 alphabet.
     auth_name: Piece,
     auth_lower: Piece,
     basic: Piece,
     b64: i32,
-    /// The call handle's texts (wasi_p3_http_call.rs).
     hc: HcTexts,
 }
 
@@ -151,8 +127,6 @@ impl HttpErrTexts {
     }
 }
 
-/// The class a `wasi:http` `error-code` case belongs to (ADR-0023 §4.2);
-/// `None` = unclassified (named by its case, or `internal-error`'s text).
 fn http_ec_class(name: &str) -> Option<almide_rt_core::http_client_core::HttpErrorClass> {
     use almide_rt_core::http_client_core::HttpErrorClass as C;
     Some(match name {
@@ -178,7 +152,6 @@ fn http_ec_class(name: &str) -> Option<almide_rt_core::http_client_core::HttpErr
     })
 }
 
-/// The http error helpers' function indices.
 #[derive(Clone, Copy)]
 struct HttpErrFns {
     quote: u32,
@@ -187,18 +160,10 @@ struct HttpErrFns {
     num: u32,
 }
 
-/// `(src, len, dst, url) -> dst_end`: write `src[..len]` at `dst` quoted by
-/// `http_quote`'s rule — `"` and `\` escaped, `\t` `\r` `\n` `\0`, any
-/// other character C-418 escapes (C0, DEL, C1, Cf / Zl / Zp, the Tags block) as
-/// `\u{<lowercase hex>}`, every other byte copied — between double quotes. With `url` nonzero the text is a URL and
-/// is quoted as `http_quote_url` quotes it: the span rt-core's
-/// `http_url_password_span` finds is written as `HTTP_URL_PASSWORD_MASK`.
 fn shim_http_quote() -> Function {
     let (src, len, dst, url) = (0u32, 1u32, 2u32, 3u32);
     let (k, b) = (4u32, 5u32);
-    // Local 6 is `http_hex_digit`'s scratch; 7..=9 the password span.
     let (from, to, start) = (7u32, 8u32, 9u32);
-    // 10..=12: the multi-byte escape's code point, length and hex shift.
     let (cp, m, sh) = (10u32, 11u32, 12u32);
     let mut f = Function::new([(9, ValType::I32)]);
     let mut i = f.instructions();
@@ -218,7 +183,6 @@ fn shim_http_quote() -> Function {
     for c in almide_rt_core::http_client_core::HTTP_URL_PASSWORD_MASK.bytes() {
         put(&mut i, c as i32);
     }
-    // Skip the password and spend the span: an empty one has `to == from`.
     i.local_get(to).local_set(k);
     i.i32_const(-1).local_set(from);
     i.br(1);
@@ -245,10 +209,6 @@ fn shim_http_quote() -> Function {
     put(&mut i, '}' as i32);
     i.br(1);
     i.end();
-    // The multi-byte characters C-418 escapes (C1, Cf / Zl / Zp and the Tags
-    // block, #4126 / #4265): decoded and tested against the rule's own table
-    // by the emitter's shared helper, not a copy of it. From the per-byte
-    // block the loop is 1.
     let addr = |i: &mut wasm_encoder::InstructionSink<'_>| {
         i.local_get(src).local_get(k).i32_add();
     };
@@ -264,7 +224,6 @@ fn shim_http_quote() -> Function {
     f
 }
 
-/// `k` = the first index at or past `from` holding `/`, `?` or `#`, or `len`.
 fn http_scan_delims(i: &mut wasm_encoder::InstructionSink<'_>, (src, len): (u32, u32), (k, b, from): (u32, u32, u32)) {
     i.local_get(from).local_set(k);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -278,20 +237,13 @@ fn http_scan_delims(i: &mut wasm_encoder::InstructionSink<'_>, (src, len): (u32,
     i.br(0).end().end();
 }
 
-/// rt-core's `http_url_password_span` over `src[..len]`, step for step:
-/// `start` past a `//` at the first `/` `?` `#` (else 0), the authority's end at
-/// the next `/` `?` `#`, the last `@` before it, the first `:` before that.
-/// Sets `from` = the colon + 1 and `to` = the `@`; leaves `from` as it was
-/// (the caller's -1) when there is no `@` or no `:`.
 fn http_password_span(i: &mut wasm_encoder::InstructionSink<'_>, (src, len): (u32, u32), (k, b, start, to, from): (u32, u32, u32, u32, u32)) {
     let byte = |i: &mut wasm_encoder::InstructionSink<'_>, at: u32| {
         i.local_get(src).local_get(at).i32_add().i32_load8_u(mem8(0));
     };
     i.block(BlockType::Empty);
-    // k = the first `/` `?` `#`, or len.
     i.i32_const(0).local_set(start);
     http_scan_delims(i, (src, len), (k, b, start));
-    // start = k + 2 when `src[k..k+2]` is `//`.
     i.local_get(k).i32_const(1).i32_add().local_get(len).i32_lt_u().if_(BlockType::Empty);
     byte(i, k);
     i.i32_const('/' as i32).i32_eq();
@@ -300,9 +252,7 @@ fn http_password_span(i: &mut wasm_encoder::InstructionSink<'_>, (src, len): (u3
     i.local_get(k).i32_const(2).i32_add().local_set(start);
     i.end();
     i.end();
-    // k = the authority's end.
     http_scan_delims(i, (src, len), (k, b, start));
-    // to = the last `@` in [start, end); none leaves the span unset.
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(k).local_get(start).i32_le_u().br_if(2);
     i.local_get(k).i32_const(1).i32_sub().local_set(k);
@@ -310,7 +260,6 @@ fn http_password_span(i: &mut wasm_encoder::InstructionSink<'_>, (src, len): (u3
     i.i32_const('@' as i32).i32_eq().br_if(1);
     i.br(0).end().end();
     i.local_get(k).local_set(to);
-    // from = past the first `:` in [start, to); none leaves it unset.
     i.local_get(start).local_set(k);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(k).local_get(to).i32_ge_u().br_if(2);
@@ -322,11 +271,10 @@ fn http_password_span(i: &mut wasm_encoder::InstructionSink<'_>, (src, len): (u3
     i.end();
 }
 
-/// Store the lowercase hex digit of `(b >> shift) & 15` at `dst`, advance.
 fn http_hex_digit(i: &mut wasm_encoder::InstructionSink<'_>, b: u32, shift: i32, dst: u32) {
     i.local_get(dst);
     i.local_get(b).i32_const(shift).i32_shr_u().i32_const(15).i32_and();
-    i.local_tee(b + 1); // the quote fn's scratch: its only local past `b`
+    i.local_tee(b + 1);
     i.i32_const(48).i32_add();
     i.local_get(b + 1).i32_const(87).i32_add();
     i.local_get(b + 1).i32_const(10).i32_lt_u();
@@ -335,12 +283,6 @@ fn http_hex_digit(i: &mut wasm_encoder::InstructionSink<'_>, b: u32, shift: i32,
     i.local_get(dst).i32_const(1).i32_add().local_set(dst);
 }
 
-/// `(p1, p1n, q, qn, p2, p2n, r, rn, p3, p3n, url) -> i64`: the err answer
-/// of an fs_call op — `p1 ++ quote(q) ++ p2 ++ r ++ p3` in a fresh buffer,
-/// parked (`g_ppos` / `g_plen`), answered `pack(1, len)`. `qn < 0` quotes
-/// nothing; `url` nonzero quotes `q` as a URL (`$http_quote`'s flag). The
-/// mask fits the `6 * qn + 2` bound: a span exists only beside an `@`,
-/// which is one byte written against six reserved.
 fn shim_http_err(g: P3Globals, quote: u32) -> Function {
     let P3Globals { g_plen, g_ppos, f_alloc, .. } = g;
     let (p1, p1n, q, qn, p2, p2n, r, rn, p3, p3n, url) = (0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
@@ -373,29 +315,18 @@ fn shim_http_err(g: P3Globals, quote: u32) -> Function {
     f
 }
 
-/// The locals `http_url_port` works in.
 #[derive(Clone, Copy)]
 struct PortLocals {
-    /// End of the host:port run (the first `?` / `#`, or the span's end).
     e: u32,
     j: u32,
-    /// Offset of the port text, or -1 when the authority names none.
     ps: u32,
     v: u32,
     ok: u32,
     b: u32,
-    /// The quoted port's buffer and length.
     q: u32,
     qn: u32,
 }
 
-/// The port half of rt-core's `http_parse_url` (#4231): the authority (its
-/// userinfo already stripped) is `host[:port]` or `[v6][:port]`, and a port
-/// text that is not 1..=65535 in ASCII digits is `invalid port "<it>"` —
-/// rt-core's reason, where wasi:http would answer HTTP-request-URI-invalid.
-/// An empty port is the scheme's default. Shapes rt-core refuses for their
-/// host first (an empty host, a second `:` outside brackets, an unterminated
-/// or trailing-garbage IPv6 literal) are left to the host as before.
 fn http_url_port(
     i: &mut wasm_encoder::InstructionSink<'_>,
     t: &HttpErrTexts,
@@ -409,7 +340,6 @@ fn http_url_port(
     let byte = |i: &mut wasm_encoder::InstructionSink<'_>, at: u32| {
         i.local_get(auth_ptr).local_get(at).i32_add().i32_load8_u(mem8(0));
     };
-    // e = the first `?` or `#`, or the span's end.
     i.i32_const(0).local_set(e);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(e).local_get(auth_len).i32_ge_u().br_if(1);
@@ -422,7 +352,6 @@ fn http_url_port(
     i.i32_const(-1).local_set(ps);
     i.local_get(e).i32_const(0).i32_gt_u().if_(BlockType::Empty);
     i.local_get(auth_ptr).i32_load8_u(mem8(0)).i32_const('[' as i32).i32_eq().if_(BlockType::Empty);
-    // `[v6]:port` — j = the closing bracket.
     i.i32_const(1).local_set(j);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(j).local_get(e).i32_ge_u().br_if(1);
@@ -438,7 +367,6 @@ fn http_url_port(
     i.end();
     i.end();
     i.else_();
-    // `host:port` — j = the first `:`; a non-empty host, no second `:`.
     i.i32_const(0).local_set(j);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(j).local_get(e).i32_ge_u().br_if(1);
@@ -462,8 +390,6 @@ fn http_url_port(
     i.end();
     i.end();
     i.end();
-    // A non-empty port text: ASCII digits naming 1..=65535 (the value is
-    // held at 65536 once past the range, so it never overflows).
     i.local_get(ps).i32_const(0).i32_ge_s();
     i.local_get(ps).local_get(e).i32_lt_u().i32_and().if_(BlockType::Empty);
     i.i32_const(0).local_set(v);
@@ -485,7 +411,6 @@ fn http_url_port(
     i.local_get(ok).i32_eqz();
     i.local_get(v).i32_eqz().i32_or();
     i.local_get(v).i32_const(65535).i32_gt_u().i32_or().if_(BlockType::Empty);
-    // The port quoted as rt-core's `http_quote` quotes it, then the text.
     i.i32_const(0).i32_const(0).i32_const(1);
     i.local_get(e).local_get(ps).i32_sub().i32_const(6).i32_mul().i32_const(2).i32_add();
     i.call(f_alloc).local_set(q);
@@ -498,11 +423,6 @@ fn http_url_port(
     i.end();
 }
 
-/// `(name, name_len, value, value_len) -> code`: rt-core's
-/// `http_check_request` for one header, in its order — 1 = the name is not
-/// a token, 2 = the value holds a control but HTAB (or DEL), 3 = a managed
-/// name (ASCII case-insensitive), 4 = a name the client frames, which the
-/// append loop drops (`HTTP_FRAMING_HEADERS`), 0 = sendable.
 fn shim_http_hdr_check(t: &HttpErrTexts) -> Function {
     let (np, nn, vp, vn) = (0u32, 1u32, 2u32, 3u32);
     let (k, b, j, fp, fln) = (4u32, 5u32, 6u32, 7u32, 8u32);
@@ -532,8 +452,6 @@ fn shim_http_hdr_check(t: &HttpErrTexts) -> Function {
     i.end();
     i.local_get(k).i32_const(1).i32_add().local_set(k);
     i.br(0).end().end();
-    // The managed names, then the framing ones: a token's bytes lowercase
-    // by `| 0x20` exactly.
     use almide_rt_core::http_client_core as hc;
     let managed = hc::HTTP_FORBIDDEN_HEADERS.len() as i32;
     let named = managed + hc::HTTP_FRAMING_HEADERS.len() as i32;
@@ -561,11 +479,6 @@ fn shim_http_hdr_check(t: &HttpErrTexts) -> Function {
     f
 }
 
-/// `(key, key_len, default) -> i64`: rt-core's reading of a numeric
-/// environment variable — the value trimmed of ASCII whitespace, an
-/// optional `+`, then decimal digits only; anything else (or unset, or
-/// past i64) is `default`. Through the env service's op 26, whose cached
-/// `get-environment` list the program's own `env.get` shares.
 fn shim_http_env_num(g: P3Globals, f_env: u32) -> Function {
     let P3Globals { g_plen, g_ppos, .. } = g;
     let (key, key_len, default) = (0u32, 1u32, 2u32);
@@ -581,7 +494,6 @@ fn shim_http_env_num(g: P3Globals, f_env: u32) -> Function {
     i.i32_const(0).local_set(start);
     i.global_get(g_plen).local_set(end);
     let is_ws = |i: &mut wasm_encoder::InstructionSink<'_>| {
-        // ASCII whitespace as `str::trim` sees it: TAB..CR and SPACE.
         i.local_get(b).i32_const(9).i32_sub().i32_const(5).i32_lt_u();
         i.local_get(b).i32_const(32).i32_eq().i32_or();
     };
@@ -624,19 +536,13 @@ fn shim_http_env_num(g: P3Globals, f_env: u32) -> Function {
     f
 }
 
-/// What an err text quotes: the URL the program passed (redacted as
-/// `http_quote_url` redacts it) or a header name (quoted as is). Each
-/// call site says which, so a URL cannot reach the quote unredacted.
 #[derive(Clone, Copy)]
 enum Quoted {
-    /// (`ptr`, `len`) locals of the URL.
     Url(u32, u32),
-    /// (`ptr`, `len`) locals of a header name.
     Name(u32, u32),
 }
 
 impl Quoted {
-    /// Push `q, qn`; the flag is pushed by `push_flag` after the pieces.
     fn push(self, i: &mut wasm_encoder::InstructionSink<'_>) {
         let (Quoted::Url(p, n) | Quoted::Name(p, n)) = self;
         i.local_get(p).local_get(n);
@@ -646,8 +552,6 @@ impl Quoted {
     }
 }
 
-/// Answer the err of `fns.err` from four pieces around the quoted operand
-/// and a raw run (`r_ptr`, `r_len` locals, or none).
 fn http_err_call(
     i: &mut wasm_encoder::InstructionSink<'_>,
     fns: HttpErrFns,
@@ -673,8 +577,6 @@ fn http_err_call(
     i.call(fns.err).return_();
 }
 
-/// Answer the err of an error-code table entry at `entry` (a local):
-/// head, the quoted URL, tail, the case name, the closing text.
 fn http_err_entry(i: &mut wasm_encoder::InstructionSink<'_>, fns: HttpErrFns, url: (u32, u32), entry: u32) {
     i.local_get(entry).i32_load(mem(0)).local_get(entry).i32_load(mem(4));
     i.local_get(url.0).local_get(url.1);
@@ -685,7 +587,6 @@ fn http_err_entry(i: &mut wasm_encoder::InstructionSink<'_>, fns: HttpErrFns, ur
     i.call(fns.err).return_();
 }
 
-/// The locals `http_url_scheme` works in (the URL is params 1 and 2).
 #[derive(Clone, Copy)]
 struct UrlLocals {
     sch: u32,
@@ -694,16 +595,9 @@ struct UrlLocals {
     valid: u32,
     b: u32,
     k: u32,
-    /// The lowercased scheme's buffer (an unsupported scheme's text).
     low: u32,
 }
 
-/// The scheme half of rt-core's `http_parse_url`, with its three reasons:
-/// the first `:` ends the scheme; a token (a letter, then letters, digits,
-/// `+`, `-`, `.`) followed by `//` is a scheme, and must be http or https
-/// (ASCII case-insensitive) — `rest` then starts past the `//`; an http /
-/// https spelling without the `//` is `expected "//" after "<it>:"`; and
-/// anything else has no scheme. Authority reasons are rt-core's alone.
 fn http_url_scheme(
     i: &mut wasm_encoder::InstructionSink<'_>,
     h: &HttpAbi,
@@ -725,7 +619,6 @@ fn http_url_scheme(
     i.local_get(k).i32_const(1).i32_add().local_set(k);
     i.br(0).end().end();
     i.local_get(k).local_set(colon);
-    // valid = a token before the colon, then `//`.
     i.local_get(colon).i32_const(0).i32_gt_u();
     i.local_get(a_ptr).i32_load8_u(mem8(0)).i32_const(0x20).i32_or().i32_const('a' as i32).i32_sub();
     i.i32_const(26).i32_lt_u().i32_and().local_set(valid);
@@ -751,7 +644,6 @@ fn http_url_scheme(
     i.i32_and();
     i.else_().i32_const(0).end();
     i.local_get(valid).i32_and().local_set(valid);
-    // b = 1 for an http spelling, 2 for https, 0 otherwise (colon found).
     i.i32_const(0).local_set(b);
     for (word, tag) in [(&b"http"[..], 1), (&b"https"[..], 2)] {
         i.local_get(colon).i32_const(word.len() as i32).i32_eq();
@@ -766,7 +658,6 @@ fn http_url_scheme(
     }
     i.local_get(valid).if_(BlockType::Empty);
     i.local_get(b).i32_eqz().if_(BlockType::Empty);
-    // An unsupported scheme, named lowercased.
     i.i32_const(0).i32_const(0).i32_const(1).local_get(colon).call(f_alloc).local_set(low);
     i.i32_const(0).local_set(k);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -795,9 +686,6 @@ fn http_url_scheme(
     i.end();
 }
 
-/// Refuse the framed family's headers before any resource exists (C-370):
-/// each key/value pair of the frame through `$http_hdr_check`, the first
-/// refusal answered in its text with the name quoted.
 #[allow(clippy::too_many_arguments)]
 fn http_check_headers(
     i: &mut wasm_encoder::InstructionSink<'_>,
@@ -828,9 +716,6 @@ fn http_check_headers(
     i.end();
 }
 
-/// A failed `send`: its `error-code` in the SENDRET slot, classified —
-/// `internal-error(some(msg))` answers `msg` as is, every other case its
-/// table entry (a class's text, or the unclassified one naming the case).
 fn http_send_err(i: &mut wasm_encoder::InstructionSink<'_>, park: u64, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, ent: u32) {
     let ec = park + SENDRET + h.send_payload;
     let opt = ec + h.ec_payload;
@@ -848,9 +733,6 @@ fn http_send_err(i: &mut wasm_encoder::InstructionSink<'_>, park: u64, h: &HttpA
     http_err_entry(i, fns, (1, 2), ent);
 }
 
-/// Write the decimal of the i64 local `v` at `at` (back to front, the
-/// content-length rendering's shape), its digit count in `len`; `scratch`
-/// is an i64 local and `cur` an i32 one.
 fn http_decimal_i64(i: &mut wasm_encoder::InstructionSink<'_>, at: i32, v: u32, scratch: u32, len: u32, cur: u32) {
     i.i32_const(1).local_set(len);
     i.local_get(v).local_set(scratch);

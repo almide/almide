@@ -1,0 +1,27 @@
+# Release evidence seal — v0.71.1. IMMUTABLE: every [derived] field is
+# re-measured from the tag's tree by `scripts/release-seal.sh check`;
+# an edit that disagrees with the tag fails CI. [recorded] fields are
+# facts the tag cannot re-derive (fill them in before committing).
+
+[release]
+version = "0.71.1"
+tag = "v0.71.1"
+tag_commit = "20f97edce55ce1bb96e9a8545346d1cba6ef63a2"
+date = "2026-12-09"
+url = "https://github.com/almide/almide/releases/tag/v0.71.1"
+
+[derived]
+cargo_version = "0.71.1"
+contracts_sha256 = "6da7d77eeef6a16d6a5e243beba27a1c0204e01ef40ba5a337904eb92ea7e7b5"
+contracts_total = "485"
+contracts_flagged = "0"
+abstain_ledger_sha256 = "7a7f93ea3d0406a836e27d0aed571d172566060f10a50c1b91a60482985060a6"
+abstain_ledger_entries = "11"
+wasm_cross_fixtures = "1080"
+rust_toolchain = "1.97.0"
+wasmtime = "v50.0.1"
+
+[recorded]
+release_gate = "Tag on the merge of release PR #5174 (20f97edce5, v0.71.0 5d2f18f05c plus the cherry-pick of #5166 and the release commits; nothing else from develop); #5174 68 check-runs, 66 success, 2 skipped, 0 failed. Main CI on the merge green (run 48308902746); Acceptance Ring on main green (run 48308902688); Trust spine on the tag green (run 48308947757, dossier attached, its Sigstore attestation verifies); Release workflow on the tag green (run 48308947619). Blocker gate before the tag: 0 (#1482). Interface diff v0.71.0 -> HEAD: identical (added=0 removed=0) (#1488). Downstream canary against v0.71.0 on 36fc8eb75: run 48290204201, 33 ok and no project failing with the candidate that passes with v0.71.0; the 5 good/FAIL rows (almide/almide-web, O6lvl4/assay, O6lvl4/onogoro: epoch 17; O6lvl4/agent-bench-matrix: epoch 16; almide/porta: epoch 18) fail alike on v0.71.0 and are breaks recorded in proofs/dialect-epochs.toml, and the 4 infra rows (O6lvl4/comide, ctxgate, gramide-cli, tocsin-almd) are sum-less locks refused by both (epoch 18). Release-gate fuzz: fuzz-nightly run 48290313895 dispatched on 36fc8eb75, whose tree is the tag's but for docs/releases/v0.71.1.md; both builds green, 8 of 8 shards, verdict red on one finding: a wasm run that hung (kind Hang, seeds 772645022324 index 1337 and 772645022327 index 5056), a mutation of spec/wasm_cross/range_head_fold_edges.almd folding a range of about 2^63 elements that native counts and wasm walks, the same class as the v0.71.0 finding, recorded on #5171; the patch changes only the native prelude. One perf-class Slow finding, recorded on #2302."
+assets = "7: almide-linux-x86_64.tar.gz, almide-linux-aarch64.tar.gz, almide-macos-x86_64.tar.gz, almide-macos-aarch64.tar.gz, almide-windows-x86_64.zip, almide-checksums.sha256, almide-dossier-v0.71.1.md (release run 48308947619, published 2026-12-09, not a prerelease; every archive matches almide-checksums.sha256 and carries almide, almide-verify and LICENSE; the macOS aarch64 almide reports `almide 0.71.1 (release, 20f97edce)`; the dossier attached by Trust spine run 48308947757)"
+known_problems = "Open at the tag: 0 issue labeled I-*/regression (blocker count 0, #1482); fixed for this release: #5165 (a native binary from the standard codegen crashed with SIGSEGV before main when a top-level let held a recursive variant with a boxed value inside a list; present since v0.70.0). Open: #5171 (a wasm run of a fold over a range of about 2^63 elements hangs where native counts it; found by the v0.71.0 release-gate fuzz). The known issues of v0.71.0 (docs/releases/v0.71.0.md) carry over unchanged."

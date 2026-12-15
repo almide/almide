@@ -1,21 +1,3 @@
-//! A `value.Path` built step by step is linear on the wasm leg.
-//!
-//! `value.Path` is the transparent newtype `mod type Path = List[(Bool,
-//! String, Int)]` and `value.key` / `value.index` are `match p { Path(steps)
-//! => Path(steps + [step]) }`. Erased (newtype.rs), the body is `{ let steps =
-//! p; steps + [step] }`: the bind is `p`'s last read and the push is the
-//! frame's tail, so with `p` owned the credit moves `p` → `steps` → the push,
-//! which grows the block in place at rc 1 (#3530). With `p` borrowed the
-//! caller kept its credit on the block and `$cow` copied the whole path on
-//! every step: a 50,000-step chain ran out of memory on wasm while native took
-//! milliseconds. param_borrow.rs now owns a param whose credit reaches a
-//! consuming op at a result leaf, through such binds.
-//!
-//! Measured through the product route (`almide run --target wasm`) at n and
-//! 4n: the bytes requested must stay well under the quadratic 16x (linear
-//! lands near 4x), the wall time likewise, nothing may leak, and the answers
-//! — including a path kept and extended twice, which must see value
-//! semantics — agree with native.
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -42,8 +24,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// stdout, the bytes `$alloc` was asked for, the live count, and the wall
-/// time of a warm run (the first run fills the build cache).
 fn run_wasm(src: &str) -> (String, u64, u64, Duration) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("path.almd");

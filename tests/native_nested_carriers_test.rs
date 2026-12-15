@@ -1,6 +1,3 @@
-//! Nested carriers must preserve distinct absent states and remain usable
-//! through aliases. Compare exact expected bytes and all four execution routes.
-
 use std::process::Command;
 
 #[test]

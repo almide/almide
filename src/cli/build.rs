@@ -33,9 +33,6 @@ pub struct BuildArgs<'a> {
     pub debug: bool,
 }
 
-/// The npm/JavaScript target was removed with the TS backend; reject it with
-/// a clear pointer instead of emitting a non-functional stub package. Exits
-/// the process (never returns) when `target` names a removed target.
 fn reject_removed_target(target: Option<&str>) {
     if matches!(target, Some("npm" | "js" | "ts" | "javascript" | "typescript")) {
         let t = target.unwrap_or("npm");
@@ -49,23 +46,12 @@ fn reject_removed_target(target: Option<&str>) {
     }
 }
 
-/// Compute the build's output path: `file`/`almide.toml`-derived default
-/// unless `-o` was given, plus the Windows `.exe` auto-suffix for native
-/// builds. Extracted verbatim from `cmd_build`.
-///
-/// The manifest's name becomes a file name in the working directory only
-/// when it is a plain name (#4193): a cloned repo's `name = "../x"` or an
-/// absolute path would otherwise make `almide build` write — and mark
-/// executable — any file the user can write. Such a name is refused, not
-/// replaced, so the build never lands somewhere unexpected.
 fn compute_output_path(file: &str, output: Option<&str>, is_wasm: bool) -> Result<String, String> {
     let default_output = if output.is_some() {
         String::new()
     } else if is_wasm {
         format!("{}.wasm", file.strip_suffix(".almd").unwrap_or("a.out"))
     } else if std::path::Path::new("almide.toml").exists() {
-        // `[package].name` as TOML reads it — not the first line that starts
-        // with `name`, which could be a key in any table (#3253).
         match project::manifest_package_name(std::path::Path::new("almide.toml")) {
             Some(name) => {
                 project::check_plain_name(&name).map_err(|e| {
@@ -81,7 +67,6 @@ fn compute_output_path(file: &str, output: Option<&str>, is_wasm: bool) -> Resul
     };
     let output_raw = output.unwrap_or(&default_output);
 
-    // On Windows, auto-append .exe for native builds
     Ok(if cfg!(target_os = "windows") && !is_wasm
         && !output_raw.ends_with(".exe") && !output_raw.ends_with(".wasm")
     {
@@ -91,10 +76,6 @@ fn compute_output_path(file: &str, output: Option<&str>, is_wasm: bool) -> Resul
     })
 }
 
-/// The generated crate's Cargo name for a native build of `file` (#3349):
-/// `[package].name` of the `almide.toml` in the working directory — the same
-/// source the default output name reads — else the entry file's stem. Never
-/// the `-o` value: that is an output PATH, and a path is not a crate name.
 fn native_crate_name(file: &str) -> String {
     let manifest = std::path::Path::new("almide.toml");
     let base = manifest.exists().then(|| project::manifest_package_name(manifest)).flatten()
@@ -104,9 +85,6 @@ fn native_crate_name(file: &str) -> String {
     sanitize_crate_name(&base)
 }
 
-/// Make `name` a valid Cargo library name: every character outside
-/// `[A-Za-z0-9_]` becomes `_`, and a name that is empty or starts with a digit
-/// gets a leading `almide_`.
 fn sanitize_crate_name(name: &str) -> String {
     let clean: String = name.chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
@@ -117,9 +95,6 @@ fn sanitize_crate_name(name: &str) -> String {
     }
 }
 
-/// Where a cdylib build writes its library (#3349): the `-o` path exactly as
-/// given — the same meaning `-o` has for a binary — else today's default,
-/// `lib<crate>.<ext>` for the build's target in the working directory.
 fn cdylib_output_path(output: Option<&str>, crate_name: &str, triple: Option<&str>) -> std::path::PathBuf {
     match output {
         Some(o) => std::path::PathBuf::from(o),
@@ -127,19 +102,6 @@ fn cdylib_output_path(output: Option<&str>, crate_name: &str, triple: Option<&st
     }
 }
 
-/// Install a built artifact at `dest`: create the parent directory, then
-/// stage-and-RENAME, never copy onto an existing file. A bare `fs::copy`
-/// rewrites the destination IN PLACE (same inode), and on macOS the kernel's
-/// code-signature cache is keyed by vnode: a binary overwritten at the same
-/// inode after its previous content was executed gets SIGKILLed on the next
-/// exec — no exit code, no stderr, nothing to debug. `almide build app.almd -o
-/// app` twice in a row then `./app` reproduced it sporadically, and the
-/// fuzzer's per-worker reused output path hit it reliably deep into a campaign
-/// (seed 1785165458340124000 index 572: a phantom "native run failed while
-/// wasm succeeded"). A loaded dylib is mapped the same way. The rename gives
-/// the destination a fresh inode atomically; the staging temp lives in the
-/// SAME directory so the rename cannot cross a filesystem. `-o build/app` must
-/// not fail just because `build/` doesn't exist yet.
 fn install_artifact(built: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
     if let Some(parent) = dest.parent() {
         if !parent.as_os_str().is_empty() {
@@ -156,21 +118,12 @@ fn install_artifact(built: &std::path::Path, dest: &std::path::Path) -> std::io:
     copy_then_rename
 }
 
-/// `cmd_build`'s cdylib target: build a shared library (.dylib/.so/.dll) and
-/// write it to `dest`. Exits the process on a compile error, otherwise prints
-/// the written path and returns.
 fn cmd_build_cdylib(rs_code: &str, crate_name: &str, dest: &std::path::Path, use_release: bool, native_deps: &[project::NativeDep], source_root: Option<&std::path::Path>, note: &str) {
     let project_dir = super::build_dir::cache_base().join("build-cdylib");
-    // Strip fn main() from the code — cdylib has no entry point
     let lib_code = rs_code.replace("fn main()", "fn __almide_unused_main()");
-    // Serialize across processes: the shared scratch dir's src + target would
-    // otherwise be corrupted by a concurrent `almide build`. The lock is held
-    // through the install so the library copied out is this build's.
     let _ = std::fs::create_dir_all(&project_dir);
     let _flock = super::build_dir::BuildDirLock::acquire(&project_dir)
         .unwrap_or_else(|e| { err(&e); std::process::exit(1); });
-    // Same stale-incremental-session recovery as the bin path (#2500), under
-    // the lock just taken.
     let built = super::cargo_ice::build_recovering_from_ice(&project_dir, || {
         super::cargo_build_cdylib(&lib_code, &project_dir, crate_name, use_release, native_deps, source_root)
     });
@@ -189,13 +142,6 @@ fn cmd_build_cdylib(rs_code: &str, crate_name: &str, dest: &std::path::Path, use
     }
 }
 
-/// `cmd_build`'s native binary target: the content-cached build shared with
-/// `almide run` — the cache key is the generated code, so identical output
-/// from any caller (or any source path) reuses one binary and skips cargo
-/// entirely. The shared dir's lock is taken before the cache check and held
-/// through the copy-out (#4269), so writing the source, cargo and the copy
-/// to `output` are one critical section: a concurrent build, run or cache
-/// sweep of that dir waits instead of changing the binary under the copy.
 fn cmd_build_native(rs_code: &str, output: &str, use_release: bool, native_deps: &[project::NativeDep], source_root: Option<&std::path::Path>, note: &str) {
     let project_dir = super::build_dir::shared_run_project_dir();
     let _ = std::fs::create_dir_all(&project_dir);
@@ -218,8 +164,6 @@ fn cmd_build_native(rs_code: &str, output: &str, use_release: bool, native_deps:
 }
 
 pub fn cmd_build(args: BuildArgs) {
-    // Destructured immediately so the function body below is untouched
-    // (verbatim) — this is purely a call-site params bundling.
     let BuildArgs {
         file, output, target, release, fast, target_cpu, print_release_rustflags, unchecked_index: _unchecked_index,
         no_check, repr_c, cdylib, emit_unverified, verified, native_verified, wasm_opt, component, heap_cap, host, debug,
@@ -238,11 +182,6 @@ pub fn cmd_build(args: BuildArgs) {
         std::process::exit(2);
     }
 
-    // #4816: `[permissions] fs` is enforced by the host a program runs
-    // under — the embedded host of `almide run` / `almide test`, the scope
-    // the native build embeds in `main`. A `.wasm` module built for another
-    // host carries no scope (the host chooses its preopens), so the key is
-    // refused here rather than shipped unenforced.
     if is_wasm {
         super::mark_stock_artifact();
         let excepted = crate::project::permissions_project_for(file).is_some_and(|p| !p.except.fs.is_empty() || !p.except.net.is_empty());
@@ -253,12 +192,7 @@ pub fn cmd_build(args: BuildArgs) {
         }
     }
 
-    // Direct WASM emit: .almd → IR → WASM binary (no rustc)
     if is_wasm_direct {
-        // The knob rides a render-scoped guard, not a params thread-through:
-        // the whole CLI runs on the one `almide-main` worker thread, so the
-        // thread-local is exactly as scoped as this call.
-        // #1729: the cap becomes the emitted memory's declared maximum.
         let _cap = heap_cap.map(almide_wasm::heap_cap::HeapCapGuard::set);
         let _lines = debug.then(|| debug_build_guard(component, wasm_opt));
         super::build_wasm::cmd_build_wasm_direct(&super::build_wasm::WasmBuild {
@@ -275,10 +209,6 @@ pub fn cmd_build(args: BuildArgs) {
         std::process::exit(2);
     }
 
-    // #2772: resolve the native target BEFORE compiling — an unknown `--target`
-    // used to fall through to a host build, and an inherited
-    // `CARGO_BUILD_TARGET` handed back the previous host binary. The triple is
-    // scoped to this build; see `native_target`.
     let _cross = (!is_wasm).then(|| {
         let env_target = std::env::var("CARGO_BUILD_TARGET").ok();
         match super::native_target::resolve_native_target(target, env_target.as_deref(), std::env::consts::ARCH) {
@@ -295,7 +225,6 @@ pub fn cmd_build(args: BuildArgs) {
             }
         }
     });
-    // #3604: scoped like the triple; read by every native release build path.
     let _cpu = super::native_target::TargetCpuGuard::set(target_cpu.map(str::to_string));
     if print_release_rustflags {
         crate::out(&super::native_target::release_codegen_rustc_args().join(" "));
@@ -308,9 +237,6 @@ pub fn cmd_build(args: BuildArgs) {
         std::process::exit(1)
     });
 
-    // #4683: the cache key's `rustc -vV` (~10 ms) runs beside the frontend.
-    // Joined before anything below writes the environment: the `env::arm`
-    // sites rely on no other thread being alive.
     let toolchain_probe = std::thread::Builder::new()
         .name("almide-rustc-probe".into())
         .spawn(super::crate_inputs::prefetch_toolchain_identity)
@@ -326,12 +252,8 @@ pub fn cmd_build(args: BuildArgs) {
         .unwrap_or_else(|_| std::process::exit(1));
     super::phase_lap("frontend-tail");
 
-    // WASI target: use bare rustc (no external crate deps needed for WASM)
     if is_wasm {
         join_probe();
-        // #4913: a runtime fn wasm32-wasip1 has no implementation for aborts
-        // the module at run time; its declared `rustc-wasip1` leg refuses
-        // the build here instead (E081, as `check --target wasi` does).
         if super::wasm_compile::check_wasi_rustc_availability(pending.ir(), &pending.package).is_err() {
             std::process::exit(1);
         }
@@ -345,17 +267,10 @@ pub fn cmd_build(args: BuildArgs) {
         return;
     }
 
-    // C-461: a reachable `@extern` fn with no native binding and no Almide
-    // body has nothing a native binary could run; refused before any render.
     if super::native_extern_gate::check(pending.ir(), file).is_err() {
         std::process::exit(1);
     }
 
-    // NATIVE trust spine (#764, rung 1) — OPT-IN `--verified` (explicit flag, not
-    // the wasm default): try the v1 MIR renderer (same Perceus MIR as the wasm
-    // leg; Drop erased to Rust scope-end, ownership verified pre-render). A WALL
-    // falls back to the v0 source above — honest-wall discipline: a v1-rendered
-    // program is never wrong.
     let rs_code = if native_verified && !repr_c && !cdylib {
         super::render_v1_native_or_fallback(pending, metered, &opts)
     } else {
@@ -368,16 +283,8 @@ pub fn cmd_build(args: BuildArgs) {
     join_probe();
     super::phase_lap("rustc-probe-wait");
 
-    // --heap-cap (#1530): wrap the binary's allocator AFTER the v1/v0 source
-    // decision so both native paths carry the same ceiling.
     let rs_code = match heap_cap {
         Some(n) => {
-            // The rlib fast path SLIMS the generated source down to its main
-            // body and splices a prebuilt runtime in — the injected allocator
-            // block would be stripped with the prelude it sits in, and the
-            // "capped" binary would silently carry no cap (exactly the
-            // skip-as-pass shape this knob exists to kill). A cap build is a
-            // harness build: take the self-contained cargo path.
             // SAFETY: the whole CLI runs sequentially on the one `almide-main`
             // worker thread and no other thread is alive to read the
             // environment concurrently.
@@ -389,19 +296,15 @@ pub fn cmd_build(args: BuildArgs) {
     let rs_code = arm_alloc_count(rs_code);
     let rs_code = inject_fs_scope(rs_code, super::fs_scope_for(file));
 
-    // Load native deps from almide.toml (search in input file's directory, then
-    // CWD). BOTH the cdylib and bin paths need them: a cdylib with a `native/*.rs`
-    // shim or a `[native-deps]` crate must wire them in exactly like a bin, or it
-    // fails with E0433 / a missing dep (#719). source_root is the directory
-    // containing almide.toml (where native/ lives).
     let use_release = release || fast;
     let (native_deps, source_root) = super::load_native_build_config(file);
     super::phase_lap("source-prep");
+    if let Err(e) = refuse_a_second_allocator(heap_cap, source_root.as_deref()) {
+        crate::err(&e);
+        std::process::exit(1);
+    }
 
-    // cdylib target: build shared library (.dylib/.so)
     if cdylib {
-        // #3349: `-o` is the library FILE, as it is for a binary; the crate
-        // name comes from the package / entry, not from the output path.
         let crate_name = native_crate_name(file);
         let triple = super::native_target::cross_target();
         let dest = cdylib_output_path(requested_output, &crate_name, triple.as_deref());
@@ -412,13 +315,26 @@ pub fn cmd_build(args: BuildArgs) {
     cmd_build_native(&rs_code, &output, use_release, &native_deps, source_root.as_deref(), &guarantee_note(&outside_guarantee));
 }
 
-/// `--heap-cap` (#1530): wrap the generated program's allocator in a counting
-/// `GlobalAlloc` with a hard live-bytes ceiling. Exceeding it is the DEFINED
-/// abort — "Error: out of memory" on stderr, exit 1 — the exact shape the wasm
-/// leg's `$oom` prints when its bump frontier passes the same knob, so a leak
-/// harness can drive both targets to one deterministic boundary. The block is
-/// inserted AFTER the leading inner attributes (`#![...]` must stay first in a
-/// crate root); item order is otherwise free in Rust.
+fn refuse_a_second_allocator(heap_cap: Option<u32>, source_root: Option<&std::path::Path>) -> Result<(), String> {
+    let counting = match heap_cap {
+        Some(_) => "--heap-cap",
+        None if alloc_count_armed() => "ALMIDE_ALLOC_COUNT",
+        None => return Ok(()),
+    };
+    let Ok(inputs) = super::crate_inputs::CrateInputs::collect(source_root) else { return Ok(()) };
+    let (other, without) = if inputs.manifest_sets_allocator() {
+        ("[build] allocator in almide.toml sets it too for this target", "the [build] allocator key")
+    } else if inputs.sets_allocator() {
+        ("a native module of this project sets it too (a #[global_allocator] in native/*.rs)", "the native allocator")
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "error: {counting} sets the program's allocator, and {other}: a program has one allocator\n  \
+         hint: build without {counting}, or without {without}, to measure the heap"
+    ))
+}
+
 fn inject_heap_cap(rs_code: &str, cap: u32) -> String {
     let runtime = format!(
         r#"// --heap-cap runtime (#1530): hard ceiling on live heap bytes.
@@ -468,14 +384,6 @@ static __ALMIDE_CAP_ALLOC: __AlmideCapAlloc = __AlmideCapAlloc;
     splice_after_inner_attrs(rs_code, &runtime)
 }
 
-/// Place `block` after the generated crate root's leading inner attributes.
-/// Inner attributes must precede all items: split after the leading run of
-/// `#![...]` / blank / `//` comment lines, then place the block between the
-/// two halves. The v1 trust-spine render opens with a `// Generated by …`
-/// line BEFORE its `#![allow(..)]`; a leading run that stopped at the comment
-/// put the runtime ahead of the inner attribute — "an inner attribute is not
-/// permitted in this context" — which stayed invisible while every cap-test
-/// program still walled v1 (#1869 widened the floor).
 fn splice_after_inner_attrs(rs_code: &str, block: &str) -> String {
     let mut split = 0;
     for line in rs_code.split_inclusive('\n') {
@@ -489,42 +397,12 @@ fn splice_after_inner_attrs(rs_code: &str, block: &str) -> String {
     format!("{}{}{}", &rs_code[..split], block, &rs_code[split..])
 }
 
-/// `ALMIDE_ALLOC_COUNT` (#2228): is the allocation-count lane armed? A harness
-/// switch, read once per build here and in `compile_to_binary_with`.
 pub(crate) fn alloc_count_armed() -> bool {
     almide_base::env::flag("ALMIDE_ALLOC_COUNT")
 }
 
-/// `ALMIDE_ALLOC_COUNT` (#2228): inject the counting allocator when the lane is
-/// armed, taking the self-contained cargo path the same way `--heap-cap` does
-/// (see the comment there for why the rlib fast path cannot carry it).
-/// `[permissions] fs` (#4022) on native: the granted roots, baked into the
-/// program as a constant and resolved on the first fs call (a `OnceLock`), so
-/// every fs call asks the scope before it touches a path. Nothing hangs on
-/// `main`: a test harness build (`almide test`, which has none) is bounded
-/// exactly like `almide run` (#4084). Only a program that reaches the fs
-/// runtime carries the check. The roots are absolute: the manifest anchored
-/// the relative ones to its own directory.
-///
-/// The check wraps the program's CALLS, not the runtime's fns: each
-/// `almide_rt_fs_<f>(..)` call of the user code becomes a guard macro around
-/// the scoped twin of the same fn, so the runtime source — and every
-/// inspection fingerprint over it — is the same with and without a scope.
-/// Which guard a fn takes is read off its runtime signature (a `bool` return
-/// answers false; `src, dst` checks both; `pattern` checks the glob's literal
-/// base; `prefix` checks the temp dir; `at` checks a rooted call's root),
-/// never from a list of fn names. A program without the key is emitted
-/// unchanged.
-///
-/// The check decides; the call is made beneath the root (#4084). The twin
-/// (fs_scope_twin.rs) is the runtime's fs functions with their `std::fs`
-/// calls spelled through `almide_sfs`, which walks from the granted root's
-/// held descriptor without following a symlink; the rooted calls open their
-/// root the same way. A symlink swapped in after the check is refused by the
-/// call, and the guard answers it with the check's own refusal text.
 pub(crate) fn inject_fs_scope(rs_code: String, roots: Option<Vec<String>>) -> String {
     let Some(roots) = roots else { return rs_code };
-    // The certified renderer installs its scope before the artifact is bound.
     if rs_code.starts_with(almide_codegen::fs_scope::SCOPE_MARKER) || !almide_codegen::fs_scope::FsScope::applies_to(&rs_code) {
         return rs_code;
     }
@@ -564,17 +442,6 @@ pub(crate) fn arm_alloc_count(rs_code: String) -> String {
     inject_alloc_count(&rs_code)
 }
 
-/// `ALMIDE_ALLOC_COUNT` (#2228): wrap the generated program's allocator in a
-/// counting `GlobalAlloc` and print one line on stderr when `__almide_main`
-/// returns — `__ALMD_ALLOC allocs=N deallocs=N reallocs=N peak=N` — so a
-/// harness can pin how much a program allocates. stdout equality and rustc
-/// acceptance are both blind to a value cloned where a borrow would do or
-/// kept alive past its last use; the count is not. The counters are reset
-/// right before `__almide_main` runs, so process start-up (arguments, the
-/// worker thread) is outside the window and the window is the program's own
-/// work. Like `--heap-cap`, an armed build takes the self-contained cargo
-/// path: the rlib fast path slims the source to its main body and would strip
-/// the block with the prelude it sits in.
 pub(crate) fn inject_alloc_count(rs_code: &str) -> String {
     const RUNTIME: &str = r#"// ALMIDE_ALLOC_COUNT runtime (#2228): count every allocation of the program's own work.
 struct __AlmideCountAlloc;
@@ -645,13 +512,6 @@ impl Drop for __AlmideAllocGuard {
     fn drop(&mut self) { __AlmideCountAlloc::report(); }
 }
 "#;
-    // The window is `main`'s body: the guard is its first local (reset) and
-    // drops last (report), in the v0 shape (`fn main` calling `__almide_main`)
-    // and the v1 shape (the program's body inline in `fn main`) alike. A
-    // program without a `fn main` (a test harness build) keeps the counters
-    // but never reports — the oracle treats a missing line as a failure,
-    // never as a pass. A `process.exit` inside the body skips the drop, and
-    // so the report, for the same reason.
     let spliced = splice_after_inner_attrs(rs_code, RUNTIME);
     match spliced.find("\nfn main() {\n") {
         Some(m) => {
@@ -662,7 +522,6 @@ impl Drop for __AlmideAllocGuard {
     }
 }
 
-/// Build for WASI target using bare rustc (no external crate deps).
 fn cmd_build_wasi_rustc(rs_code: &str, output: &str, note: &str) {
     let stem = output.strip_suffix(".wasm").unwrap_or(output);
     let tmp_rs = format!("{}.rs", stem);
@@ -679,8 +538,6 @@ fn cmd_build_wasi_rustc(rs_code: &str, output: &str, note: &str) {
         .arg("--target").arg("wasm32-wasip1")
         .arg("-C").arg("opt-level=3")
         .arg("-C").arg("lto=yes")
-        // Enable WASM SIMD128 — all modern runtimes support it (wasmtime,
-        // browsers since ~2022). Unlocks LLVM auto-vectorization for matmul.
         .arg("-C").arg("target-feature=+simd128")
         .output()
         .unwrap_or_else(|e| { err(&format!("Failed to run rustc: {}", e)); std::process::exit(1); });
@@ -696,10 +553,6 @@ fn cmd_build_wasi_rustc(rs_code: &str, output: &str, note: &str) {
     err(&format!("Built {}{}", output, note));
 }
 
-
-/// #4008: the `Built` line's tail for a build that leaves the memory-safety
-/// guarantee — empty for one that does not. Names up to three places, the
-/// first an author reading the line would look at, and counts the rest.
 pub(super) fn guarantee_note(sites: &[String]) -> String {
     match sites {
         [] => String::new(),
@@ -726,7 +579,6 @@ mod tests {
 
     #[test]
     fn a_cdylib_output_is_the_path_given_else_the_target_named_default() {
-        // #3349: `-o` is the file, verbatim, in every spelling.
         for o in ["x", "out/libx.dylib", "/abs/dir/libx.so", "x.dll"] {
             assert_eq!(cdylib_output_path(Some(o), "pkg", None), std::path::PathBuf::from(o));
         }

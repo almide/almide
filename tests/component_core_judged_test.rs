@@ -1,17 +1,3 @@
-//! #4877: a program `almide build --target wasm` packages as a component has
-//! its core module judged, on the build route and on the wasm run route, as
-//! every other wasm build is (#4836). The two halves:
-//!
-//! - judged in process: the judge is the `almide-verify` library linked into
-//!   the compiler (#4836, owner ruling 2026-11-24), never whatever binary of
-//!   that name sits beside it — a stub there that rejects everything (and
-//!   logs that it ran) is not run, and the build and run go on. Before the
-//!   ruling a build with no verifier installed shipped unjudged; the refusal
-//!   half is `scripts/check-build-certifies.sh` (re-injected emitter bugs).
-//! - accepted: the program that held the judging back — a plain fn comparing
-//!   `http.HttpCall` handles, whose dropped copies run the handle's release
-//!   (host op 59) — certifies. Its caps witness charged that release with the
-//!   network capability, so `caps p` was REJECTED.
 #![cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,7 +21,6 @@ fn a_component_is_judged_by_the_linked_verifier_not_a_binary_beside_the_compiler
     let td = tempfile::tempdir().expect("tempdir");
     let bin = td.path().join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir bin");
-    // The old gate looked for `almide-verify` beside its own executable.
     std::fs::copy(almide(), bin.join("almide")).expect("copy almide");
     let fake = bin.join("almide-verify");
     let log = td.path().join("stub-ran");

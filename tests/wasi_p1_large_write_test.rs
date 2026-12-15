@@ -1,17 +1,3 @@
-//! #3206 (C-162): the stock preview-1 artifact (`almide build --target wasm`,
-//! the structural module through `to_wasi`) writes a payload of any size in
-//! full. wasmtime 47 bounds what ONE `fd_write` / `fd_read` iovec may name
-//! (its per-call hostcall fuel, ~128 MiB) and answers ENOMEM having moved
-//! nothing, and the shims handed it the whole payload in one call and dropped
-//! the errno: `println(string.pad_start("wide", 2147483647, " "))` printed an
-//! empty line and exited 0, where native printed the 2 GiB line. The fs
-//! service's whole-file read and write loops failed the same way, with errno
-//! 48 instead of silently. Every p1 write and read is now sliced at 64 KiB
-//! and advances by the call's count.
-//!
-//! 160 MiB is past that bound and small enough for a test. Measured against
-//! 0.64.0 (`ALMIDE_BIN`): the run failed at `fs.write_text` after both 160 MiB
-//! writes to stdout had printed nothing. Skipped without wasmtime on PATH.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

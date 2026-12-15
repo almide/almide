@@ -23,7 +23,7 @@ bash のゲートは1本あたりが安い。新規ファイル、CI に1行、`
 に1行 — **触るのは3箇所**で、ファイルは完全に独立している。その代わり**再利用がゼロ**で、
 60本の `scripts/check-*.sh` はそれぞれ独立に `grep` と `awk` と `sed` を書き直している。
 
-Almide 側は初期コストが高かった。`tools/almide-gates/src/toml/mod.almd` は 291 行の
+Almide 側は初期コストが高かった。`tools/almide-gates/src/ledger_toml/mod.almd` は 291 行の
 サブセット TOML リーダ、`src/mdmeta/mod.almd` は 68 行の markdown フロントマター読み。
 bash なら `grep` 三発で済むものを、型の付いたパーサとして書き起こしている。
 

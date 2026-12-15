@@ -1,6 +1,3 @@
-//! Validate emitted operations against the selected direct component shim.
-//! Preview1 availability does not imply availability in a component world.
-
 /// Whether the direct component shim serves `op`. Both worlds serve stdio,
 /// entropy, the clocks and panic; p3 adds env.get (26), the program
 /// arguments (29) and env.sleep_ms (36) over wasi:cli/environment and
@@ -17,9 +14,6 @@
 /// http call handle (53..=59 but the retired streaming step 58, ADR-0023
 /// §4.3) over the same `client.send` (wasi_p3_http_call.rs).
 pub fn serves(op: i32, p3: bool) -> bool {
-    // 74: the instance-parallel fan offer (#3003), answered "not served" by
-    // both component shims — the guest then runs its chunks sequentially.
-    // 76: a deliberate exit's mark (#4203), answered 0.
     let common = matches!(op, 30..=32 | 34..=35 | 60 | 73 | 74 | 76);
     let extra = p3
         && (matches!(op, 26 | 29 | 36 | 37 | 40..=49 | 65 | 77)
@@ -69,12 +63,6 @@ pub fn sockets_grant_note(output: &str) -> String {
     )
 }
 
-/// The p1-served ops the p3 component does NOT serve, each with the reason
-/// (#3140's gate: the p3 served set covers `P1_SERVED_OPS` minus exactly
-/// these; `tests` below hold both directions). Since #3223 only the
-/// subprocess family (#2589): the p1 core module carries it as the private
-/// `almide:process/spawn` import, and no component world declares that
-/// interface (ADR-0025).
 const PROC_EXCLUDED: &str = "the private almide:process/spawn import has no place in a component world (ADR-0025)";
 pub const P3_EXCLUDED_P1_OPS: &[(i32, &str)] = &[
     (80, PROC_EXCLUDED),
@@ -114,12 +102,6 @@ pub fn embedded_runs_component(host_ops: &[i32]) -> bool {
         && !host_ops.iter().any(|op| embedded_core_only(*op))
 }
 
-/// The ops the embedded lane serves on its core host only, although the p3
-/// shim serves them too: the call handle (ADR-0023 §4.3). Under the
-/// embedded component its transport is rt-core's whole-exchange client
-/// (`component_host::RtCoreTransport`), which answers a response only once
-/// it is complete — the handle's streamed reads and its cancel of a running
-/// exchange need the core host's call core.
 fn embedded_core_only(op: i32) -> bool {
     almide_wasm::host_ops::HTTP_CALL.contains(&op)
 }
@@ -167,16 +149,7 @@ pub fn check(host_ops: &[i32], p3: bool) -> Result<(), String> {
     }
 }
 
-/// Whether the p3 SERVICE shim (the stock serve export, #2659, C-375) serves
-/// `op`: the p3 command shim's set without the filesystem — the service
-/// world imports no `wasi:filesystem`, which `wasmtime serve` does not link
-/// without a flag (#2659, measured on wasmtime 47) — plus `http.serve`'s
-/// own ops 70..=72 and 75 (the contained loop, #4203, answered "not
-/// served"), which the shim answers guest-side. Nor does the service world
-/// import wasi:sockets: a handler's datagram wait would hold the one
-/// request the export is serving, so UDP and name lookup (140..=145) stay
-/// E081 there.
-pub fn serves_service(op: i32) -> bool {
+pub(crate) fn serves_service(op: i32) -> bool {
     let fs = matches!(op, 40..=42) || crate::wasi::FS_SERVICE_OPS.iter().any(|(o, _, _)| *o == op);
     let net = almide_wasm::host_ops::UDP.contains(&op)
         || almide_wasm::host_ops::TCP.contains(&op)
@@ -200,7 +173,6 @@ pub fn check_service(host_ops: &[i32]) -> Result<(), String> {
     }
 }
 
-/// `operation_name`, with the subprocess family (#2589) named as one.
 fn operation_label(op: i32) -> &'static str {
     if crate::wasi::is_proc_op(op) { "the subprocess family (process.exec / output / run / start / kill / …)" } else { operation_name(op) }
 }
@@ -224,7 +196,6 @@ fn operation_name(op: i32) -> &'static str {
             40..=42 => "filesystem fan prefetch",
             43 => "http.get", 44 => "http.post", 45 => "http.put",
             46 => "http.patch", 47 => "http.delete",
-            // 50 (the framed raw-bytes request) is retired: "unknown operation".
             48 | 49 | 65 => "the framed http client (http.request, its status shape, the *_response family)",
             51 => "fs.fold_lines", 52 => "fs.for_each_line",
             53..=59 => "the http call handle (http.start / poll / read_new / wait / cancel)",
@@ -232,13 +203,13 @@ fn operation_name(op: i32) -> &'static str {
             61 => "fs.fold_lines_range", 62 => "fs.fold_lines_chunked",
             63 => "fs.read_bytes", 64 => "fs.read_bytes_if_exists",
             66 => almide_wasm::host_ops::FS_APPEND_BYTES_CALL,
+            164 => "fs.append_text_synced",
             73 => "panic",
             77 => "env.vars",
             91..=103 => "the net core (net.tcp_*)",
-            // Interim embedded-only ops (#3620): WASI has neither Unix-domain
-            // sockets nor shared memory; they retire at ADR-0023 step 7.
             104..=116 => "the unix-socket and shared-memory core (net.unix_* / net.shm_*)",
             140..=145 => "the net core's udp and name lookup (net.udp_* / net.lookup_host)",
+            162 => "process.output_bytes", 163 => "process.spawn_detached",
             _ => "unknown operation",
         })
 }
@@ -247,10 +218,6 @@ fn operation_name(op: i32) -> &'static str {
 mod tests {
     use super::{embedded_runs_component, serves, COMPONENT_ONLY_OPS, P3_EXCLUDED_P1_OPS};
 
-    /// A component-only op is one the p3 shim serves and the p1 shim does
-    /// not (the embedded core host serves the p1 surface and more, never
-    /// less); the embedded route takes it to the component only when the
-    /// shim serves the whole op set.
     #[test]
     fn component_only_ops_are_p3_ops_the_route_sends_to_the_component() {
         for op in COMPONENT_ONLY_OPS {
@@ -262,9 +229,6 @@ mod tests {
         assert!(!embedded_runs_component(&[43, 48]), "a program the core host serves left the core route");
     }
 
-    /// #3140's exit gate: a program that builds as a p1 core module also
-    /// builds as a p3 component — the p3 served set covers every p1-served op
-    /// but the declared exclusions, and each exclusion carries a reason.
     #[test]
     fn p3_serves_every_p1_op_but_the_declared_exclusions() {
         for op in crate::wasi::P1_SERVED_OPS {
@@ -273,8 +237,6 @@ mod tests {
         }
     }
 
-    /// The other direction: an exclusion is a p1 op p3 really refuses, with
-    /// a reason — a served or never-p1 op listed here is stale.
     #[test]
     fn every_p3_exclusion_is_a_refused_p1_op_with_a_reason() {
         for (op, why) in P3_EXCLUDED_P1_OPS {

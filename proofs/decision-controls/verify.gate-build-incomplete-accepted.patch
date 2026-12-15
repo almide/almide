@@ -3,7 +3,7 @@
 diff --git a/src/certificate_gate.rs b/src/certificate_gate.rs
 --- a/src/certificate_gate.rs
 +++ b/src/certificate_gate.rs
-@@ -55,7 +55,7 @@ pub fn judge(bundle_text: &[u8], shipped: &[u8], allow_incomplete: bool) -> Resu
+@@ -35,7 +35,7 @@ pub fn judge(bundle_text: &[u8], shipped: &[u8], allow_incomplete: bool) -> Resu
      let outcome = if uncovered.is_some() { Outcome::Rejected } else { outcome };
      match outcome {
          Outcome::Certified => Ok(Pass::Certified),

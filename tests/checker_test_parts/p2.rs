@@ -1,5 +1,3 @@
-// ---- Effect isolation (Layer 1 security) ----
-
 #[test]
 fn effect_isolation_pure_cannot_call_effect() {
     let errs = errors(
@@ -51,7 +49,6 @@ fn effect_isolation_fan_var_capture_rejected() {
     let errs = errors(
         "effect fn a() -> Result[Int, String] = ok(1)\neffect fn f() -> Result[Unit, String] = {\n  var x = 0\n  let _ = fan { a(), a() }\n  ok(())\n}"
     );
-    // No error — var x is not captured inside fan
     assert!(errs.is_empty(), "var not captured should be fine, got: {:?}", errs);
 }
 
@@ -73,23 +70,18 @@ fn effect_isolation_stdlib_effect_fn() {
     assert!(errs[0].contains("effect"), "error should mention effect, got: {}", errs[0]);
 }
 
-// ---- Escape analysis: var mutation in lambdas ----
-
 #[test]
 fn escape_var_local_no_lambda() {
-    // var local to function, mutated in same scope (no lambda) — OK
     has_no_errors("fn sum(xs: List[Int]) -> Int = { var total = 0; for x in xs { total = total + x }; total }");
 }
 
 #[test]
 fn escape_var_read_only_in_lambda() {
-    // var read (not mutated) in lambda — OK
     has_no_errors("fn offset_all(xs: List[Int]) -> List[Int] = { var base = 10; list.map(xs, (x) => x + base) }");
 }
 
 #[test]
 fn escape_var_mutated_in_lambda_pure_fn() {
-    // var mutated inside lambda in pure fn — ERROR
     let errs = errors(
         "fn bad() -> fn() -> Unit = { var count = 0; () => { count = count + 1 } }"
     );
@@ -100,7 +92,6 @@ fn escape_var_mutated_in_lambda_pure_fn() {
 
 #[test]
 fn escape_var_mutated_in_lambda_effect_fn() {
-    // var mutated inside lambda in effect fn — OK
     has_no_errors(
         "effect fn counter() -> Result[Int, String] = { var count = 0; let inc = () => { count = count + 1 }; inc(); ok(count) }"
     );
@@ -108,7 +99,6 @@ fn escape_var_mutated_in_lambda_effect_fn() {
 
 #[test]
 fn escape_var_declared_inside_lambda() {
-    // var declared AND mutated inside same lambda — OK (same scope)
     has_no_errors(
         "fn transform(xs: List[Int]) -> List[Int] = list.map(xs, (x) => { var temp = x * 2; temp = temp + 1; temp })"
     );
@@ -116,7 +106,6 @@ fn escape_var_declared_inside_lambda() {
 
 #[test]
 fn escape_nested_lambda_mutation() {
-    // var from outer scope mutated in deeply nested lambda — ERROR
     let errs = errors(
         "fn bad() -> fn() -> fn() -> Unit = { var x = 0; () => { () => { x = x + 1 } } }"
     );
@@ -127,18 +116,14 @@ fn escape_nested_lambda_mutation() {
 
 #[test]
 fn escape_multiple_vars_mutated() {
-    // Multiple vars mutated in lambda — should report errors for each
     let errs = errors(
         "fn bad() -> fn() -> Unit = { var a = 0; var b = 0; () => { a = 1; b = 2 } }"
     );
     assert!(errs.len() >= 2, "should report errors for both vars, got: {:?}", errs);
 }
 
-// ---- Exhaustiveness: nested patterns ----
-
 #[test]
 fn exhaust_nested_option() {
-    // Missing some(none)
     let errs = errors(
         "fn f(x: Option[Option[Int]]) -> Int = match x {\n  some(some(n)) => n\n  none => 0\n}"
     );
@@ -154,7 +139,6 @@ fn exhaust_nested_option_complete() {
 
 #[test]
 fn exhaust_nested_result_in_option() {
-    // Missing some(err(_))
     let errs = errors(
         "fn f(x: Option[Result[Int, String]]) -> String = match x {\n  some(ok(n)) => \"ok\"\n  none => \"none\"\n}"
     );
@@ -163,8 +147,6 @@ fn exhaust_nested_result_in_option() {
 
 #[test]
 fn exhaust_deep_variant() {
-    // type Expr = | Lit(Int) | Neg(Expr)
-    // Missing Neg(Neg(_))
     let errs = errors(
         "type Expr =\n  | Lit(Int)\n  | Neg(Expr)\nfn eval(e: Expr) -> Int = match e {\n  Lit(n) => n\n  Neg(Lit(n)) => 0 - n\n}"
     );
@@ -178,11 +160,8 @@ fn exhaust_variant_with_wildcard_nested() {
     );
 }
 
-// ---- Exhaustiveness: tuple patterns ----
-
 #[test]
 fn exhaust_tuple_bool_pair() {
-    // Missing (true, false), (false, true)
     let errs = errors(
         "fn f(p: (Bool, Bool)) -> String = match p {\n  (true, true) => \"tt\"\n  (false, false) => \"ff\"\n}"
     );
@@ -203,8 +182,6 @@ fn exhaust_tuple_with_wildcard() {
         "fn f(p: (Bool, Bool)) -> String = match p {\n  (true, true) => \"tt\"\n  _ => \"other\"\n}"
     );
 }
-
-// ---- Exhaustiveness: infinite domain ----
 
 #[test]
 fn exhaust_int_without_wildcard() {
@@ -228,8 +205,6 @@ fn exhaust_string_without_wildcard() {
     );
     assert!(!errs.is_empty(), "should require _ for String match");
 }
-
-// ---- Exhaustiveness: existing flat cases still work ----
 
 #[test]
 fn exhaust_variant_missing_case() {
@@ -265,14 +240,11 @@ fn exhaust_bool_missing_false() {
 
 #[test]
 fn exhaust_guard_not_counted() {
-    // Guard arms don't guarantee coverage
     let errs = errors(
         "type AB = | A | B\nfn f(x: AB) -> Int = match x {\n  A => 1\n  B if true => 2\n}"
     );
     assert!(errs.iter().any(|e| e.contains("B")), "guarded B should not count, got: {:?}", errs);
 }
-
-// ── Sized Numeric Types Stage 1c: mixed-width arithmetic rejection ──
 
 #[test]
 fn sized_mixed_width_int8_int32_rejected() {
@@ -317,12 +289,6 @@ fn sized_literal_coercion_ok() {
 
 #[test]
 fn sized_canonical_int_plus_sized_rejected() {
-    // A canonical `Int` VALUE meeting a sized operand is the mixed-width
-    // mistake with the wide side spelled differently, and it does NOT collapse
-    // at emit time: native rustc rejected the generated code and the wasm leg —
-    // where every scalar rides one i64 — computed a value outside the declared
-    // width (#902). The permissive pair survives only for a LITERAL, which is
-    // what it exists for; `sized_canonical_int_literal_ok` pins that half.
     let errs = errors("fn f(a: Int, b: Int32) -> Int32 = a + b");
     assert!(
         errs.iter().any(|e| e.contains("mixes sized numeric")),
@@ -332,8 +298,6 @@ fn sized_canonical_int_plus_sized_rejected() {
 
 #[test]
 fn sized_canonical_int_literal_ok() {
-    // The literal-coercion story the permissive pair exists for: a literal
-    // adopts the sized width at lowering, so it stays accepted.
     has_no_errors("fn f(b: Int32) -> Int32 = b + 1");
     has_no_errors("fn g(b: Int32) -> Int32 = b + 2 * 3");
 }
@@ -347,8 +311,6 @@ fn sized_mixed_all_ops_rejected() {
             "operator '{}' should reject mixed sized types, got: {:?}", op, errs);
     }
 }
-
-// ── Numeric protocol (P3 of Matrix[T] dtype arc) ──
 
 #[test]
 fn numeric_protocol_accepts_int() {
@@ -383,9 +345,6 @@ fn numeric_protocol_rejects_bool() {
         "should reject Bool, got: {:?}", errs);
 }
 
-// #4235: a bounded parameter the call leaves open (an empty list argument)
-// and a LATER annotation pins is judged post-solve, with the call-time
-// diagnostic. Skipping it passed check and panicked in ResolveCalls.
 const PICK: &str = "fn pick[T: Numeric](xs: List[T]) -> List[T] = xs\n";
 
 #[test]
@@ -433,18 +392,12 @@ fn sized_float64_explicit_vs_float32_rejected() {
 
 #[test]
 fn sized_int_and_int64_interop_ok() {
-    // Canonical `Int` stays the literal-coercion slot; it interops
-    // with `Int64` freely at the same width.
     has_no_errors("fn f(a: Int, b: Int64) -> Int64 = b");
     has_no_errors("fn f(a: Int64) -> Int = a");
 }
 
-// ── Strict Matrix[T] discrimination (post-C) ──
-
 #[test]
 fn strict_matrix_f32_rejects_bare_matrix() {
-    // A fn that asks for `Matrix[Float32]` MUST NOT accept a bare
-    // `Matrix` value — bare carries no f32 guarantee.
     let errs = errors(
         "fn needs_f32(m: Matrix[Float32]) -> Int = matrix.rows(m)\nfn use_bare() -> Int = needs_f32(matrix.zeros(3, 3))"
     );
@@ -454,8 +407,6 @@ fn strict_matrix_f32_rejects_bare_matrix() {
 
 #[test]
 fn strict_matrix_bare_accepts_typed() {
-    // `matrix.shape(m: Matrix)` still accepts `Matrix[Float32]`
-    // (bare widens to typed downstream via the runtime tag).
     has_no_errors(
         "fn row_count_f32(m: Matrix[Float32]) -> Int = matrix.rows(m)"
     );
@@ -463,8 +414,6 @@ fn strict_matrix_bare_accepts_typed() {
 
 #[test]
 fn strict_matrix_float_alias_interop() {
-    // `Matrix[Float]` is the legacy alias for bare `Matrix` — both
-    // directions stay compatible at the checker layer.
     has_no_errors(
         "fn f(m: Matrix[Float]) -> Int = matrix.rows(m)\nfn g() -> Int = f(matrix.zeros(3, 3))"
     );
@@ -475,9 +424,6 @@ fn strict_matrix_float_alias_interop() {
 
 #[test]
 fn set_of_closures_rejected() {
-    // A closure has no equality/hash, so a `Set` of closures is meaningless. The
-    // two targets disagreed (native rustc E0277, WASM silently dropped inserts and
-    // printed 0), so reject it at typecheck on both. (E016)
     let errs = errors(
         "effect fn main() -> Unit = {\n  var s: Set[() -> Unit] = set.new()\n}"
     );
@@ -487,7 +433,6 @@ fn set_of_closures_rejected() {
 
 #[test]
 fn map_with_closure_key_rejected() {
-    // Same reason for a `Map` *key*. (E016)
     let errs = errors(
         "effect fn main() -> Unit = {\n  var m: Map[() -> Unit, Int] = map.new()\n}"
     );
@@ -497,7 +442,6 @@ fn map_with_closure_key_rejected() {
 
 #[test]
 fn map_with_closure_value_allowed() {
-    // A closure is fine as a `Map` *value* — only the key must be comparable.
     has_no_errors(
         "effect fn main() -> Unit = {\n  var m: Map[String, () -> Unit] = map.new()\n  m[\"a\"] = () => {}\n}"
     );
@@ -505,10 +449,6 @@ fn map_with_closure_value_allowed() {
 
 #[test]
 fn enum_name_record_construction_rejected() {
-    // Constructing a record literal via the ENUM TYPE name (not a case name) is a
-    // category error. The two targets disagreed (native rustc leaked E0574, WASM
-    // accepted it and mis-constructed the value with an empty field), so reject it
-    // at typecheck on both with a proper diagnostic. (E017)
     let errs = errors(
         "type V = Tag(Float) | Named { who: String }\nfn main() -> Unit = {\n  let v = V { who: \"x\" }\n  println(\"${v}\")\n}"
     );
@@ -518,7 +458,6 @@ fn enum_name_record_construction_rejected() {
 
 #[test]
 fn enum_name_record_construction_hint_lists_cases() {
-    // The hint must name the available record-variant case so the fix is obvious.
     let hints = error_hints(
         "type V = Tag(Float) | Named { who: String }\nfn main() -> Unit = {\n  let v = V { who: \"x\" }\n  println(\"${v}\")\n}"
     );
@@ -528,7 +467,6 @@ fn enum_name_record_construction_hint_lists_cases() {
 
 #[test]
 fn record_type_construction_still_allowed() {
-    // A legitimate record TYPE (not an enum) must still construct fine.
     has_no_errors(
         "type Point = { x: Int, y: Int }\nfn main() -> Unit = {\n  let p = Point { x: 1, y: 2 }\n  println(\"${p.x}\")\n}"
     );
@@ -536,25 +474,13 @@ fn record_type_construction_still_allowed() {
 
 #[test]
 fn record_variant_case_construction_still_allowed() {
-    // Constructing the record-bearing CASE (not the enum type) is the correct form.
     has_no_errors(
         "type V = Tag(Float) | Named { who: String }\nfn main() -> Unit = {\n  let v = Named { who: \"x\" }\n  println(\"${v}\")\n}"
     );
 }
 
-// ── E014 reachability with literal sub-patterns (A2 regression-lock) ──
-//
-// A literal nested in a constructor pattern (`some(1)`, `ok(0)`, `some("a")`)
-// is a REFINEMENT of that constructor, not a full cover of it. So:
-//   • a literal arm must NOT shadow a later binder arm of the same ctor, and
-//   • two DISTINCT literals must NOT shadow each other.
-// The `is_useful` infinite-domain guard (`enumerable`) realizes this: after
-// `some(1)`, the value `some(2)` is still uncovered (Int is infinite), so
-// `some(x)` stays reachable. These positive cases must check clean.
-
 #[test]
 fn literal_some_then_binder_is_reachable() {
-    // some(1)/some(2)/some(x)/none — the binder catches every other Int.
     has_no_errors(
         "fn f(o: Option[Int]) -> String = match o {\n  some(1) => \"a\"\n  some(2) => \"b\"\n  some(x) => \"o\"\n  none => \"n\"\n}"
     );
@@ -562,9 +488,6 @@ fn literal_some_then_binder_is_reachable() {
 
 #[test]
 fn literal_some_with_none_between_binder_is_reachable() {
-    // The outer Some/None space is complete BEFORE the binder, so this drives
-    // the `enumerable && is_complete` arm of `is_useful` — the binder is still
-    // reachable because the inner Int domain is infinite.
     has_no_errors(
         "fn f(o: Option[Int]) -> String = match o {\n  some(1) => \"a\"\n  none => \"n\"\n  some(x) => \"o\"\n}"
     );
@@ -591,10 +514,6 @@ fn distinct_int_literals_do_not_shadow() {
     );
 }
 
-// Negative direction: the loosening must NOT swallow genuine dead arms. A
-// binder BEFORE a same-ctor literal covers it (the binder already matches
-// `some(1)`), and a duplicate literal is dead — both stay E014.
-
 #[test]
 fn binder_before_literal_is_still_unreachable() {
     let errs = errors(
@@ -615,7 +534,6 @@ fn duplicate_int_literal_is_still_unreachable() {
 
 #[test]
 fn ambiguous_constructor_reports_e019() {
-    // The same ctor `Pong` in two variant types is ambiguous when used bare (#413).
     let errs = errors(
         "type Cmd = | Pong | Move(Int)\n\
          type Resp = | Pong | Ack(Int)\n\
@@ -628,15 +546,12 @@ fn ambiguous_constructor_reports_e019() {
 
 #[test]
 fn unambiguous_constructor_is_not_flagged() {
-    // A ctor name in exactly one type must NOT trip the ambiguity check.
     has_no_errors(
         "type Cmd = | Stop | Move(Int)\n\
          fn cmd(c: Cmd) -> Int = match c { Stop => 0, Move(x) => x }\n\
          fn main() -> Unit = { println(int.to_string(cmd(Stop))) }"
     );
 }
-
-// ── #652: ordering operators reject compound operands (check ⇄ codegen parity) ──
 
 #[test]
 fn ordering_on_tuple_rejected() {
@@ -664,7 +579,6 @@ fn ordering_on_list_rejected() {
 
 #[test]
 fn ordering_on_scalars_still_accepted() {
-    // Int / Float / String / Bool ordering must keep working — no false positives.
     for src in [
         "fn main() -> Unit = println(if 1 < 2 then \"a\" else \"b\")",
         "fn main() -> Unit = println(if 1.5 >= 2.0 then \"a\" else \"b\")",
@@ -676,8 +590,6 @@ fn ordering_on_scalars_still_accepted() {
             "scalar ordering should be accepted: {} -> {:?}", src, errs);
     }
 }
-
-// ── #662: undecidable (unconstrained) type slot is rejected (E025), not ICE'd ──
 
 #[test]
 fn check_e025_unconstrained_error_type() {

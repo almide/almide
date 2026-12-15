@@ -1,30 +1,3 @@
-//! FRESH-BLOCK accesses: the cutter for `proofs/GuardFresh.v`.
-//!
-//! The most common store of a module writes into a block the function has
-//! just allocated: a record, a variant, a closure or a list literal being
-//! filled. In the shipped bytes that is `i32.const n ; call $alloc ;
-//! local.set x`, then any instructions that leave `x` alone, then an access
-//! whose address is `x` plus a constant. The proof script takes those three
-//! byte strings, reads the first as the allocation of `n` payload bytes into
-//! `x`, scans the second with the length of every instruction (none assigns
-//! `x`, and the nesting ends where it began and never drops below it), runs
-//! the third symbolically, and accepts when the access lies inside the
-//! header and the `n` payload bytes; its theorem (`fresh_sound`) then puts
-//! the access inside `[x, x + 12 + n)` in every run of the third string,
-//! with the machine's 32-bit wrap-around. No witness is read.
-//!
-//! This file only CUTS, and it tests NO bound: every access of the shape is
-//! proposed, so a store past its block is a proposal the kernel REFUSES
-//! (`proofs/check-shipped-fresh.sh` fails on one) and not an access that
-//! quietly goes uncounted.
-//!
-//! TRUSTED of this file: that the three byte strings it prints are
-//! consecutive bytes of ONE function body, cut at instruction boundaries
-//! (the offsets are wasmparser's), and that the allocator's index is the one
-//! the caller names. That the function at that index IS the proven
-//! allocator is not this file's word: `proofs/check-shipped-routines.sh` has
-//! the kernel decode it to the proven tree.
-
 use wasmparser::Operator as Op;
 
 use crate::decode::Body;
@@ -45,8 +18,6 @@ pub fn shipped(wasm: &[u8], alloc: u32) -> Result<Vec<Fresh>, String> {
     Ok(fresh(wasm, &bodies, alloc))
 }
 
-/// The local an address expression ending at `p` reads, and where the
-/// expression starts: `local.get x`, or that plus a constant in either order.
 fn base(b: &Body<'_>, p: usize) -> Option<(u32, usize)> {
     match &b.ops[p] {
         Op::LocalGet { local_index } => Some((*local_index, p)),

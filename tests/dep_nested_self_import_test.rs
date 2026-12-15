@@ -1,16 +1,3 @@
-//! `import self.<X>` in a DEPENDENCY module that sits in a subdirectory.
-//!
-//! Importing a package's root (`import deplib`) loads every module under its
-//! `src/` as a sub-namespace, recursing into subdirectories: `src/native/`
-//! becomes `deplib.native`. The recursion passed that NAMESPACE on as the
-//! package `self` resolves against, so a module in `src/native/` importing
-//! `self.core` looked for a package called `deplib.native` — "package
-//! 'deplib.native' not found in dependencies", and the consumer did not
-//! build. `self` is the package, whichever directory the module sits in.
-//!
-//! The same module imported on its own (`import deplib.native.leaf`, without
-//! the root) resolved correctly; only the root's recursive scan was wrong.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -29,8 +16,6 @@ fn tools_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// An app depending on `deplib` by path, whose `src/` holds `modules` (paths
-/// relative to it, subdirectories included).
 fn scratch(name: &str, modules: &[(&str, &str)], main: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("almide-nested-self-{}", name));
     let _ = std::fs::remove_dir_all(&root);
@@ -110,8 +95,6 @@ fn nested_subdirectory_module_self_import_resolves_under_root_import() {
     assert!(out.contains("deplib 43"), "self import in src/native/deep/ did not resolve:\n{out}");
 }
 
-/// The path that always worked, pinned so the fix cannot trade one for the
-/// other.
 #[test]
 fn subdirectory_module_self_import_resolves_without_root_import() {
     if !tools_available() {

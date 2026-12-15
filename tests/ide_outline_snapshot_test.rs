@@ -1,20 +1,9 @@
-//! Golden snapshot for `almide query outline @stdlib/<module>`.
-//!
-//! dojo (and any SYSTEM_PROMPT that embeds a stdlib snapshot) depends on
-//! this output format being stable. A change here — whether adding a
-//! function, renaming a parameter, or altering the rendered type format —
-//! is a contract break that MUST be reviewed explicitly.
-//!
-//! Update with: `cargo insta review`.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// The outline object inside a `query outline --json` envelope (#4590): under
-/// `result.decls` when the envelope wraps it, else `result` itself.
 fn outline_of(env: &serde_json::Value) -> &serde_json::Value {
     let r = &env["result"];
     if r.get("decls").is_some() { &r["decls"] } else { r }
@@ -88,8 +77,6 @@ fn stdlib_json_schema_shape() {
 
 #[test]
 fn ide_doc_accepts_stdlib_prefix() {
-    // ergonomic symmetry with `outline @stdlib/<m>`: `doc @stdlib/<m>.<fn>`
-    // works exactly like `doc <m>.<fn>`.
     let bare = Command::new(almide())
         .args(["query", "doc", "string.to_upper", "--file", "spec/lang/default_args_test.almd"])
         .output()
@@ -139,7 +126,6 @@ fn stdlib_snapshot_json_is_array() {
     assert!(output.status.success());
     let env: serde_json::Value = serde_json::from_slice(&output.stdout).expect("valid json");
     assert_eq!(env["ok"], true);
-    // #4590: the --json envelope carries the module array at `result.modules`.
     let v = &env["result"]["modules"];
     assert!(v.is_array());
     assert_eq!(v[0]["module"], "option");

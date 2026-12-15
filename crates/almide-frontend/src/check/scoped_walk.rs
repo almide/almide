@@ -1,7 +1,3 @@
-// The statement / expression walk of the `scoped` checker (E086 / E087 per
-// construct) — spliced into check/mod.rs between scoped.rs and
-// scoped_shape.rs.
-
 impl<'a, 'c> ScopedCx<'a, 'c> {
     fn walk_stmts(&mut self, stmts: &[ast::Stmt]) {
         for st in stmts {
@@ -25,7 +21,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
                     if self.is_global(n) && !self.is_local(n) {
                         self.refuse(&format!("writing the global `{n}`"), "a global lives outside the allocation region", "return the value from the scope and assign it outside", *span);
                     } else if self.block_floor != usize::MAX && !self.is_block_local(n) {
-                        // E086: the write leaves the block.
                         let scalar = self.ty_of(value).is_some_and(is_scalar_ty);
                         let (msg, hint) = if scalar {
                             (format!("`{n}` is written from inside the scope"), format!("make the write the block's value: `{n} = scoped {{ ... }}`"))
@@ -55,7 +50,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
                 ast::Stmt::GuardLet { name, scrutinee, else_, fail, span, .. } => {
                     self.refuse("`guard let`", "an early exit leaves the allocation region before its end", "spell the exit as a `match` whose value is the result", *span);
                     self.walk_expr(scrutinee);
-                    // #4543: `else err(e) => …` binds `e` for the else only.
                     self.push_scope();
                     let mut names = Vec::new();
                     if let Some(p) = fail {

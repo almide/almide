@@ -1,10 +1,3 @@
-//! A self-append whose pieces include an Int, Bool or Float (`s = "${s}, ${n}"`)
-//! grows `s` in place on v1 native, as a string-only one already did. It
-//! rebuilt all of `s` through one `from_fmt` on every turn, quadratic in the
-//! loop: a nested list's display (its synthesized `__native_display` loops
-//! append `", " + int text` per element) ran 17 s native against 0.07 s wasm
-//! at 400,000 inner Ints, the matrix.zeros/ones inspection findings.
-
 fn render(src: &str) -> String {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -15,7 +8,6 @@ fn render(src: &str) -> String {
         .expect("join")
 }
 
-/// The body of the rendered fn `name` (up to the next top-level `}`).
 fn body<'a>(code: &'a str, name: &str) -> &'a str {
     let at = code.find(&format!("fn almd_{name}(")).unwrap_or_else(|| panic!("no fn {name} in:\n{code}"));
     let f = &code[at..];
@@ -52,8 +44,6 @@ fn a_nested_list_display_appends_each_element_in_place() {
     }
 }
 
-/// Control: a chain whose head is read again afterwards cannot take the head's
-/// buffer, so it still renders as one fresh `from_fmt`.
 #[test]
 fn a_chain_whose_head_is_read_later_still_builds_a_fresh_string() {
     let code = render(

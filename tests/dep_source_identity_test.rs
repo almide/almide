@@ -1,25 +1,3 @@
-//! `almide.lock` may only assert a (git, ref, commit) triple that was true
-//! together — #2523 and #2522.
-//!
-//! The lock exists so a third party rebuilds the same bytes. Two defects made
-//! it record a triple no build ever performed:
-//!
-//! * #2523 — the dependency cache was keyed `<name>/<ref>`, carrying no source
-//!   URL, so the first repository fetched under a name answered for every
-//!   other repository with that name and ref. The second project's lock then
-//!   named ITS url beside the FIRST repository's commit, which no other
-//!   machine can fetch.
-//! * #2522 — the locked commit was looked up by name alone, so bumping a
-//!   dependency's `tag` in the manifest reused the old tag's commit and wrote
-//!   the manifest's NEW tag beside it. The lock read as bumped; the build
-//!   compiled the old tag.
-//!
-//! Both are checked the way a user meets them: real git repositories served
-//! over https by `support/git_host.rs`, a real `almide check`, and the lock
-//! read back off disk. The
-//! consumer calls a function that exists only in the source it asked for, so
-//! a wrong resolution is a type error and not merely a different hash.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
@@ -62,12 +40,6 @@ fn scratch(name: &str) -> PathBuf {
     root
 }
 
-/// A package named `fizz_protocol` exporting exactly one function, `$marker`,
-/// committed and tagged. Answers the commit the tag points at.
-///
-/// The marker is what makes a wrong resolution LOUD: a consumer that calls
-/// `fizz_protocol.<marker>()` only type-checks against the revision that
-/// declares it.
 fn commit_marker(repo: &Path, marker: &str, tag: &str) -> String {
     std::fs::create_dir_all(repo.join("src")).expect("mkdir");
     std::fs::write(
@@ -93,7 +65,6 @@ fn init_repo(root: &Path, name: &str) -> PathBuf {
     repo
 }
 
-/// A consumer pinned to `git` at `tag`, calling `marker` on the dependency.
 fn write_consumer(proj: &Path, git_url: &str, tag: &str, marker: &str) {
     std::fs::create_dir_all(proj.join("src")).expect("mkdir");
     std::fs::write(
@@ -114,8 +85,6 @@ fn write_consumer(proj: &Path, git_url: &str, tag: &str, marker: &str) {
     .expect("write entry");
 }
 
-/// `almide check` with the dependency cache confined to `home`. Answers
-/// (success, stderr).
 fn check(proj: &Path, home: &Path) -> (bool, String) {
     let mut cmd = Command::new(almide_bin());
     cmd.args(["check", "src/main.almd"]).current_dir(proj).env("HOME", home);
@@ -123,7 +92,6 @@ fn check(proj: &Path, home: &Path) -> (bool, String) {
     (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
 }
 
-/// The `fizz_protocol` entry of a project's lock, as (ref, commit).
 fn locked(proj: &Path) -> (String, String) {
     let path = proj.join("almide.lock");
     let text = std::fs::read_to_string(&path)
@@ -136,9 +104,6 @@ fn locked(proj: &Path) -> (String, String) {
     (entry.ref_name, entry.commit.to_string())
 }
 
-/// #2523: a package name is not a namespace. Two repositories publishing
-/// `fizz_protocol v0.2.2` must each resolve to their OWN commit, however many
-/// of them a single cache has seen.
 #[test]
 fn two_sources_sharing_a_name_and_tag_each_resolve_their_own_commit() {
     if !tools_available() {
@@ -155,7 +120,6 @@ fn two_sources_sharing_a_name_and_tag_each_resolve_their_own_commit() {
     let commit_b = commit_marker(&src_b, "from_b", "v0.2.2");
     assert_ne!(commit_a, commit_b, "the two sources must differ for this to test anything");
 
-    // A first — it is A's checkout that used to answer for B.
     let proj_a = root.join("projA");
     write_consumer(&proj_a, &git_host::shared().url_of(&src_a), "v0.2.2", "from_a");
     let (ok_a, stderr_a) = check(&proj_a, &home);
@@ -179,12 +143,6 @@ fn two_sources_sharing_a_name_and_tag_each_resolve_their_own_commit() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The fetch offers the hybrid key exchange group first
-/// (docs/roadmap/active/replaceable-cryptography.md, row 6). The test host
-/// knows that group and counts what each handshake negotiated: after a
-/// fetch, at least one handshake is hybrid and none fell back to a classical
-/// group. The host is shared by this binary's tests, and every client in
-/// them is the fetch.
 #[test]
 fn the_fetch_negotiates_the_hybrid_key_exchange() {
     if !tools_available() {
@@ -208,7 +166,6 @@ fn the_fetch_negotiates_the_hybrid_key_exchange() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// #2522: bumping the manifest's tag must move the COMMIT, not just the label.
 #[test]
 fn bumping_a_tag_records_the_new_tags_commit() {
     if !tools_available() {
@@ -230,7 +187,6 @@ fn bumping_a_tag_records_the_new_tags_commit() {
     assert!(ok, "the v0.2.0 pin should check:\n{stderr}");
     assert_eq!(locked(&proj), ("v0.2.0".into(), old_commit.clone()));
 
-    // Bump the tag, and call a function only v0.2.2 declares.
     write_consumer(&proj, &git_host::shared().url_of(&src), "v0.2.2", "in_v022");
     let (ok, stderr) = check(&proj, &home);
     assert!(

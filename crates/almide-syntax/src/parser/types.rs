@@ -3,9 +3,6 @@ use crate::ast::*;
 use crate::intern::{Sym, sym};
 use super::Parser;
 
-/// Builtin type spellings from C / Rust / Python / TS and the Almide type
-/// each means: a syntax table read by the parser's recovery, not a property
-/// of any stdlib function.
 const FOREIGN_BUILTIN_TYPES: &[(&str, &str)] = &[
     ("int", "Int"), ("integer", "Int"), ("long", "Int"), ("i64", "Int"),
     ("isize", "Int"), ("usize", "Int"), ("number", "Int"),
@@ -30,18 +27,14 @@ impl Parser {
         result
     }
     fn parse_type_expr_inner(&mut self) -> Result<TypeExpr, String> {
-        // Compile-time literal value in type position (e.g., Array[Float, 128])
         if self.check(TokenType::Int) {
             let value = self.current().value.parse::<i64>().unwrap_or(0);
             self.advance();
             return Ok(TypeExpr::ConstLit { value });
         }
-        // `effect (A) -> B` / `effect fn(A) -> B` (#1055): an EFFECT-typed fn
-        // slot. The prefix wraps whichever fn-type spelling follows; a lambda
-        // checked against it gets effect-fn body ergonomics.
         if self.check(TokenType::Effect) {
             self.advance();
-            let inner = self.parse_type_expr_inner()?;
+            let inner = self.nested(|p| p.parse_type_expr_inner())?;
             return match inner {
                 TypeExpr::Fn { params, ret, .. } => {
                     Ok(TypeExpr::Fn { params, ret, is_effect: true })
@@ -55,26 +48,20 @@ impl Parser {
         if self.check(TokenType::Pipe) { return self.parse_variant_type(); }
         if self.check(TokenType::LBrace) { return self.parse_record_type(); }
         if self.check(TokenType::Fn) { return self.parse_fn_type(); }
-        // `Fn(...)  -> ...` — "Fn" lexes as TokenType::TypeName (uppercase-first
-        // identifier), not the `fn` keyword, so it never hit the check above.
         if self.check(TokenType::TypeName) && self.current().value == "Fn"
             && self.peek_at(1).map(|t| t.token_type == TokenType::LParen).unwrap_or(false)
         {
-            self.advance(); // consume "Fn"
+            self.advance();
             return self.parse_fn_type_body();
         }
         if self.check(TokenType::LParen) { return self.parse_tuple_type(); }
-        // Module-qualified type: one or more lowercase segments ending in the
-        // type name — `binary.Instr`, or the package-submodule form
-        // `snaidhm.ttf.CubicBez` the drop/repr generators render for
-        // cross-package types (#881).
         if self.check(TokenType::Ident) && self.peek_dot_type_name() {
             let mut path = self.advance_and_get_sym().to_string();
-            self.advance(); // skip '.'
+            self.advance();
             while self.check(TokenType::Ident) && self.peek_at(1).is_some_and(|t| t.token_type == TokenType::Dot) {
                 path.push('.');
                 path.push_str(&self.advance_and_get_sym());
-                self.advance(); // skip '.' (guaranteed by peek_dot_type_name)
+                self.advance();
             }
             let type_name = self.expect_type_name()?;
             let qualified = sym(&format!("{}.{}", path, type_name));
@@ -87,10 +74,6 @@ impl Parser {
         self.parse_type_name_suffix(name)
     }
 
-    /// A builtin type spelled the C / Rust / Python / TS way (`int`, `i64`,
-    /// `string`, `bool`, `f64`, `u8`, …): one error naming the Almide type,
-    /// which the position then reads as — before, the param's or binding's
-    /// type error dropped the declaration and failed every use of it.
     fn respell_foreign_builtin_type(&mut self) -> Option<Sym> {
         let tok = self.current();
         if tok.token_type != TokenType::Ident { return None; }
@@ -105,15 +88,6 @@ impl Parser {
         Some(sym(almide))
     }
 
-    /// ADR-0009 D1 (#1108 Phase 2b): a fn TYPE's return may carry the
-    /// fallibility marker — `(A) -> B!` ≡ `(A) -> Result[B, String]`. Same
-    /// pseudo-generic carrier as the declaration-position marker; `?` binds
-    /// first (`-> B?!` = Result[Option[B], String]), matching the decl rule.
-    ///
-    /// ADR-0012 D2 (#1193): the marker may carry a TYPED error — `-> B!E` ≡
-    /// `Result[B, E]`, spelled as the 2-arg pseudo-generic. Bare `!` stays
-    /// the 1-arg form (the resolver's `!String` default), so every existing
-    /// spelling keeps its meaning. Same-line only, one token of lookahead.
     fn wrap_fallible_ret_suffix(&mut self, ret: TypeExpr) -> Result<TypeExpr, String> {
         if self.check(TokenType::Bang) && !self.newline_before_current() {
             self.advance();
@@ -127,30 +101,20 @@ impl Parser {
         }
     }
 
-    /// Whether a `T!E` typed-error atom starts at the CURRENT token (just
-    /// past the consumed `!`): a type name, or a module-qualified one, on
-    /// the SAME line. Everything that legally followed a bare `!` before
-    /// ADR-0012 (`=`, `{`, `,`, `)`, newline) fails this test, which is what
-    /// keeps the grammar unambiguous with one token of lookahead.
     pub(crate) fn marker_error_follows(&self) -> bool {
         !self.newline_before_current()
             && (self.check(TokenType::TypeName)
                 || (self.check(TokenType::Ident) && self.peek_dot_type_name()))
     }
 
-    /// ADR-0012 D2 (#1193): the E of a `-> T!E` marker — a (possibly
-    /// module-qualified) NAMED type with optional generic args, nothing
-    /// else. Deliberately narrower than [`Self::parse_type_expr`]: no `?`/`!`
-    /// suffix on E (the ADR's grammar rule), no inline variants, no
-    /// fn/tuple/record forms — an error domain is a named type.
     pub(crate) fn parse_marker_error_type(&mut self) -> Result<TypeExpr, String> {
         let name = if self.check(TokenType::Ident) && self.peek_dot_type_name() {
             let mut path = self.advance_and_get_sym().to_string();
-            self.advance(); // skip '.' (guaranteed by peek_dot_type_name)
+            self.advance();
             while self.check(TokenType::Ident) && self.peek_at(1).is_some_and(|t| t.token_type == TokenType::Dot) {
                 path.push('.');
                 path.push_str(&self.advance_and_get_sym());
-                self.advance(); // skip '.' (guaranteed by peek_dot_type_name)
+                self.advance();
             }
             let type_name = self.expect_type_name()?;
             sym(&format!("{}.{}", path, type_name))
@@ -164,13 +128,6 @@ impl Parser {
         Ok(TypeExpr::Simple { name })
     }
 
-    /// ADR-0010: `T?` marks Option — `?` binds to the just-parsed type ATOM
-    /// (a named type or a parenthesized/tuple type) and never crosses `->`,
-    /// so `(A) -> B?` is a fn returning Option[B] and an optional fn value
-    /// spells `((A) -> B)?`. Carried as the pseudo-generic `?` so the
-    /// formatter prints the surface spelling back; the resolver maps it to
-    /// Option[T]. Nested Option spells `(T?)?` — `T??` lexes as the `??`
-    /// operator token, so a single suffix check is exactly right.
     fn wrap_option_suffix(&mut self, ty: TypeExpr) -> TypeExpr {
         if self.check(TokenType::Question) && !self.newline_before_current() {
             self.advance();
@@ -180,7 +137,6 @@ impl Parser {
         }
     }
 
-    /// Parse suffix after a type name (generic args, tuple constructor, inline variant).
     fn parse_type_name_suffix(&mut self, name: Sym) -> Result<TypeExpr, String> {
         if self.check(TokenType::LBracket) {
             let args = self.parse_type_args()?;
@@ -214,7 +170,6 @@ impl Parser {
         self.expect(TokenType::LParen)?;
         if self.check(TokenType::RParen) {
             self.advance();
-            // () -> T is a function type with no params
             if self.check(TokenType::Arrow) {
                 self.advance();
                 let ret = self.parse_type_expr()?;
@@ -226,16 +181,12 @@ impl Parser {
         let first = self.parse_type_expr()?;
         if self.check(TokenType::RParen) {
             self.advance();
-            // (T) -> U is a function type with one param
             if self.check(TokenType::Arrow) {
                 self.advance();
                 let ret = self.parse_type_expr()?;
                 let ret = self.wrap_fallible_ret_suffix(ret)?;
                 return Ok(TypeExpr::Fn { params: vec![first], ret: Box::new(ret), is_effect: false });
             }
-            // ADR-0010: a parenthesized type is an atom, so `?` may follow —
-            // this is how the whole-fn and nested spellings parse:
-            // `((A) -> B)?`, `(Int?)?`.
             return Ok(self.wrap_option_suffix(first));
         }
         let mut elements = vec![first];
@@ -244,14 +195,12 @@ impl Parser {
             elements.push(self.parse_type_expr()?);
         }
         self.expect(TokenType::RParen)?;
-        // (T, U) -> V is a function type with multiple params
         if self.check(TokenType::Arrow) {
             self.advance();
             let ret = self.parse_type_expr()?;
             let ret = self.wrap_fallible_ret_suffix(ret)?;
             return Ok(TypeExpr::Fn { params: elements, ret: Box::new(ret), is_effect: false });
         }
-        // ADR-0010: a tuple is a parenthesized atom — `(String, Int)?`.
         Ok(self.wrap_option_suffix(TypeExpr::Tuple { elements }))
     }
     fn parse_variant_type(&mut self) -> Result<TypeExpr, String> {
@@ -280,16 +229,6 @@ impl Parser {
             } else {
                 cases.push(VariantCase::Unit { name: case_name });
             }
-            // Conditional, not a bare `skip_newlines()`: after the LAST case the
-            // next lines belong to the next declaration, and a bare skip eats the
-            // `Comment` tokens (`skip_newlines` discards them) so `parse()`'s
-            // `skip_newlines_collect_comments` finds nothing and the comment is
-            // gone from `comment_map` — the formatter then cannot print what the
-            // parser never recorded. `almide fmt` therefore DELETED any comment
-            // following a leading-`|` variant declaration, and was non-idempotent
-            // for the leading-`|`-less spelling (pass 1 inserts the `|`, pass 2
-            // takes this path and eats the comment). Restoring on a non-`|`
-            // lookahead leaves those tokens for the caller.
             self.skip_newlines_if_followed_by(TokenType::Pipe);
         }
         Ok(TypeExpr::Variant { cases, comments: Vec::new(), multiline: false })
@@ -331,9 +270,6 @@ impl Parser {
                 cases.push(VariantCase::Unit { name: case_name.clone() });
                 simple_names.push(case_name);
             }
-            // Same restore-on-miss rule as `parse_variant_type` — this is the
-            // leading-`|`-less spelling, and its trailing lines belong to the
-            // next declaration once no `|` continues the type.
             self.skip_newlines_if_followed_by(TokenType::Pipe);
         }
         if all_simple {
@@ -347,8 +283,6 @@ impl Parser {
     }
     fn parse_record_type(&mut self) -> Result<TypeExpr, String> {
         self.expect(TokenType::LBrace)?;
-        // A comment inside a record body belongs to the field below it, so it
-        // is collected rather than skipped (#1090).
         let mut pending = self.skip_newlines_take_comments();
         let mut fields = Vec::new();
         let mut open = false;
@@ -360,7 +294,6 @@ impl Parser {
                 self.skip_newlines();
                 break;
             }
-            // Collect field-level attributes (e.g. @builtin(position), @location(0))
             let mut attrs = Vec::new();
             while self.check(TokenType::At) {
                 attrs.push(self.parse_attribute()?);
@@ -414,16 +347,11 @@ impl Parser {
         }
         Ok(fields)
     }
-    /// The newline/comment run after a record field (before or after its
-    /// comma): a comment ending the field's own line stays with that field as
-    /// TRAILING; an own-line one introduces the next field (#3393 — binding
-    /// it forward made fmt print `rooms: T, // why` above the next field).
     fn take_field_gap_comments(&mut self, field: &mut FieldType, pending: &mut Vec<String>) {
         for c in self.walk_newline_run() {
             if c.own_line { pending.push(c.text) } else { field.trailing_comments.push(c.text) }
         }
     }
-    /// Parse optional `as "alias"` after field name.
     fn parse_field_alias(&mut self) -> Result<Option<Sym>, String> {
         if self.check_ident("as") {
             self.advance();
@@ -443,8 +371,6 @@ impl Parser {
         self.parse_fn_type_body()
     }
 
-    /// `(" Params ")" "->" TypeExpr` — shared by the `fn` keyword and the
-    /// `Fn` TypeName spellings; the caller has already consumed the head token.
     fn parse_fn_type_body(&mut self) -> Result<TypeExpr, String> {
         self.expect(TokenType::LParen)?;
         let mut params = Vec::new();
@@ -517,20 +443,15 @@ impl Parser {
         })
     }
 
-    /// A protocol reference in a bound or a conformance list (#1589):
-    /// `[module.]*Name[TypeArgs]?`. Returns the bare name (what every
-    /// name-keyed consumer reads) and the qualifier + arguments beside it.
-    /// The qualifier takes the same shape a module-qualified TYPE does —
-    /// lowercase segments, then the capitalized name.
     pub(crate) fn parse_protocol_ref(&mut self) -> Result<(Sym, ProtocolRef, Span), String> {
         let start = self.current_span();
         let module = if self.check(TokenType::Ident) && self.peek_dot_type_name() {
             let mut path = self.advance_and_get_sym().to_string();
-            self.advance(); // skip '.'
+            self.advance();
             while self.check(TokenType::Ident) && self.peek_at(1).is_some_and(|t| t.token_type == TokenType::Dot) {
                 path.push('.');
                 path.push_str(&self.advance_and_get_sym());
-                self.advance(); // skip '.' (guaranteed by peek_dot_type_name)
+                self.advance();
             }
             Some(sym(&path))
         } else {

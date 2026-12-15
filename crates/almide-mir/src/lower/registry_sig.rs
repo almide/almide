@@ -1,25 +1,3 @@
-//! The registry-signature fit check behind every stdlib call name the routers
-//! emit (#2184).
-//!
-//! The `*_call_name` routers pick a typed twin (`list.sort_by_str_key_rc`) or
-//! decline, and a decline used to fall through to the PLAIN name — the scalar
-//! impl — whatever the call's types were. The self-host impls are all declared
-//! `Int`-typed, and the wasm ABI has exactly two value classes (an i64 scalar
-//! slot, an i32 heap handle), so a plain impl reached with a heap where it
-//! declares a scalar is a repr mismatch: for a direct argument the validator
-//! rejects the module (loud); for a CLOSURE's return the `call_indirect` type
-//! is only checked at run time — the #2154 trap, out of a build labelled
-//! verified. This module closes the class at the one place every router's
-//! output passes through: a name whose registered signature does not accept
-//! the call's repr classes is rewritten to the module's `_x` refusal twin
-//! (unlinked by construction → an honest render wall, the C-147 spelling).
-//!
-//! The signature comes from the registry source itself — its registered
-//! declarations, gated equal to what `source_to_ir` (the linker's route on
-//! the same text) lowers — so the check cannot drift from what is linked. A name the registry does not serve is left
-//! alone: the render's unlinked-call wall already refuses it. The gate that
-//! drives every router over a type lattice is `tests/router_signature_gate.rs`.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -52,8 +30,6 @@ pub fn repr_class(ty: &Ty) -> ReprClass {
     }
 }
 
-/// Does a value of class `actual` fit a parameter declared as `declared`?
-/// Unknown on either side abstains (fits).
 fn class_fits(declared: &ReprClass, actual: &ReprClass) -> bool {
     match (declared, actual) {
         (ReprClass::Unknown, _) | (_, ReprClass::Unknown) => true,
@@ -82,35 +58,17 @@ pub enum Fit {
 
 type SourceSigs = Arc<HashMap<String, RegistrySig>>;
 
-/// Per-registry-source signature tables, lowered once per process.
 fn source_cache() -> &'static Mutex<HashMap<usize, Option<SourceSigs>>> {
     static CACHE: OnceLock<Mutex<HashMap<usize, Option<SourceSigs>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The registry index of the source whose entry table maps `call_name`, and
-/// the impl fn name it maps to.
 fn registry_entry(call_name: &str) -> Option<(usize, &'static str)> {
     crate::mir_ops::self_host_runtime().iter().enumerate().find_map(|(idx, (_, entries))| {
         entries.iter().find(|(_, call)| *call == call_name).map(|(impl_fn, _)| (idx, *impl_fn))
     })
 }
 
-/// The source's signature table read from its declarations alone (#4682):
-/// parse and register, as the checker does before it infers any body, then
-/// name and type each fn as lowering would
-/// (`almide_frontend::lower::entry_fn_ir_signatures`). That agrees with
-/// [`lower_source_sigs`] without inferring and lowering the whole source
-/// (value_core is 66 KB, about 26 ms of every build that reaches it). The
-/// agreement is gated entry by entry over the whole registry
-/// (`declared_sigs_gate` below), so the "cannot drift from what is linked"
-/// promise in the module doc still holds.
-///
-/// The table is keyed by IR name, as the lowered one is, and named as the
-/// linker names it (#4685): the source is canonicalized as its owning module
-/// and its `__` fns keep their names (`stdlib_fn_ir_signatures`, the naming
-/// `lower_stdlib_program` uses), so an entry whose impl is spelled `__x`
-/// finds its row.
 fn declared_source_sigs(idx: usize) -> Option<SourceSigs> {
     let (source, entries) = crate::mir_ops::self_host_runtime()[idx];
     let prog = almide_lang::parse_cached(source)?;
@@ -123,17 +81,10 @@ fn declared_source_sigs(idx: usize) -> Option<SourceSigs> {
     Some(Arc::new(sigs))
 }
 
-/// The table as the linker sees it: the whole source inferred and lowered.
-/// The reference [`declared_source_sigs`] is gated against.
 #[cfg(test)]
 fn lower_source_sigs(idx: usize) -> Option<SourceSigs> {
     let (source, entries) = crate::mir_ops::self_host_runtime()[idx];
-    // Lowering this source installs its own ABI facts; the caller's stay (#3058).
     let _facts = crate::lower::AbiFactsScope::save();
-    // #4685: lowered as the linker lowers it (stdlib mode). The entry-program
-    // route escapes every `__` name (`almide_fn___list_concat`), so the impl
-    // names the registry maps to were never found and those entries read
-    // as unregistered.
     let ir = crate::pipeline::self_host_source_to_ir(source, entries).ok()?;
     let sigs = ir
         .functions
@@ -210,9 +161,6 @@ pub fn refuse_unless_fits(module: &str, func: &str, name: String, arg_tys: &[Ty]
     }
 }
 
-// A caller may offer a declaration-backed route for a representation refusal.
-// The shared lowerer knows no runtime symbols: the native pipeline supplies
-// its checked declaration resolver, and wasm keeps the registry refusal.
 type DeclaredRouteResolver = fn(&str) -> bool;
 thread_local! {
     static DECLARED_ROUTE: std::cell::Cell<Option<DeclaredRouteResolver>> = const { std::cell::Cell::new(None) };
@@ -227,23 +175,14 @@ impl Drop for DeclaredRouteGuard {
     fn drop(&mut self) { DECLARED_ROUTE.with(|r| r.set(self.0)); }
 }
 pub(super) fn declared_route_or(module: &str, func: &str, routed: String) -> String {
-    // Some typed routers name a not-yet-registered implementation instead
-    // of the canonical refusal twin. Registry absence is the refusal fact;
-    // the target must still validate its declared route at each call site.
     if routed != refusal_twin(module, func) && registry_entry(&routed).is_some() { return routed; }
     declared_refusal_or(module, func, routed)
 }
-/// A router explicitly classified this shape as unsupported on its ABI.
-/// A target can offer a checked declaration route without changing wasm's
-/// refusal spelling or guessing refusal status from a function name.
 pub(super) fn declared_refusal_or(module: &str, func: &str, routed: String) -> String {
     let base = format!("{module}.{func}");
     if DECLARED_ROUTE.with(|r| r.get().is_some_and(|resolve| resolve(&base))) { base } else { routed }
 }
 
-/// Retain checked native collection types before wasm key normalization.
-/// The installed table already checked every key/member's source equality;
-/// the target resolver still requires a declared runtime implementation.
 pub(super) fn declared_collection_route(module: &str, func: &str, args: &[Ty], result: &Ty) -> Option<String> {
     if !crate::lower::owned_tco_slots() { return None; }
     let base = format!("{module}.{func}");
@@ -282,10 +221,6 @@ mod declared_route_tests {
         assert_eq!(declared_route_or("set", "contains", wall.clone()), wall);
     }
 
-    /// #4685: every registry entry has a declared signature. The table used
-    /// to be keyed by the entry-program route's escaped names, so 87 entries
-    /// whose impls are spelled in the `__` space (`__list_concat`,
-    /// `net.__os_tcp_*`, …) read as unregistered and skipped the fit check.
     #[test]
     fn every_registry_entry_has_a_signature() {
         let missing: Vec<&str> = registered_call_names().into_iter().filter(|c| registry_signature(c).is_none()).collect();
@@ -297,7 +232,6 @@ mod declared_route_tests {
 mod declared_sigs_gate {
     use super::*;
 
-    /// One entry's disagreement, or `None` when both routes give the same sig.
     fn disagreement(what: &str, declared: Option<&RegistrySig>, lowered: Option<&RegistrySig>) -> Option<String> {
         match (declared, lowered) {
             (Some(d), Some(l)) if d.params == l.params && d.ret == l.ret => None,
@@ -306,9 +240,6 @@ mod declared_sigs_gate {
         }
     }
 
-    /// #4682: the declaration-only table must equal the lowered one for every
-    /// registered entry. A source that does not lower at all is a mismatch
-    /// too: the lowered route served nothing for it.
     #[test]
     fn declared_signatures_equal_lowered_ones_for_every_registry_entry() {
         let mut compared = 0usize;
@@ -327,7 +258,6 @@ mod declared_sigs_gate {
         assert!(bad.is_empty(), "{} of {compared} entries disagree:\n{}", bad.len(), bad.join("\n"));
     }
 
-    /// Negative control: the comparison is not vacuous.
     #[test]
     fn a_different_return_or_a_missing_side_is_a_disagreement() {
         let a = RegistrySig { params: vec![Ty::Int], ret: Ty::Int };

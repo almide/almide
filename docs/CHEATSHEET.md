@@ -221,6 +221,8 @@ in-place stdlib op works (`list.push`, `list.pop`, `list.clear`, `map.clear`,
 parameter, so a local buffer is a `var` and a helper that writes its caller's
 buffer declares `mut b: Bytes`. Value semantics otherwise: `let c = a` copies,
 and a callee cannot reach its caller's binding through a plain parameter.
+`f(x, x)` with two `mut` parameters, or `f(r, r.xs)`, is E125: each is copied
+in and written back, so one write would be lost. Pass a separate `var`.
 A fn with a `mut` parameter is called, never used as a value: `let f = incr`
 or `list.map(xs, incr)` is E096, since a function type cannot carry the
 write-back. Call it on the `var` (`incr(n)`, or `() => incr(n)` as a value);
@@ -1444,7 +1446,9 @@ effect fn main() -> Unit = {
 
 `host` is an IP address (`"127.0.0.1"`: this machine only), never a name: a
 `host` such as `"localhost"` stops the program before it serves. The other two
-fields are `max_in_flight` and `request_timeout_ms`.
+fields are `max_in_flight` and `request_timeout_ms`. Every answer closes its
+connection; `http.serve_keep_alive(8080, hello, limits, 5000)!` keeps it up to
+5000 ms for the same client's next request.
 
 ## Verifying a webhook signature (HMAC)
 

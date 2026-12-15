@@ -1,12 +1,3 @@
-//! The 2026 command set (#4590), end to end on the real binary:
-//!
-//! - every retired spelling is an error naming the new one, exit 2, with the
-//!   same text as the one diagnostic of the `--json` envelope;
-//! - a bare `almide` prints the grouped help and never reads stdin;
-//! - every `--json` command prints the same envelope shape;
-//! - `remove` undoes `add`, manifest and lock, byte for byte;
-//! - `apply --dry-run` prints `survive`'s report, byte for byte.
-
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -29,7 +20,6 @@ fn write(path: PathBuf, body: &str) {
     std::fs::write(path, body).expect("write");
 }
 
-/// A tiny project: a library entry with one test, in `dir`.
 fn project(dir: &Path) {
     write(dir.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(
@@ -51,9 +41,6 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-/// The envelope a `--json` run printed, after checking its shape: exactly one
-/// line, exactly the four fields, `ok` agreeing with the exit code, and every
-/// diagnostic carrying `level`, `code` and `message`.
 fn envelope(o: &Output, what: &str) -> Value {
     let out = text(&o.stdout);
     let lines: Vec<&str> = out.lines().collect();
@@ -97,11 +84,7 @@ fn every_retired_spelling_names_its_replacement() {
     ];
     for (args, old, new) in cases {
         let want = format!("error: `{old}` was removed (#4590); use `{new}`");
-        // `compile --json` already asks for the envelope; every other old
-        // spelling is run plain, then again with --json.
         let mut json_args: Vec<&str> = args.to_vec();
-        // `compile --dry-run --json` names the `--json` spelling; the
-        // plain run above is the one that pins `--dry-run`'s message.
         if args[0] == "compile" && !args.contains(&"--json") {
             let o = run_in(&dir, args);
             assert_eq!(o.status.code(), Some(2), "{args:?}: exit 2\n{}", text(&o.stderr));
@@ -128,7 +111,6 @@ fn every_retired_spelling_names_its_replacement() {
 
 #[test]
 fn a_bare_almide_prints_grouped_help_and_never_reads_stdin() {
-    // stdin stays open and is never written: a REPL would wait forever.
     let mut child = Command::new(almide())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -186,7 +168,6 @@ fn every_json_command_prints_the_same_envelope() {
         &["bench", "missing.almd", "--json"],
         &["tool", "install", "./no-such-dir", "--json"],
         &["test", "src/main.almd", "--json"],
-        // A usage error under --json is the envelope too.
         &["check", "--no-such-flag", "--json"],
     ];
     for args in cases {
@@ -207,7 +188,6 @@ fn every_json_command_prints_the_same_envelope() {
             _ => {}
         }
     }
-    // Under --json, a check error is a structured row: code and span.
     write(dir.join("src/bad.almd"), "fn f() -> Int = \"s\"\n");
     let o = run_in(&dir, &["check", "src/bad.almd", "--json"]);
     let v = envelope(&o, "check bad");
@@ -218,14 +198,9 @@ fn every_json_command_prints_the_same_envelope() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// ── `remove` undoes `add` ─────────────────────────────────────────────────
-// No network: github.com's URLs are served from local bare repositories by
-// support/git_host.rs, as tests/dependency_trust_test.rs does.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
-/// The one git host of this test binary (only one test uses it).
 fn host() -> &'static git_host::GitHost {
     static HOST: std::sync::OnceLock<git_host::GitHost> = std::sync::OnceLock::new();
     HOST.get_or_init(|| git_host::GitHost::start(&std::env::temp_dir().join(format!("almide-cli-reorg-host-{}", std::process::id()))))
@@ -248,7 +223,7 @@ fn bare_repo(root: &Path, owner: &str, pkg: &str) {
     git(&work, &["init", "-q"]);
     git(&work, &["add", "-A"]);
     git(&work, &["commit", "-qm", "init"]);
-    git(&work, &["tag", "v0.1.0"]);
+    git(&work, &["tag", "v0.0.9"]);
     let bare = root.join("hosts").join(owner);
     std::fs::create_dir_all(&bare).unwrap();
     git(&bare, &["clone", "-q", "--bare", work.to_str().unwrap(), pkg]);
@@ -273,9 +248,8 @@ fn remove_undoes_add_in_the_manifest_and_the_lock() {
     let dir = root.join("app");
     project(&dir);
 
-    // From no dependency at all: back to the exact bytes, and no lock.
     let before = files(&dir);
-    let o = almide_hosted(&root, &dir, &["add", "csv@v0.1.0"]);
+    let o = almide_hosted(&root, &dir, &["add", "csv@v0.0.9"]);
     assert_eq!(o.status.code(), Some(0), "add: {}", text(&o.stderr));
     let added = files(&dir);
     assert_ne!(added, before, "add changed nothing");
@@ -284,31 +258,22 @@ fn remove_undoes_add_in_the_manifest_and_the_lock() {
     assert_eq!(o.status.code(), Some(0), "remove: {}", text(&o.stderr));
     assert_eq!(files(&dir), before, "remove after add is the identity (manifest, lock)");
 
-    // Next to another dependency: that one's manifest line and lock entry stay.
-    let o = almide_hosted(&root, &dir, &["add", "svg@v0.1.0"]);
+    let o = almide_hosted(&root, &dir, &["add", "svg@v0.0.9"]);
     assert_eq!(o.status.code(), Some(0), "add svg: {}", text(&o.stderr));
     let with_svg = files(&dir);
-    let o = almide_hosted(&root, &dir, &["add", "csv@v0.1.0"]);
+    let o = almide_hosted(&root, &dir, &["add", "csv@v0.0.9"]);
     assert_eq!(o.status.code(), Some(0), "add csv: {}", text(&o.stderr));
     let o = almide_hosted(&root, &dir, &["remove", "csv", "--json"]);
     let v = envelope(&o, "remove --json");
     assert_eq!(v["ok"], true, "{v}");
     assert_eq!(files(&dir), with_svg, "remove csv leaves svg exactly as it was");
 
-    // A name that is not a dependency is an error and writes nothing.
     let o = almide_hosted(&root, &dir, &["remove", "csv"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(text(&o.stderr).contains("`csv` is not in almide.toml"), "{}", text(&o.stderr));
     assert_eq!(files(&dir), with_svg);
     let _ = std::fs::remove_dir_all(&root);
 }
-
-// ── `apply --dry-run` is `survive` ────────────────────────────────────────
-// The four golden deltas of tests/survive_test.rs were produced by `almide
-// survive --json`. `apply --dry-run --json` must carry exactly that object
-// in `result`, and the human report must be the bytes `survive` rendered
-// from it — `survive_report` below is `survive`'s renderer, copied verbatim
-// from src/cli/survive.rs as it stood before #4590.
 
 const CASES: [(&str, &str, &str); 4] = [
     ("breaks_test", "calc.almd", "edit.patch"),

@@ -1,0 +1,37 @@
+// @contract: C-475
+// A SERVER fixture for `http.serve_keep_alive` (almide/almide#5139): no generic
+// runner executes it. The driver (tests/http_serve_with_limits_test.rs in
+// almide/almide) starts it natively and on the embedded lane, waits for the
+// "ready" line on stderr and sends several requests on one connection.
+//   /err      fails the handler; /abort aborts it: 500, the connection is kept
+//   /nap      sleeps 1000 ms first
+//   any path  answers "ok <path> <body>"; /unread reads no body
+// Usage: almide run http_serve_keep_alive.almd [--target wasm] --
+//          <port> <keep_alive_ms> <max_in_flight>
+import env
+import http
+
+effect fn handle(req: HttpRequest) -> HttpResponse = {
+  let path = http.path(req)
+  match path {
+    "/err" => err("no")!,
+    "/abort" => panic("stop"),
+    "/nap" => {
+      env.sleep_ms(1000)
+      http.response(200, "ok /nap")
+    },
+    "/unread" => http.response(200, "ok /unread"),
+    _ => http.response(200, "ok ${path} ${http.body(req)}"),
+  }
+}
+
+fn arg(args: List[String], i: Int) -> Int = int.parse(list.get(args, i) ?? "") ?? 0
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  let limits = { ...http.serve_limits(), host: "127.0.0.1", max_in_flight: arg(args, 2) }
+  println("listening")
+  eprintln("ready")
+  http.serve_keep_alive(arg(args, 0), (req) => handle(req)!, limits, arg(args, 1))!
+  println("stopped")
+}

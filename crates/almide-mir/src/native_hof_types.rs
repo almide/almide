@@ -1,9 +1,5 @@
-// Declared type bindings for native runtime calls, included by native_hof.rs.
-/// The call's type-param bindings, as owned native kinds.
 type Env = BTreeMap<String, NTy>;
 
-/// An unconstrained generic value may cross a scalar representation boundary.
-/// An Eq/Ord-bound value may not: comparing Float bits as Int changes meaning.
 fn generic_scalar_lane(env: &Env, d: &DTy, got: NTy,
     bounds: &[(String, almide_lang::capability_bounds::Cap)]) -> Option<NTy> {
     let DTy::Var(v) = d else { return None };
@@ -23,12 +19,10 @@ fn bind(env: &mut Env, v: &str, t: NTy) -> Option<()> {
     }
 }
 
-/// An element or payload of declared type `d` carried as `t`.
 fn bind_inner(env: &mut Env, d: &DTy, t: NTy) -> Option<()> {
     bind_param(env, d, t)
 }
 
-/// The element kind of a list the render carries.
 fn list_elem(t: NTy) -> Option<NTy> {
     match t {
         NTy::Vec | NTy::VecRef => Some(NTy::I64),
@@ -38,7 +32,6 @@ fn list_elem(t: NTy) -> Option<NTy> {
     }
 }
 
-/// The payload kind of an Option the render carries.
 fn opt_payload(t: NTy) -> Option<NTy> {
     match t {
         NTy::Opt => Some(NTy::I64),
@@ -47,7 +40,6 @@ fn opt_payload(t: NTy) -> Option<NTy> {
     }
 }
 
-/// Both payloads come from the declared carrier, never its current tag.
 fn result_payloads(t: NTy) -> Option<(NTy, NTy)> {
     match t {
         NTy::Res => Some((NTy::I64, NTy::Str)),
@@ -57,7 +49,6 @@ fn result_payloads(t: NTy) -> Option<(NTy, NTy)> {
     }
 }
 
-/// Bind the type params a non-function param of declared type `d` fixes.
 fn bind_param(env: &mut Env, d: &DTy, t: NTy) -> Option<()> {
     match d {
         DTy::List(e) => bind_inner(env, e, list_elem(t)?),
@@ -74,9 +65,7 @@ fn bind_param(env: &mut Env, d: &DTy, t: NTy) -> Option<()> {
         DTy::Runtime(runtime) => runtime.accepts(t).then_some(()),
         DTy::Set(e) => {
             let inner = rec::set_elem(t.rec()?)?;
-            // Preserve the recursively declared element representation.
             rec::native_set_element_kind(inner).then_some(())?;
-            // A Bool element binds as its lane, as F32 binds its metadata kind.
             if inner == NTy::Bool && matches!(e.as_ref(), DTy::Bool) {
                 return Some(());
             }
@@ -97,13 +86,10 @@ fn bind_param(env: &mut Env, d: &DTy, t: NTy) -> Option<()> {
     }
 }
 
-/// The native kind a declared type stands for under `env`.
 fn kind_of(env: &Env, d: &DTy) -> Option<NTy> {
     Some(match d {
         DTy::Var(v) => *env.get(v)?,
         DTy::Tuple(es) => {
-            // Tuple fields follow MIR's scalar lanes even when a runtime
-            // container binds a type parameter to an actual Rust f64.
             let fields = es.iter().map(|e| kind_of(env, e).map(|k|
                 if k == NTy::F64 { NTy::I64 } else { k }))
                 .collect::<Option<Vec<_>>>()?;
@@ -117,7 +103,6 @@ fn kind_of(env: &Env, d: &DTy) -> Option<NTy> {
         DTy::Bytes => NTy::Rec(rec::bytes_index()),
         DTy::Runtime(runtime) => runtime.kind(),
         DTy::Set(e) => {
-            // A Bool / Float element is the set's real bool / f64 (#4795).
             let inner = match e.as_ref() {
                 DTy::Bool => NTy::Bool,
                 _ => kind_of(env, e)?,
@@ -125,8 +110,6 @@ fn kind_of(env: &Env, d: &DTy) -> Option<NTy> {
             rec::native_set_element_kind(inner).then_some(())?;
             NTy::Rec(rec::set_type_of(inner))
         }
-        // Containers keep MIR scalar lanes; the runtime adapter converts
-        // explicit Float payloads at the boundary.
         DTy::List(e) => match kind_of(env, e)? {
             NTy::I64 => NTy::Vec,
             NTy::Str => NTy::VecStr,
@@ -148,17 +131,11 @@ fn kind_of(env: &Env, d: &DTy) -> Option<NTy> {
     })
 }
 
-/// A declared closure param or result of declared type `d` and lambda kind
-/// `k`: binds the type params it leaves unbound, else the kinds must agree.
-/// `Some(true)` = a declared `Float` the lambda takes in its i64 lane (the
-/// MIR carries a Float as its bits), so the adapter converts it.
 fn bind_lambda(env: &mut Env, d: &DTy, k: NativeSigKind) -> Option<bool> {
     if *d == DTy::Float && k == NativeSigKind::I64 {
         return Some(true);
     }
     if let Some(t) = kind_of(env, d) {
-        // A Set[Bool]'s element (#4795): the runtime's `bool`, the lambda's
-        // i64 lane — the Bool lane adapter converts, as for a declared Bool.
         if t == NTy::Bool && k == NativeSigKind::I64 {
             return Some(false);
         }
@@ -212,11 +189,8 @@ mod type_tests {
             assert_eq!(kind_of(&binding, &declared), Some(set));
             assert_eq!(bind_param(&mut binding, &declared, value), None);
         }
-        // A Set of Float / Bool is the runtime's set of real f64 / bool (#4795).
         assert_eq!(kind_of(&env, &DTy::Set(Box::new(DTy::Float))), Some(NTy::Rec(rec::set_type_of(NTy::F64))));
         assert_eq!(kind_of(&env, &DTy::Set(Box::new(DTy::Bool))), Some(NTy::Rec(rec::set_type_of(NTy::Bool))));
-        // Value's runtime equality is the language's `==` (#4687), so a Set of
-        // Values is the runtime's own set of them.
         assert_eq!(kind_of(&env, &DTy::Set(Box::new(DTy::Value))), Some(NTy::Rec(rec::set_type_of(value))));
     }
 

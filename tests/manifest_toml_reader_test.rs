@@ -1,10 +1,3 @@
-//! `almide.toml` is read by the `toml` crate (#3253), not one line at a
-//! time. The line reader lost every value written over several lines: a
-//! multi-line `[permissions].allow` read as empty, which grants every
-//! capability. These pin the other tables the same reader served: a value
-//! is what TOML says it is, however it is spelled, and the two dependency
-//! tables keep the order the file writes them in.
-
 use std::path::PathBuf;
 
 fn parse(tag: &str, text: &str) -> Result<almide::project::Project, String> {
@@ -42,7 +35,6 @@ fn package_fields_and_their_defaults() {
     assert_eq!(p.package.version, "0.1.0", "an absent version defaults as before");
     assert_eq!(p.package.almide_min.as_deref(), Some(">=0.60"));
 
-    // `name` in another table is not the package name.
     let p = parse("pkg-other", "[dependencies]\nname = { path = \"../name\" }\n\n[package]\nname = \"app\"\n")
         .expect("valid manifest");
     assert_eq!(p.package.name, "app");
@@ -80,7 +72,6 @@ fn native_deps_keep_their_spec_and_file_order() {
     let got: Vec<(&str, &str)> = p.native_deps.iter().map(|d| (d.name.as_str(), d.spec.as_str())).collect();
     assert_eq!(got[1], ("anyhow", "1.0"));
     assert_eq!(got[0].0, "serde");
-    // The table spec reaches the generated Cargo.toml as one inline table.
     let spec: toml::Value = toml::from_str::<toml::Table>(&format!("x = {}", got[0].1))
         .expect("the spec is an inline TOML table")["x"]
         .clone();
@@ -89,9 +80,6 @@ fn native_deps_keep_their_spec_and_file_order() {
     assert!(!got[0].1.contains('\n'), "an inline table on one line: {}", got[0].1);
 }
 
-/// A permission list that is not an array of strings is refused on its line;
-/// the line reader read `allow = "IO"` as a one-name list and anything it
-/// could not split as empty, which allows everything.
 #[test]
 fn a_permission_list_that_is_not_an_array_of_strings_is_refused() {
     let e = parse("perm-str", "[package]\nname = \"a\"\n\n[permissions]\nallow = \"IO\"\n").expect_err("a string is not a list");
@@ -101,8 +89,6 @@ fn a_permission_list_that_is_not_an_array_of_strings_is_refused() {
     assert!(e.contains("[permissions].proc must be an array of strings"), "{e}");
 }
 
-/// `[target.<key>.native-deps]` (#3350): each entry carries its platform key,
-/// tables and entries in file order, after the unconditional `[native-deps]`.
 #[test]
 fn target_specific_native_deps_carry_their_platform() {
     let p = parse(
@@ -126,9 +112,6 @@ fn target_specific_native_deps_carry_their_platform() {
     );
 }
 
-/// A platform key Cargo would refuse is a manifest error on its line, naming
-/// the key — at `almide check` time too, not as a Cargo error about a
-/// generated file.
 #[test]
 fn a_malformed_cfg_key_is_refused_naming_the_key() {
     for (tag, key) in [
@@ -151,8 +134,6 @@ fn a_malformed_cfg_key_is_refused_naming_the_key() {
     }
 }
 
-/// Only `native-deps` can be target-specific; anything else under
-/// `[target.<key>]` is refused rather than silently ignored.
 #[test]
 fn a_target_table_other_than_native_deps_is_refused() {
     let e = parse(

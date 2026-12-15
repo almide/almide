@@ -1,17 +1,12 @@
-// ── Auto-derive Codec ───────────────────────────────────────────
-
 use almide_ir::*;
 use crate::types::{Ty, TypeConstructorId};
 use almide_base::intern::sym;
 
-/// Auto-derive Codec encode: `fn T.encode(t: T) -> Value`
-/// Generates: `value.object([("field1", value.string(t.field1)), ...] + <conditional Option chunks>)`
 pub(super) fn auto_derive_encode(wk: &mut CodecWk, type_ty: &Ty, fields: &[IrFieldDecl]) -> IrFunction {
     let type_name = wk.type_name.to_string();
     let var = wk.vt.alloc(sym("_v"), type_ty.clone(), Mutability::Let, None);
     let value_ty = Ty::Named(sym("Value"), Default::default());
 
-    // `@skip` fields are never written (#4108): CODEC_FIELD_SKIPS decides.
     let entries: Vec<(String, Ty, IrExpr)> = fields.iter()
         .filter(|f| crate::attr_vocab::codec_field_use(&f.attrs).encoded)
         .map(|f| {
@@ -48,12 +43,6 @@ pub(super) fn auto_derive_encode(wk: &mut CodecWk, type_ty: &Ty, fields: &[IrFie
     }
 }
 
-/// Build the `value.object(...)` argument for a record-shaped field list.
-/// Non-Option fields form static pair-list chunks in declaration order; each
-/// Option field contributes `match f { some(_x) => [(key, enc(_x))], none => [] }`
-/// so a `none` field OMITS its key from the emitted object (proto3-style unset)
-/// instead of emitting an explicit null. Chunks are joined with list concat —
-/// a shape both render legs lower (verified native == wasm byte output).
 pub(super) fn build_object_arg(wk: &mut CodecWk, entries: &[(String, Ty, IrExpr)], value_ty: &Ty) -> IrExpr {
     let pair_ty = Ty::Tuple(vec![Ty::String, value_ty.clone()].into());
     let chunk_ty = Ty::list(pair_ty.clone());
@@ -111,12 +100,6 @@ pub(super) fn build_object_arg(wk: &mut CodecWk, entries: &[(String, Ty, IrExpr)
         .expect("chunks is never empty")
 }
 
-/// Choose the right value constructor for a field type.
-/// Codec helper name for an `Option[T]` field. A custom element type keeps its
-/// NAME so `BuiltinLoweringPass` can route it through the generic option codec with
-/// a `T.encode`/`T.decode` per-element fn; primitives keep the suffix that names an
-/// existing `almide_rt___{op}_option_<prim>` helper. `decode_func_suffix` alone
-/// collapses every Named type to "value", for which no helper exists (新②).
 fn option_codec_fn(op: &str, inner: &Ty) -> String {
     match inner {
         Ty::Named(name, _) => format!("__{}_option_{}", op, name),
@@ -129,8 +112,6 @@ fn is_value_ty(ty: &Ty) -> bool {
 }
 
 fn encode_field_value(field_expr: &IrExpr, field_ty: &Ty, value_ty: &Ty) -> IrExpr {
-    // `Value` passes through verbatim — the declared escape hatch for explicit
-    // null / arbitrary subdocuments (#1061). Identity in both directions.
     if is_value_ty(field_ty) {
         return field_expr.clone();
     }
@@ -153,7 +134,6 @@ fn encode_field_value(field_expr: &IrExpr, field_ty: &Ty, value_ty: &Ty) -> IrEx
         Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => {
             let inner = &args[0];
             if is_value_ty(inner) {
-                // List[Value]: already a list of wire values — wrap verbatim.
                 return IrExpr {
                     kind: IrExprKind::Call {
                         target: CallTarget::Module { module: sym("value"), func: sym("array"), def_id: None },
@@ -178,7 +158,6 @@ fn encode_field_value(field_expr: &IrExpr, field_ty: &Ty, value_ty: &Ty) -> IrEx
             };
         }
         _ => {
-            // Named type (nested Codec) → call Type.encode(field)
             if let Ty::Named(name, _) = field_ty {
                 return IrExpr {
                     kind: IrExprKind::Call {
@@ -189,7 +168,6 @@ fn encode_field_value(field_expr: &IrExpr, field_ty: &Ty, value_ty: &Ty) -> IrEx
                     ty: value_ty.clone(), span: None, def_id: None,
                 };
             }
-            // Fallback: value.string(to_string(field))
             ("value", "string")
         }
     };
@@ -213,9 +191,6 @@ fn is_container_ty(ty: &Ty) -> bool {
         if a.len() == 1)
 }
 
-/// Mangled component naming a type inside a generated worker name:
-/// `List[Option[Int]]` → `list_opt_int`. Workers are dotted per declaring
-/// type, so a user type sharing a mangle is not reachable.
 fn ty_mangle(ty: &Ty) -> String {
     match ty {
         Ty::Int => "int".into(),
@@ -229,12 +204,6 @@ fn ty_mangle(ty: &Ty) -> String {
     }
 }
 
-/// Worker-generation context for the RECURSIVE codec builders (#1065).
-/// Nested container shapes (`List[Option[T]]`, `List[List[T]]`, …) have no
-/// static helper family; each container node gets a dotted per-type worker
-/// (`T.__enc_list_opt_int`, `T.__dec_opt_elem_int`, …) generated on demand and
-/// memoized by name. Leaf and single-level shapes keep their existing
-/// static/dotted helper routes untouched.
 pub(super) struct CodecWk<'a> {
     pub vt: &'a mut VarTable,
     pub type_name: &'a str,
@@ -271,10 +240,6 @@ fn mk_worker_fn(name: &str, params: Vec<(VarId, &str, Ty)>, ret_ty: Ty, body: Ir
     }
 }
 
-/// Encode `expr : ty` to a Value expression, any accepted shape. Existing
-/// shapes delegate to [`encode_field_value`] (their helper routes are
-/// byte-pinned); container-of-container shapes route through generated
-/// workers, and element-position Option encodes inline (no Try on encode).
 fn enc_value_expr(wk: &mut CodecWk, expr: IrExpr, ty: &Ty, value_ty: &Ty) -> IrExpr {
     match ty {
         Ty::Applied(TypeConstructorId::Option, a) if a.len() == 1 => {
@@ -308,8 +273,6 @@ fn enc_value_expr(wk: &mut CodecWk, expr: IrExpr, ty: &Ty, value_ty: &Ty) -> IrE
     }
 }
 
-/// `T.__enc_<mangle>(xs) -> Value` + index-recursive `_go` worker for a list
-/// whose ELEMENT is itself a container. Mirrors `T.__list_enc_go` exactly.
 fn enc_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty, value_ty: &Ty) -> String {
     let name = format!("{}.__enc_{}", wk.type_name, ty_mangle(list_ty));
     if !wk.seen.insert(name.clone()) {
@@ -365,11 +328,6 @@ fn enc_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty, value_ty: &Ty) -> 
     name
 }
 
-/// A Result-typed decode expression for `expr : Value` into `ty` — the
-/// recursive counterpart of the static `__decode_list_*` family. No Try
-/// anywhere inside (callers Try the whole thing in bind position, or match it
-/// inside a worker — a Try nested in liftable branches breaks under
-/// branch-lift synthesis).
 fn dec_result_expr(wk: &mut CodecWk, expr: IrExpr, ty: &Ty, value_ty: &Ty) -> IrExpr {
     let res_ty = Ty::result(ty.clone(), Ty::String);
     match ty {
@@ -398,18 +356,7 @@ fn dec_result_expr(wk: &mut CodecWk, expr: IrExpr, ty: &Ty, value_ty: &Ty) -> Ir
     }
 }
 
-/// Decode a REQUIRED field from its fetched Value: existing shapes delegate
-/// to [`decode_field_value`] (byte-pinned helper routes); a list with a
-/// #1675: rebuild `res` (a `Result[T, String]` expr) so an Err carries this
-/// field's path segment: `match res { ok(x) => ok(x), err(e) =>
-/// err(__err_at(e, seg)) }`. All types concrete per field — both legs lower
-/// the match with their existing machinery, and `__err_at` is ONE pure-Almide
-/// implementation (stdlib/codec_decode.almd) shared by native and wasm.
 fn wrap_err_at(wk: &mut CodecWk, res: IrExpr, ok_ty: &Ty, seg: &str) -> IrExpr {
-    // A per-type WORKER, not an inline match: `Try { match <call> { … } }`
-    // in bind position is outside the structural leg's lowering subset
-    // (codec_triple_list walled on it), while a top-level fn matching on
-    // its own PARAM is the `T.__list_dec_go` shape both legs already lower.
     let worker = err_at_worker(wk, ok_ty);
     let res_ty = Ty::result(ok_ty.clone(), Ty::String);
     call_named_(&worker, vec![
@@ -418,8 +365,6 @@ fn wrap_err_at(wk: &mut CodecWk, res: IrExpr, ok_ty: &Ty, seg: &str) -> IrExpr {
     ], res_ty)
 }
 
-/// Mint (once per ok-type) `T.__erratidx_<mangle>(r, i)` — the index twin of
-/// [`err_at_worker`], delegating to `__err_at_index`.
 fn err_at_index_worker(wk: &mut CodecWk, ok_ty: &Ty) -> String {
     let name = format!("{}.__erratidx_{}", wk.type_name, ty_mangle(ok_ty));
     if !wk.seen.insert(name.clone()) {
@@ -429,10 +374,6 @@ fn err_at_index_worker(wk: &mut CodecWk, ok_ty: &Ty) -> String {
     let r = wk.vt.alloc(sym("_r"), res_ty.clone(), Mutability::Let, None);
     let iv = wk.vt.alloc(sym("_i"), Ty::Int, Mutability::Let, None);
     let ev = wk.vt.alloc(sym("_we"), Ty::String, Mutability::Let, None);
-    // The ok arm passes the PARAM through (`ok(_) => r`) instead of
-    // re-materializing `ok(x)`: an Option-payload result ctor sits outside
-    // the v1 spine's ctor zoo and would wall the worker; the passthrough
-    // shape lowers on every leg.
     let body = e_(IrExprKind::Match {
         subject: Box::new(e_(IrExprKind::Var { id: r }, res_ty.clone())),
         arms: vec![
@@ -456,8 +397,6 @@ fn err_at_index_worker(wk: &mut CodecWk, ok_ty: &Ty) -> String {
     name
 }
 
-/// Mint (once per ok-type) `T.__erratw_<mangle>(r, seg)` — rebuilds an Err
-/// with `__err_at(e, seg)`, passes an Ok through.
 fn err_at_worker(wk: &mut CodecWk, ok_ty: &Ty) -> String {
     let name = format!("{}.__erratw_{}", wk.type_name, ty_mangle(ok_ty));
     if !wk.seen.insert(name.clone()) {
@@ -467,7 +406,6 @@ fn err_at_worker(wk: &mut CodecWk, ok_ty: &Ty) -> String {
     let r = wk.vt.alloc(sym("_r"), res_ty.clone(), Mutability::Let, None);
     let seg = wk.vt.alloc(sym("_seg"), Ty::String, Mutability::Let, None);
     let ev = wk.vt.alloc(sym("_we"), Ty::String, Mutability::Let, None);
-    // ok(_) => r passthrough — see err_at_index_worker for why.
     let body = e_(IrExprKind::Match {
         subject: Box::new(e_(IrExprKind::Var { id: r }, res_ty.clone())),
         arms: vec![
@@ -491,8 +429,6 @@ fn err_at_worker(wk: &mut CodecWk, ok_ty: &Ty) -> String {
     name
 }
 
-/// Apply [`wrap_err_at`] to the operand of a top-level `Try` (the shape every
-/// field-decode branch produces); anything else passes through unchanged.
 fn wrap_try_err_at(wk: &mut CodecWk, expr: IrExpr, ok_ty: &Ty, seg: &str) -> IrExpr {
     if let IrExprKind::Try { expr: inner } = expr.kind {
         let wrapped = wrap_err_at(wk, *inner, ok_ty, seg);
@@ -501,7 +437,6 @@ fn wrap_try_err_at(wk: &mut CodecWk, expr: IrExpr, ok_ty: &Ty, seg: &str) -> IrE
     IrExpr { kind: expr.kind, ..expr }
 }
 
-/// container element Try's the generated worker in bind position.
 fn dec_field_expr(wk: &mut CodecWk, get_expr: IrExpr, ty: &Ty, value_ty: &Ty, seg: &str) -> IrExpr {
     if let Ty::Applied(TypeConstructorId::List, a) = ty
         && a.len() == 1
@@ -515,9 +450,6 @@ fn dec_field_expr(wk: &mut CodecWk, get_expr: IrExpr, ty: &Ty, value_ty: &Ty, se
     wrap_try_err_at(wk, plain, ty, seg)
 }
 
-/// `T.__dec_<mangle>(v) -> Result[List[elem], String]` + `_go` worker for a
-/// list whose element is a container. Try only in bind position (the shape
-/// `T.__list_dec_go` already lowers on both legs).
 fn dec_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty, value_ty: &Ty) -> String {
     let name = format!("{}.__dec_{}", wk.type_name, ty_mangle(list_ty));
     if !wk.seen.insert(name.clone()) {
@@ -562,8 +494,6 @@ fn dec_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty, value_ty: &Ty) -> 
         index: Box::new(e_(IrExprKind::Var { id: i }, Ty::Int)),
     }, value_ty.clone());
     let dec_elem = dec_result_expr(wk, elem_expr, elem, value_ty);
-    // #1675: the element's error carries its index — the same call-shaped
-    // wrap the field frames use (a worker call, not an inline match).
     let idx_worker = err_at_index_worker(wk, elem);
     let dec_elem = call_named_(&idx_worker, vec![
         dec_elem,
@@ -612,10 +542,6 @@ fn dec_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty, value_ty: &Ty) -> 
     name
 }
 
-/// `T.__dec_opt_elem_<mangle>(e) -> Result[Option[inner], String]` — decode
-/// for an ELEMENT-position Option: null → none, else inner decode → some.
-/// (Element positions have no "absent"; the grammar rejects Option[Option] and
-/// non-root Option[Value], so `inner` here is never Option or Value.)
 fn dec_opt_elem_worker(wk: &mut CodecWk, inner: &Ty, value_ty: &Ty) -> String {
     let name = format!("{}.__dec_opt_elem_{}", wk.type_name, ty_mangle(inner));
     if !wk.seen.insert(name.clone()) {
@@ -663,9 +589,6 @@ fn dec_opt_elem_worker(wk: &mut CodecWk, inner: &Ty, value_ty: &Ty) -> String {
     name
 }
 
-/// `T.__opt_dec_<mangle>(v, key) -> Result[Option[inner], String]` — decode
-/// for a FIELD-position Option whose inner is a container: missing/null →
-/// none, present → inner decode → some. Result-typed match chain, no Try.
 fn opt_field_dec_worker(wk: &mut CodecWk, inner: &Ty, value_ty: &Ty) -> String {
     let name = format!("{}.__opt_dec_{}", wk.type_name, ty_mangle(inner));
     if !wk.seen.insert(name.clone()) {
@@ -733,14 +656,6 @@ fn opt_field_dec_worker(wk: &mut CodecWk, inner: &Ty, value_ty: &Ty) -> String {
     name
 }
 
-/// Decode for an `Option[inner]` FIELD whose inner has no static
-/// `__decode_option_*` helper; returns None for inners the helper family
-/// already covers. `Value` inner is the 3-state escape hatch: missing → none,
-/// present INCLUDING explicit null → some(v) — Value never interprets the
-/// wire, so `Option[Value]` distinguishes absent from null (unlike every other
-/// Option field, where the two collapse to none). A container inner routes to
-/// the per-type worker `T.__opt_dec_<mangle>` (see [`opt_field_dec_worker`])
-/// through the same `Try(Call)` bind shape as the static helpers.
 pub(super) fn decode_option_field_inline(wk: &mut CodecWk, payload: IrExpr, key: &str, inner_ty: &Ty, value_ty: &Ty) -> Option<IrExpr> {
     if is_container_ty(inner_ty) {
         let opt_ty = Ty::option(inner_ty.clone());

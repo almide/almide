@@ -30,8 +30,8 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 `fixture` < `fuzz` < `exhaustive` < `lean`. An **active** contract must carry
 ≥1 evidence of class ≥ `fixture`.
 
-<!-- counts:generated:start (as of 2026-11-30) — stamped totals from proofs/ledger-counts.toml; refreshed only by scripts/gen-ledger-counts.sh, never by a fixture/contract PR; DO NOT EDIT between the markers -->
-466 contracts
+<!-- counts:generated:start (as of 2026-12-09) — stamped totals from proofs/ledger-counts.toml; refreshed only by scripts/gen-ledger-counts.sh, never by a fixture/contract PR; DO NOT EDIT between the markers -->
+486 contracts
 <!-- counts:generated:end -->
 
 | ID | Contract | Since | Status | Strongest Evidence | # Fixtures |
@@ -254,9 +254,9 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-216 | explicit ! on a declared-Option effect call is the implicit strip's identical twin | 0.54.1 | active | fixture | 1 |
 | C-217 | let _ = f() discards the Result — the err does not propagate | 0.55.0 | active | fixture | 1 |
 | C-218 | a heap-payload ?? returned as the fn tail yields the same value on both targets | 0.56.0 | active | fixture | 3 |
-| C-219 | a Never-typed call in a branch arm runs on both targets and sets the exit code | 0.56.0 | active | fixture | 6 |
+| C-219 | a Never-typed call in a branch arm runs on both targets and sets the exit code | 0.56.0 | active | fixture | 7 |
 | C-220 | fs streaming line walkers fold/each with read_lines line semantics | 0.56.1 | active | fixture | 2 |
-| C-221 | An effect fn-typed slot admits pure and fallible lambdas with one carrier semantics | 0.56.1 | active | fixture | 9 |
+| C-221 | An effect fn-typed slot admits pure and fallible lambdas with one carrier semantics | 0.56.1 | active | fixture | 10 |
 | C-222 | An expression-nested scalar unwrap propagates the err identically on both legs | 0.56.1 | active | fixture | 1 |
 | C-223 | Matrix arithmetic computes through the vendored musl-libm and native's product order, not the platform's | 0.56.1 | active | fixture | 2 |
 | C-224 | if let / guard let bind and release heap payloads identically on both targets | 0.56.1 | active | fixture | 1 |
@@ -300,7 +300,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-262 | The fmt-stable string escapes and the empty string evaluate identically on both targets | 0.57.1 | active | fixture | 1 |
 | C-263 | Recovery nodes never appear in accepted programs; a broken file still reports past its first error | 0.57.1 | active | fixture | 1 |
 | C-264 | Scalar-field optional chains yield some/none identically on both targets | 0.57.1 | active | fixture | 1 |
-| C-265 | The guard statement's pass and raise paths behave identically on both targets | 0.57.1 | active | fixture | 3 |
+| C-265 | The guard statement's pass and raise paths behave identically on both targets | 0.57.1 | active | fixture | 4 |
 | C-266 | guard let binds the success payload and raises on the failing polarity, identically on both targets | 0.57.1 | active | fixture | 6 |
 | C-267 | The binary operator surface evaluates identically on both targets, including the signed division rulings | 0.57.1 | active | fixture | 2 |
 | C-268 | A `_` in call-argument position is a check-time E046, identically on both targets | 0.57.1 | active | fixture | 0 |
@@ -521,4 +521,18 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-483 | A wasm module built for another host carries the place lists and judges every place itself, on a runtime handed the whole file system | 0.71.0 | active | fixture | 0 |
 | C-484 | A project that has an almide.toml and writes no [permissions].allow is granted nothing, and a single file with no manifest is not judged | 0.71.0 | active | fixture | 0 |
 | C-485 | A table lists exactly the kinds that are reached: a kind that is granted and not reached is refused with the line to remove, for the program, for a dependency and for the tests | 0.71.0 | active | fixture | 0 |
+| C-486 | toml.parse reads a TOML 1.0.0 document into the same Value on every leg, and refuses what TOML 1.0.0 does not allow with the line and column | 0.72.0 | active | fixture | 1 |
+| C-487 | wasm.surface reads what a WebAssembly binary imports, exports and defines as memory, the same on every leg, and refuses a damaged binary at the byte where it is damaged | 0.72.0 | active | fixture | 1 |
+| C-488 | jsonschema is not a standard-library module — JSON Schema validation lives in the program that needs it | 0.72.0 | active | fixture | 0 |
+| C-489 | net.parse_range reads an address range and net.range_holds answers whether it holds an address, an IPv4-mapped IPv6 address counting as its IPv4 address, the same on every leg | 0.72.0 | active | fixture | 0 |
+| C-490 | process.current_exe exists on the native target only, process.output_bytes and process.spawn_detached on native and the embedded host, and the other wasm legs refuse them at check time | 0.72.0 | active | fixture | 0 |
+| C-491 | fs.append_text_synced appends text as fs.append_text does and answers ok only once the data is on disk, on every leg | 0.72.0 | active | fixture | 0 |
+| C-492 | http.start_to is not a standard-library function — a request sent to addresses the program chose lives in a package | 0.72.0 | active | fixture | 0 |
+| C-493 | linux is not a standard-library module — a Linux system's first process lives in a package | 0.72.0 | active | fixture | 0 |
+| C-494 | linux.mount, interface_up, add_address and set_default_route are not standard-library functions — setting a Linux system up lives in a package | 0.72.0 | active | fixture | 0 |
+| C-495 | wasmhost is not a standard-library module — a policy that moves a guest's bind lives in a package | 0.72.0 | active | fixture | 0 |
+| C-496 | GuestForward.replace is not in the standard library — replacing values in a guest's forwarded responses lives in a package | 0.72.0 | active | fixture | 0 |
+| C-497 | wasmhost.prepare and wasmhost.invoke are not standard-library functions — a prepared guest lives in a package | 0.72.0 | active | fixture | 0 |
+| C-498 | wasmhost.listen and wasmhost.serve are not standard-library functions — a served guest component lives in a package | 0.72.0 | active | fixture | 0 |
+| C-499 | fs.append_text_private appends to a file made for its owner alone and never through a symbolic link at its name, on the native target only | 0.72.0 | active | fixture | 0 |
 

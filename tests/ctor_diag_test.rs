@@ -1,18 +1,3 @@
-//! The Option/Result constructor surface has two check-time rulings that the
-//! ALS-E9 section cites as its negative half (the accepted spellings are
-//! pinned by `spec/wasm_cross/option_result_ctors.almd`, C-237):
-//!
-//! - `none` is a bare VALUE, not a function — `none()` is E002, the same code
-//!   `let f = none; f()` already produced, and the fix (drop the parens) must
-//!   be readable from the diagnostic alone. It used to fall through to the
-//!   generic E001, which printed the two sides of a unification — `expected
-//!   Option[?0] but got fn() -> Option[Int]` — and, where the expected type
-//!   was an inference slot, dragged a red-herring E025 along telling the
-//!   reader to add a type annotation (#2134).
-//! - `ok(e)` / `err(e)` demand a Result-typed expectation: an un-annotated
-//!   `let` binding is the ADR-0008 explicit-propagation rejection (E041),
-//!   whose hint steers to `!` / `??` / `?` / match.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -49,8 +34,6 @@ fn calling_none_is_a_type_error() {
         out.contains("drop the parentheses"),
         "the fix must be readable from the diagnostic alone, got:\n{out}"
     );
-    // The red herring: an expected type that is an inference slot used to
-    // produce a second, misleading error pointing at type annotations.
     assert!(
         !out.contains("E025"),
         "`none()` must not cascade into an inference-annotation error, got:\n{out}"
@@ -95,10 +78,6 @@ fn unannotated_ok_binding_is_e041() {
     );
 }
 
-/// The other half of the same arm: any VALUE in callee position, not just
-/// `none`. A parenthesised literal and a string both reach the computed-callee
-/// path, where the old code compared the callee's type against a function type
-/// and printed the unification instead of the mistake.
 #[test]
 fn any_value_in_callee_position_is_the_not_a_function_diagnostic() {
     let dir = tempfile::tempdir().expect("tempdir");

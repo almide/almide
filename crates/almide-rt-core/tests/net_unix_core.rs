@@ -1,9 +1,3 @@
-//! The unix-socket and shared-memory core (#3620): one table of the
-//! descriptors a run holds, which both native (per thread) and the embedded
-//! wasm host (per run) keep. These pin what the table itself decides — a
-//! descriptor the run does not hold is refused before any system call, and
-//! closing a socket closes the descriptors it received that were never taken
-//! — and the crate's one sanctioned `unsafe` site.
 #![cfg(unix)]
 
 use almide_rt_core::net_unix_core::AlmideUnixTables;
@@ -28,61 +22,56 @@ fn a_descriptor_the_run_does_not_hold_is_refused() {
 }
 
 #[test]
-fn closing_a_socket_closes_the_descriptors_it_received_and_nobody_took() {
+fn closing_a_socket_closes_the_descriptors_it_received_and_nobody_took() -> Result<(), String> {
     let path = sock_path("untaken");
-    let p = path.to_str().unwrap();
+    let p = path.to_str().ok_or("socket path is not UTF-8")?;
     let mut t = AlmideUnixTables::default();
-    let l = t.unix_listen(p).unwrap();
-    let c = t.unix_connect(p).unwrap();
-    let s = t.unix_accept(l).unwrap();
-    let a = t.shm_create(8).unwrap();
-    t.unix_send(c, b"x", &[a]).unwrap();
-    assert_eq!(t.unix_recv(s, 4).unwrap(), b"x");
+    let l = t.unix_listen(p)?;
+    let c = t.unix_connect(p)?;
+    let s = t.unix_accept(l)?;
+    let a = t.shm_create(8)?;
+    t.unix_send(c, b"x", &[a])?;
+    assert_eq!(t.unix_recv(s, 4)?, b"x");
     let held_before = t.held();
-    t.unix_close(s).unwrap();
-    // s and the one descriptor that arrived on it.
+    t.unix_close(s)?;
     assert_eq!(t.held(), held_before - 2);
     for fd in [c, l, a] {
-        t.unix_close(fd).unwrap();
+        t.unix_close(fd)?;
     }
     assert_eq!(t.held(), 0);
     let _ = std::fs::remove_file(&path);
+    Ok(())
 }
 
 #[test]
-fn received_descriptors_are_held_once_taken() {
+fn received_descriptors_are_held_once_taken() -> Result<(), String> {
     let path = sock_path("taken");
-    let p = path.to_str().unwrap();
+    let p = path.to_str().ok_or("socket path is not UTF-8")?;
     let mut t = AlmideUnixTables::default();
-    let l = t.unix_listen(p).unwrap();
-    let c = t.unix_connect(p).unwrap();
-    let s = t.unix_accept(l).unwrap();
-    let a = t.shm_create(8).unwrap();
-    t.shm_write(a, 0, b"abc").unwrap();
-    t.unix_send(c, b"hi", &[a, a]).unwrap();
-    assert_eq!(t.unix_recv(s, 10).unwrap(), b"hi");
+    let l = t.unix_listen(p)?;
+    let c = t.unix_connect(p)?;
+    let s = t.unix_accept(l)?;
+    let a = t.shm_create(8)?;
+    t.shm_write(a, 0, b"abc")?;
+    t.unix_send(c, b"hi", &[a, a])?;
+    assert_eq!(t.unix_recv(s, 10)?, b"hi");
     let got = t.unix_take_fds(s);
     assert_eq!(got.len(), 2);
     assert!(got.iter().all(|f| *f != a && *f >= 0));
-    assert_eq!(t.shm_read(got[1], 0, 3).unwrap(), b"abc");
+    assert_eq!(t.shm_read(got[1], 0, 3)?, b"abc");
     assert!(t.unix_take_fds(s).is_empty());
     for fd in got.into_iter().chain([s, c, l, a]) {
-        t.unix_close(fd).unwrap();
+        t.unix_close(fd)?;
     }
     assert_eq!(t.held(), 0);
     let _ = std::fs::remove_file(&path);
+    Ok(())
 }
 
-/// The descriptors this process has open, counted from /dev/fd (both Linux and
-/// macOS list one entry per open descriptor there).
 fn open_descriptors() -> usize {
     std::fs::read_dir("/dev/fd").map(|d| d.count()).unwrap_or(0)
 }
 
-/// #4124: a peer that sends a descriptor with every message cannot fill the
-/// program's descriptor table through a socket the program only reads. At
-/// most `MAX_FDS` (28) received descriptors wait untaken per socket; the
-/// ones that arrive while 28 wait are closed on receipt, never held.
 #[test]
 fn received_descriptors_waiting_untaken_are_bounded_per_socket() -> Result<(), String> {
     let path = sock_path("flood");
@@ -106,8 +95,6 @@ fn received_descriptors_waiting_untaken_are_bounded_per_socket() -> Result<(), S
         held_before + 28,
         "the table holds 28 waiting descriptors, no more"
     );
-    // Other tests in this binary run on other threads and open a few
-    // descriptors of their own: the slack covers them, not the 272 extra.
     assert!(
         most <= open_before + 28 + 16,
         "open descriptors grew from {open_before} to {most}"
@@ -118,7 +105,6 @@ fn received_descriptors_waiting_untaken_are_bounded_per_socket() -> Result<(), S
     let _ = std::fs::remove_file(&file);
     let got = t.unix_take_fds(s);
     assert_eq!(got.len(), 28);
-    // Taken, the queue has room again.
     peer.unix_send(c, b"y", &[a])?;
     assert_eq!(t.unix_recv(s, 1)?, b"y");
     assert_eq!(t.unix_take_fds(s).len(), 1);
@@ -126,8 +112,6 @@ fn received_descriptors_waiting_untaken_are_bounded_per_socket() -> Result<(), S
     Ok(())
 }
 
-/// #4123: a read's `len` is an upper bound, never an allocation size: 2^62
-/// answers the bytes there are instead of aborting the process.
 #[test]
 fn a_huge_read_length_answers_the_bytes_there_are() -> Result<(), String> {
     let path = sock_path("huge");
@@ -149,19 +133,14 @@ fn a_huge_read_length_answers_the_bytes_there_are() -> Result<(), String> {
     Ok(())
 }
 
-/// `unsafe` is denied crate-wide (the workspace forbids it; this crate's own
-/// lints deny it so ONE module can be sanctioned): the descriptor syscalls
-/// std has no safe form of (sendmsg / recvmsg with SCM_RIGHTS, poll, fcntl)
-/// live in net_unix_sys.rs alone, every block under a SAFETY line.
+/// double fork of process.spawn_detached), alone, every block under a SAFETY line.
 #[test]
-fn unsafe_lives_in_the_one_sanctioned_module() {
-    // Every .rs file under src/, subdirectories included (src/generated/
-    // holds the inlined snapshots, #3361): a directory is walked, not read.
+fn unsafe_lives_in_the_one_sanctioned_module() -> std::io::Result<()> {
     let mut files = Vec::new();
     let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
+        for entry in std::fs::read_dir(&dir)? {
+            let path = entry?.path();
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|e| e == "rs") {
@@ -171,8 +150,8 @@ fn unsafe_lives_in_the_one_sanctioned_module() {
     }
     assert!(files.iter().any(|p| p.ends_with("net_unix_sys.rs")), "the walk found no sources");
     for path in files {
-        let text = std::fs::read_to_string(&path).unwrap();
-        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        let text = std::fs::read_to_string(&path)?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let lines: Vec<&str> = text.lines().collect();
         for (i, line) in lines.iter().enumerate() {
             let code = line.split("//").next().unwrap_or("");
@@ -182,11 +161,12 @@ fn unsafe_lives_in_the_one_sanctioned_module() {
             if !opens {
                 continue;
             }
-            assert!(matches!(name.as_str(), "net_unix_sys.rs" | "fs_beneath_sys.rs"), "{name}:{}: unsafe outside the sanctioned modules", i + 1);
+            assert!(matches!(name.as_str(), "net_unix_sys.rs" | "fs_beneath_sys.rs" | "proc_detach_sys.rs"), "{name}:{}: unsafe outside the sanctioned modules", i + 1);
             if code.contains("unsafe {") || code.contains("unsafe extern") {
                 let above = lines[..i].iter().rev().take(4).any(|l| l.trim_start().starts_with("// SAFETY:"));
                 assert!(above, "{name}:{}: an unsafe block without a SAFETY line", i + 1);
             }
         }
     }
+    Ok(())
 }

@@ -1,6 +1,3 @@
-/// Only comparison-bound variables carried by this callback prohibit the
-/// scalar value adapter. A bound on an unrelated map key says nothing about
-/// the representation of the mapped value/result.
 fn mentions_comparison_bound(d: &DTy, bounds: &[(String, almide_lang::capability_bounds::Cap)]) -> bool {
     match d {
         DTy::Var(v) => bounds.iter().any(|(name, _)| name == v),
@@ -12,8 +9,6 @@ fn mentions_comparison_bound(d: &DTy, bounds: &[(String, almide_lang::capability
     }
 }
 
-// Runtime generic comparison bounds come from the generated declaration
-// index. Check callback source types before their native lane erases them.
 fn bounded_type_agrees(bounds: &[(String, almide_lang::capability_bounds::Cap)], d: &DTy, t: &almide_lang::types::Ty) -> bool {
     bounded_type_agrees_mode(bounds, d, t, true)
 }
@@ -45,10 +40,6 @@ fn bounded_type_agrees_mode(bounds: &[(String, almide_lang::capability_bounds::C
     }
 }
 
-
-/// Comparison routing follows the declaration's generic capability bounds,
-/// including a callback's key type, rather than a second list of API names.
-/// Before scalar-lane adaptation the original collection values must agree.
 pub(crate) fn declared_comparisons_agree(call: &str, args: &[almide_lang::types::Ty], result: &almide_lang::types::Ty) -> bool {
     crate::mir_ops::self_host_runtime().iter().any(|(_, pairs)| pairs.iter().any(|(implementation, source)| {
         if *source != call { return false; }

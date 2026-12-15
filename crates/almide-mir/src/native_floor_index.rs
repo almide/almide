@@ -1,33 +1,14 @@
-/// One top-level item: (kind, name, whole text, whether `#[cfg…]`-attributed).
 type TopItem<'a> = (ItemKind, &'a str, &'a str, bool);
-
-// ── the runtime index of native_floor.rs, include!-spliced back at module level ──
-//
-// A pure code move: this file continues its parent verbatim. The split exists
-// only so the parent stays under the 800-line ceiling the codopsy gate holds
-// this crate to; there is no boundary of meaning here, and `include!` at module
-// level is the one splice Rust allows (an impl-item position rejects it).
-
-// ── The runtime index: every top-level item of the embedded runtime ──
 
 struct RtItem {
     text: &'static str,
 }
 
 struct RuntimeIndex {
-    /// Addresses of assembled host-module items, each with its module,
-    /// retained across generated loading.
     host_built: std::collections::BTreeMap<usize, &'static str>,
-    /// Items defined exactly once at the top level of the runtime modules.
     items: HashMap<&'static str, RtItem>,
-    /// Every name the runtime and its prelude define (a type, a macro, a
-    /// module, a twice-defined fn, …): reaching one that is not in `items` walls.
     defined: BTreeSet<&'static str>,
-    /// The methods the runtime's and the prelude's own traits declare
-    /// (`IntoAlmide::into_almide`): a body calling one needs the trait and
-    /// its impls, which the header does not carry.
     trait_methods: BTreeSet<&'static str>,
-    /// Every fn name the runtime defines at its top level (taken or not).
     fns: BTreeSet<&'static str>,
 }
 
@@ -35,22 +16,15 @@ struct RuntimeIndex {
 enum ItemKind {
     Fn,
     Const,
-    /// A `struct` / `enum` / `type` / `union`: its text includes its
-    /// attributes (a `#[derive]` travels with it).
     Type,
-    /// An `impl` block, named by its self type.
     Impl,
     Other,
 }
 
-/// The top-level items of a runtime module: (kind, name, whole text, whether
-/// a `#[cfg…]` attribute precedes it).
 fn top_level_items(src: &str) -> Vec<TopItem<'_>> {
     scan_items(src, false)
 }
 
-/// [`top_level_items`], every item's text with its attributes when
-/// `with_attrs` (a `#[cfg]` const or module keeps its gate).
 fn scan_items(src: &str, with_attrs: bool) -> Vec<TopItem<'_>> {
     let mut scan = ItemScan { src, toks: lex(src), out: Vec::new(), i: 0, cfg_attr: false, attr_start: None, with_attrs };
     while scan.i < scan.toks.len() {
@@ -61,8 +35,6 @@ fn scan_items(src: &str, with_attrs: bool) -> Vec<TopItem<'_>> {
     scan.out
 }
 
-/// The scan state of [`top_level_items`]: the token at `i`, and the
-/// attributes met since the last item.
 struct ItemScan<'a> {
     src: &'a str,
     toks: Vec<Tok<'a>>,
@@ -74,7 +46,6 @@ struct ItemScan<'a> {
 }
 
 impl<'a> ItemScan<'a> {
-    /// One step of the scan at token `i`; `false` ends it.
     fn step(&mut self) -> bool {
         let (depth, text, start_off) = {
             let t = &self.toks[self.i];
@@ -88,7 +59,6 @@ impl<'a> ItemScan<'a> {
             self.attribute();
             return true;
         }
-        // Visibility and qualifiers.
         let j = self.skip_qualifiers(self.i);
         let Some(kw) = self.toks.get(j).map(|t| t.text) else { return false };
         let (kind, name_at) = match kw {
@@ -106,7 +76,6 @@ impl<'a> ItemScan<'a> {
                 return true;
             }
             "use" => {
-                // No name of its own: skip to its end.
                 let end = item_end(&self.toks, j);
                 self.finish(end);
                 return true;
@@ -120,7 +89,6 @@ impl<'a> ItemScan<'a> {
         self.named_item(kind, name_at, start_off)
     }
 
-    /// An attribute: `#[...]` (skip to its closing bracket).
     fn attribute(&mut self) {
         let toks = &self.toks;
         let start = self.i;
@@ -133,7 +101,6 @@ impl<'a> ItemScan<'a> {
         self.i = j + 1;
     }
 
-    /// The token after the visibility and qualifiers starting at `i`.
     fn skip_qualifiers(&self, i: usize) -> usize {
         let toks = &self.toks;
         let mut j = i;
@@ -152,21 +119,16 @@ impl<'a> ItemScan<'a> {
         j
     }
 
-    /// The source offset just past token `end`.
     fn end_off(&self, end: usize) -> usize {
         self.toks.get(end).map(|t| t.off + t.text.len()).unwrap_or(self.src.len())
     }
 
-    /// Past an item ending at token `end`: the next item has no attributes yet.
     fn finish(&mut self, end: usize) {
         self.i = end + 1;
         self.cfg_attr = false;
         self.attr_start = None;
     }
 
-    /// A std thread-local declaration travels as one macro, selected by any
-    /// static it defines. Conditional declarations remain unavailable; copying
-    /// only an inner static would lose both its TLS semantics and its attributes.
     fn thread_local_item(&mut self, j: usize, start_off: usize) {
         let end = item_end(&self.toks, j);
         let end_off = self.end_off(end);
@@ -183,7 +145,6 @@ impl<'a> ItemScan<'a> {
         self.finish(end);
     }
 
-    /// An `impl` block whose keyword is token `j`.
     fn impl_item(&mut self, j: usize, start_off: usize) {
         let end = item_end(&self.toks, j);
         let end_off = self.end_off(end);
@@ -195,17 +156,10 @@ impl<'a> ItemScan<'a> {
         self.finish(end);
     }
 
-    /// A named item of `kind` whose name is token `name_at`; `false` ends the scan.
     fn named_item(&mut self, kind: ItemKind, name_at: usize, start_off: usize) -> bool {
         let Some(name) = self.toks.get(name_at).map(|t| t.text) else { return false };
-        // A `const`/`static` ends at its `;`: its initializer may hold a block
-        // (`X: T = T { … };`).
         let end = if kind == ItemKind::Const { const_end(&self.toks, name_at) } else { item_end(&self.toks, name_at) };
         let end_off = self.end_off(end);
-        // A type keeps its derives; a fn its `#[inline]` (the runtime crate
-        // is a crate of its own: a non-generic fn crosses into the program
-        // only where the runtime marks it inline, as the standard codegen's
-        // one-crate build inlines it).
         let from = if self.with_attrs || matches!(kind, ItemKind::Type | ItemKind::Fn) { self.attr_start.unwrap_or(start_off) } else { start_off };
         let src: &'a str = self.src;
         self.out.push((kind, name, &src[from..end_off], self.cfg_attr));
@@ -214,20 +168,15 @@ impl<'a> ItemScan<'a> {
     }
 }
 
-/// The self type of an `impl` block (`impl<T> Trait for Name<T> {` → `Name`),
-/// and its trait, if any, as the first token of `impl … for`.
 fn impl_self_type<'a>(toks: &[Tok<'a>]) -> Option<&'a str> {
     impl_parts(toks).map(|(_, ty)| ty)
 }
 
 fn impl_parts<'a>(toks: &[Tok<'a>]) -> Option<(Option<&'a str>, &'a str)> {
-    // Item text may retain a cfg attribute; its gate must travel with the
-    // implementation even though it is outside the impl head itself.
     let start = toks.iter().position(|t| t.text == "impl" && t.depth == 0)?;
     let toks = &toks[start..];
     let base = toks.first()?.depth;
     let mut k = 1;
-    // Skip the impl's own generics.
     if toks.get(k).is_some_and(|t| t.text == "<") {
         let mut n = 0i32;
         while let Some(t) = toks.get(k) {
@@ -251,7 +200,6 @@ fn impl_parts<'a>(toks: &[Tok<'a>]) -> Option<(Option<&'a str>, &'a str)> {
     }
 }
 
-/// The `;` ending a `const`/`static` item, outside any nesting.
 fn const_end(toks: &[Tok], from: usize) -> usize {
     let base = toks[from].depth;
     let mut nest = 0i32;
@@ -266,10 +214,6 @@ fn const_end(toks: &[Tok], from: usize) -> usize {
     toks.len().saturating_sub(1)
 }
 
-/// The index of the token that ends the item starting at `from`: the `}`
-/// closing its first block, or a `;` met before any block, both outside any
-/// `()` / `[]` / `<>` nesting (`[u8; 4]` is not an end, nor is the `{ D }` of a
-/// const-generic argument, `impl<const D: i64> R<{ D }> { … }`, #4919).
 fn item_end(toks: &[Tok], from: usize) -> usize {
     let base = toks[from].depth;
     match head_stop(toks, from) {
@@ -285,10 +229,6 @@ fn item_end(toks: &[Tok], from: usize) -> usize {
     }
 }
 
-/// The first `;` or `{` at the depth of token `from`, outside any `()` / `[]`
-/// / `<>` nesting: the end of a bodiless item, or the opening of an item's
-/// body. A `{` inside a generic argument list is a const-generic block and
-/// part of the head, so it is skipped whole. `->` and `=>` close no `<`.
 fn head_stop(toks: &[Tok], from: usize) -> Option<usize> {
     let base = toks[from].depth;
     let mut nest = 0i32;
@@ -306,7 +246,6 @@ fn head_stop(toks: &[Tok], from: usize) -> Option<usize> {
                 ";" if nest == 0 && angle == 0 => return Some(j),
                 "{" if nest == 0 && angle == 0 => return Some(j),
                 "{" => {
-                    // A const-generic block: skip to its closing `}`.
                     j += 1;
                     while j < toks.len() && !(toks[j].text == "}" && toks[j].depth == base) {
                         j += 1;
@@ -320,13 +259,9 @@ fn head_stop(toks: &[Tok], from: usize) -> Option<usize> {
     None
 }
 
-/// The Rust param types and return type of a runtime fn item.
 fn rust_signature(text: &str) -> Option<(Vec<String>, String)> {
     let toks = lex(text);
     let fn_at = toks.iter().position(|t| t.text == "fn")?;
-    // A generic bound may itself contain `Fn(A) -> B`. Its parentheses
-    // are not the function's parameter list, and the arrow is not a `>`
-    // closing the generic parameter group.
     let mut generic_depth = 0i32;
     let open = (fn_at + 2..toks.len()).find(|&i| {
         match toks[i].text {
@@ -337,8 +272,6 @@ fn rust_signature(text: &str) -> Option<(Vec<String>, String)> {
         }
         false
     })?;
-    // The `)` matching the param list's `(` (a param type may hold parens:
-    // `Vec<(K, V)>`).
     let close = {
         let mut n = 0i32;
         (open..toks.len()).find(|&k| {
@@ -385,22 +318,42 @@ fn references_in(rt: &RuntimeIndex, text: &str) -> Result<Vec<String>, String> {
 }
 
 fn references_with_supplied(rt: &RuntimeIndex, text: &str, supplied: &BTreeSet<&str>) -> Result<Vec<String>, String> {
-    // A carried module owns its nested names, including cfg siblings. A
-    // parent/sibling reference is still resolved against the outer index.
     let mut own = supplied.clone();
     for (kind, name, item, _) in top_level_items(text) {
         if kind == ItemKind::Other && lex(item).iter().take_while(|t| t.text != name).any(|t| t.text == "mod") {
             own.extend(defined_names(item));
             own.extend(thread_local_names(item));
+            own.extend(std_imports(item));
         }
     }
     references_seeded(rt, text, &own).map(|mut refs| {
-        // An explicitly supplied header definition takes precedence over a
-        // same-named indexed prelude helper. Pulling both would duplicate the
-        // item and incorrectly demand the helper's ambient dependencies.
         refs.retain(|name| !supplied.contains(name.as_str()));
         refs
     })
+}
+
+fn std_imports(text: &str) -> BTreeSet<&str> {
+    let toks = lex(text);
+    let mut out = BTreeSet::new();
+    for (at, t) in toks.iter().enumerate() {
+        let opens = at == 0 || matches!(toks[at - 1].text, "{" | "}" | ";" | "]" | ")" | "pub");
+        if t.text != "use" || !opens || !toks.get(at + 1).is_some_and(|r| matches!(r.text, "std" | "core" | "alloc")) {
+            continue;
+        }
+        let mut from = Vec::new();
+        for (i, t) in toks.iter().enumerate().skip(at + 1) {
+            match t.text {
+                ";" => break,
+                "{" => from.push(toks[i - 2].text),
+                "}" => drop(from.pop()),
+                name if is_ident(name) && matches!(toks.get(i + 1).map(|n| n.text), Some("," | "}" | ";")) => {
+                    out.extend(if name == "self" { from.last().copied() } else { Some(name) });
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 fn references_seeded<'t>(rt: &RuntimeIndex, text: &'t str, own: &BTreeSet<&'t str>) -> Result<Vec<String>, String> {
@@ -420,8 +373,6 @@ fn references_seeded<'t>(rt: &RuntimeIndex, text: &'t str, own: &BTreeSet<&'t st
             next: toks.get(i + 1).map(|t| t.text),
             after_next: toks.get(i + 2).map(|t| t.text),
         };
-        // Inside the fs host module, `super::NAME` (from one of its modules)
-        // and `&mut NAME` (a fn handed over by reference) name an item of it.
         let prev2 = i.checked_sub(2).map(|k| toks[k].text);
         let fs_item_ref = !own.is_empty() && matches!((at.prev, prev2), (Some("::"), Some("super")) | (Some("mut"), Some("&")));
         let step = match by_position(rt, &at) {
@@ -441,58 +392,43 @@ fn references_seeded<'t>(rt: &RuntimeIndex, text: &'t str, own: &BTreeSet<&'t st
     Ok(out)
 }
 
-/// An identifier token of a runtime body and its neighbours' texts.
 struct IdentAt<'t> {
     s: &'t str,
     prev: Option<&'t str>,
-    /// The token before is the second `.` of a `..` range (`s[..f(x)]`), not
-    /// a method or field access.
     range: bool,
     next: Option<&'t str>,
     after_next: Option<&'t str>,
 }
 
-/// What [`references_in`] does with one identifier.
 enum RefStep {
-    /// It reaches a name the native header cannot carry.
     Fail,
-    /// It reaches a takeable runtime item.
     Take,
-    /// It binds a name of the body.
     Local,
-    /// Nothing to take.
     Skip,
 }
 
-/// The identifier's step read off its position alone (after a `.`, a
-/// path, `fn`, or as a binding), if that decides it.
 fn by_position(rt: &RuntimeIndex, at: &IdentAt) -> Option<RefStep> {
     let (s, next) = (at.s, at.next);
-    // A range's `..` is no access: the name after it is read by its name.
     let prev = if at.range { None } else { at.prev };
     if prev == Some(".") && rt.trait_methods.contains(s) {
-        return Some(RefStep::Fail); // a method of the runtime's own traits
+        return Some(RefStep::Fail);
     }
     if prev == Some(".") && rt.items.contains_key(s) && !rt.defined.contains(s) {
-        return Some(RefStep::Take); // a method of a prelude trait that travels whole
+        return Some(RefStep::Take);
     }
     if matches!(prev, Some("." | "::" | "'")) {
-        return Some(RefStep::Skip); // a method, a field, a path tail, a lifetime
+        return Some(RefStep::Skip);
     }
     if prev == Some("fn") {
-        return Some(RefStep::Skip); // an item's own name
+        return Some(RefStep::Skip);
     }
-    // A closure param sits between bars (`|e|`, `|a, b|`); the name after
-    // the closing bar is the closure's body.
     let closure_param = prev == Some("|") && matches!(next, Some("|" | "," | ":"));
     if matches!(prev, Some("let" | "mut" | "ref")) || closure_param || (next == Some(":") && prev != Some("::")) {
-        return Some(RefStep::Local); // a binding, a param, a field or label name
+        return Some(RefStep::Local);
     }
     None
 }
 
-/// The step of an identifier its position did not decide, read off what
-/// the name is.
 fn by_name(rt: &RuntimeIndex, header: &BTreeSet<&'static str>, locals: &BTreeSet<&str>, at: &IdentAt) -> RefStep {
     let (s, next) = (at.s, at.next);
     if header.contains(s) {
@@ -504,30 +440,19 @@ fn by_name(rt: &RuntimeIndex, header: &BTreeSet<&'static str>, locals: &BTreeSet
     if locals.contains(s) {
         return RefStep::Skip;
     }
-    // A lowercase name used as a value (no call, path or macro after it)
-    // is a binding of this body: a pattern or closure param the token
-    // scan did not see bind it. An item it could name would be a `const`
-    // or `static`, which are UPPERCASE.
-    // (`c != x` lexes as `c`, `!`, `=`: only `name!(` / `![` / `!{` is a macro.)
     let macro_call = next == Some("!") && at.after_next.is_some_and(|t| matches!(t, "(" | "[" | "{"));
     let used_as_item = matches!(next, Some("(" | "::")) || macro_call || s.chars().next().is_some_and(|c| c.is_uppercase());
     if rt.defined.contains(s) && used_as_item {
         return RefStep::Fail;
     }
-    // A runtime fn that is not takeable (a `#[cfg]` twin) passed as a value.
     if rt.defined.contains(s) && !rt.items.contains_key(s) && !locals.contains(s) && rt.fns.contains(s) {
         return RefStep::Fail;
     }
     RefStep::Skip
 }
 
-/// The names the native header defines for a floor body.
-/// `text` with every top-level item it opens made `pub` (a fn, const,
-/// static, type, trait or module that is not already): the runtime part is a
-/// module, or a crate of its own, that the program reaches through a glob.
 pub(crate) fn pub_items(text: &str) -> String {
     let toks = lex(text);
-    // (offset, length replaced, replacement)
     let mut edits: Vec<(usize, usize, &str)> = Vec::new();
     let mut i = 0;
     let mut expect_item = true;
@@ -540,20 +465,16 @@ pub(crate) fn pub_items(text: &str) -> String {
             continue;
         }
         if t.text == "}" {
-            // The closing brace itself is at its parent's depth. It ends an
-            // item; it must not consume the next item's visibility slot.
             nested = false;
             expect_item = true;
             i += 1;
             continue;
         }
         if nested {
-            // Back at depth 0 after an item's braces: the next item.
             nested = false;
             expect_item = true;
         }
         if t.text == "#" {
-            // An attribute: skip to its closing bracket.
             i = attr_close(&toks, i) + 1;
             continue;
         }
@@ -575,7 +496,6 @@ pub(crate) fn pub_items(text: &str) -> String {
     out
 }
 
-/// The `]` closing the attribute whose `#` is token `i` (or the end).
 fn attr_close(toks: &[Tok], i: usize) -> usize {
     let mut j = i + 1;
     let mut brackets = 0i32;
@@ -595,11 +515,9 @@ fn attr_close(toks: &[Tok], i: usize) -> usize {
     j
 }
 
-/// The edit making the item that opens at token `i` `pub`, if it needs one.
 fn pub_edit(toks: &[Tok], i: usize) -> Option<(usize, usize, &'static str)> {
     let t = &toks[i];
     if t.text == "pub" && toks.get(i + 1).is_some_and(|n| n.text == "(") {
-        // `pub(crate)` / `pub(super)`: visible from the program too.
         return toks[i + 1..].iter().find(|n| n.text == ")").map(|close| (t.off, close.off + 1 - t.off, "pub"));
     }
     let opens = matches!(t.text, "fn" | "const" | "static" | "struct" | "enum" | "type" | "trait" | "mod" | "union" | "unsafe" | "use")
@@ -625,8 +543,6 @@ mod thread_local_item_tests {
     }
 }
 
-/// Rewrite actual call paths only. A user's printed string or a comment
-/// containing Rust source must not change when termination gains teardown.
 pub(crate) fn route_process_exits(text: &str, target: &str) -> String {
     let toks = lex(text);
     let mut out = text.to_string();
@@ -674,5 +590,25 @@ mod const_generic_head_tests {
         assert_eq!(items[0].2, "impl<const D: i64> R<{ D }> { pub const M: i64 = D; }");
         assert!(items[2].2.ends_with("{ vec![] } }"));
         assert!(items[3].2.ends_with("{ todo!() }"));
+    }
+}
+
+#[cfg(test)]
+mod std_import_tests {
+    use super::*;
+
+    #[test]
+    fn a_use_of_rusts_own_crates_brings_its_names_in_and_no_other_use_does() {
+        let src = "mod m { use std::fs::{self, File, Metadata as Meta}; pub use std::{io::{self as sio, Read}, path::Path}; use core::mem; use super::{Code, Keep}; use wasmtime::Engine; fn f() { g(x.use_it, std::env::args) } }";
+        assert_eq!(std_imports(src), BTreeSet::from(["fs", "File", "Meta", "sio", "Read", "Path", "mem"]));
+    }
+
+    #[test]
+    fn a_module_that_imports_stds_file_does_not_reach_the_runtimes() {
+        let rt = runtime_index();
+        assert!(rt.defined.contains("File") && !rt.items.contains_key("File"));
+        let body = "fn f(p: &str) { let _ = File::open(p); }";
+        assert_eq!(references_in(rt, &format!("mod m {{ {body} }}")), Err("File".to_string()));
+        assert_eq!(references_in(rt, &format!("mod m {{ use std::fs::File; {body} }}")), Ok(vec![]));
     }
 }

@@ -1,29 +1,3 @@
-//! The p1 artifact's subprocess forwarder (#2589, ADR-0025).
-//!
-//! Stock WASI has no subprocess API, and none is coming. The subprocess
-//! family therefore leaves the artifact through the PRIVATE import
-//! `almide:process/spawn.call` — the canonical-ABI lowering of
-//! `call: func(op: op, a: string, b: string) -> result<string, string>`
-//! (crates/almide-wasm-run/wit/process/spawn.wit) — which ships only when the
-//! module's op set names a process op (80..=90, or the `start` child's
-//! 146..=151), the selection the environ
-//! pair gets from op 26. A stock runtime has no such import and refuses the
-//! module at load, before `_start` runs: the failure is loud and early,
-//! never a wrong answer. A host that implements the import (the embedded
-//! host does: `almide_wasm_run::link_spawn_import`) runs the artifact.
-//!
-//! Two functions ship with it:
-//!
-//! - the forwarder, a service shim behind `fs_call`: it hands the op's case
-//!   index and the two operand buffers to the import, then points the
-//!   staging pair (`g_ppos`, `g_plen`) at the answer, so `host_read` copies it
-//!   out exactly as it copies any staged result;
-//! - `cabi_realloc`, the canonical ABI's landing zone for the answer's bytes:
-//!   8-aligned raw bytes bumped off the module's own `__heap` frontier (never
-//!   freed — the block allocator's free lists stay undisturbed), growing
-//!   memory on demand. It may not call an import (the lowering window
-//!   forbids it), so a refused grow is a bare `unreachable`.
-
 use wasm_encoder::{BlockType, Function, ValType};
 
 /// The process ops: `almide:process/spawn`'s `enum op`, case index = op − 80.
@@ -66,8 +40,6 @@ pub fn wants_proc(host_ops: &[i32]) -> bool {
 pub fn shim_proc(park: u64, g_plen: u32, g_ppos: u32, i_call: u32) -> Function {
     let mut f = Function::new([]);
     let mut i = f.instructions();
-    // The case index: op − CHILD_CASE_BIAS for a child op, else op − 80
-    // (`select` keeps its first operand when the condition holds).
     i.local_get(0).i32_const(CHILD_CASE_BIAS).i32_sub();
     i.local_get(0).i32_const(*PROC_OPS.start()).i32_sub();
     i.local_get(0).i32_const(*PROC_CHILD_OPS.start()).i32_ge_s();
@@ -86,7 +58,6 @@ pub fn shim_proc(park: u64, g_plen: u32, g_ppos: u32, i_call: u32) -> Function {
 
 /// `cabi_realloc(old, old_size, align, new_size) -> ptr` over `heap`.
 pub fn shim_cabi_realloc(heap: u32) -> Function {
-    // params: 0=old 1=old_size 2=align 3=new_size; local 4 = ptr.
     let (end, new_size, ptr) = (1u32, 3u32, 4u32);
     let mut f = Function::new([(1, ValType::I32)]);
     let mut i = f.instructions();

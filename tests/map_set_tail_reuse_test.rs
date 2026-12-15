@@ -1,10 +1,3 @@
-//! A self tail call that rebinds a map through `map.set` (`go(map.set(m, k,
-//! v), i - 1)`) writes the dying map in place on wasm, as the loop and fold
-//! shapes already did. Before the tail-call reuse of #3533 each step copied
-//! the whole map: 20,000 entries and 1,000 / 4,000 steps requested 322 MB /
-//! 1.28 GB on develop 1fec5931f; with it, both request the same 2.5 MB.
-//! Native moved the map into `almide_rt_map_set` all along. Found by the
-//! stdlib inspection (`map.set` tail shape: n per call on wasm only).
 use std::process::Command;
 
 fn program(steps: u32) -> String {
@@ -42,8 +35,6 @@ fn requested_bytes(stderr: &str) -> u64 {
 
 #[test]
 fn a_tail_call_map_set_rebind_does_not_copy_the_map_per_step() {
-    // The caller's `m` is read after the call: the first step copies it once,
-    // the rest write that copy in place.
     for steps in [1000, 4000] {
         let src = program(steps);
         let (native, _) = run(&src, false);

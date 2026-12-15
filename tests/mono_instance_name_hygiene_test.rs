@@ -1,23 +1,3 @@
-//! A monomorphized instance's name cannot be spelled by user source (#3492).
-//!
-//! Mono named an instance `<fn>__<A>_<B>`, and both halves of that were
-//! user-spellable:
-//!
-//! - a user type whose name holds `_` met the mangle of a structural type:
-//!   `tag[List[Int]]` and `tag[List_Int]` were one fn `tag__List_Int`, so
-//!   native printed `List_Int { n: 1 }` for `tag([1, 2])` and wasm walled; the
-//!   same for `Pair[Int, String]` vs `Pair_Int_String`, `Box[List[Int]]` vs
-//!   `Box_List_Int`, and a two-slot binding `(Int, String_Xx)` vs
-//!   `(Int_String, Xx)`;
-//! - a user fn named `wrap__Int` was the instance `wrap[Int]`: wasm called the
-//!   instance for the user's call (`[2, 2]` for `[1002]`), native failed E0428.
-//!
-//! Instances are now named `__almd_mono<len>_<fn>__<types>` in the `__` space
-//! #3483 keeps free of user entry fns, and `<types>` is a prefix-free code in
-//! which a user `_` is `_u` and structure is `_` + another letter. Each
-//! program runs on both legs and against a twin whose user names hold no `_`,
-//! so a collision shows as a divergence.
-
 use std::process::Command;
 
 const COLLIDING: &str = r#"
@@ -68,8 +48,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The user spellings above and their neutral twins. Applied longest first,
-/// so no replacement rewrites part of another.
 const RENAMES: &[(&str, &str)] = &[
     ("__almd_mono4_wrap__String", "userwrapstring"),
     ("Pair_Int_String", "PairIntString"),
@@ -102,7 +80,6 @@ fn log(out: &std::process::Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// Build and run `program` on one leg; the stdout.
 fn run(program: &str, target: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = write(dir.path(), program);
@@ -126,7 +103,6 @@ fn run(program: &str, target: &str) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// `text` with every user spelling replaced by its neutral twin.
 fn neutral(text: &str) -> String {
     let mut renames = RENAMES.to_vec();
     renames.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
@@ -149,8 +125,6 @@ fn user_types_and_fns_spelling_instance_names_answer_like_their_neutral_twin_on_
     assert_eq!(run(&neutral(COLLIDING), "wasm"), neutral(EXPECTED));
 }
 
-/// The emitted Rust: one definition per instance, every instance in the
-/// `__almd_mono` space, and each user fn under its own name.
 #[test]
 fn an_instance_has_its_own_definition_apart_from_every_user_fn() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -167,7 +141,6 @@ fn an_instance_has_its_own_definition_apart_from_every_user_fn() {
         .filter_map(|l| l.split('(').next())
         .collect();
     let instances: Vec<&&str> = defs.iter().filter(|d| d.starts_with("__almd_mono")).collect();
-    // tag × 8 type bindings, two × 2, wrap × 3.
     assert_eq!(instances.len(), 13, "{defs:?}");
     let unique: std::collections::HashSet<&&&str> = instances.iter().collect();
     assert_eq!(unique.len(), instances.len(), "two instances share a name: {defs:?}");

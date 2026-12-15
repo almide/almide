@@ -1,11 +1,3 @@
-//! A dependency's source, lock entry and source tree are untrusted input
-//! (#4810, #4811, #4812, #4813; ADR-0035 D1). Each case below was measured to
-//! run a command, reach another host, use an arbitrary directory as the
-//! package or load modules from outside the package before the change; each
-//! is now refused (or ignored) before anything is fetched or loaded.
-//!
-//! Repositories are served by `support/git_host.rs` (no network).
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
@@ -25,8 +17,6 @@ fn scratch(tag: &str) -> PathBuf {
     root
 }
 
-/// `almide <args>` in `dir`, with the dependency cache under `root/home`,
-/// pointed at `host` when there is one.
 fn almide(dir: &Path, root: &Path, host: Option<&GitHost>, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
     cmd.current_dir(dir).env("HOME", root.join("home")).args(args);
@@ -36,7 +26,6 @@ fn almide(dir: &Path, root: &Path, host: Option<&GitHost>, args: &[&str]) -> Out
     cmd.output().expect("spawn almide")
 }
 
-/// [`almide`], killed after `secs` (`None`: it did not finish).
 fn almide_within(dir: &Path, root: &Path, args: &[&str], secs: u64) -> Option<Output> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_almide"))
         .current_dir(dir)
@@ -67,8 +56,6 @@ fn app(dir: &Path, deps: &str, main: &str) {
     write(dir.join("src/main.almd"), main);
 }
 
-/// Every form ADR-0035 D1 lists as refused, as a manifest `git = …` value,
-/// with a word its diagnostic must hold.
 fn refused_sources(marker: &Path) -> Vec<(String, &'static str)> {
     vec![
         (format!("--upload-pack=touch {};true", marker.display()), "begins with `-`"),
@@ -100,9 +87,6 @@ fn toml_string(s: &str) -> String {
     out
 }
 
-/// #4810, #4811, ADR-0035 D1: each refused form, in the root manifest, is
-/// refused before anything is fetched, on `check`, `test` and `deps`, and
-/// the command an option-shaped source smuggles in never runs.
 #[test]
 fn every_refused_source_form_in_the_root_manifest_runs_and_fetches_nothing() {
     let root = scratch("g1");
@@ -122,8 +106,6 @@ fn every_refused_source_form_in_the_root_manifest_runs_and_fetches_nothing() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The same forms in a fetched dependency's own almide.toml: the
-/// dependency is fetched, its manifest is refused, and nothing it names is.
 #[test]
 fn every_refused_source_form_in_a_dependency_manifest_is_refused() {
     let root = scratch("g1t");
@@ -150,8 +132,6 @@ fn every_refused_source_form_in_a_dependency_manifest_is_refused() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// #4812: the lock's `commit` named the cache directory; an absolute path
-/// there was joined in as the package directory. It is now a typed hash.
 #[test]
 fn a_lock_commit_that_is_not_a_hash_is_refused() {
     let root = scratch("g4");
@@ -173,7 +153,6 @@ fn a_lock_commit_that_is_not_a_hash_is_refused() {
         assert!(!o.status.success(), "`{commit}` as the lock's commit was accepted:\n{}", text(&o));
         assert!(text(&o).contains("is not a hex commit hash"), "{}", text(&o));
     }
-    // A sum that is not a tree sum (a path, say) is refused the same way.
     write(
         dir.join("almide.lock"),
         &format!(
@@ -187,9 +166,6 @@ fn a_lock_commit_that_is_not_a_hash_is_refused() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// #4813: a dependency's source tree is walked without following symlinks:
-/// one to a directory outside the package loaded its modules, one to `/`
-/// hung `almide check`.
 #[cfg(unix)]
 #[test]
 fn a_dependency_source_symlink_is_not_followed() {
@@ -210,9 +186,6 @@ fn a_dependency_source_symlink_is_not_followed() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// ADR-0035 (owner ruling 2026-11-19): https is anonymous, so a repository
-/// the host will not show without credentials is refused with the ssh form
-/// to write instead.
 #[test]
 fn a_private_https_repository_is_refused_with_the_ssh_form() {
     let root = scratch("private");
@@ -226,12 +199,6 @@ fn a_private_https_repository_is_refused_with_the_ssh_form() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// #4838: a dependency's `tag` / `branch` was joined into the cache path
-/// unvalidated, so an absolute or `..` value loaded any local directory
-/// under a trusted source (`check` passed, `run` printed the planted
-/// string, `deps` named the trusted URL). Each probe shape, for `tag` and
-/// `branch`, is now refused on its manifest line, by every command, before
-/// anything is loaded or fetched.
 #[test]
 fn a_tag_or_branch_that_is_a_path_is_refused_on_its_line() {
     let root = scratch("ref");
@@ -239,7 +206,6 @@ fn a_tag_or_branch_that_is_a_path_is_refused_on_its_line() {
     let planted = root.join("planted");
     write(planted.join("almide.toml"), "[package]\nname = \"json2\"\nversion = \"0.1.0\"\n");
     write(planted.join("src/mod.almd"), "fn hello() -> String = \"PLANTED-FROM-OUTSIDE-CACHE\"\n");
-    // The cache directory the old join resolved a relative value against.
     let cache = root.join("home/.almide/cache");
     std::fs::create_dir_all(&cache).unwrap();
     let up = format!("{}{}", "../".repeat(cache.components().count() + 4), planted.display().to_string().trim_start_matches('/'));

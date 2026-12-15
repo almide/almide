@@ -1,18 +1,5 @@
-//! A `!` in an arm of an `if`/`match` STATEMENT inside a loop of the void
-//! `main`, with more statements after the branch (`examples/minesweeper.almd`:
-//! `if is_first then { let mines = place_mines(..)!; adj = build_adjacent(mines)
-//! … } else ()` three branches deep in its game loop). The loop's die
-//! continuation reached only a block's own statements and its tail, so the `!`
-//! stayed in place, the loop fell to the one-iteration model, and the render
-//! refused the heap reassignment beside it. The `!` is now rewritten where it
-//! stands: the die arm never returns, so the arm's own block is its whole
-//! continuation. In a `Result`-returning fn the same branch sets the loop's
-//! error flag and the rest of the iteration is guarded on it.
 use std::process::Command;
 
-/// The minesweeper loop's shape: a Result match statement, a flag arm that
-/// writes a list element, a reveal arm whose first turn takes a `!` and
-/// reassigns a list, statements after every branch.
 const BRANCH_BANG: &str = r#"effect fn mk(n: Int) -> Result[List[Int], String] = if n > 7 then err("big ${n}") else ok([n, n + 1])
 
 fn parse(i: Int) -> Result[{ flag: Bool, row: Int }, String] =
@@ -56,11 +43,6 @@ effect fn main() -> Unit = {
 
 const BRANCH_BANG_STDOUT: &str = "turn 0 adj 0\nturn 1 adj 0\nturn 2 adj 2\nturn 3 adj 2\nbad 3\nturn 3 adj 2\nturn 4 adj 2\nturn 5 adj 4\nseen\nturn 6 adj 4\nbad 7\nturn 6 adj 4\nseen\nturn 7 adj 4\n";
 
-/// The same branch statements in loops of `Result`-returning fns: the `!`
-/// must deliver the `Err` after the loop (the error-flag form). The branch is
-/// rewritten where it stands and the rest of the iteration runs only while no
-/// exit has fired — a `while` and a `for`, an `if` and a `match` statement,
-/// two branch statements in a row, heap and scalar accumulators.
 const RESULT_FN: &str = r#"effect fn mk(n: Int) -> Result[List[Int], String] = if n > 7 then err("big ${n}") else ok([n, n + 1])
 effect fn mi(n: Int) -> Result[Int, String] = if n > 5 then err("int ${n}") else ok(n * 2)
 
@@ -142,9 +124,6 @@ effect fn main() -> Unit = {
 
 const RESULT_FN_STDOUT: &str = "a 0 2\na 1 3\na 2 5\na 3 6\nok(6)\na 0 2\na 1 3\na 2 5\na 3 6\na 4 8\na 5 9\na 6 11\na 7 12\nerr(\"big 8\")\nok(\"2.<0>;.;2.;[bad 3]<6>;2.;\")\nerr(\"int 6\")\nerr(\"int 6\")\nok([\"x1\", \"x2\", \"2\", \"x3\", \"2\", \"x4\"])\nerr(\"big 9\")\n";
 
-/// A `!` in an arm of a VALUE `if` bound by `let` in the loop: the flag form
-/// moves the rest of the iteration into the arms (#4715), so the exit path
-/// needs no value for the binding.
 const LET_IF_BANG: &str = r#"effect fn mi(n: Int) -> Result[Int, String] = if n > 3 then err("big ${n}") else ok(n)
 
 effect fn run(k: Int) -> Result[Int, String] = {

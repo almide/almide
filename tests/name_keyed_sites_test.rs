@@ -1,39 +1,3 @@
-//! The name-keyed property gate: a property that several stdlib functions
-//! share is DECLARED once, at the functions (`@consume`, `@borrow_ref`,
-//! `@reuse`, …), and every leg derives it from there. It is not answered by
-//! listing the functions' names in the compiler.
-//!
-//! A name list is the shape a shortcut takes: `matches!(func, "set" | "swap")`,
-//! `f == "take" || f == "drop"`, a `const X: &[&str]` of runtime symbols. Each
-//! one holds a copy of a property that lives somewhere else. A function added
-//! to the family later is missing from every copy nobody remembered, and the
-//! miss is silent: a copy instead of an in-place write, or the two legs
-//! disagreeing.
-//!
-//! This test parses the compiler's source (`crates/*/src`, `src/`; generated
-//! files and `#[cfg(test)]` modules excluded) and finds every place that groups
-//! two or more stdlib names (a function, a module, or an `almide_rt_*` symbol):
-//!
-//! * an or-pattern whose alternatives name them (`"a" | "b"`, in a `match` arm
-//!   or a `matches!`);
-//! * an `||` chain of comparisons against them (`f == "a" || f == "b"`);
-//! * an array, slice or `vec!` whose elements name them.
-//!
-//! A single name per `match` arm is dispatch (`"set" => lower_list_set(..)`):
-//! choosing a function's own lowering by its name is what dispatch is, so it is
-//! not counted. A tuple `("list", "set")` names ONE function and is not counted
-//! either.
-//!
-//! Every site found must be a row of `proofs/name-keyed-sites.toml`, keyed by
-//! file, enclosing item, shape and the names it groups (no line numbers, so
-//! edits elsewhere do not move it). The rows that predate the gate are
-//! `legacy`, under a ceiling that only falls. A new site is refused unless its
-//! row says `justified` and why the names cannot be a declaration. A row whose
-//! site is gone must be removed.
-//!
-//! `ALMIDE_UPDATE_NAME_SITES=1` removes the stale rows, appends each new site
-//! as `justified` with an empty `why`, lowers the ceiling to the legacy count,
-//! and still fails until each `why` is written.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -46,7 +10,6 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Every stdlib function name (public or not), every stdlib module name.
 struct Names {
     fns: BTreeSet<String>,
     modules: BTreeSet<String>,
@@ -114,7 +77,6 @@ fn lit_str(e: &Expr) -> Option<String> {
     }
 }
 
-/// The names a pattern spells anywhere inside it.
 fn pat_names(p: &Pat, names: &Names, out: &mut BTreeSet<String>) {
     match p {
         Pat::Lit(ExprLit {
@@ -127,7 +89,6 @@ fn pat_names(p: &Pat, names: &Names, out: &mut BTreeSet<String>) {
         Pat::TupleStruct(t) => t.elems.iter().for_each(|c| pat_names(c, names, out)),
         Pat::Slice(s) => s.elems.iter().for_each(|c| pat_names(c, names, out)),
         Pat::Paren(x) => pat_names(&x.pat, names, out),
-        // syn 3 carries an arm's `if` guard on its pattern (`Pat::Guard`).
         Pat::Guard(g) => pat_names(&g.pat, names, out),
         Pat::Reference(x) => pat_names(&x.pat, names, out),
         Pat::Ident(i) => {
@@ -139,8 +100,6 @@ fn pat_names(p: &Pat, names: &Names, out: &mut BTreeSet<String>) {
     }
 }
 
-/// The names of every or-pattern in `p` whose alternatives name two or more
-/// stdlib names between them; an or found is not searched further.
 fn or_groups(p: &Pat, names: &Names, out: &mut Vec<BTreeSet<String>>) {
     match p {
         Pat::Or(o) => {
@@ -175,7 +134,6 @@ fn or_groups(p: &Pat, names: &Names, out: &mut Vec<BTreeSet<String>>) {
     }
 }
 
-/// The names an element of a table spells: a literal, or literals in a tuple.
 fn elem_names(e: &Expr, names: &Names, out: &mut BTreeSet<String>) {
     if let Some(s) = lit_str(e) {
         if names.is_name(&s) {
@@ -190,7 +148,6 @@ fn elem_names(e: &Expr, names: &Names, out: &mut BTreeSet<String>) {
     }
 }
 
-/// `x == "a"` (either side, through `.as_str()` and `&`): the name compared.
 fn compared_name(e: &Expr, names: &Names) -> Option<String> {
     let Expr::Binary(b) = e else { return None };
     if !matches!(b.op, BinOp::Eq(_)) {
@@ -218,7 +175,6 @@ struct Finder<'n> {
     names: &'n Names,
     file: String,
     items: Vec<String>,
-    /// `file::item::shape` -> every stdlib name the item groups in that shape.
     sites: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -349,7 +305,6 @@ impl<'ast> Visit<'ast> for Finder<'_> {
                     let e: Expr = input.parse()?;
                     input.parse::<syn::Token![,]>()?;
                     let p = Pat::parse_multi_with_leading_vert(input)?;
-                    // An `if` guard may follow; its tokens are not searched.
                     input.step(|c| {
                         let mut rest = *c;
                         while let Some((_, next)) = rest.token_tree() {
@@ -396,7 +351,6 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every site and the names it groups.
 fn sites(names: &Names) -> BTreeMap<String, BTreeSet<String>> {
     let mut files = Vec::new();
     rust_files(&root().join("src"), &mut files);
@@ -498,7 +452,6 @@ fn every_name_keyed_property_site_is_ledgered() {
         let mut out = String::from(HEADER);
         for r in &rows {
             let Some(g) = found.get(&r.id) else { continue };
-            // A legacy row's allowance follows the site down, never up.
             let n = if r.class == "legacy" {
                 g.len().min(r.names)
             } else {

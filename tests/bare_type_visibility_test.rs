@@ -1,21 +1,9 @@
-//! #2715: a bare type or protocol name resolves only among the modules the
-//! file can see: its own module, the modules it imports, and the stdlib.
-//!
-//! The bare-name fallback scanned the whole program. A type declared only by a
-//! module the file never imports resolved anyway, and which module's type a
-//! bare name meant depended on which other modules were in the program and on
-//! the order they registered (the last writer of the program-wide bare key).
-//! A file that never mentioned a module could change meaning or stop
-//! compiling when that module gained a same-named type. Every cell runs
-//! under several import orders so no single order can hide the dependence.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// A package with the given `src/<name>.almd` files.
 fn package(files: &[(&str, String)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let src = dir.path().join("src");
@@ -40,8 +28,6 @@ const A: &str = "type X = { a_only: Int }\nfn mk() -> X = X { a_only: 1 }\n";
 const B: &str = "type X = { b_only: String }\nfn mk() -> X = X { b_only: \"b\" }\n";
 const Z: &str = "type Y = { z_only: Bool }\nfn mk() -> Y = Y { z_only: true }\n";
 
-/// `c` imports `a` (and `z`) and spells `X` bare; `b`, which `c` never
-/// imports, declares an `X` of its own and is pulled in by `main`.
 fn visible_and_foreign(main_order: &[&str], c_order: &[&str]) -> tempfile::TempDir {
     package(&[
         ("a", A.to_string()),
@@ -83,8 +69,6 @@ fn a_bare_name_means_the_imported_modules_type_on_both_legs() {
 
 #[test]
 fn a_type_only_an_unimported_module_declares_is_e029_naming_the_import() {
-    // `main` imports `c` and `z`; only `c` imports `b`, the one module that
-    // declares `X`.
     for order in [["c", "z"], ["z", "c"]] {
         let dir = package(&[
             ("b", B.to_string()),
@@ -114,4 +98,29 @@ fn a_protocol_only_an_unimported_module_declares_is_e029() {
     let (ok, text) = run(dir.path(), &["check", "src/main.almd"]);
     assert!(!ok, "a protocol of an unimported module must not resolve, got success:\n{text}");
     assert!(text.contains("protocol 'Named' is not in scope here") && text.contains("`p.Named`"), "got:\n{text}");
+}
+
+fn stdlib_names_beside_a_module_declaring_them(main_order: &[&str]) -> tempfile::TempDir {
+    package(&[
+        ("keys", "type Secret = { name: String }\ntype Value = { label: String }\n\
+                  fn make(n: String) -> Secret = { name: n }\nfn tag(l: String) -> Value = { label: l }\n".to_string()),
+        ("vault", "import secret\n\nfn wrap(s: String) -> Secret[String] = secret.new(s)\n\
+                   fn size(s: Secret[String]) -> Int = string.len(secret.reveal(s))\n".to_string()),
+        ("doc", "import json\n\nfn parse(s: String) -> Value = json.parse(s) ?? value.null()\n".to_string()),
+        ("named", "import self.keys\n\nfn both(s: Secret, v: Value) -> String = s.name + v.label\n".to_string()),
+        ("main", format!(
+            "import json\n{}\neffect fn main() -> Unit = {{\n  let k = keys.make(\"a\")\n  \
+             println(\"${{vault.size(vault.wrap(\\\"xyz\\\"))}} ${{json.stringify(doc.parse(\\\"[1]\\\"))}} ${{named.both(k, keys.tag(\\\"b\\\"))}}\")\n}}\n",
+            imports(main_order)
+        )),
+    ])
+}
+
+#[test]
+fn a_stdlib_type_name_means_the_stdlib_type_where_the_declaring_module_is_not_imported() {
+    for order in [["keys", "vault", "doc", "named"], ["named", "doc", "vault", "keys"]] {
+        let dir = stdlib_names_beside_a_module_declaring_them(&order);
+        let (ok, text) = run(dir.path(), &["run", "src/main.almd"]);
+        assert!(ok && text.ends_with("3 [1] ab\n"), "main {order:?}:\n{text}");
+    }
 }

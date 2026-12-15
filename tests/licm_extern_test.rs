@@ -1,9 +1,3 @@
-/// LICM must never hoist a call to an `@extern` fn out of a loop. The extern's
-/// body is the `_` hole, so the purity fixpoint found nothing impure in it and
-/// treated `gpu.push_u32(0)` — a host append to a staging buffer — as a pure
-/// loop invariant: three per-element calls became three calls in total, and
-/// every uploaded record after the first shifted (snaidhm's native renderer).
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 use almide::canonicalize;
@@ -30,12 +24,10 @@ fn compile_to_rust(src: &str) -> String {
     }
 }
 
-/// The user-code half of the emission (after the runtime preamble).
 fn user_code(full: &str) -> String {
     full.rsplit("//__ALMIDE_RT_BOUNDARY__").next().unwrap().to_string()
 }
 
-/// The body of the emitted fn `name`, up to the next top-level fn.
 fn fn_body<'a>(code: &'a str, name: &str) -> &'a str {
     let start = code.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name} in:\n{code}"));
     let rest = &code[start..];
@@ -79,8 +71,6 @@ fn extern_call_with_invariant_args_stays_in_the_loop() {
 
 #[test]
 fn pure_call_with_invariant_args_is_still_hoisted() {
-    // The control: the same shape against a pure fn is still an invariant, so
-    // the test above fails for the extern's sake and not because LICM is off.
     let out = user_code(&compile_to_rust(SRC));
     let body = fn_body(&out, "upload");
     let loop_at = body.find("for ").unwrap_or_else(|| panic!("no loop in:\n{body}"));

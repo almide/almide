@@ -70,9 +70,6 @@ fn count_in_blocks(blocks: &[Block], counts: &mut std::collections::HashMap<Valu
     }
 }
 
-/// Count ValueId references produced by a single op: dispatch to the
-/// non-recursive group (records direct refs only) or the region-recursive
-/// group (records direct refs, then walks nested blocks).
 fn count_in_op(kind: &ops::OpKind, counts: &mut std::collections::HashMap<ValueId, usize>) {
     use ops::OpKind::*;
     match kind {
@@ -97,8 +94,6 @@ fn count_in_op_scalar(kind: &ops::OpKind, counts: &mut std::collections::HashMap
     }
 }
 
-/// Scalar op kinds whose ValueId references live in `Vec`/list-like fields —
-/// each needs a loop to walk.
 fn count_in_op_scalar_collection(kind: &ops::OpKind, counts: &mut std::collections::HashMap<ValueId, usize>) {
     use ops::OpKind::*;
     match kind {
@@ -110,7 +105,6 @@ fn count_in_op_scalar_collection(kind: &ops::OpKind, counts: &mut std::collectio
     }
 }
 
-/// Scalar op kinds whose ValueId references are direct fields (no loop needed).
 fn count_in_op_scalar_refs(kind: &ops::OpKind, counts: &mut std::collections::HashMap<ValueId, usize>) {
     use ops::OpKind::*;
     match kind {

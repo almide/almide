@@ -57,13 +57,20 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALMIDE = os.environ.get("ALMIDE", os.path.join(ROOT, "target/release/almide"))
 DOCDIR = os.path.join(ROOT, "docs/stdlib")
-REGISTRY = os.path.join(ROOT, "crates/almide-types/src/stdlib_info.rs")
+# The module tables: the ones generated from the modules' `// @module` lines
+# (#5148) and the auto-import lists.
+REGISTRY = [os.path.join(ROOT, "crates/almide-types/src", p) for p in ("generated/modules.rs", "stdlib_info.rs")]
+
+
+def _registry_source() -> str:
+    return "\n".join(open(p, encoding="utf-8").read() for p in REGISTRY)
+
 LEGS = ("structural", "stock-p1", "embedded")
 
 def _registry_list(const: str) -> list:
-    """The names of a `pub const <const>: &[&str]` in stdlib_info.rs, re-read
+    """The names of a `pub const <const>: &[&str]` in the registry, re-read
     so the probe holds no copy that can drift."""
-    src = open(REGISTRY, encoding="utf-8").read()
+    src = _registry_source()
     m = re.search(rf"pub const {const}[^=]*= &\[(.*?)\];", src, re.S)
     return re.findall(r'"([a-z0-9_]+)"', re.sub(r"//[^\n]*", "", m.group(1)))
 
@@ -330,7 +337,7 @@ def dummy(t: dict, ctx: Ctx, types: dict) -> str:
 
 def parse_registry():
     """The module names the compiler registers (STDLIB_MODULES ∪ BUNDLED_MODULES)."""
-    src = open(REGISTRY).read()
+    src = _registry_source()
     names = set()
     for const in ("STDLIB_MODULES", "BUNDLED_MODULES"):
         m = re.search(rf"pub const {const}: &\[&str\] = &\[(.*?)\];", src, re.S)
@@ -831,8 +838,10 @@ def measure(mod, f, types, leg, tmp, env):
         # fs.for_each_line lesson — variant 0 walls, variant 4 builds),
         # so a first-shape wall must not stop it.
         # E082 is the wasm leg's WALL (#2752: a decline is a hard error, no
-        # fallback), not a type error in the probe program.
-        ill_typed = ("error[E0" in first and "error[E082]" not in first) or "Expected" in first
+        # fallback), and E081 is the leg saying that it does not serve the
+        # operation: neither is a type error in the probe program.
+        refused = "error[E081]" in first or "error[E082]" in first
+        ill_typed = ("error[E0" in first and not refused) or "Expected" in first
         if ill_typed or "type error" in first.lower():
             # Never let a later shape's TYPE error demote an earlier
             # shape's renderer wall — verdict precedence is ok > wall > error.

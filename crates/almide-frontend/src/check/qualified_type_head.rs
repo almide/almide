@@ -1,35 +1,15 @@
-// Continuation of `impl Checker` — the module qualifier of a TYPE spelling
-// (#3336). Spliced into check/mod.rs via `include!`, same module scope.
-//
-// `fn root() -> v.View` with no module `v` used to be accepted: the resolver
-// strips the qualifier when the qualified key misses and answers the bare
-// name, so the program bound to whatever same-named type was in scope. In an
-// expression `v.f()` is E003 with the import fix-it; a type position now says
-// the same thing, and a module that IS in scope but declares no such type is
-// named too. Both are E029 — the unknown-type family.
-
-/// Why a qualified type spelling resolves to nothing.
 enum QualifiedTypeMiss {
-    /// The qualifier names no module this file can see.
     UnknownModule,
-    /// The qualifier is a module in scope that declares no such type.
     NoSuchType,
 }
 
 impl Checker {
-    /// The two E029 checks of a file's type spellings — the bare names out of
-    /// scope, then the qualified ones — from one walk of the file (#3509).
-    /// Both read only `ty_name`'s sets, which the types-only walk fills alike.
     pub(crate) fn validate_type_spellings(&mut self, program: &mut ast::Program) {
         let s = spellings(program, true);
         self.validate_bare_type_visibility(program, s.bare_types);
         self.validate_qualified_type_heads(program, s.qualified_types);
     }
 
-    /// E029 for every qualified type spelling (`m.T` in an annotation, a
-    /// field, a payload, an alias target or a type argument) whose qualifier
-    /// is not a module in scope, or whose module declares no `T`. `spelled`
-    /// is the file's `ImportSpellings::qualified_types`.
     fn validate_qualified_type_heads(&mut self, program: &mut ast::Program, spelled: std::collections::HashSet<Sym>) {
         if !spelled.iter().any(|n| self.qualified_type_miss(*n).is_some()) {
             return;
@@ -63,7 +43,6 @@ impl Checker {
         self.current_span = saved;
     }
 
-    /// `None` when the qualified spelling `name` (`head.T`) names a type.
     fn qualified_type_miss(&self, name: Sym) -> Option<QualifiedTypeMiss> {
         let (head, bare) = name.as_str().rsplit_once('.')?;
         let Some(module) = self.type_qualifier_module(head) else {
@@ -84,9 +63,6 @@ impl Checker {
         (!declared && !stdlib_type).then_some(QualifiedTypeMiss::NoSuchType)
     }
 
-    /// The canonical module a type qualifier `head` names in this file: an
-    /// import (alias or canonical), an auto-imported stdlib module, the file's
-    /// own module, or a sibling submodule of the file's package.
     fn type_qualifier_module(&self, head: &str) -> Option<String> {
         if let Some(m) = self.env.import_table.resolve(head) {
             return Some(m.to_string());
@@ -104,7 +80,6 @@ impl Checker {
         self.env.user_modules.contains(&sym(&sibling)).then_some(sibling)
     }
 
-    /// A type the module `head` declares within edit distance of `bare`.
     fn nearest_module_type(&self, head: &str, bare: &str) -> Option<String> {
         let module = self.type_qualifier_module(head)?;
         let prefix = format!("{}.", module);
@@ -115,7 +90,6 @@ impl Checker {
         almide_base::diagnostic::suggest(bare, candidates.into_iter()).map(|s| s.to_string())
     }
 
-    /// The E029 for one qualified spelling, located at it.
     fn qualified_type_diag(&mut self, name: Sym, miss: QualifiedTypeMiss, span: Option<crate::ast::Span>) -> Diagnostic {
         let (head, bare) = name.as_str().rsplit_once('.').unwrap_or(("", name.as_str()));
         let import_fix = matches!(miss, QualifiedTypeMiss::UnknownModule) && crate::stdlib::is_import_suggestable(head);
@@ -157,7 +131,6 @@ impl Checker {
             }
         }
         if import_fix {
-            // SUGGESTION: a placement heuristic, as the expression form's.
             diag = diag.with_suggested_fix(1, 1, 1, format!("import {}\n", head));
         }
         diag

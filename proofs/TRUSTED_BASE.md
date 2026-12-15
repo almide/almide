@@ -4,6 +4,16 @@ The flight-grade discipline: **naming exactly what is trusted is what lets the
 rest be called "proven."** A reviewer reads this page to know the boundary. It
 is the honest counterpart to the receipt's `C-PROVEN` claim.
 
+**Two parts (ADR-0046 D2).** Everything from the toolchain pin through
+*Use-relativized completeness* is the **runtime core**: the toolchain, the
+allocator, the value representations, the code generator's conventions, and
+what the Rocq development (`NativeCalls.v` and the rest) is about. It is the
+language's proof boundary, trusted as the language itself, and no package can
+add to it. The last part, *SDK modules: the trust debt*, is what is trusted of
+the standard SDK's own native code (`fs`, `http`, `process`, …). That part is
+a debt list that may not grow; each of its statements is a row of
+[sdk-trust-debt.tsv](./sdk-trust-debt.tsv).
+
 ## Toolchain pin
 
 | component | version | role |
@@ -40,15 +50,16 @@ but not listed fails, and so does a version listed but no longer used.
 | rustc (Ferrocene) | **1.95.0** | builds the generated Rust of the run-manifest corpus with stock rustc at the recorded Ferrocene upstream pin (#573) | compatibility evidence only; the qualified Ferrocene binary is not used by this lane |
 | rustc (stable, perf) | **1.99.1** (`RUST_STABLE_TOOLCHAIN`) | builds the handwritten-Rust side of the perf ratio in `perf-ratchet` and `perf-profile-arm`; nothing shipped is built with it | the ratio gates themselves; pinning it keeps their baseline still |
 | rustc nightly | **nightly-2026-08-01**, **nightly-2025-06-01** | coverage instrumentation (branch coverage, MC/DC) and Miri over `almide-str`; nothing shipped is built with them | — |
-| wasmtime (embedded crate) | **50.0.1** | `almide run` / `almide test` on wasm, the fan workers | the stock CLI runs below |
-| wasmtime (stock CLI in CI) | **50.0.1** | runs built `.wasm` artifacts in the CI gates, one version everywhere | the runtime `tests/wasm_vm_parity_test.rs` (REQ-VM-9) compares `almide-wasm-vm` against |
+| zig, cargo-zigbuild | **0.17.1**, **0.25.0** | build the Linux release archives: `almide-linux-<arch>` linked against glibc 2.28, and `almide-linux-<arch>-musl` linked statically for musl with mimalloc as the allocator (#5411); nothing else is built with them | `scripts/check-glibc-floor.sh` refuses a glibc binary that needs a newer glibc, `scripts/check-static-linux.sh` refuses a musl binary that loads a shared library, and `linux-portability.yml` runs both in Alpine and four glibc distributions and over the spec corpus |
+| wasmtime (embedded crate) | **51.0.1** | `almide run` / `almide test` on wasm, the fan workers | the stock CLI runs below |
+| wasmtime (stock CLI in CI) | **51.0.1** | runs built `.wasm` artifacts in the CI gates, one version everywhere | the runtime `tests/wasm_vm_parity_test.rs` (REQ-VM-9) compares `almide-wasm-vm` against |
 | almide-wasm-vm | this tree | a second, independent wasm interpreter (standard library only, no `unsafe`) for the Critical-profile surface | REQ-VM-9: every `spec/wasm_cross` fixture inside its five WASI imports runs equal to the stock runtime, and to native when it passes `--profile critical` |
 | OS, libc, CPU | the CI runners' and the user's | everything | accepted, not checked |
 
 **What CI fetches (security row 16).** Every binary or archive a workflow
 or CI script downloads is checked against a sha256 stated in
 `.github/pinned-downloads.txt` (`scripts/fetch-pinned.sh`). This covers
-wasmtime, cargo-nextest, wasm-pack, elan, the Lean toolchain and Node. A
+wasmtime, cargo-nextest, wasm-pack, zig, cargo-zigbuild, elan, the Lean toolchain and Node. A
 first-party `latest` almide release is checked against its release
 attestation instead. Every `git clone` checks out a 40-hex commit (codopsy),
 the opam repository is pinned to a commit whose opam files carry each source
@@ -169,6 +180,7 @@ the row lists where it does not hold yet.
 | invariant | the reads that depend on it | how it is kept | where it does not hold yet | discharge |
 |---|---|---|---|---|
 | **A String block's payload is valid UTF-8.** On the wasm leg, the bytes at `handle + 12`, whose length is at `handle + 4`, are well-formed UTF-8 (RFC 3629). Native Strings are Rust `String`s, and Rust keeps this invariant for them. | **U1**: these read continuation bytes after a lead byte and do not check the end: `__to_upper_cp` (stdlib/string_to_upper.almd), `__to_lower_cp` (string_to_lower), `__cls_cp` (string_class), `__trim_cp` (string_trim), `__ws_all` (string_first_last), `__jp_cp` (json_parse), `__rx_cp` (regex_engine). **U2**: in these, a lead byte's width moves a pointer or sizes a copy, unchecked against the end: `string.first` / `string.last` (`__cp_len` + `__copy_n`, string_first_last), `__pad_copy` (string_pad), `__rev_copy_n` (string_reverse; it writes each character at the output's tail), `__copy_bytes` (string_chars), `__rep_copy` (string_search; the empty-needle replace walks character starts), and the regex engine's `__rx_eol` / `__rx_bol` / `__rx_back` / `__rx_at_boundary` / `__rx_copy`. **U3**: these size an output block from UTF-8 widths: the case mappers' `alloc_str(blen * 3 + 8)` (string_to_upper, string_to_lower) and `__jp_utf8_write` (json_parse) into a span-sized block. | `proofs/utf8-producers.toml`, gated by `scripts/check-utf8-producers.py` (CI `checks`; `--self-test` is its kept drill). It ledgers every producer that can put bytes into a String block, and the row set is derived from declarations: the public stdlib signatures, the host op declarations, the self-hosted `prim.*` calls, the `prim.alloc_str` minting sources and the emitter's helpers. A new producer without a row fails. Each row either validates or builds by construction, and cites a test that feeds invalid bytes (`spec/stdlib/utf8_*_producers_test.almd` on both targets, `tests/utf8_host_boundary_test.rs`). | The ledger's `open` rows, shrink-only under `open_ceiling`. On the stock preview-1 shim, these hand raw host bytes to the guest: environment values, `env.vars`, argv, the working directory, the temp root, the temp creators' paths, and directory names (ops 10, 11, 21, 23, 26, 28, 29, 33, 39, 77, 122). The component shim's string http client (ops 43–49) stages the body unchecked. `fs.write_bytes`'s self-hosted body copies a Bytes payload into a String block internally (stdlib/fs_write_bytes.almd). | #4395 |
+| **A payload moved out of an owned `Option`/`Result` carrier is the only thing left holding it once the carrier is freed flat.** On the wasm leg, `!` in tail position (and `?`, and `??` on a `Result`) loads the payload of an owned carrier, frees the carrier block without releasing its children (`$dec_flat`), and returns the payload. If another value still held the carrier, that holder later releases the payload a second time. | `lower_try_unwrap`'s owned paths and the owned `ToOption` / `UnwrapOr` paths in `crates/almide-wasm/src/data_unwrap.rs` and `data.rs`. A non-tail `!` is bound to a name first (`arg_temps.rs`) and shares its payload instead, so the take happens only where the payload is returned. | The emitter makes the carrier unique first (`own_carrier_alone`: the type's copy-on-write helper, which copies the block and retains the payload only when the block is shared). `tests/wasm_shared_carrier_unwrap_test.rs` runs the shape that trapped on v0.71.2 (#5387) and the freed-bytes print of #5347; `crates/almide-wasm/tests/carrier_cow_anchors.rs` holds the program to the anchor and RC checks. | The checkers do not hold it. The bytes cannot tell a handle payload from a scalar one (both are a 4-byte load), and the payload is returned, so a rule asking for a uniqueness step before the take would refuse sound code such as `g(o)!` over an `Option[Bool]`, or would have to trust a type claim of the emitter (#5393). | #5398 |
 
 ## Axiom ledger (the "Print Assumptions ⊆ standard" gate)
 
@@ -758,18 +770,6 @@ ownership certificate and trusted Rust realization; it adds no proof rule.
 Unit tests refuse borrowed shapes, and source tests compare stdlib-owned
 and shadowing user types through independent certificates and four routes.
 
-Native HTTP request, response and call values retain their declared runtime
-types, including the response's raw byte buffer and the call's shared
-cancellation owner. Intrinsic argument/return signatures are checked against
-those nominal types; a wasm string-list representation is not used on native.
-Runtime type impls, including retained native-only TLS impls, travel through
-the generated dependency index. Runtime behavior, Rust Clone/Drop and scoped
-thread Send/Sync checking remain trusted. Guarded payload reads may move into
-the common branch containing all their uses before ownership verification;
-the renderer still checks the carrier tag at the read. This supplies no
-fabricated default handle and introduces no new certificate rule. HTTP raw
-byte/alias tests and the call lifecycle tests require the native v1 route.
-
 Native foreign calls retain their selected Rust/C target and declared effect
 class in MIR. Arguments use the existing borrowed-import ownership rule;
 returned heap values are copied into a fresh native owned representation.
@@ -939,16 +939,6 @@ trusted rendering precondition, not a new certificate theorem. The negative
 controls cover direct, transitive, closure and unknown accesses; a program
 whose slots are used only outside its arms exercises the admitted case.
 
-Native host I/O uses std's line-buffered stdout alongside the rendered
-print shims. Raw stdout and stderr writes retain their bytes, including
-invalid UTF-8; stdin reads and explicit prints retain their flush points.
-In threaded fans both byte sinks join the same per-arm timelines as
-formatted output. These sinks and the OS I/O implementations remain
-trusted; the existing host-op capability accounting and ordinary call
-witnesses cover their call sites. `tests/native_io_routes_test.rs` checks
-raw bytes, text decoding, output ordering and traps against the ordinary
-native and structural wasm routes.
-
 Fan blocks classified for inline execution by the shared
 `pass_fan_lowering::mark_inline_fans` decision retain that decision here.
 Their ordinary MIR lowering settles all arms in source order before
@@ -1018,125 +1008,6 @@ Native floor calls still require their existing site checks and witnesses;
 retained Almide bodies pass ordinary MIR verification. Differential tests
 exercise path construction through folds, lookup, removal and retained
 aliases; the linking and representation choice remain trusted lowering.
-
-The declared native floor can carry the same embedded `almide_kernel`
-module as the ordinary runtime. Its target-feature dispatch and cfg twins
-travel intact, with no external kernel dependency or replacement scalar
-implementation. Native-call certificates cover the declared matrix calls,
-not SIMD machine-code semantics; the Rust kernels, their dispatch, and
-rustc remain trusted. Matrix execution comparisons check observable
-results, including the existing no-FMA and signed-zero cases.
-
-Unconditional named runtime modules can also travel as whole scoped items,
-with their nested cfg alternatives intact. Only a glob re-export makes
-their members available as unqualified runtime names; unresolved parent
-dependencies still refuse. This carries the existing OS entropy wrappers
-from `random.rs` and `sys.rs` for `random.bytes`. The foreign implementation
-and OS entropy quality remain trusted, with the existing `Entropy` host-op
-accounting retained. Tests cover zero length, the 256-byte chunk boundary,
-negative-length aborts and UUID v7's fixed observable properties, without
-substituting deterministic bytes for the OS source.
-
-**Native fs host calls (#4006 class E).** A program on the certified native
-render calls the runtime's own fs functions as trusted host calls, as the wasm
-leg calls its host's fs imports: the certificate covers how the program hands
-each call its arguments and takes its result (borrowed arguments, a fresh owned
-result, the call's capabilities counted), not what the host does on the
-filesystem. The render carries those functions' code from the runtime's `fs`
-module (`runtime/rs/src/fs.rs` with the rt-core files it includes), the text
-the standard build compiles, each `#[cfg]` twin under its own gate
-(`crates/almide-mir/src/native_floor_host.rs`). The named set, in witness-id
-order: `almide_rt_fs_read_text`, `almide_rt_fs_read_bytes`, `almide_rt_fs_read_lines`, `almide_rt_fs_read_text_if_exists`, `almide_rt_fs_list_dir`, `almide_rt_fs_exists`, `almide_rt_fs_is_dir`, `almide_rt_fs_is_file`, `almide_rt_fs_is_symlink`, `almide_rt_fs_walk`, `almide_rt_fs_glob`, `almide_rt_fs___root_read_text`, `almide_rt_fs___root_read_bytes`, `almide_rt_fs___root_list_dir`, `almide_rt_fs___root_exists`, `almide_rt_fs_temp_dir`, `almide_rt_fs_write`, `almide_rt_fs_write_bytes`, `almide_rt_fs_mkdir_p`, `almide_rt_fs_remove_all`, `almide_rt_fs___root_write_text`, `almide_rt_fs_rename`, `almide_rt_fs_copy`, `almide_rt_fs_append`, `almide_rt_fs_append_bytes`, `almide_rt_fs_remove`, `almide_rt_fs___root_remove`, `almide_rt_fs_create_temp_dir`, `almide_rt_fs_create_temp_file`, `almide_rt_fs_read_bytes_if_exists`, `almide_rt_fs_read_lines_if_exists`, `almide_rt_fs_stat`, `almide_rt_fs_fold_lines`, `almide_rt_fs_for_each_line`, `almide_rt_fs_fold_lines_effect`, `almide_rt_fs_for_each_line_effect`, `almide_rt_fs_fold_lines_range`, `almide_rt_fs_fold_lines_chunked`. Every call to one is recorded as a host call in the program's
-`native-calls` witness, and `NativeCalls.hosts_ok` (the extracted checker,
-the Rocq kernel and almide-verify) refuses a host call outside the set; a
-floor body outside the set that would carry fs code is refused by the render.
-The runtime's generated Send-free twin is another implementation of its named
-operation, with the same host witness id and capabilities. The native adapter
-uses this sequential implementation when it cannot establish an effect-free
-callback, preserving the accepted closure-value route's observable order.
-The twin's signature and dependency closure are checked separately; its host
-semantics remain trusted like those of the original runtime implementation.
-Under `[permissions] fs`, both native generators use the same source-derived
-scoped twin and path guards (`almide-codegen::fs_scope`). The certified render
-includes their runtime dependencies before binding the generated artifact.
-The named host identity and ownership witness are unchanged; descriptor-relative
-path traversal and access refusals remain trusted host behavior, checked by
-`tests/fs_scope_test.rs` and the runtime's deterministic symlink-race tests.
-`tests/native_fs_host_calls_test.rs` holds this list, `host_ops::NATIVE_FS_HOST_CALLS`,
-`NativeCalls.native_fs_host_calls` and almide-verify's copy to one list.
-TRUSTED: the runtime fs code itself (tested on both legs by the cross-target
-corpus, not proven). The optional raw-byte read extends this named set using the same host-call
-contract as the optional text read: one borrowed path, a fresh owned
-`Result<Option<Bytes>, String>`, and `FsRead`. Its runtime keeps NotFound as
-None, raw bytes unchanged, and other errors labelled with the actual API.
-The filesystem operation and those host error semantics remain trusted;
-this does not claim a proof of the native filesystem implementation.
-The optional line reader and metadata query extend that same named host
-boundary: borrowed path, fresh owned Result, and FsRead. Optional lines keep
-absence distinct from an empty file and other errors, using the bounded UTF-8
-reader and its line semantics. Metadata maps the runtime record to the checked
-four scalar slots (size, is_dir, is_file, modified), with booleans encoded as
-0/1 and modified in Unix seconds. Field labels, types, order and the runtime
-return type must agree. Filesystem behavior remains trusted in both additions.
-The four streaming callback entries use the existing declared runtime adapter
-contract: the path and captured environment are borrowed; a runtime-owned
-accumulator and each fresh line are lent to the checked callback, which
-returns an owned result. The host does not retain the environment or borrowed
-arguments after returning. Its selected runtime symbol is recorded in the
-native-calls host set, and capability reach includes FsRead and the retained
-callback's transitive effects. Only the callback definition gets a static
-adapter; the fs module and its platform gates remain intact. The runtime
-keeps incremental reads, line-ending semantics and first-error termination.
-Host IO and callback scheduling are trusted, not proved by the ownership
-checker; callback bodies and call adapters still undergo their existing checks.
-A program built under `[permissions] fs` takes the
-standard build, whose fs calls the scope wraps.
-
-**Native unix host calls.** (Owner ruling 2026-11-10, moved before rc1 on
-2026-11-13.) A program on the certified native render calls the runtime's
-own unix functions (Unix-domain sockets, descriptor passing and shared-memory
-files) as trusted host calls, under the same contract as the fs class above:
-the certificate covers how the program hands each call its arguments and takes
-its result (borrowed arguments, a fresh owned result, `Net` counted), not what
-the host does with the descriptors. The render carries those functions' code
-from the runtime's `unix` module (`runtime/rs/src/unix.rs` with the rt-core
-files it includes: `net_unix_core.rs` and its one sanctioned `unsafe` syscall
-module `net_unix_sys.rs`), the text the standard build compiles, each
-`#[cfg(unix)]` / `#[cfg(not(unix))]` twin under its own gate and the
-descriptor table's gated impls with it (`crates/almide-mir/src/native_floor_host.rs`).
-NEWLY TRUSTED here is nothing the project did not already trust: the embedded
-wasm host serves this same core (`net_unix_core.rs`) as its interim ops
-104..=116, and the standard native build compiles it unchanged. The named set,
-in witness-id order after the fs set's: `almide_rt_unix___os_connect`, `almide_rt_unix___os_listen`, `almide_rt_unix___os_accept`, `almide_rt_unix___os_send`, `almide_rt_unix___os_recv`, `almide_rt_unix___os_close`, `almide_rt_unix___os_wait`, `almide_rt_unix___os_take_fds`, `almide_rt_unix___os_shm_create`, `almide_rt_unix___os_shm_resize`, `almide_rt_unix___os_shm_write`, `almide_rt_unix___os_shm_read`. Every call the render makes to
-one of them is recorded by that id in the `native-calls` witness;
-`NativeCalls.hosts_ok` accepts an id below the length of
-`native_host_calls` (the fs set, then this set), and a floor body outside the
-set that would carry unix code is refused by the render, as is a body that
-would carry the other class's module. `tests/native_fs_host_calls_test.rs`
-holds this list, `host_ops::NATIVE_UNIX_HOST_CALLS`,
-`NativeCalls.native_unix_host_calls` and almide-verify's copy to one list.
-TRUSTED: the runtime unix code itself (descriptor bookkeeping, `sendmsg` /
-`recvmsg` / `poll` / `fcntl` system calls), tested on both legs by the
-`spec/embedded_cross/net_unix_*.almd` and `net_huge_read_lengths.almd`
-fixtures, not proven.
-
-**Native row host calls.** (Decision row verify.native-calls-hosts, 2026-11-26.)
-Every other capability module's host ops (`process`, `http`, `net`, `env`,
-`io`, `kv`, `datetime`, `random`, `testing`, `uuid`) are called by a program on the
-certified native render as the runtime functions their host-op rows name —
-the code the standard native build compiles, carried as ordinary floor
-bodies. NEWLY TRUSTED is nothing the project did not already trust: these
-are the same runtime bodies, and their capabilities are counted at the call
-as before. What changes is that each such call is now RECORDED: the set is
-DERIVED from the host-op table (`host_ops::native_row_host_calls`: per module
-of `CAP_MODULES` with no class above, in that order, each row's runtime
-symbol once), a call is recorded by its row's id after the fs and unix sets'
-ids, and `NativeCalls.hosts_ok` accepts an id below the length of
-`native_host_calls` (fs, unix, then this set). A host call no set names gets
-the out-of-range id and is refused. `tests/native_fs_host_calls_test.rs`
-holds `NativeCalls.native_row_host_calls` and almide-verify's copy to the
-derivation. TRUSTED: the runtime code of those modules (tested on both legs
-by the cross-target corpus, not proven).
 
 **Bundle coverage.** (Decision row verify.bundle-coverage, 2026-11-26.) A
 version-8 certificate bundle over a wasm module names, per defined body of
@@ -1298,13 +1169,6 @@ This uses the existing abort checker rule; it adds no ownership rule. The
 compiler's association of this event with process termination and the generated
 Rust's semantics remain trusted, rather than proved by the trace checker.
 
-The range and chunked line folds use the runtime's existing generic `Fn`
-parameter directly after checking its full argument and result signature.
-The original runtime generic constraints, including chunked Clone/Send/Sync,
-remain in the generated Rust. Range ownership of lines, byte partitioning,
-worker scheduling and IO behavior remain trusted runtime semantics. The
-selected original host symbol is retained in the native-calls witness.
-
 Native borrowed tail calls may be rendered as parameter rebinding and a loop
 when the MIR frame has no owned parameters, moves, allocations, or reference-count
 changes, and the self-call's result flows through every enclosing join to
@@ -1341,6 +1205,177 @@ covers zero, NaN, retained values, updates, removals, iteration and equality.
 Its native/v0/WASI observations agree. The extra regression's interpreter
 route explicitly refuses a Float collection scalar core, so that route is an
 abstention rather than an equality result; the fixed corpus is unchanged.
+
+## SDK modules: the trust debt (ADR-0046 D2)
+
+What follows is trusted of the standard SDK's own native code: the modules a
+package could have written (`fs`, `unix`, `process`, `http`, …), as opposed
+to the runtime core above. ADR-0046 D2 makes it a debt, not a boundary. These
+modules owe the same declarations and evidence as any package (D3–D5), and
+until a module's evidence lands, what is trusted of it is written here and
+nowhere else.
+
+Every trusted statement in this section is one row of
+[sdk-trust-debt.tsv](./sdk-trust-debt.tsv): an id, the module, what is
+trusted, and the paragraph below that says it. The list may not grow, and its
+`debt_ceiling` only comes down. `scripts/check-sdk-trust-debt.py` (CI `Emit &
+Format`) refuses a row the base commit did not have, a ceiling above the
+base's, a paragraph here that no row names, and a runtime-core paragraph that
+names an SDK module's runtime file or host symbol. A new native function in
+the standard SDK meets D3–D5 instead of being added here. When a module's
+evidence lands, its rows and its words here leave together, the ceiling comes
+down in a commit of its own, and the dated record goes to
+[TRUSTED_BASE-HISTORY.md](./TRUSTED_BASE-HISTORY.md).
+
+**Native fs host calls (#4006 class E).** A program on the certified native
+render calls the runtime's own fs functions as trusted host calls, as the wasm
+leg calls its host's fs imports: the certificate covers how the program hands
+each call its arguments and takes its result (borrowed arguments, a fresh owned
+result, the call's capabilities counted), not what the host does on the
+filesystem. The render carries those functions' code from the runtime's `fs`
+module (`runtime/rs/src/fs.rs` with the rt-core files it includes), the text
+the standard build compiles, each `#[cfg]` twin under its own gate
+(`crates/almide-mir/src/native_floor_host.rs`). The named set, in witness-id
+order: `almide_rt_fs_read_text`, `almide_rt_fs_read_bytes`, `almide_rt_fs_read_lines`, `almide_rt_fs_read_text_if_exists`, `almide_rt_fs_list_dir`, `almide_rt_fs_exists`, `almide_rt_fs_is_dir`, `almide_rt_fs_is_file`, `almide_rt_fs_is_symlink`, `almide_rt_fs_walk`, `almide_rt_fs_glob`, `almide_rt_fs___root_read_text`, `almide_rt_fs___root_read_bytes`, `almide_rt_fs___root_list_dir`, `almide_rt_fs___root_exists`, `almide_rt_fs_temp_dir`, `almide_rt_fs_write`, `almide_rt_fs_write_bytes`, `almide_rt_fs_mkdir_p`, `almide_rt_fs_remove_all`, `almide_rt_fs___root_write_text`, `almide_rt_fs_rename`, `almide_rt_fs_copy`, `almide_rt_fs_append`, `almide_rt_fs_append_bytes`, `almide_rt_fs_remove`, `almide_rt_fs___root_remove`, `almide_rt_fs_create_temp_dir`, `almide_rt_fs_create_temp_file`, `almide_rt_fs_read_bytes_if_exists`, `almide_rt_fs_read_lines_if_exists`, `almide_rt_fs_stat`, `almide_rt_fs_fold_lines`, `almide_rt_fs_for_each_line`, `almide_rt_fs_fold_lines_effect`, `almide_rt_fs_for_each_line_effect`, `almide_rt_fs_fold_lines_range`, `almide_rt_fs_fold_lines_chunked`, `almide_rt_fs_append_synced` (#5132), `almide_rt_fs_append_private` (#5200, owner ruling 2026-12-11). Every call to one is recorded as a host call in the program's
+`native-calls` witness, and `NativeCalls.hosts_ok` (the extracted checker,
+the Rocq kernel and almide-verify) refuses a host call outside the set; a
+floor body outside the set that would carry fs code is refused by the render.
+The runtime's generated Send-free twin is another implementation of its named
+operation, with the same host witness id and capabilities. The native adapter
+uses this sequential implementation when it cannot establish an effect-free
+callback, preserving the accepted closure-value route's observable order.
+The twin's signature and dependency closure are checked separately; its host
+semantics remain trusted like those of the original runtime implementation.
+Under `[permissions] fs`, both native generators use the same source-derived
+scoped twin and path guards (`almide-codegen::fs_scope`). The certified render
+includes their runtime dependencies before binding the generated artifact.
+The named host identity and ownership witness are unchanged; descriptor-relative
+path traversal and access refusals remain trusted host behavior, checked by
+`tests/fs_scope_test.rs` and the runtime's deterministic symlink-race tests.
+`tests/native_fs_host_calls_test.rs` holds this list, `host_ops::NATIVE_FS_HOST_CALLS`,
+`NativeCalls.native_fs_host_calls` and almide-verify's copy to one list.
+TRUSTED: the runtime fs code itself (tested on both legs by the cross-target
+corpus, not proven). The optional raw-byte read extends this named set using the same host-call
+contract as the optional text read: one borrowed path, a fresh owned
+`Result<Option<Bytes>, String>`, and `FsRead`. Its runtime keeps NotFound as
+None, raw bytes unchanged, and other errors labelled with the actual API.
+The filesystem operation and those host error semantics remain trusted;
+this does not claim a proof of the native filesystem implementation.
+The optional line reader and metadata query extend that same named host
+boundary: borrowed path, fresh owned Result, and FsRead. Optional lines keep
+absence distinct from an empty file and other errors, using the bounded UTF-8
+reader and its line semantics. Metadata maps the runtime record to the checked
+four scalar slots (size, is_dir, is_file, modified), with booleans encoded as
+0/1 and modified in Unix seconds. Field labels, types, order and the runtime
+return type must agree. Filesystem behavior remains trusted in both additions.
+The four streaming callback entries use the existing declared runtime adapter
+contract: the path and captured environment are borrowed; a runtime-owned
+accumulator and each fresh line are lent to the checked callback, which
+returns an owned result. The host does not retain the environment or borrowed
+arguments after returning. Its selected runtime symbol is recorded in the
+native-calls host set, and capability reach includes FsRead and the retained
+callback's transitive effects. Only the callback definition gets a static
+adapter; the fs module and its platform gates remain intact. The runtime
+keeps incremental reads, line-ending semantics and first-error termination.
+Host IO and callback scheduling are trusted, not proved by the ownership
+checker; callback bodies and call adapters still undergo their existing checks.
+A program built under `[permissions] fs` takes the
+standard build, whose fs calls the scope wraps.
+
+**Range and chunked line folds.** The range and chunked line folds use the
+runtime's existing generic `Fn` parameter directly after checking its full
+argument and result signature. The original runtime generic constraints,
+including chunked Clone/Send/Sync, remain in the generated Rust. Range
+ownership of lines, byte partitioning, worker scheduling and IO behavior
+remain trusted runtime semantics. The selected original host symbol is
+retained in the native-calls witness.
+
+**Native unix host calls.** (Owner ruling 2026-11-10, moved before rc1 on
+2026-11-13.) A program on the certified native render calls the runtime's
+own unix functions (Unix-domain sockets, descriptor passing and shared-memory
+files) as trusted host calls, under the same contract as the fs class above:
+the certificate covers how the program hands each call its arguments and takes
+its result (borrowed arguments, a fresh owned result, `Net` counted), not what
+the host does with the descriptors. The render carries those functions' code
+from the runtime's `unix` module (`runtime/rs/src/unix.rs` with the rt-core
+files it includes: `net_unix_core.rs` and its one sanctioned `unsafe` syscall
+module `net_unix_sys.rs`), the text the standard build compiles, each
+`#[cfg(unix)]` / `#[cfg(not(unix))]` twin under its own gate and the
+descriptor table's gated impls with it (`crates/almide-mir/src/native_floor_host.rs`).
+NEWLY TRUSTED here is nothing the project did not already trust: the embedded
+wasm host serves this same core (`net_unix_core.rs`) as its interim ops
+104..=116, and the standard native build compiles it unchanged. The named set,
+in witness-id order after the fs set's: `almide_rt_unix___os_connect`, `almide_rt_unix___os_listen`, `almide_rt_unix___os_accept`, `almide_rt_unix___os_send`, `almide_rt_unix___os_recv`, `almide_rt_unix___os_close`, `almide_rt_unix___os_wait`, `almide_rt_unix___os_take_fds`, `almide_rt_unix___os_shm_create`, `almide_rt_unix___os_shm_resize`, `almide_rt_unix___os_shm_write`, `almide_rt_unix___os_shm_read`. Every call the render makes to
+one of them is recorded by that id in the `native-calls` witness;
+`NativeCalls.hosts_ok` accepts an id below the length of
+`native_host_calls` (the fs set, then this set), and a floor body outside the
+set that would carry unix code is refused by the render, as is a body that
+would carry the other class's module. `tests/native_fs_host_calls_test.rs`
+holds this list, `host_ops::NATIVE_UNIX_HOST_CALLS`,
+`NativeCalls.native_unix_host_calls` and almide-verify's copy to one list.
+TRUSTED: the runtime unix code itself (descriptor bookkeeping, `sendmsg` /
+`recvmsg` / `poll` / `fcntl` system calls), tested on both legs by the
+`spec/embedded_cross/net_unix_*.almd` and `net_huge_read_lengths.almd`
+fixtures, not proven.
+
+**Native row host calls.** (Decision row verify.native-calls-hosts, 2026-11-26.)
+Every other capability module's host ops (`process`, `http`, `net`, `env`,
+`io`, `kv`, `datetime`, `random`, `testing`, `uuid`) are called by a program on the
+certified native render as the runtime functions their host-op rows name —
+the code the standard native build compiles, carried as ordinary floor
+bodies. NEWLY TRUSTED is nothing the project did not already trust: these
+are the same runtime bodies, and their capabilities are counted at the call
+as before. What changes is that each such call is now RECORDED: the set is
+DERIVED from the host-op table (`host_ops::native_row_host_calls`: per module
+of `CAP_MODULES` with no class above, in that order, each row's runtime
+symbol once), a call is recorded by its row's id after the fs and unix sets'
+ids, and `NativeCalls.hosts_ok` accepts an id below the length of
+`native_host_calls` (fs, unix, then this set). A host call no set names gets
+the out-of-range id and is refused. `tests/native_fs_host_calls_test.rs`
+holds `NativeCalls.native_row_host_calls` and almide-verify's copy to the
+derivation. TRUSTED: the runtime code of those modules (tested on both legs
+by the cross-target corpus, not proven).
+
+**Native HTTP values.** Native HTTP request, response and call values retain
+their declared runtime types, including the response's raw byte buffer and the
+call's shared cancellation owner. Intrinsic argument/return signatures are
+checked against those nominal types; a wasm string-list representation is not
+used on native. Runtime type impls, including retained native-only TLS impls,
+travel through the generated dependency index. Runtime behavior, Rust
+Clone/Drop and scoped thread Send/Sync checking remain trusted. Guarded
+payload reads may move into the common branch containing all their uses before
+ownership verification; the renderer still checks the carrier tag at the read.
+This supplies no fabricated default handle and introduces no new certificate
+rule. HTTP raw byte/alias tests and the call lifecycle tests require the
+native v1 route.
+
+**Native host I/O.** Native host I/O uses std's line-buffered stdout alongside
+the rendered print shims. Raw stdout and stderr writes retain their bytes,
+including invalid UTF-8; stdin reads and explicit prints retain their flush
+points. In threaded fans both byte sinks join the same per-arm timelines as
+formatted output. These sinks and the OS I/O implementations remain trusted;
+the existing host-op capability accounting and ordinary call witnesses cover
+their call sites. `tests/native_io_routes_test.rs` checks raw bytes, text
+decoding, output ordering and traps against the ordinary native and structural
+wasm routes.
+
+**Native OS entropy.** Unconditional named runtime modules can also travel as
+whole scoped items, with their nested cfg alternatives intact. Only a glob
+re-export makes their members available as unqualified runtime names;
+unresolved parent dependencies still refuse. This carries the existing OS
+entropy wrappers from `random.rs` and `sys.rs` for `random.bytes`. The foreign
+implementation and OS entropy quality remain trusted, with the existing
+`Entropy` host-op accounting retained. Tests cover zero length, the 256-byte
+chunk boundary, negative-length aborts and UUID v7's fixed observable
+properties, without substituting deterministic bytes for the OS source.
+
+**Native matrix kernels.** The declared native floor can carry the same
+embedded `almide_kernel` module as the ordinary runtime. Its target-feature
+dispatch and cfg twins travel intact, with no external kernel dependency or
+replacement scalar implementation. Native-call certificates cover the declared
+matrix calls, not SIMD machine-code semantics; the Rust kernels, their
+dispatch, and rustc remain trusted. Matrix execution comparisons check
+observable results, including the existing no-FMA and signed-zero cases.
 
 ## Retained history
 

@@ -1,20 +1,3 @@
-//! ADR-0038: an output line of admitted holes allocates nothing per line, on
-//! both targets. E071 admits `println("…${x}…")` inside a counted loop of a
-//! `@bounded` fn only because its lowering builds no String; this test is the
-//! measurement behind that admission.
-//!
-//! One program prints every admitted shape (a single Int, several Int holes,
-//! each sized int the predicate admits, Bool, a line longer than the native
-//! line buffer, a stderr line) inside a counted loop of a `@bounded` fn, and
-//! again in `main`'s own loop. It runs at two trip counts; the counters
-//! (native `ALMIDE_ALLOC_COUNT`, wasm `ALMIDE_WASM_ALLOC_COUNT`) must read the
-//! same at both, so the per-line allocation is exactly 0. On native the one
-//! allocation is stdout's line buffer, made once at the first write.
-//!
-//! The control: a Float hole on wasm, and a UInt64 hole on native, still
-//! build a String per line, which is why the predicate refuses them (stage 1).
-//! When their writers land this control turns red and the predicate widens in
-//! the same change.
 use std::process::Command;
 
 fn program(n: usize) -> String {
@@ -43,7 +26,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// `(allocs, stdout lines)` of one run, from the counter line on stderr.
 fn run(src: &str, wasm: bool) -> (u64, usize) {
     let td = tempfile::TempDir::new().unwrap();
     let f = td.path().join("main.almd");
@@ -107,13 +89,11 @@ fn the_holes_the_predicate_refuses_still_allocate_per_line() {
     let line = |ty: &str, init: &str, n: usize| {
         format!("fn trace(x: {ty}) -> Unit = {{\n  for i in 0..<{n} {{\n    println(\"x=${{x}} ${{i}}\")\n  }}\n}}\n\neffect fn main() -> Unit = trace({init})\n")
     };
-    // wasm: the Float printer returns a String block per line
     for (ty, init) in [("Float", "float.from_bits(4611686018427387904)"), ("Float32", "float32.from_bits(1073741824)")] {
         let (a, _) = run(&line(ty, init, 4), true);
         let (b, _) = run(&line(ty, init, 404), true);
         assert!(b > a, "wasm: a {ty} hole no longer allocates per line ({a} -> {b}); admit it in ty_has_sink_writer");
     }
-    // native: a UInt64's text is built as a String per line
     let (a, _) = run(&line("UInt64", "uint64.max_value()", 4), false);
     let (b, _) = run(&line("UInt64", "uint64.max_value()", 404), false);
     assert!(b > a, "native: a UInt64 hole no longer allocates per line ({a} -> {b}); admit it in ty_has_sink_writer");

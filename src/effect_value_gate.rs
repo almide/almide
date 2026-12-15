@@ -1,27 +1,3 @@
-//! E109: a pure function runs an `effect fn` it reached through a function
-//! value (#4151).
-//!
-//! E006 judges what the checker can see at a call: a direct call of an
-//! `effect fn`, a name that holds one (#3274), and an `effect fn` named as an
-//! argument in a pure context. A function value travels further than that —
-//! into a record field, a list, a callback handed down through pure helpers —
-//! and the pure function that finally calls it ran the effect with nobody
-//! refusing it. The effect bit rides the value in the same flow analysis that
-//! carries the category sets (ADR-0009 D2, ADR-0026 D1:
-//! `almide_codegen::effect_flow`), and a pure function whose solved set holds
-//! the bit concretely — not through a parameter of its own, which is charged
-//! at its call sites instead — is refused here.
-//!
-//! The analysis is whole-program and runs on the lowered IR, so every route
-//! that turns a checked program into something that runs (`build`, `run`,
-//! `test`, both targets) and `check` call [`effect_value_diagnostics`] before
-//! they go on.
-//!
-//! The same IR gate carries E110's flow half (row 22 phase 2, #4232):
-//! request data decoded by hand into a type that is also sent out
-//! (`almide_frontend::request_flow`). Both are whole-program flow verdicts
-//! over the lowered program, so every route that judges one judges both.
-
 use crate::diagnostic::Diagnostic;
 use crate::ir::IrProgram;
 

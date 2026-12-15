@@ -1,45 +1,8 @@
-//! Drop what a shipped module can prove it never uses (#3114, #3136):
-//! defined functions no root reaches, function imports only those (or
-//! nothing) call, globals nothing live reads, writes or exports, and the
-//! types nothing live names.
-//!
-//! The emitter keeps its runtime helpers at fixed function slots and the
-//! transforms append a fixed host surface and a fixed global block, so the
-//! code that names them is written once. Most programs reach few of them:
-//! hello, world calls two of the five base WASI imports, touches none of the
-//! emitter's sixteen fixed globals, and reaches a handful of its 37 helper
-//! slots — the rest ship as `unreachable` stubs that only keep the indices
-//! stable. Rather than teach every shim and the emitter a sliding index,
-//! this pass runs LAST, over the finished core module, and renumbers. The
-//! fixed slots stay fixed in the module the emitter hands over (the embedded
-//! host runs that one, and the gates that address helpers by slot read it);
-//! only the shipped form is compacted, and a host reaches it by export name.
-//!
-//! The reference set is not hand-collected. The module is re-encoded twice
-//! through one [`Reencode`]: the first pass is the identity and records every
-//! function, global and type index the re-encoder is asked to translate (a
-//! call, `ref.func`, an element, an export, a `global.get`, a const-expr, a
-//! block type, a `call_indirect`, a function's own type) — inside a body
-//! against that body, outside every body as a root. Liveness is then the
-//! closure of the roots over the bodies' references, and the second pass
-//! translates through the compacted maps and skips what is dead. Because
-//! both passes go through the same hooks, an index form the first pass did
-//! not see is one the second pass does not rewrite either, so the two cannot
-//! disagree. Two indices are recorded per entry rather than as uses: an
-//! import's own type and a defined function's own type count only when that
-//! function stays.
-//!
-//! A module with any non-function import, a non-function type or a custom
-//! section (a name section would carry dropped indices) is returned
-//! unchanged — the transforms produce none of them before this pass.
-
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use wasm_encoder::reencode::{Error, Reencode};
 
-/// The indices one scope names: a function body, or everything outside the
-/// bodies (exports, elements, the start function, const-exprs).
 #[derive(Default)]
 struct Refs {
     funcs: BTreeSet<u32>,
@@ -50,19 +13,12 @@ struct Refs {
 #[derive(Default)]
 struct Prune {
     record: bool,
-    /// Record pass: the defined function whose body is being read.
     cur: Option<usize>,
-    /// Record pass: the references made outside every body.
     roots: Refs,
-    /// Record pass: each defined function's body references.
     bodies: Vec<Refs>,
-    /// Record pass: the type of each function import, by import index.
     import_types: Vec<u32>,
-    /// Record pass: the type of each defined function, by definition index.
     func_types: Vec<u32>,
     imports: u32,
-    /// Record pass: whether anything names a table (a `call_indirect`, an
-    /// active element segment, an export, a table instruction).
     tables_used: bool,
     fmap: Vec<Option<u32>>,
     gmap: Vec<Option<u32>>,
@@ -75,7 +31,6 @@ fn mapped(map: &[Option<u32>], i: u32) -> R<u32> {
     map.get(i as usize).copied().flatten().ok_or(Error::InvalidConstExpr)
 }
 
-/// Old index -> new index over `0..n`, keeping the indices `keep` names.
 fn compact(n: u32, keep: impl Fn(u32) -> bool) -> Vec<Option<u32>> {
     let mut next = 0u32;
     (0..n)
@@ -214,9 +169,6 @@ impl Reencode for Prune {
     }
 }
 
-/// The module's index spaces, or `None` when it holds something this pass
-/// does not renumber (a non-function import, an explicit rec group, a
-/// non-function type or a custom section).
 struct Shape {
     imports: u32,
     globals: u32,
@@ -254,8 +206,6 @@ fn prunable(bytes: &[u8]) -> anyhow::Result<Option<Shape>> {
     Ok(Some(s))
 }
 
-/// The functions the roots reach through the bodies' references (imports
-/// are leaves).
 fn live_functions(seen: &Prune) -> BTreeSet<u32> {
     let mut live: BTreeSet<u32> = BTreeSet::new();
     let mut work: Vec<u32> = seen.roots.funcs.iter().copied().collect();
@@ -314,9 +264,6 @@ pub fn prune_mapped(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, Option<FuncIndexMa
     Ok((drop_empty_sections(&out.finish(), !seen.tables_used)?, Some(pass.fmap)))
 }
 
-/// `bytes` without its empty element section and — when `unused_table`, so
-/// nothing names one — its table section (#3136: 10 B of every module with
-/// no function values). Every other section is copied as it is.
 fn drop_empty_sections(bytes: &[u8], unused_table: bool) -> anyhow::Result<Vec<u8>> {
     use wasmparser::Payload;
     let mut out = wasm_encoder::Module::new();

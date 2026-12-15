@@ -1,5 +1,3 @@
-/// Pass 3: Constant Propagation — replace vars bound to literals with the literal.
-
 use std::collections::HashMap;
 use almide_ir::*;
 
@@ -32,7 +30,6 @@ pub(super) fn constant_propagate(program: &mut IrProgram) {
     }
 }
 
-/// Collect `let x = <literal>` bindings where x is immutable.
 fn collect_constants(expr: &IrExpr) -> HashMap<VarId, IrExpr> {
     let mut out = HashMap::new();
     collect_constants_inner(expr, &mut out);
@@ -55,7 +52,6 @@ fn collect_constants_inner(expr: &IrExpr, out: &mut HashMap<VarId, IrExpr>) {
     }
 }
 
-/// Literals and simple Var references are safe to propagate.
 fn is_propagatable(expr: &IrExpr) -> bool {
     matches!(&expr.kind,
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
@@ -64,16 +60,13 @@ fn is_propagatable(expr: &IrExpr) -> bool {
     )
 }
 
-/// Replace Var references with their constant values.
 fn propagate_expr(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
-    // Check if this Var can be replaced
     if let IrExprKind::Var { id } = &expr.kind {
         if let Some(replacement) = constants.get(id) {
             *expr = replacement.clone();
             return;
         }
     }
-    // Recurse into subexpressions
     match &mut expr.kind {
         IrExprKind::BinOp { .. } | IrExprKind::UnOp { .. } => propagate_expr_binop(expr, constants),
         IrExprKind::Block { .. } | IrExprKind::If { .. }
@@ -86,16 +79,11 @@ fn propagate_expr(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
         | IrExprKind::MapLiteral { .. } | IrExprKind::StringInterp { .. } => propagate_expr_containers(expr, constants),
         IrExprKind::ResultOk { .. } | IrExprKind::ResultErr { .. } | IrExprKind::OptionSome { .. }
         | IrExprKind::Try { .. } => propagate_expr_wrap(expr, constants),
-        // Do NOT propagate into lambda bodies — closures capture by value,
-        // and replacing captured vars with literals breaks use-count tracking
-        // (the captured var's use_count drops to 0, DCE removes the binding,
-        // but CallTarget::Named still references the closure by name).
         IrExprKind::Lambda { .. } => {},
         _ => {}
     }
 }
 
-/// BinOp / UnOp: propagate into operands.
 fn propagate_expr_binop(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     match &mut expr.kind {
         IrExprKind::BinOp { left, right, .. } => {
@@ -107,7 +95,6 @@ fn propagate_expr_binop(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     }
 }
 
-/// Block / If / ForIn / While: propagate into control-flow subexpressions and bodies.
 fn propagate_expr_control(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     match &mut expr.kind {
         IrExprKind::Block { stmts, expr: tail } => {
@@ -131,7 +118,6 @@ fn propagate_expr_control(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>)
     }
 }
 
-/// Match: propagate into subject, guards, and arm bodies.
 fn propagate_expr_match(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     let IrExprKind::Match { subject, arms } = &mut expr.kind else { unreachable!() };
     propagate_expr(subject, constants);
@@ -141,7 +127,6 @@ fn propagate_expr_match(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     }
 }
 
-/// Call: propagate into the receiver (if any) and arguments.
 fn propagate_expr_call(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     let IrExprKind::Call { target, args, .. } = &mut expr.kind else { unreachable!() };
     if let CallTarget::Method { object, .. } | CallTarget::Computed { callee: object } = target {
@@ -150,8 +135,6 @@ fn propagate_expr_call(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     for a in args { propagate_expr(a, constants); }
 }
 
-/// List/Tuple/Record/SpreadRecord/Range/IndexAccess/MapAccess/Member/TupleIndex/MapLiteral/StringInterp:
-/// propagate into each child expression.
 fn propagate_expr_containers(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     match &mut expr.kind {
         IrExprKind::List { .. } | IrExprKind::Tuple { .. } | IrExprKind::Record { .. }
@@ -163,7 +146,6 @@ fn propagate_expr_containers(expr: &mut IrExpr, constants: &HashMap<VarId, IrExp
     }
 }
 
-/// List/Tuple/Record/SpreadRecord/MapLiteral: propagate into each element/entry.
 fn propagate_expr_containers_literals(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     match &mut expr.kind {
         IrExprKind::List { elements } | IrExprKind::Tuple { elements } => {
@@ -181,7 +163,6 @@ fn propagate_expr_containers_literals(expr: &mut IrExpr, constants: &HashMap<Var
     }
 }
 
-/// Range/IndexAccess/MapAccess/Member/TupleIndex/StringInterp: propagate into each accessed sub-expression.
 fn propagate_expr_containers_access(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     match &mut expr.kind {
         IrExprKind::Range { start, end, .. } => {
@@ -208,7 +189,6 @@ fn propagate_expr_containers_access(expr: &mut IrExpr, constants: &HashMap<VarId
     }
 }
 
-/// ResultOk/ResultErr/OptionSome/Try/Await: propagate into the wrapped expression.
 fn propagate_expr_wrap(expr: &mut IrExpr, constants: &HashMap<VarId, IrExpr>) {
     let (IrExprKind::ResultOk { expr: e } | IrExprKind::ResultErr { expr: e }
         | IrExprKind::OptionSome { expr: e } | IrExprKind::Try { expr: e }

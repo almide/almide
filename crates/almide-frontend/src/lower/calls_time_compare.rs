@@ -1,8 +1,3 @@
-// `compute.compare` / `duration.compare` (R-duration-03): the one clock
-// function that is not a unit constructor. `include!`d by calls.rs; kept out
-// of calls_time.rs, whose text fingerprints the inspected unit constructors.
-
-/// The `compare` call on a clock module, or None for every other call.
 fn lower_time_compare_call(
     ctx: &mut LowerCtx,
     callee: &ast::Expr,
@@ -17,9 +12,6 @@ fn lower_time_compare_call(
     lower_time_compare(ctx, args, span)
 }
 
-/// `compute.compare(a, b)` / `duration.compare(a, b)` erase to a three-way
-/// compare of the two nanosecond Ints: `if a < b then -1 else if a > b then 1
-/// else 0`, each operand evaluated once, left to right.
 fn lower_time_compare(ctx: &mut LowerCtx, args: &[ast::Expr], span: Option<ast::Span>) -> Option<IrExpr> {
     let [a, b] = args else { return None };
     let la = lower_expr(ctx, a);

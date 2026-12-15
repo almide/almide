@@ -152,7 +152,8 @@ error: almide.toml:7: dependency `almai` is declared twice in [dependencies] (fi
 ```
 
 The rule covers every table the manifest reader reads (`[package]`,
-`[dependencies]`, `[permissions]`, `[native-deps]`), including a repeated
+`[dependencies]`, `[permissions]`, `[native-deps]`, `[trust]`, `[build]`),
+including a repeated
 table header. Two spellings of the same url (`…/almai` and `…/almai.git`) are
 still one dependency declared twice.
 
@@ -194,11 +195,12 @@ error: almide.toml:5: unknown key `brnach` in dependency `foo` is refused — al
 
 | Section | Declared keys |
 |---|---|
-| top level | `[package]`, `[dependencies]`, `[native-deps]`, `[permissions]`, `[target]`, `[trust]` |
-| `[package]` | `name`, `version`, `almide`; and `description`, `edition`, `license`, `repository`, which describe the package and change nothing |
+| top level | `[package]`, `[dependencies]`, `[native-deps]`, `[permissions]`, `[target]`, `[trust]`, `[build]` |
+| `[package]` | `name`, `version`, `almide`, `repository` (§6.3); and `description`, `edition`, `license`, which describe the package and change nothing |
 | a `[dependencies]` entry (inline table, dotted keys or `[dependencies.<name>]`) | `git`, `tag`, `branch`, `version`, `path`, `subdir` |
 | `[permissions]` | `allow`, `proc`, `native`, `fs` |
 | `[trust]` | `owners`, `media` |
+| `[build]` | `allocator` |
 | `[target.<platform>]` | `native-deps` |
 
 `[native-deps]` entries are crate names and `[trust].media` keys are package
@@ -341,6 +343,63 @@ would refuse, and names the key and its line:
 error: almide.toml:4: invalid platform `cfg(target_os = android)` in [target.'cfg(target_os = android)'.native-deps]: expected a string after `target_os =`, found `android`
 ```
 
+**Setting the allocator** (#5130). A static musl build (`--target linux-musl`)
+allocates through musl's own allocator, which is slow for allocation-heavy work.
+One key in the program's `almide.toml` replaces it with mimalloc, with no Rust in the program:
+
+```toml
+[build]
+allocator = "mimalloc"
+```
+
+- **Targets.** The key acts on a binary whose target is musl: `linux-musl`, any
+  `*-musl*` triple, or a build on a machine whose `rustc` host is musl
+  (`almide run` and `almide test` there included). A build for any other target
+  is the build the package gets without the key, and so are a wasm module and a
+  `--cdylib` library, which is loaded into a program with an allocator of its
+  own. A musl build without the key keeps musl's allocator.
+- **Transparent huge pages are off** for the process. With the system setting
+  `always` (the default of Debian and others) each thread's first allocations
+  would fault in a whole 2 MiB page. mimalloc turns them off before `main`, with
+  `prctl(PR_SET_THP_DISABLE)`, so `/proc/self/status` reads `THP_enabled: 0` and
+  the processes the program starts inherit the setting. `MIMALLOC_ALLOW_THP=1`
+  in the program's environment leaves them as the system has them. (The build
+  passes `-DMI_DEFAULT_ALLOW_THP=0` in the target's `CFLAGS`, after whatever
+  `CFLAGS` already holds.)
+- **Any other value is refused** by every command that reads the manifest:
+
+```text
+error: almide.toml:6: [build].allocator cannot be `jemalloc` — the allocator it can name is "mimalloc"
+  hint: write `allocator = "mimalloc"`, or delete the key to keep the target's own allocator
+```
+
+- **A program has one allocator.** The key beside a native module's
+  `#[global_allocator]` (below) is refused on every native target. `--heap-cap`
+  sets the program's allocator itself, so it is refused beside either, with
+  that reason; on a target the key does not act on, `--heap-cap` works beside
+  the key.
+- **The building package decides.** A dependency's `[build]` is not read.
+- mimalloc is C, so the build needs a C compiler for the target (`musl-tools`
+  on Debian and Ubuntu for `--target linux-musl`). The mimalloc version is
+  fixed by the compiler.
+
+A native module may set the allocator instead, as a Rust program does, when a
+program wants another allocator or another target: a `#[global_allocator]` in a
+`native/*.rs` file, usually over a `[native-deps]` crate:
+
+```rust
+// native/alloc.rs
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+```
+
+Huge pages are then the module's to turn off. A build that replaces the
+allocator, by either route, links no precompiled backtrace printer (it
+allocates through the default allocator). Tests: `tests/build_allocator_test.rs`,
+`tests/native_allocator_test.rs`, and `tests/native_musl/allocator`, which
+`scripts/check-native-musl.sh` builds and runs on Linux.
+
 Only `native-deps` can be target-specific: any other table under
 `[target.<platform>]` is an error. A crate the runtime itself needs (for
 example `flate2` for `zlib`, or the TLS crates for `http`) is always declared
@@ -349,6 +408,63 @@ declarations are written and Cargo merges them.
 
 Tests: `tests/manifest_toml_reader_test.rs`, `tests/native_deps_target_cfg_test.rs`,
 and the `cargo_build` unit tests.
+
+**The lock: `almide-native.lock`** (ADR-0046 D3, D4). The crates a build's
+native deps resolve to are locked at the package root, beside `almide.lock`:
+
+- **What it holds.** The `[native-deps]` and `[target.<platform>.native-deps]`
+  of the building package and of every dependency package the build reaches,
+  resolved by Cargo as one package of their own (`almide-native-deps`, the
+  lock's root entry). The file is Cargo's `Cargo.lock`, as cargo wrote it:
+  every crate of the closure with its version and source and, for a
+  registry crate, the sha256 `checksum` of its `.crate`. Cargo locks every
+  platform's crates, so a target table is locked on every host, including
+  one it is never compiled for. The crates the runtime adds for the stdlib
+  modules a program calls (`flate2`, the TLS crates) are not in it; they
+  follow the program's code, and the lock is one per package.
+- **Written as `almide.lock` is.** A build with no lock writes it. A later
+  build resolves from it with `cargo update --workspace`, which keeps every
+  locked crate whose requirement still holds, and rewrites it only when
+  `[native-deps]` change what it holds. The generated crate's `Cargo.lock`
+  starts as this file. A build that declares no native crate writes no lock.
+  Commit the file.
+- **What is compiled is what is locked.** On every route that runs cargo
+  (binary, `--cdylib`, `almide run`, `almide test`), before anything is
+  compiled, the generated crate's full lock is resolved with `cargo update
+  --workspace` (which runs no build script and no proc-macro), and every
+  crate `almide-native.lock` holds (its root entry aside) must be in it with
+  the same name, version, source and checksum. The crates the runtime adds
+  may be there besides. Only then does cargo compile, with `--locked`, so it
+  builds exactly the lock that was checked. When resolving changed a locked
+  entry (a path crate whose version moved, a runtime crate that needs
+  another version), the build fails before compiling, naming each crate, so
+  no crate the lock does not name has its build-time code run; the next
+  build without `--locked` resolves anew:
+
+```text
+error: the build would not compile the crates almide-native.lock locks: `probe 0.1.0` (resolved to 0.2.0)
+  note: cargo had to change the locked crates for this build; nothing was compiled
+  hint: run the command again without --locked to resolve [native-deps] anew, review the almide-native.lock diff, and commit it
+```
+
+- **`--locked`** (`build`, `run`, `test`, `bench`) refuses a build that
+  declares native crates and has no `almide-native.lock`, and one whose
+  `[native-deps]` would resolve to anything other than the lock, naming each
+  crate that would come (`+`) or go (`-`). Nothing is written:
+
+```text
+error: --locked: almide-native.lock does not match what [native-deps] resolve to, and --locked writes no lock
+  note: resolving [native-deps] now would change: +itoa 1.0.15, -itoa 1.0.11
+  hint: run the command without --locked to update almide-native.lock, review the diff, and commit it
+```
+
+Tests: `tests/native_deps_lock_test.rs` (the first build writes the lock; a
+target table is locked; a drifted and a missing lock are refused under
+`--locked`; a seeded lock that cargo had to change fails the build, with and
+without `--locked`, and the next build re-resolves), with local path crates
+and no network; the `native_lock` unit
+tests (the manifest the lock resolves, the refusal's text). That a registry
+crate's `checksum` enters the lock is Cargo's behaviour and is not tested here.
 
 ### 6.3 Trusted sources: `[trust] owners`
 
@@ -363,7 +479,16 @@ trusts:
 - `path =` dependencies are exempt, since nobody can register a name there
   (a `file://` or plain-path `git` source is refused outright, §6.5);
 - a dependency's own `[trust]` is never read: a package cannot grant trust on
-  the root's behalf.
+  the root's behalf;
+- the package lives where it was fetched from (ADR-0048). A dependency whose
+  `[package] repository` names another repository than its source is refused,
+  naming both (host, port and path compared without case, on every host
+  alike); one that is not a git source is refused naming it. A repository
+  moved to another owner whose old URL keeps answering is refused this way,
+  since the package names its new home. A package that does not name its
+  repository passes, and `almide deps` says so. A fork names its own
+  repository (`tests/package_repository_test.rs`). No check is particular to
+  one host.
 
 ```toml
 [dependencies]
@@ -438,8 +563,9 @@ dependency included). It used to re-resolve silently.
 **`--locked`** on `build`, `run` and `test` refuses, before any network
 access, a direct git dependency that `almide.lock` does not name, refuses a
 resolution that would change the lock, and writes no lock. Use it in CI.
-(The lock records direct dependencies only; a transitive one is resolved by
-its ref, as before.)
+The entries are compared by name, so the order `almide.toml` or the walk names
+the dependencies in is not a change. A package required through another one is
+held to its entry too (§7).
 
 **The cache is keyed by content.** A package tree lives under
 `~/.almide/cache/trees/<sum>/`, named by its tree hash (§6.5), and the index
@@ -688,8 +814,9 @@ too), so two majors of one package, or a request and the version that raised
 it, are two lines. On a machine whose cache has never seen a package, every
 fetch is still the locked commit and tree: nothing in the graph is resolved
 by name from the host while the lock names it. A walked branch is pinned like
-a tag; `almide update <name>` advances a direct dependency, and deleting the
-lock re-resolves the rest.
+a tag. `almide update` advances every floating entry, those of packages reached
+through another one included; `almide update <name>` advances one, by its
+`almide.toml` name or its lock entry's name. A tag entry never moves (#5203).
 
 Under `--locked`, a walked git package with no entry is refused before it is
 fetched, naming the chain that requires it. An entry with no `sum` (a lock
@@ -725,7 +852,60 @@ and does not build it, but what it requires decides the selection, so its tree
 is pinned too. Changing a request in `almide.toml` re-resolves as before, and
 the lock is rewritten from the new walk.
 
-Test: `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
+**A first fetch is checked against the locks dependencies publish** (ADR-0045).
+A package required through another one has no entry in the project's lock the
+first time. The `almide.lock` in the requiring package's own tree has one, and
+that tree is held by its own sum.
+
+- **A tag.** The host resolves it as before, and the `sum` of what it served is
+  compared with every `almide.lock` in the walk that records the same source,
+  tag and subdir, on every resolution. A different sum is refused, naming both
+  sides and both values. There is no setting that picks one.
+- **A branch.** The first lock takes the commit the requiring package locked, if
+  that commit is in the branch's own history on the host. A host that keeps a
+  repository and its forks in one object store serves a fork's commit under the
+  repository's URL, so being served is not enough. When the commit is not in the
+  history, the host cannot say, or the requiring packages locked different
+  commits, the branch's head is taken. `almide update` moves the entry to the
+  head as for any branch.
+- **No record.** When no requiring package's lock has the content in use (no
+  lock, no entry, an entry with no `sum`, or a branch moved past it), the build
+  goes on and the entry carries `unchecked = true`. The command that first
+  writes the mark says so on stderr, `almide deps` shows it, `--locked` compares
+  it, and `almide check --profile critical` refuses it. A package the project
+  itself requires is not marked.
+- **A damaged lock** in a package that has dependencies is refused, naming the
+  package. It is not read as a missing one.
+
+A dependency's lock is read only for what a manifest in the walk requires. It
+causes no fetch and grants no trust.
+
+**A direct dependency is checked against the ledger bundled with the compiler**
+(ADR-0047). `src/almide_ledger.txt` holds a row `<repository> <tag> <h1 tree
+hash>` for every tag of a `github.com/almide` package of the name table that
+the compiler can fetch, written by `scripts/gen-almide-ledger.sh` at release.
+
+- **A tag the ledger records** has the ledger's content. What the host serves,
+  the project's lock and every published lock are compared with it on every
+  resolution; a different sum is refused, naming the almide version whose
+  ledger it is. Nothing is locked.
+- **A direct dependency outside the ledger** (a branch, a tag newer than the
+  ledger, a `subdir` package, any other owner) is fetched when `[trust] owners`
+  covers its owner, `github.com/almide` by default, as before. The command that
+  writes its lock entry says once, on stderr, how many direct dependencies are
+  outside the ledger and which; `almide deps` shows `outside the ledger:` under
+  each; `almide check --profile critical` refuses them. A package required
+  through another one is not counted: the chain above checks it.
+- **A cache entry** that no longer hashes to its sum is never used, at any
+  depth: a cache-only command fails naming the dependency, any other one fetches
+  it again.
+
+Test: `tests/ledger_test.rs`, `tests/fetch_reader_fuzz_test.rs` (the lock,
+ledger, pkt-line and pack readers on generated and mutated input, and each
+budget of the pack and pkt-line readers at and just past its limit); negative
+controls in `proofs/ledger-controls/`.
+
+Test: `tests/published_lock_test.rs`, `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
 `tests/dep_lock_pairing_test.rs`
 (`a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built`,
 `a_package_required_through_another_is_locked_and_held_to_its_entry`).

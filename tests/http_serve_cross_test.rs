@@ -1,29 +1,3 @@
-//! The native ⇄ EMBEDDED-lane server net (#2650, C-367). The server fixture
-//! `spec/serve_cross/http_serve_replay.almd` never exits, so no generic
-//! runner executes it: this driver starts it with `almide run` natively and
-//! with `almide run --target wasm` (the embedded almide.* host), waits for
-//! its "ready" line on stderr, replays ONE request script against each and
-//! compares what C-367 promises (ADR-0020 §7.1, #2700), not the raw bytes:
-//!
-//! - each response's status code, header set and de-framed body. The header
-//!   set is the (name, value) pairs with names ASCII-case-insensitive, fields
-//!   of different names unordered and fields of one name in their relative
-//!   order (RFC 9110 §5.3); the host-managed fields `date`, `connection`,
-//!   `keep-alive`, `transfer-encoding` and `content-length` are left out, and
-//!   the reason phrase is not compared (hyper writes `418 I'm a teapot` where
-//!   the native core writes `418 OK`, measured by the #2659 prototype);
-//! - the stderr transcripts as multisets of lines: the order of lines across
-//!   requests is not promised.
-//!
-//! Two more properties ride along:
-//!
-//! - a random draw in the handler: `/boot` draws per request and answers
-//!   whether the draw is in range. The app is instance-closed (ADR-0020 §5.2,
-//!   E095), so C-367 promises nothing about two requests' draws — this checks
-//!   only that the handler can draw on both legs;
-//! - the bind failure: on an occupied port both legs abort with the same
-//!   stderr line and exit code.
-
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -34,12 +8,6 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_replay.almd")
 }
 
-/// The request script: GET, POST with a UTF-8 body and a header, a header
-/// read that misses, a percent-encoded query (a pair without `=`, a value
-/// holding `=`, `+`), a status outside the reason table plus a lowercase
-/// header name, a redirect, a 404, a handler err (500), another method, and
-/// clock reads in the handler (#2703: a serving program walled its clock
-/// reads on the embedded lane; main reads the clock before serve too).
 const SCRIPT: &[&[u8]] = &[
     b"GET /hello HTTP/1.1\r\nHost: t\r\n\r\n",
     "POST /echo HTTP/1.1\r\nHost: t\r\nX-Token: abc\r\nContent-Length: 12\r\n\r\n日本語 ok".as_bytes(),
@@ -54,9 +22,6 @@ const SCRIPT: &[&[u8]] = &[
     b"GET /fail-bidi HTTP/1.1\r\nHost: a\r\n\r\n",
 ];
 
-/// #4605: two servers are never handed one port, and no port a server is
-/// handed lies in the ephemeral range (the old `bind(0)` pick failed both:
-/// every port it returned was ephemeral).
 #[test]
 fn server_ports_are_distinct_and_below_the_ephemeral_range() {
     let floor = ephemeral_floor();
@@ -73,28 +38,21 @@ fn start(wasm: bool, port: u16) -> Child {
     spawn_server(c, dir)
 }
 
-/// A response as C-367 observes it. Two responses answer the same exactly
-/// when their `Observed` values are equal.
 #[derive(Debug, PartialEq, Eq)]
 struct Observed {
     status: u16,
-    /// Lowercased name → values in wire order. The map drops the order
-    /// between different names; the Vec keeps the order within one name.
     headers: BTreeMap<String, Vec<String>>,
     body: Vec<u8>,
 }
 
-/// The fields a host manages: the framing and the connection's lifetime.
 const HOST_FIELDS: &[&str] = &["date", "connection", "keep-alive", "transfer-encoding", "content-length"];
 
-/// Parses one HTTP/1.1 response read to the connection's close.
 fn observe(raw: &[u8]) -> Result<Observed, String> {
     let cut = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("no end of the response head")?;
     let head = std::str::from_utf8(&raw[..cut]).map_err(|e| format!("the head is not UTF-8: {e}"))?;
     let rest = &raw[cut + 4..];
     let mut lines = head.split("\r\n");
     let status_line = lines.next().unwrap_or_default();
-    // `HTTP/1.1 <status> <reason>`: the reason phrase is the host's.
     let mut parts = status_line.splitn(3, ' ');
     let version = parts.next().unwrap_or_default();
     if !version.starts_with("HTTP/") {
@@ -130,7 +88,6 @@ fn observe(raw: &[u8]) -> Result<Observed, String> {
     Ok(Observed { status, headers, body })
 }
 
-/// Decodes a chunked body (RFC 9112 §7.1); trailers are ignored.
 fn dechunk(mut rest: &[u8]) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     loop {
@@ -147,7 +104,6 @@ fn dechunk(mut rest: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// C-367's response comparison: `Ok` when the two answer the same.
 fn same_answer(a: &[u8], b: &[u8]) -> Result<(), String> {
     let (a, b) = (observe(a)?, observe(b)?);
     if a == b {
@@ -157,7 +113,6 @@ fn same_answer(a: &[u8], b: &[u8]) -> Result<(), String> {
     }
 }
 
-/// The stderr transcript as a multiset of lines.
 fn line_multiset(s: &str) -> Vec<&str> {
     let mut lines: Vec<&str> = s.lines().collect();
     lines.sort_unstable();
@@ -201,10 +156,7 @@ fn replay(wasm: bool) -> Run {
 fn http_serve_answers_the_same_status_headers_and_body_on_native_and_the_embedded_lane() {
     let native = replay(false);
     let wasm = replay(true);
-    // The script's own shape, so an empty answer on both legs cannot pass.
     assert!(native.responses[0].ends_with(b"\r\n\r\nhello"), "{:?}", String::from_utf8_lossy(&native.responses[0]));
-    // C-409 (#4150): a handler err reaches the client as a fixed body naming
-    // the request's number, never its text; stderr has the text, quoted.
     for run in [&native, &wasm] {
         let r = &run.responses[7];
         assert!(
@@ -220,8 +172,6 @@ fn http_serve_answers_the_same_status_headers_and_body_on_native_and_the_embedde
         );
     }
     assert!(native.responses[9].ends_with(b"\r\n\r\ntrue true"), "{:?}", String::from_utf8_lossy(&native.responses[9]));
-    // #4126: the stderr quoting escapes C-418's set, the bidi controls
-    // included, on both legs; no raw U+202E reaches the log.
     for run in [&native, &wasm] {
         assert!(
             run.stderr.lines().any(|l| l.ends_with(": handler error: \"denied \\u{202e}\\u{85}x\"")),
@@ -241,7 +191,6 @@ fn http_serve_answers_the_same_status_headers_and_body_on_native_and_the_embedde
             );
         }
     }
-    // Every request left its line: an empty transcript on both legs cannot pass.
     assert_eq!(native.stderr.lines().filter(|l| l.starts_with("GET ") || l.starts_with("POST ") || l.starts_with("DELETE ")).count(), SCRIPT.len() + 2, "{:?}", native.stderr);
     assert_eq!(line_multiset(&native.stderr), line_multiset(&wasm.stderr), "the stderr transcripts hold different lines");
     for run in [&native, &wasm] {
@@ -274,9 +223,6 @@ fn a_bind_failure_aborts_identically_on_native_and_the_embedded_lane() {
     assert_eq!(native_err, String::from_utf8_lossy(&wasm.stderr));
     assert_eq!(native.stdout, wasm.stdout);
 
-    // NOT in tail position: `http.serve` is typed never-err, so the `!` is a
-    // no-op and the native runtime's returned Err used to vanish here — the
-    // program printed "after" and exited 0 with no server. Both legs abort.
     let dir = std::env::temp_dir().join(format!("almide-serve-bind-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir");
     let prog = dir.join("nontail.almd");
@@ -308,18 +254,10 @@ fn a_bind_failure_aborts_identically_on_native_and_the_embedded_lane() {
     drop(held);
 }
 
-// ── What the core answers itself (#2823, #2826, #2822) ──
-//
-// `spec/serve_cross/http_serve_limits.almd` is started on both legs and sent
-// requests the shared server core must refuse before the handler, decode, or
-// reshape. Each leg's answer is checked against the issue and the two legs
-// are compared with C-367's comparator.
-
 fn limits_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_limits.almd")
 }
 
-/// A running leg of the limits fixture.
 struct Leg {
     child: Child,
     port: u16,
@@ -335,12 +273,10 @@ fn boot_at(fixture: &Path, wasm: bool) -> Leg {
     boot_with(fixture, wasm, &[])
 }
 
-/// [`boot_at`] with program arguments after the port.
 fn boot_with(fixture: &Path, wasm: bool, extra: &[String]) -> Leg {
     boot_as(fixture, wasm, extra, NativeRender::Certified)
 }
 
-/// [`boot_with`] for a fixture whose native build is held to `render`.
 fn boot_as(fixture: &Path, wasm: bool, extra: &[String], render: NativeRender) -> Leg {
     let port = free_port();
     let (mut c, dir) = server_command_as(fixture, wasm, render);
@@ -360,7 +296,6 @@ fn boot_as(fixture: &Path, wasm: bool, extra: &[String], render: NativeRender) -
 }
 
 impl Leg {
-    /// Stops the leg; answers its stderr after the ready line.
     fn stop(mut self) -> String {
         kill_group(&mut self.child);
         let mut rest = String::new();
@@ -369,7 +304,6 @@ impl Leg {
     }
 }
 
-/// Sends `raw`, half-closes, and reads the answer to the server's close.
 fn ask_then_close(port: u16, raw: &[u8]) -> Vec<u8> {
     let mut conn = connect_when_bound(port);
     conn.set_read_timeout(Some(Duration::from_secs(60))).expect("timeout");
@@ -389,10 +323,6 @@ fn after_head(resp: &[u8]) -> &[u8] {
     resp.windows(4).position(|w| w == b"\r\n\r\n").map_or(&[][..], |c| &resp[c + 4..])
 }
 
-/// Runs `script` against each leg; every answer must match across the legs
-/// (C-367's comparator; the answers at `heads` answer a HEAD, which has no
-/// body to de-frame, so their heads are compared byte for byte). Answers
-/// (native answers, wasm answers, native stderr, wasm stderr).
 fn on_both_legs(heads: &[usize], script: impl Fn(&Leg) -> Vec<Vec<u8>>) -> (Vec<Vec<u8>>, Vec<Vec<u8>>, String, String) {
     let native = boot_limits(false);
     let n = script(&native);
@@ -419,14 +349,10 @@ fn on_both_legs(heads: &[usize], script: impl Fn(&Leg) -> Vec<Vec<u8>>) -> (Vec<
 fn a_huge_or_cut_content_length_is_refused_before_the_handler_and_a_chunked_body_is_read_on_native_and_the_embedded_lane() {
     let (native, wasm, n_err, w_err) = on_both_legs(&[], |leg| {
         let started = Instant::now();
-        // The #2823 attack: a declared length of ~100 GB and three bytes.
         let huge = ask(leg.port, b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 99999999999\r\n\r\nabc");
         assert!(started.elapsed() < Duration::from_secs(10), "wasm={}: the 413 took {:?}", leg.wasm, started.elapsed());
-        // The server keeps answering after it.
         let after = ask(leg.port, b"GET /after HTTP/1.1\r\nHost: a\r\n\r\n");
-        // Fewer bytes than Content-Length, then the client's close.
         let cut = ask_then_close(leg.port, b"POST /cut HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nabc");
-        // A chunked request body, with a chunk extension and a trailer.
         let chunked = ask(leg.port, b"POST /chunked HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2;x=y\r\nhe\r\n3\r\nllo\r\n0\r\nX-T: 1\r\n\r\n");
         vec![huge, after, cut, chunked]
     });
@@ -436,15 +362,11 @@ fn a_huge_or_cut_content_length_is_refused_before_the_handler_and_a_chunked_body
         assert!(head_of(&answers[2]).starts_with("HTTP/1.1 400 "), "{leg}: {:?}", head_of(&answers[2]));
         assert!(answers[3].ends_with(b"\r\n\r\nPOST /chunked hello"), "{leg}: {:?}", String::from_utf8_lossy(&answers[3]));
     }
-    // The handler saw only the two requests the core admitted.
     for err in [&n_err, &w_err] {
         assert_eq!(line_multiset(err), vec!["GET /after", "POST /chunked"], "{err:?}");
     }
 }
 
-/// C-405 (#4112): the header field lines RFC 9112 refuses are 400 on both
-/// legs before the handler runs, and a well-formed request after them is
-/// still served.
 #[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
 #[test]
 fn whitespace_before_a_header_colon_a_colon_less_line_and_obs_fold_are_400_on_native_and_the_embedded_lane() {
@@ -485,8 +407,6 @@ fn head_has_no_body_429_and_503_carry_their_reasons_and_a_pipelined_request_meet
         assert!(after_head(&a[0]).is_empty(), "{leg}: HEAD got a body: {:?}", String::from_utf8_lossy(&a[0]));
         assert!(head_of(&a[1]).starts_with("HTTP/1.1 429 Too Many Requests\r\n"), "{leg}: {:?}", head_of(&a[1]));
         assert!(head_of(&a[2]).starts_with("HTTP/1.1 503 Service Unavailable\r\n"), "{leg}: {:?}", head_of(&a[2]));
-        // One response per connection, and it says so: the pipelined second
-        // request is not silently dropped behind a keep-alive-looking answer.
         let piped = String::from_utf8_lossy(&a[3]);
         assert_eq!(piped.matches("HTTP/1.1 ").count(), 1, "{leg}: {piped:?}");
         assert!(piped.contains("\r\nConnection: close\r\n") && piped.ends_with("GET /a "), "{leg}: {piped:?}");
@@ -513,11 +433,6 @@ fn a_response_header_holding_crlf_is_refused_with_500_on_native_and_the_embedded
     assert_eq!(line_multiset(&n_err), line_multiset(&w_err));
 }
 
-/// What the core refuses or reshapes in a handler's answer (C-367): a status
-/// outside 200..=599 (a 1xx included) and a header name that is not a token
-/// or a value holding a control character are a `500` naming the reason
-/// (and one stderr line), and the framing fields the server owns are
-/// dropped — the same answer on both legs.
 #[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
 #[test]
 fn a_bad_status_or_field_is_refused_and_the_handlers_framing_fields_are_dropped_on_native_and_the_embedded_lane() {
@@ -546,11 +461,6 @@ fn a_bad_status_or_field_is_refused_and_the_handlers_framing_fields_are_dropped_
     assert_eq!(line_multiset(&n_err), line_multiset(&w_err));
 }
 
-/// A client that sends `head` one byte every `gap` (stopping once the server
-/// has answered or after `give_up`), then reads the answer to the close.
-/// Answers the answer and how long after connecting it was whole. The
-/// client stops writing as soon as bytes arrive, so its own late bytes never
-/// turn the server's close into a reset that would discard the answer.
 fn trickle_head(port: u16, head: &[u8], gap: Duration, give_up: Duration) -> (Vec<u8>, Duration) {
     let mut conn = connect_when_bound(port);
     let started = Instant::now();
@@ -572,11 +482,6 @@ fn trickle_head(port: u16, head: &[u8], gap: Duration, give_up: Duration) -> (Ve
     (out, started.elapsed())
 }
 
-/// The slowloris shape (#4021): one client sends its request head one byte
-/// every 100 ms and never finishes it. A second client's request is answered
-/// at once, not after the slow one; the slow one is answered `408` once the
-/// 10 s request-head deadline has passed, and the handler never sees it.
-/// The two legs run at the same time (each takes the deadline's 10 s).
 #[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
 #[test]
 fn a_client_trickling_its_head_does_not_stall_the_next_client_and_is_answered_408_at_the_header_deadline_on_native_and_the_embedded_lane() {
@@ -618,8 +523,6 @@ fn a_client_trickling_its_head_does_not_stall_the_next_client_and_is_answered_40
     }
 }
 
-/// The comparator itself, on constructed responses: it must reject every
-/// change C-367 observes and accept every change it leaves to the host.
 #[test]
 fn the_response_comparator_rejects_what_c367_observes_and_accepts_what_it_does_not() {
     let base = b"HTTP/1.1 418 OK\r\nX-Kind: teapot\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello";
@@ -645,17 +548,9 @@ fn the_response_comparator_rejects_what_c367_observes_and_accepts_what_it_does_n
         assert!(same_answer(base, other).is_ok(), "{what} was rejected: {:?}", same_answer(base, other));
         assert!(same_answer(other, base).is_ok(), "{what} was rejected (reversed)");
     }
-    // The stderr multiset: order across requests is free, the lines are not.
     assert_eq!(line_multiset("ready\nGET /a\nGET /b\n"), line_multiset("ready\nGET /b\nGET /a\n"));
     assert_ne!(line_multiset("ready\nGET /a\nGET /a\n"), line_multiset("ready\nGET /a\n"));
 }
-
-// ── Shutdown (ADR-0020 §5.6, #2692, C-367) ──
-//
-// `spec/serve_cross/http_serve_shutdown.almd` runs with stdout redirected to
-// a FILE, where stdout is 64 KiB-buffered: before #2692 a SIGTERM lost every
-// line. Natively the two tests below run the BUILT binary; the launcher
-// tests after them run the same fixture through `almide run` (#2809).
 
 fn shutdown_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_shutdown.almd")
@@ -667,7 +562,6 @@ fn scratch(what: &str) -> PathBuf {
     dir
 }
 
-/// The native binary of the shutdown fixture, built once per test process.
 fn shutdown_binary() -> PathBuf {
     static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BIN.get_or_init(|| {
@@ -686,10 +580,6 @@ fn shutdown_binary() -> PathBuf {
     .clone()
 }
 
-/// #4769: on the embedded lane `http.serve` returned on SIGTERM with one
-/// block still live — the step closure's own `Result` block, which the
-/// host's contained loop (op 75) dropped. Served zero requests and one, the
-/// wasm allocation count at exit is `live=0`.
 #[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
 #[test]
 fn http_serve_returns_on_sigterm_with_nothing_live_on_the_embedded_lane() {
@@ -720,16 +610,12 @@ fn http_serve_returns_on_sigterm_with_nothing_live_on_the_embedded_lane() {
     }
 }
 
-/// A shutdown run: the server, its stdout file, its port.
 struct Served {
     child: Child,
     out: PathBuf,
     port: u16,
 }
 
-/// Start the fixture with stdout to a file, wait for its ready line, and
-/// answer one request — which proves `http.serve` armed its signal handling,
-/// so the signals below never meet the default disposition.
 fn serve_to_file(wasm: bool, what: &str) -> Served {
     let c = if wasm {
         let mut c = Command::new(almide_bin());
@@ -741,16 +627,9 @@ fn serve_to_file(wasm: bool, what: &str) -> Served {
     serve_cmd_to_file(c, wasm, what)
 }
 
-/// [`serve_to_file`] natively through the launcher: `almide run <fixture>`.
 fn launch_to_file(what: &str) -> Served {
     let mut c = Command::new(almide_bin());
     c.arg("run").arg(shutdown_fixture()).arg("--");
-    // The launch a terminal makes: SIGINT at its default disposition. An
-    // ignored SIGINT is inherited across fork and exec, and `http.serve`
-    // keeps a signal it was started with ignored (a non-interactive `&`, a
-    // `nohup`) ignored — so a test process started with SIGINT ignored
-    // (#4213: under `cargo test` on a Linux CI runner) handed that to the
-    // server, and the group's Ctrl-C below was never seen.
     // SAFETY: `signal` is async-signal-safe and touches no Rust state.
     unsafe {
         c.pre_exec(|| {
@@ -763,7 +642,6 @@ fn launch_to_file(what: &str) -> Served {
 
 const SIGINT: i32 = 2;
 
-/// Reset `sig` to its default disposition (`SIG_DFL` is 0 on every Unix).
 fn sig_default(sig: i32) {
     unsafe extern "C" {
         fn signal(sig: i32, handler: usize) -> usize;
@@ -800,8 +678,6 @@ fn sigterm(child: &Child) {
     assert!(st.as_ref().is_ok_and(|s| s.success()), "could not signal the server: {st:?}");
 }
 
-/// Send `raw` on a fresh connection from a thread; the answer is whatever
-/// arrived before the close (empty when the server exits without answering).
 fn ask_in_background(port: u16, raw: &'static [u8]) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut out = Vec::new();
@@ -814,8 +690,6 @@ fn ask_in_background(port: u16, raw: &'static [u8]) -> std::thread::JoinHandle<V
     })
 }
 
-/// Wait for the server to exit on its own; a server still running after the
-/// deadline is killed and the test fails (it did not stop on the signal).
 fn exit_code_within(served: &mut Served, secs: u64) -> Option<i32> {
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
@@ -835,7 +709,6 @@ fn exit_code_within(served: &mut Served, secs: u64) -> Option<i32> {
 fn a_sigterm_drains_the_request_in_flight_flushes_stdout_and_returns_from_serve_on_native_and_the_embedded_lane() {
     for wasm in [false, true] {
         let mut served = serve_to_file(wasm, "drain");
-        // `/nap` sleeps 1 s in the handler; the signal lands inside it.
         let nap = ask_in_background(served.port, b"GET /nap HTTP/1.1\r\nHost: a\r\n\r\n");
         std::thread::sleep(Duration::from_millis(300));
         sigterm(&served.child);
@@ -843,10 +716,8 @@ fn a_sigterm_drains_the_request_in_flight_flushes_stdout_and_returns_from_serve_
         let answer = nap.join().expect("the client thread");
         let out = std::fs::read_to_string(&served.out).expect("read the stdout file");
         assert!(answer.ends_with(b"\r\n\r\nok /nap"), "wasm={wasm}: the request in flight was not answered: {:?}", String::from_utf8_lossy(&answer));
-        // Every line, in order, and "stopped": `http.serve` returned and main went on.
         assert_eq!(out, "listening\nhit /hello\nhit /nap\nstopped\n", "wasm={wasm}");
         assert_eq!(code, Some(0), "wasm={wasm}: main's exit code");
-        // The listener is gone: nothing accepts on the port any more.
         assert!(TcpStream::connect(("127.0.0.1", served.port)).is_err(), "wasm={wasm}: still accepting");
     }
 }
@@ -856,7 +727,6 @@ fn a_sigterm_drains_the_request_in_flight_flushes_stdout_and_returns_from_serve_
 fn a_second_sigterm_during_the_drain_flushes_stdout_and_exits_1_on_native_and_the_embedded_lane() {
     for wasm in [false, true] {
         let mut served = serve_to_file(wasm, "force");
-        // `/stall` sleeps 60 s: only the second signal ends the run.
         let stall = ask_in_background(served.port, b"GET /stall HTTP/1.1\r\nHost: a\r\n\r\n");
         std::thread::sleep(Duration::from_millis(300));
         sigterm(&served.child);
@@ -866,25 +736,15 @@ fn a_second_sigterm_during_the_drain_flushes_stdout_and_exits_1_on_native_and_th
         let answer = stall.join().expect("the client thread");
         let out = std::fs::read_to_string(&served.out).expect("read the stdout file");
         assert_eq!(code, Some(1), "wasm={wasm}: a forced stop exits 1, never 128+signal (C-350)");
-        // Every line written before the stop — including the one the stalled
-        // handler printed — and no "stopped": `http.serve` did not return.
         assert_eq!(out, "listening\nhit /hello\nhit /stall\n", "wasm={wasm}");
         assert!(answer.is_empty(), "wasm={wasm}: the stalled request was answered: {:?}", String::from_utf8_lossy(&answer));
     }
 }
 
-// ── The launcher (#2809) ──
-//
-// `almide run` used to spawn the program and wait: a SIGTERM to the launcher's
-// pid alone killed the launcher and left the server running, undrained. The
-// launcher now execs the program (Unix), so the pid a supervisor holds IS the
-// program's. Both runs below start in a process group of their own.
-
 fn signal(target: &str, sig: &str) -> bool {
     Command::new("kill").args([sig, "--", target]).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-/// Some process of the group `pgid` still exists (a zombie is reaped by now).
 fn group_alive(pgid: u32) -> bool {
     signal(&format!("-{pgid}"), "-0")
 }
@@ -894,27 +754,20 @@ fn group_alive(pgid: u32) -> bool {
 fn a_sigterm_to_the_almide_run_pid_alone_drains_the_program_and_leaves_no_process_behind() {
     let mut served = launch_to_file("launcher-term");
     let pgid = served.child.id();
-    // The control: the orphan probe below sees a live group.
     assert!(group_alive(pgid), "the orphan probe does not see the running server's group");
     let nap = ask_in_background(served.port, b"GET /nap HTTP/1.1\r\nHost: a\r\n\r\n");
     std::thread::sleep(Duration::from_millis(300));
-    // The launcher's pid ONLY, as a supervisor holding it sends it.
     assert!(signal(&pgid.to_string(), "-TERM"), "could not signal the launcher");
     let code = exit_code_within(&mut served, 20);
     let answer = nap.join().expect("the client thread");
     let out = std::fs::read_to_string(&served.out).expect("read the stdout file");
     assert!(answer.ends_with(b"\r\n\r\nok /nap"), "the request in flight was not answered: {:?}", String::from_utf8_lossy(&answer));
-    // The PROGRAM drained: its stdout is whole, "stopped" included.
     assert_eq!(out, "listening\nhit /hello\nhit /nap\nstopped\n");
-    // The status `almide run` exits with is the program's: main returned, 0.
     assert_eq!(code, Some(0), "almide run's exit code");
     assert!(!group_alive(pgid), "a process of the run outlived `almide run` (orphaned program)");
     assert!(TcpStream::connect(("127.0.0.1", served.port)).is_err(), "still accepting");
 }
 
-/// A terminal's Ctrl-C signals the whole foreground group. The program must
-/// see it ONCE: a launcher that also forwarded it would deliver a second
-/// signal, which is the forced stop (exit 1, no "stopped").
 #[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
 #[test]
 fn a_sigint_to_the_almide_run_group_drains_once_and_is_not_a_forced_stop() {
@@ -931,13 +784,6 @@ fn a_sigint_to_the_almide_run_group_drains_once_and_is_not_a_forced_stop() {
     assert_eq!(code, Some(0), "almide run's exit code");
     assert!(!group_alive(pgid), "a process of the run outlived `almide run`");
 }
-
-// ── A runtime abort inside the handler (#4203) ──
-//
-// `spec/serve_cross/http_serve_abort.almd` indexes a 3-element list by the
-// request body's length and panics on the body `P`. An abort fails only its
-// request on both legs: the fixed C-409 500, one stderr line naming the
-// request and the abort, and the next request is served.
 
 fn abort_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_abort.almd")
@@ -989,8 +835,6 @@ fn an_abort_in_the_handler_fails_only_its_request_on_native_and_the_embedded_lan
     assert_eq!(n_err, w_err, "the stderr transcripts differ");
 }
 
-/// A request whose server may end while answering: whatever arrived, an
-/// empty answer when the connection failed or was reset.
 fn ask_lossy(port: u16, raw: &[u8]) -> Vec<u8> {
     let mut conn = connect_when_bound(port);
     let _ = conn.set_read_timeout(Some(Duration::from_secs(60)));
@@ -1000,7 +844,6 @@ fn ask_lossy(port: u16, raw: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The leg's exit code within `secs`, or a failed test.
 fn leg_exit_within(leg: &mut Leg, secs: u64) -> Option<i32> {
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
@@ -1018,8 +861,6 @@ fn leg_exit_within(leg: &mut Leg, secs: u64) -> Option<i32> {
 #[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
 #[test]
 fn a_program_that_prints_an_error_line_and_exits_1_in_its_handler_is_not_contained_on_native_and_the_embedded_lane() {
-    // `E` prints `Error: x` itself and calls `process.exit(1)`: the bytes of
-    // an abort, but the program's own exit, so it ends the server on both legs.
     let run = |wasm: bool| {
         let mut leg = boot_at(&abort_fixture(), wasm);
         let served = ask(leg.port, &post("X"));
@@ -1042,10 +883,6 @@ fn a_program_that_prints_an_error_line_and_exits_1_in_its_handler_is_not_contain
 #[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
 #[test]
 fn an_abort_closes_the_socket_its_handler_opened_on_native_and_the_embedded_lane() {
-    // `L` listens on one fixed port and then aborts. Each abort must close
-    // that listener, or the next `L` cannot listen there again (its handler
-    // would answer an err instead of aborting) — a leaked descriptor per
-    // abort, which a client could repeat until the server ran out of them.
     const N: usize = 8;
     let run = |wasm: bool| {
         let held = free_port();
@@ -1070,9 +907,6 @@ fn an_abort_closes_the_socket_its_handler_opened_on_native_and_the_embedded_lane
     assert_eq!(n_err, w_err, "the stderr transcripts differ");
 }
 
-/// Peak RSS in bytes of an embedded-lane server that answers `aborts`
-/// requests of `B` (each builds a 50 000-element list and then aborts) and
-/// then stops on SIGTERM; None when no `time` can report it.
 fn serve_peak_rss(aborts: usize) -> Option<u64> {
     let (flag, key, scale) = if cfg!(target_os = "macos") {
         ("-l", "maximum resident set size", 1)
@@ -1099,7 +933,6 @@ fn serve_peak_rss(aborts: usize) -> Option<u64> {
         let a = ask(port, &post("B"));
         assert!(a.starts_with(b"HTTP/1.1 500 "), "{:?}", String::from_utf8_lossy(&a));
     }
-    // SIGTERM to the server (time's child): it drains and returns from serve.
     let kids = Command::new("pgrep").arg("-P").arg(time.id().to_string()).output().expect("pgrep");
     let server = String::from_utf8_lossy(&kids.stdout).trim().to_string();
     assert!(signal(&server, "-TERM"), "could not signal the server {server:?}");
@@ -1113,9 +946,6 @@ fn serve_peak_rss(aborts: usize) -> Option<u64> {
 #[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
 #[test]
 fn a_run_of_handler_aborts_does_not_grow_the_embedded_servers_memory() {
-    // A contained abort puts the instance back to its state when serving
-    // began, so what the aborted handler allocated is taken back: six times
-    // the aborts must not cost anything like six times the memory.
     let Some(small) = serve_peak_rss(40) else {
         eprintln!("no /usr/bin/time that reports peak RSS here; nothing measured");
         return;
@@ -1125,26 +955,6 @@ fn a_run_of_handler_aborts_does_not_grow_the_embedded_servers_memory() {
     assert!(large < small * 2, "6x the aborts took {} MB of peak RSS against {} MB", large >> 20, small >> 20);
 }
 
-// ── What an aborting request leaves unreleased (row 2, sec-b2) ──
-//
-// The ownership witness ends an aborting path in the checker's abort
-// terminal, which discharges every credit the path still holds. Under
-// `http.serve` an abort ends only the request: on the embedded lane the ONE
-// instance serves on. What the aborted request left unreleased is taken
-// back by the per-request teardown that reuse relies on: `serve_contained`
-// (crates/almide-wasm-run/src/host.rs) copies back the linear memory and
-// every global from the snapshot taken when serving began. The allocator's
-// own counters (ALMIDE_WASM_ALLOC_COUNT) are globals of the instance, so
-// the run's exit report counts the blocks still live in the memory it ends
-// with.
-//
-// Negative control (GCE, sec-b2): with the snapshot copy-back removed from
-// `serve_contained`, the live count after ten aborts exceeds the count after
-// one, and this test fails.
-
-/// The `__ALMD_WASM_ALLOC` report of an armed embedded-lane server that
-/// answers `X`, then `aborts` requests of `B` (each builds a 50 000-element
-/// list and then aborts), then `X`, and stops on SIGTERM.
 fn embedded_alloc_report_after(aborts: usize) -> String {
     let port = free_port();
     let mut c = Command::new(almide_bin());
@@ -1174,7 +984,6 @@ fn embedded_alloc_report_after(aborts: usize) -> String {
         .to_string()
 }
 
-/// `name=<n>` out of an allocation report.
 fn report_field(line: &str, name: &str) -> i64 {
     line.split_whitespace()
         .find_map(|w| w.strip_prefix(&format!("{name}=")))
@@ -1197,29 +1006,11 @@ fn aborting_requests_leave_no_block_live_on_the_embedded_servers_reused_instance
     }
 }
 
-// ── Out of memory inside the handler is never contained (row 1) ──
-//
-// `spec/serve_cross/http_serve_oom.almd` serves `X`, contains the
-// out-of-bounds abort of `XXXXX`, and on `O` builds lists until an allocation
-// is refused. An allocation that fails part-way through a handler leaves what
-// it was building half made, so it is never contained (row 1 of the security
-// table, C-434): the run ends with C-197's line and exit 1 on both legs, and
-// `O` gets no answer. Natively the built binary runs under `ulimit -v` — 1 GiB
-// of address space, glibc held to two arenas so the limit is spent on the
-// lists, not on per-thread arenas — where the first 1.6 GB list is refused;
-// the embedded lane's store refuses the growth past its 4 GiB.
-//
-// Negative control: with the native out-of-memory sites back on the
-// containable `almide_abort` (or the embedded host's `!oom` dropped from
-// `serve_contained`'s `ended`), `O` is answered with the fixed 500 and the
-// server keeps running, and this test fails on that leg.
-
 #[cfg(target_os = "linux")]
 fn oom_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_oom.almd")
 }
 
-/// The native binary of the out-of-memory fixture, built once per test process.
 #[cfg(target_os = "linux")]
 fn oom_binary() -> PathBuf {
     static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -1239,8 +1030,6 @@ fn oom_binary() -> PathBuf {
     .clone()
 }
 
-/// A leg of the out-of-memory fixture: natively the built binary under a
-/// 1 GiB address-space limit, on the embedded lane `almide run --target wasm`.
 #[cfg(target_os = "linux")]
 fn boot_oom(wasm: bool) -> Leg {
     let port = free_port();
@@ -1249,7 +1038,6 @@ fn boot_oom(wasm: bool) -> Leg {
         c.arg("run").arg(oom_fixture()).args(["--target", "wasm", "--"]).arg(port.to_string());
         c
     } else {
-        // bash, as tests/fan_spawn_failure_test.rs runs its `ulimit -u`.
         let mut c = Command::new("bash");
         c.arg("-c").arg("ulimit -v 1048576 && exec \"$0\" \"$1\"").arg(oom_binary()).arg(port.to_string());
         c.env("MALLOC_ARENA_MAX", "2");
@@ -1290,7 +1078,6 @@ fn out_of_memory_in_the_handler_ends_the_run_on_native_and_the_embedded_lane() {
         ("wasm", &w_served, &w_aborted, &w_oom, w_code, &w_err),
     ] {
         assert!(served.ends_with(b"\r\n\r\nval=20"), "{leg}: {:?}", String::from_utf8_lossy(served));
-        // Control: an abort that is not out of memory is still contained.
         assert!(aborted.starts_with(b"HTTP/1.1 500 "), "{leg}: {:?}", String::from_utf8_lossy(aborted));
         assert!(oom.is_empty(), "{leg}: the out-of-memory request was answered: {:?}", String::from_utf8_lossy(oom));
         assert_eq!(code, Some(1), "{leg}: the exit code");
@@ -1302,13 +1089,6 @@ fn out_of_memory_in_the_handler_ends_the_run_on_native_and_the_embedded_lane() {
     }
     assert_eq!(n_err, w_err, "the stderr transcripts differ");
 }
-
-// ── A bytes body is served exactly (#4311) ──
-//
-// A built response kept a Bytes body as its lossy UTF-8 decoding, so a binary
-// body (the 256 byte values, an image) reached the client rewritten: 256 bytes
-// in, 512 out, on both legs. The program is written to a scratch file: it is
-// this test's evidence, not a judge fixture.
 
 const BYTES_PROGRAM: &str = r#"import env
 import http
@@ -1348,30 +1128,8 @@ fn a_bytes_body_is_served_byte_for_byte_on_native_and_the_embedded_lane() {
     }
 }
 
-// ── An app kept in a top-level `let` (#5004) ──
-//
-// The program below serves the table `http.router` answers, a Result kept in
-// a top-level `let` and unwrapped where it is served (`app!`): the spelling
-// ADR-0020 §4.3 teaches. Every server fixture hands `http.serve` a lambda or
-// a fn, so this is the one program that runs that spelling on the embedded
-// lane, which refused it until #5004 (the structural witness could not name
-// the carrier of a `!` over a top-level `let`, so the module's certificate
-// was incomplete).
-//
-// Natively the certified renderer still refuses `main` (#5005: the `!` is a
-// match over a subject it does not track, and the ok arm calls), so the
-// standard codegen builds it and the refusal's reason is pinned here. That
-// is why the program is written in this file and is not a fixture under
-// `spec/serve_cross/`: the corpus under `spec/` holds no program the
-// certified native renderer walls (proofs/native-walls.txt takes no new
-// row). It moves there with #5005.
-
-/// Why the certified native renderer refuses the router program (#5005).
 const ROUTER_NATIVE_WALL: &str = "match over an UNTRACKED subject with a call- or assignment-bearing arm";
 
-/// `GET /hit` adds one to a counter kept in a kv store and answers
-/// `n=<count>`; `GET /users/{id}` answers `user <id>`; anything else is the
-/// router's own 404, or its 405 with `Allow`.
 const ROUTER_PROGRAM: &str = r#"import env
 import http
 import kv
@@ -1426,14 +1184,12 @@ fn a_router_kept_in_a_top_level_let_answers_the_same_on_native_and_the_embedded_
                 (o.status, String::from_utf8_lossy(&o.body).into_owned())
             })
             .collect();
-        // The store outlives a request, and the router answers what no route does.
         assert_eq!(seen[0], (200, "n=1".to_string()), "{leg}");
         assert_eq!(seen[1], (200, "n=2".to_string()), "{leg}");
         assert_eq!(seen[2], (200, "user 42".to_string()), "{leg}");
         assert_eq!(seen[3].0, 404, "{leg}: {:?}", seen[3]);
         assert_eq!(seen[4].0, 405, "{leg}: {:?}", seen[4]);
         assert_eq!(observe(&got[4]).expect("parsed above").headers.get("allow"), Some(&vec!["GET, HEAD".to_string()]), "{leg}");
-        // The refused POST did not reach the handler.
         assert_eq!(seen[5], (200, "n=3".to_string()), "{leg}");
     }
     for (i, (a, b)) in native.iter().zip(&lane).enumerate() {

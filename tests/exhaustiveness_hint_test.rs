@@ -1,8 +1,3 @@
-//! E010 non-exhaustive diagnostic MVP: hint contains paste-ready arm
-//! templates so LLMs can copy the missing arms directly.
-//!
-//! Roadmap: variant-exhaustiveness-refinement §1.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

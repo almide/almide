@@ -1,56 +1,27 @@
-//! The export side of `--host js` (#3352, #3354): one wrapper per exported
-//! function, planned from the boundary ABI the EMITTER recorded for it
-//! (`almide_wasm::host_exports`) and checked against the source types.
-//!
-//! Scalars (`Int`, `Float`, `Bool`) ride the wasm value itself and a
-//! `String` keeps the string helpers' path. Every other supported shape —
-//! `Bytes`, `List[T]`, `Option[T]`, records, and an effect fn's `Result` —
-//! is a block the glue's value helpers (`js_host_values.js`) build or read
-//! by the recorded layout, so the host never re-derives one. A shape the
-//! record marks unsupported, or a record that disagrees with the source
-//! type, is a build-time refusal naming the function: never a wrapper that
-//! reads garbage.
-
 use super::jspi::Entry;
 use super::{from_wasm, returns_result, to_wasm, visible_ret, HostFn, Marshal, Val, WasmSig};
 use almide_lang::types::constructor::TypeConstructorId;
 use almide_lang::types::Ty;
 use almide_wasm::host_exports::{AbiShape, ExportRet};
 
-/// How one argument crosses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ParamPlan {
-    /// `Int` / `Float` / `Bool`: the wasm value.
     Scalar(Marshal),
-    /// `String`: a block from `allocString`.
     Str,
-    /// Any other block, built by `putBlock` from its shape.
     Block(AbiShape),
 }
 
-/// How the module's return becomes the JS value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum RetPlan {
     Void,
-    /// `Int` / `Float` / `Bool` / `String`: the existing conversions.
     Scalar(Marshal),
-    /// A block read by `takeBlock` and released with its children.
     Block(AbiShape),
-    /// A `Result` block: ok → the value, err → a thrown `AlmideError`.
-    /// A declared scalar effect fn (#4376) is not one: its ok value is the
-    /// wasm value (`Scalar` / `Void`) and its err traps in the module.
     Unwrap(AbiShape),
-    /// A Region (ADR-0031 amendment A1, #4354): the adapter's two results,
-    /// `[ptr, len]`, as numbers. No copy: the host reads and writes the
-    /// module's memory at `ptr` and gives `ptr` back to `regionRelease`.
     Region,
-    /// A Region export declared `returns: address` (#4519): the adapter's one
-    /// result, the address, as a number. Ownership is `Region`'s.
     RegionAddress,
 }
 
 impl RetPlan {
-    /// Does the export hand the host a share it gives back to `regionRelease`?
     pub(super) fn hands_out_share(&self) -> bool {
         matches!(self, RetPlan::Region | RetPlan::RegionAddress)
     }
@@ -63,7 +34,6 @@ pub(super) struct ExportPlan {
 }
 
 impl ExportPlan {
-    /// Does the wrapper call the glue's value helpers?
     pub(super) fn needs_values(&self) -> bool {
         self.params.iter().any(|p| matches!(p, ParamPlan::Block(_))) || matches!(self.ret, RetPlan::Block(_) | RetPlan::Unwrap(_))
     }
@@ -76,10 +46,6 @@ fn is_ctor(ty: &Ty, ctor: TypeConstructorId) -> Option<&Ty> {
     }
 }
 
-/// A source type the export boundary can carry, before the module's record
-/// is read — so an obviously unsupported type is refused with its name even
-/// when the structural leg did not export the fn. Whether a `Named` type is
-/// a record (supported) or a variant (not) is the record's to say.
 pub(super) fn expressible(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Float | Ty::Bool | Ty::String | Ty::Unit | Ty::Bytes => true,
@@ -88,16 +54,12 @@ pub(super) fn expressible(ty: &Ty) -> bool {
     }
 }
 
-/// Does the recorded shape describe the source type? A disagreement means
-/// the host's picture of the module is wrong, and the build refuses.
 fn agrees(ty: &Ty, shape: &AbiShape) -> bool {
     match (ty, shape) {
         (Ty::Int, AbiShape::Int) | (Ty::Float, AbiShape::Float) | (Ty::Bool, AbiShape::Bool) => true,
         (Ty::String, AbiShape::Str) | (Ty::Unit, AbiShape::Unit) | (Ty::Bytes, AbiShape::Bytes) => true,
         (_, AbiShape::List { el, .. }) => is_ctor(ty, TypeConstructorId::List).is_some_and(|t| agrees(t, el)),
         (_, AbiShape::Option(el)) => is_ctor(ty, TypeConstructorId::Option).is_some_and(|t| agrees(t, el)),
-        // A generic instance's def name is the emitter's; the field check
-        // below is what an anonymous record can be held to.
         (Ty::Named(n, args), AbiShape::Record { name, .. }) => !args.is_empty() || n.as_str() == name,
         (Ty::Record { fields }, AbiShape::Record { fields: recorded, .. }) => {
             fields.len() == recorded.len()
@@ -133,9 +95,6 @@ fn param_plan(f: &HostFn, p: &str, ty: &Ty, shape: &AbiShape) -> Result<ParamPla
     })
 }
 
-/// The wrapper's plan, from the boundary ABI the emitter recorded for the
-/// export (#3352: an effect fn returning String was once read as a String;
-/// #3354: every shape is read by the recorded layout).
 pub(super) fn plan_export(f: &HostFn, params: Option<&[AbiShape]>, ret: Option<&ExportRet>) -> Result<ExportPlan, String> {
     let recorded = params.ok_or_else(|| mismatch(f, "the parameters", &f.ret, "not recorded"))?;
     if recorded.len() != f.params.len() {
@@ -157,7 +116,6 @@ pub(super) fn plan_export(f: &HostFn, params: Option<&[AbiShape]>, ret: Option<&
             other => RetPlan::Block(other.clone()),
         }),
         (Some(ExportRet::Result(s, AbiShape::Str)), true) if ok(s) => Some(RetPlan::Unwrap(s.clone())),
-        // #4376: the adapter returns the ok value itself and traps on err.
         (Some(ExportRet::OkValue(s)), true) if ok(s) => match s {
             AbiShape::Int => Some(RetPlan::Scalar(Marshal::Int)),
             AbiShape::Float => Some(RetPlan::Scalar(Marshal::Float)),
@@ -178,7 +136,6 @@ pub(super) fn plan_export(f: &HostFn, params: Option<&[AbiShape]>, ret: Option<&
     Ok(ExportPlan { params, ret })
 }
 
-/// The recorded shape a scalar marshal kind travels as.
 pub(super) fn shape_of_marshal(m: Marshal) -> AbiShape {
     match m {
         Marshal::Int => AbiShape::Int,
@@ -189,12 +146,10 @@ pub(super) fn shape_of_marshal(m: Marshal) -> AbiShape {
     }
 }
 
-/// The JS shape literal of a scalar marshal kind.
 pub(super) fn shape_literal(m: Marshal) -> String {
     shape_js(&shape_of_marshal(m))
 }
 
-/// The shape as the JS object literal the value helpers read.
 fn shape_js(s: &AbiShape) -> String {
     match s {
         AbiShape::Int => r#"{k:"int"}"#.to_string(),
@@ -213,8 +168,6 @@ fn shape_js(s: &AbiShape) -> String {
     }
 }
 
-/// The TypeScript type of a shape. `top` marks a return slot, where `Unit`
-/// is `void`.
 fn ts_shape(s: &AbiShape, top: bool) -> String {
     match s {
         AbiShape::Int | AbiShape::Float => "number".to_string(),
@@ -242,7 +195,6 @@ fn ts_marshal(m: Marshal) -> &'static str {
     }
 }
 
-/// The `.d.ts` line of an export.
 pub(super) fn export_dts(f: &HostFn, plan: &ExportPlan, entry: Entry) -> String {
     let params: Vec<String> = f
         .params
@@ -266,9 +218,6 @@ pub(super) fn export_dts(f: &HostFn, plan: &ExportPlan, entry: Entry) -> String 
     };
     let ret = if entry == Entry::Async { format!("Promise<{ret}>") } else { ret };
     let params = params.join(", ");
-    // A name the target grammar reserves (`delete`, `default`, a backticked
-    // `let`) cannot be a declaration's binding, so it is declared under the
-    // glue's own `$` spelling and exported by its name (#4943).
     if super::js_reserved(&f.name) {
         format!("declare function {}({params}): {ret};\nexport {{ {} as {} }};\n", super::glue_binding(&f.name), super::glue_binding(&f.name), f.name)
     } else {
@@ -276,14 +225,6 @@ pub(super) fn export_dts(f: &HostFn, plan: &ExportPlan, entry: Entry) -> String 
     }
 }
 
-/// The wrapper for one export: the shape constants it reads, then the
-/// function. A block argument the CALLEE owns (the recorded ownership) is
-/// its to release; a borrowed one is released here after the call, with
-/// the children it was the last owner of.
-///
-/// `idx` is the wrapper's position among the glue's wrappers: its shape
-/// constants are `S<idx>p<i>` / `S<idx>r`, glue names that carry no source
-/// spelling (#4943).
 pub(super) fn wrapper_js(f: &HostFn, idx: usize, sig: &WasmSig, owned: &[bool], plan: &ExportPlan, entry: Entry) -> Result<String, String> {
     let mut consts = String::new();
     let mut shape_const = |key: String, s: &AbiShape| {
@@ -293,9 +234,6 @@ pub(super) fn wrapper_js(f: &HostFn, idx: usize, sig: &WasmSig, owned: &[bool], 
     };
     let (mut pre, mut args, mut post) = (Vec::new(), Vec::new(), Vec::new());
     for (i, pp) in plan.params.iter().enumerate() {
-        // The wrapper's parameters are the glue's `$<i>`, never the source
-        // names: `default`, `new` or `instance` would otherwise be a syntax
-        // error or shadow the binding the body reads (#4943).
         let p = format!("${i}");
         let v = *sig.params.get(i).ok_or_else(|| format!("export `{}` has fewer wasm params than declared", f.name))?;
         let callee_owns = owned.get(i).copied().unwrap_or(false);
@@ -344,10 +282,7 @@ pub(super) fn wrapper_js(f: &HostFn, idx: usize, sig: &WasmSig, owned: &[bool], 
             consts.push_str(&format!("const {c} = {res};\n"));
             format!("    return takeResult({call}, {c}, \"{}\");\n", f.name)
         }
-        // Two results in the address width: i32 numbers on wasm32, BigInts
-        // on memory64, so both become numbers here.
         (RetPlan::Region, _) => format!("    const [ptr, len] = {call};\n    return [Number(ptr), Number(len)];\n"),
-        // One result in the address width (#4519): a number either way.
         (RetPlan::RegionAddress, _) => format!("    return Number({call});\n"),
     };
     let names: Vec<String> = (0..plan.params.len()).map(|i| format!("${i}")).collect();
@@ -360,15 +295,11 @@ pub(super) fn wrapper_js(f: &HostFn, idx: usize, sig: &WasmSig, owned: &[bool], 
     }
     let names = names.join(", ");
     Ok(match entry {
-        // One call in the instance at a time (#3353): the body runs when the
-        // calls before it have settled.
         Entry::Async => format!("\n{consts}function {}({names}) {{\n  return serial(async () => {{\n{inner}  }});\n}}\n", super::glue_binding(&f.name)),
         _ => format!("\n{consts}function {}({names}) {{\n{inner}}}\n", super::glue_binding(&f.name)),
     })
 }
 
-/// Is `ty` (an export's param or visible return) carried by the wasm value
-/// alone, so the host needs neither the allocator nor the release?
 pub(super) fn scalar_only(ty: &Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit)
 }

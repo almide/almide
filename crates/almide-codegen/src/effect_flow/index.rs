@@ -1,14 +1,11 @@
-//! Which function a name calls, and the per-type pools of untracked values.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use almide_ir::*;
 use almide_lang::types::{Ty, TypeConstructorId};
+use almide_base::intern::Sym;
 use super::graph::{FnIx, Graph, NodeId};
 use super::scan::may_hold_fn;
 
-/// One function scope: a scanned fn, or the pseudo-scope a variable table's
-/// top-level `let`s are evaluated in.
 pub(super) struct FnInfo<'a> {
     pub func: Option<&'a IrFunction>,
     /// Key in the effect map: the bare name at the root, `module.name` in a module.
@@ -31,10 +28,7 @@ pub(super) struct Index<'a> {
     pub toplets: Vec<HashMap<VarId, NodeId>>,
     /// The pseudo-scope of each variable table.
     pub top_scope: Vec<FnIx>,
-    /// Per variable table: is it a stdlib module's (bundled, no package
-    /// identity)? Its functions carry their declarations' categories.
     stdlib_table: Vec<bool>,
-    /// Per variable table: the module's name (empty for the root program).
     table_module: Vec<String>,
 }
 
@@ -85,12 +79,10 @@ impl<'a> Index<'a> {
         f
     }
 
-    /// Is `f` a function of a stdlib module the program carries?
     pub(crate) fn is_stdlib_fn(&self, f: FnIx) -> bool {
         self.stdlib_table.get(self.fns[f].table).copied().unwrap_or(false)
     }
 
-    /// The stdlib module whose variable table `table` is, if it is one's.
     pub(crate) fn stdlib_module(&self, table: usize) -> Option<&str> {
         self.stdlib_table.get(table).copied().unwrap_or(false).then(|| self.table_module[table].as_str())
     }
@@ -107,35 +99,15 @@ pub(super) fn var_name(vt: &VarTable, id: VarId) -> String {
     vt.entries.get(id.0 as usize).map_or_else(|| format!("v{}", id.0), |v| v.name.to_string())
 }
 
-/// One pool of untracked fn values: every value escaped at one fn type.
 struct Pool {
-    /// The type, aliases expanded and `effect` slots in carrier form; it may
-    /// hold type variables (an escape or a read inside a generic body).
     ty: Ty,
-    /// No type variable or unknown in `ty`.
     exact: bool,
     w: NodeId,
     r: NodeId,
 }
 
-/// The pools of untracked fn values, one per fn type. Before #4151 a pool
-/// was one per arity, so every escaped closure of one argument was read
-/// back by every call of an untracked one-argument value — an `effect`
-/// handler stored in a list was charged to a pure middleware chain over
-/// `(Handler) -> Handler`. A pool became one per signature, but a read whose
-/// type held a type variable still read every signature of its arity: the
-/// heap's `(h.cmp)(a, b)` at `(A, A) -> Int` was charged with an
-/// `effect (Float, Float) -> Unit` handler the program stored in a record
-/// (#4522). A read now sees the pools whose type it could be an instance
-/// of ([`may_match`]): a value read at `(A, A) -> Int` was escaped at some
-/// `(X, X) -> Int`, never at a type that returns something else. Two exact
-/// types see each other only when equal, as before. Nodes are made on first
-/// use; [`Pools::finish`] wires the reads that span pools.
 pub(super) struct Pools {
-    /// Values escaped at a type that is not a fn type (a type variable, an
-    /// unknown): any read may see them.
     wild_w: NodeId,
-    /// A read at a type that is not a fn type: sees every pool.
     read_all: NodeId,
     pools: RefCell<HashMap<String, Pool>>,
 }
@@ -149,13 +121,10 @@ impl Pools {
         Pools { wild_w, read_all, pools: RefCell::new(HashMap::new()) }
     }
 
-    /// The pool of fn type `ty` (made on first use); `None` when `ty` is not
-    /// a fn type.
     fn pool(&self, g: &mut Graph, ty: &Ty) -> Option<(NodeId, NodeId)> {
         let Ty::Fn { params, ret, is_effect } = peel(ty) else { return None };
         let arity = params.len();
         let sig = Ty::Fn { params, ret, is_effect };
-        // An expansion too deep to follow is any fn of the arity.
         let ty = expand(&sig, 0).unwrap_or_else(|| Ty::Fn { params: vec![Ty::Unknown; arity], ret: Box::new(Ty::Unknown), is_effect: false });
         let key = ty.display();
         if let Some(p) = self.pools.borrow().get(&key) {
@@ -186,7 +155,6 @@ impl Pools {
     pub fn finish(&self, g: &mut Graph) {
         let pools = self.pools.borrow();
         let mut all: Vec<&Pool> = pools.values().collect();
-        // Edge order follows the pools' types, not the map's iteration.
         all.sort_by_key(|p| p.r);
         for read in &all {
             for write in &all {
@@ -198,51 +166,94 @@ impl Pools {
     }
 }
 
-/// May a value of type `a` also have type `b`: the two unify once every type
-/// variable and unknown is free to be anything (each occurrence on its own,
-/// which only adds pairs). An `effect` slot's carrier `Result[B, String]`
-/// meets a plain `B` result too, as the checker's unify ignores the effect
-/// marker. A nominal type meets its structural form.
 fn may_match(a: &Ty, b: &Ty) -> bool {
-    fn open(t: &Ty) -> bool {
-        matches!(t, Ty::TypeVar(_) | Ty::Unknown | Ty::Never | Ty::OpenRecord { .. } | Ty::Union(_) | Ty::ConstParam { .. } | Ty::ConstValue { .. })
-    }
-    fn all(xs: &[Ty], ys: &[Ty]) -> bool {
-        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| may_match(x, y))
-    }
-    fn last(s: &str) -> &str {
-        s.rsplit_once('.').map_or(s, |(_, n)| n)
-    }
-    fn carried(t: &Ty) -> &Ty {
-        match t {
-            Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 && args[1] == Ty::String => &args[0],
-            _ => t,
+    Binds::default().may_match(a, b)
+}
+
+#[derive(Default)]
+struct Binds {
+    left: Vec<(Sym, Ty)>,
+    right: Vec<(Sym, Ty)>,
+}
+
+impl Binds {
+    fn may_match(&mut self, a: &Ty, b: &Ty) -> bool {
+        if let Some(met) = self.bound(a, b) {
+            return met;
+        }
+        match (a, b) {
+            _ if open(a) || open(b) => true,
+            (Ty::Named(x, xs), Ty::Named(y, ys)) => last(x.as_str()) == last(y.as_str()) && self.all(xs, ys),
+            (Ty::Named(..), _) => self.named(a, b, true),
+            (_, Ty::Named(..)) => self.named(b, a, false),
+            (Ty::Fn { params: p, ret: r, .. }, Ty::Fn { params: q, ret: s, .. }) => self.all(p, q) && self.results(r, s),
+            (Ty::Applied(c, xs), Ty::Applied(d, ys)) => c == d && self.all(xs, ys),
+            (Ty::Tuple(xs), Ty::Tuple(ys)) => self.all(xs, ys),
+            (Ty::Record { fields: f }, Ty::Record { fields: g }) => {
+                f.len() == g.len() && f.iter().all(|(n, t)| g.iter().any(|(m, u)| n == m && self.may_match(t, u)))
+            }
+            (Ty::Variant { name: x, .. }, Ty::Variant { name: y, .. }) => last(x.as_str()) == last(y.as_str()),
+            (Ty::Int | Ty::Int64, Ty::Int | Ty::Int64) | (Ty::Float | Ty::Float64, Ty::Float | Ty::Float64) => true,
+            _ => std::mem::discriminant(a) == std::mem::discriminant(b) && a.children().is_empty() && b.children().is_empty(),
         }
     }
-    match (a, b) {
-        _ if open(a) || open(b) => true,
-        (Ty::Named(x, xs), Ty::Named(y, ys)) => last(x.as_str()) == last(y.as_str()) && all(xs, ys),
-        (Ty::Named(..), _) | (_, Ty::Named(..)) => true,
-        (Ty::Fn { params: p, ret: r, .. }, Ty::Fn { params: q, ret: s, .. }) => {
-            all(p, q) && (may_match(r, s) || may_match(carried(r), s) || may_match(r, carried(s)))
+
+    fn bound(&mut self, a: &Ty, b: &Ty) -> Option<bool> {
+        let (seen, v, other) = match (a, b) {
+            (Ty::TypeVar(v), _) => (&mut self.left, v, b),
+            (_, Ty::TypeVar(v)) => (&mut self.right, v, a),
+            _ => return None,
+        };
+        Some(match seen.iter().find(|(w, _)| w == v) {
+            Some((_, first)) => may_match(first, other),
+            None => {
+                seen.push((*v, other.clone()));
+                true
+            }
+        })
+    }
+
+    fn named(&mut self, named: &Ty, other: &Ty, named_left: bool) -> bool {
+        match super::scan::aliases::target(named) {
+            Some(t) if named_left => self.may_match(&t, other),
+            Some(t) => self.may_match(other, &t),
+            None => matches!(other, Ty::Record { .. } | Ty::Variant { .. }),
         }
-        (Ty::Applied(c, xs), Ty::Applied(d, ys)) => c == d && all(xs, ys),
-        (Ty::Tuple(xs), Ty::Tuple(ys)) => all(xs, ys),
-        (Ty::Record { fields: f }, Ty::Record { fields: g }) => {
-            f.len() == g.len() && f.iter().all(|(n, t)| g.iter().any(|(m, u)| n == m && may_match(t, u)))
-        }
-        (Ty::Variant { name: x, .. }, Ty::Variant { name: y, .. }) => last(x.as_str()) == last(y.as_str()),
-        (Ty::Int | Ty::Int64, Ty::Int | Ty::Int64) | (Ty::Float | Ty::Float64, Ty::Float | Ty::Float64) => true,
-        _ => std::mem::discriminant(a) == std::mem::discriminant(b) && a.children().is_empty() && b.children().is_empty(),
+    }
+
+    fn results(&mut self, r: &Ty, s: &Ty) -> bool {
+        let (left, right) = (self.left.len(), self.right.len());
+        [(r, s), (carried(r), s), (r, carried(s))].into_iter().any(|(x, y)| {
+            self.left.truncate(left);
+            self.right.truncate(right);
+            self.may_match(x, y)
+        })
+    }
+
+    fn all(&mut self, xs: &[Ty], ys: &[Ty]) -> bool {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.may_match(x, y))
     }
 }
 
-/// A type that is (an `Option`/`Result` of) a bare type variable.
+fn open(t: &Ty) -> bool {
+    matches!(t, Ty::TypeVar(_) | Ty::Unknown | Ty::Never | Ty::OpenRecord { .. } | Ty::Union(_) | Ty::ConstParam { .. } | Ty::ConstValue { .. })
+}
+
+fn last(s: &str) -> &str {
+    s.rsplit_once('.').map_or(s, |(_, n)| n)
+}
+
+fn carried(t: &Ty) -> &Ty {
+    match t {
+        Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 && args[1] == Ty::String => &args[0],
+        _ => t,
+    }
+}
+
 pub(super) fn is_bare_typevar(ty: &Ty) -> bool {
     matches!(peel(ty), Ty::TypeVar(_))
 }
 
-/// `Option[F]` / `Result[F, E]` → `F`.
 fn peel(ty: &Ty) -> Ty {
     match ty {
         Ty::Applied(TypeConstructorId::Option | TypeConstructorId::Result, args) if !args.is_empty() => peel(&args[0]),
@@ -251,9 +262,6 @@ fn peel(ty: &Ty) -> Ty {
     }
 }
 
-/// A fn type with every alias expanded and every `effect (A) -> B` slot in
-/// its carrier form `(A) -> Result[B, String]` (the form a named `effect fn`
-/// value has); `None` when the type nests too deep to follow.
 fn expand(ty: &Ty, depth: usize) -> Option<Ty> {
     if depth > 32 {
         return None;

@@ -1,15 +1,3 @@
-// launch — the PATH a program was launched with (#4844, C-459).
-//
-// A command name without a `/` runs the program the LAUNCH `PATH` finds, on
-// native and on the embedded wasm host alike. `env.set("PATH", ..)` changes
-// what `env.get` answers, never which program a name runs: the native spawn
-// used to resolve the name through the process `PATH` at spawn time, which
-// `env.set` rewrites, so a program granted `[permissions] proc = ["ls"]`
-// could put its own `ls` first and run it. The value is taken once, the first
-// time a spawn or a native `env.set` / `env.remove` asks for it, which is
-// before the program can have changed it. The embedded host's `PATH` is its
-// own process's, which the guest's env overlay never writes.
-
 /// The launch `PATH`, captured on first use.
 pub fn almide_rt_launch_path() -> Option<&'static std::ffi::OsStr> {
     static LAUNCH: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();

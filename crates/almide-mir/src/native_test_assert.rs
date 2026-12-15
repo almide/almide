@@ -1,6 +1,3 @@
-//! Test assertion identities and diagnostics. Only the frontend's remaining
-//! builtin assert calls are outlined: ordinary-function controlled aborts have
-//! already been desugared and must not acquire libtest unwind semantics.
 use almide_ir::{visit_mut::{walk_expr_mut, IrMutVisitor}, *};
 use almide_lang::{intern::{sym, Sym}, types::Ty};
 use std::{cell::RefCell, collections::{BTreeMap, BTreeSet}};
@@ -33,12 +30,9 @@ impl IrMutVisitor for Outline<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         walk_expr_mut(self, e);
         let IrExprKind::Call { target: CallTarget::Named { name }, args, type_args } = &e.kind else { return; };
-        // The frontend has already lowered equality assertions to a lazy
-        // diagnostic message and this primitive assert call.
         if !type_args.is_empty() || name.as_str() != "assert" || !matches!(args.len(), 1 | 2) { return; }
         let builtin = *name;
         let mut args = args.clone();
-        // The message of assert(condition, message) is evaluated only on failure.
         let condition = if builtin.as_str() == "assert" && args.len() == 2 { Some(args.remove(0)) } else { None };
         let diagnostic = Diagnostic { message: condition.is_some(), line: e.span.as_ref().map(|s| s.line as usize) };
         let mut ordinal = self.used.len();
@@ -55,9 +49,6 @@ impl IrMutVisitor for Outline<'_> {
             kind: IrExprKind::Var { id: p.var }, ty: p.ty.clone(), span: e.span, def_id: None,
         }).collect();
         let body = if condition.is_some() {
-            // The caller has selected the failing arm. Keep the diagnostic
-            // itself as Die's checked operand, so rendering never reads an
-            // argument that MIR considered dead after building another text.
             let handle = IrExpr { kind: IrExprKind::Call {
                 target: CallTarget::Module { module: sym("prim"), func: sym("handle"), def_id: None },
                 args: operands, type_args: Vec::new(),
@@ -88,9 +79,6 @@ impl IrMutVisitor for Outline<'_> {
     }
 }
 
-/// Called only at the outlined body's checked Die branch. Comparing values
-/// and choosing that branch remains ordinary certified MIR; Rust formatting
-/// and unwinding are trusted native harness operations.
 pub(crate) fn failure(func: &crate::MirFunction, message: crate::ValueId) -> Option<String> {
     DIAGNOSTICS.with(|s| {
         let table = s.borrow();

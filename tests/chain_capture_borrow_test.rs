@@ -1,11 +1,3 @@
-//! A list-combinator callback the stream-fusion pass inlines is a SCOPE, not a
-//! closure (#2278, the residue of #2069): fusion runs before the borrow pass,
-//! so a `&T` / `&str` / `&[T]` param the callback only reads stays borrowed,
-//! and the chain step renders without `move` and without a `__cap` bind —
-//! it borrows what it reads for the chain's duration. A closure that
-//! outlives its call (returned, handed to a user fn's fn-typed slot, the
-//! fallible `!` twin) still captures, and its captures still own. Both legs
-//! print the same thing.
 use std::process::Command;
 
 const PROGRAM: &str = r#"type Table = { names: List[String], sizes: List[Int] }
@@ -64,8 +56,6 @@ fn an_inlined_chain_callback_borrows_the_param_it_reads() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let rust = String::from_utf8_lossy(&out.stdout).into_owned();
 
-    // Every combinator family: the param stays `&T`, the step is a plain
-    // borrowing closure — no `move`, no `__cap` bind, no clone of `t`.
     for (name, sig) in [
         ("mapped", "pub fn mapped(t: &Table)"),
         ("filtered", "pub fn filtered(t: &Table, k: i64)"),
@@ -79,20 +69,10 @@ fn an_inlined_chain_callback_borrows_the_param_it_reads() {
         assert!(!s.contains("move |"), "{name} step must not move:\n{s}");
         assert!(!s.contains("__almide_ir2_cap_"), "{name} step must not bind a capture:\n{s}");
     }
-    // A step that returns the param per element clones it there whether
-    // the param is owned or not, so the param stays borrowed.
     let s = fn_sig_and_body(&rust, "each");
     assert!(s.starts_with("pub fn each(t: &Table)") && s.contains("t.clone()"), "{s}");
-    // A single-use local read inside a chain step (the source of a nested
-    // chain whose predicate only compares) is borrowed there — never moved:
-    // the step runs per element, and a move out of a captured variable is
-    // E0507 (tools/almide-gates hit it).
     let s = fn_sig_and_body(&rust, "counts");
     assert!(s.contains("(all).iter()") || s.contains("all.clone()"), "the captured local must not move:\n{s}");
-    // A closure that outlives its call captures, and the capture owns. A
-    // lambda handed to a user fn's fn-typed slot the callee only CALLS is a
-    // scope too (#2288): `twice(f: &dyn Fn)` borrows it, so `t` stays `&Table`
-    // and the lambda is passed as `&|i| …` — no `Rc::new`, no `move`.
     assert!(fn_sig_and_body(&rust, "saved").starts_with("pub fn saved(t: Table)"), "{}", fn_sig_and_body(&rust, "saved"));
     let s = fn_sig_and_body(&rust, "applied");
     assert!(s.starts_with("pub fn applied(t: &Table)") && s.contains("twice(&|i|") && !s.contains("Rc::new"), "{s}");

@@ -1,14 +1,3 @@
-//! #5165: a top-level `let` of a recursive variant whose list field holds a
-//! boxed field crashed the standard native codegen's binary before `main`.
-//! The compiler marks every top-level value by cloning it inside a marking
-//! window, where `AlmideList::clone` clones each element and drops the clone
-//! at once; inside an `AlmideBox` clone walk, a nested box clone returns a
-//! cell its queued step has not written yet, so that drop ran the drop glue
-//! over uninitialised memory. A box dropped during a clone walk is now freed
-//! after the walk has written every cell. `almide build` of these programs
-//! takes the verified render, so the standard codegen's Rust (`almide emit`)
-//! is built here directly, optimised as a `--release` build is, and compared
-//! with `--target wasm`.
 use std::path::Path;
 use std::process::Command;
 
@@ -16,7 +5,6 @@ fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| format!("{}/target/release/almide", env!("CARGO_MANIFEST_DIR")))
 }
 
-/// The optimised standard codegen's stdout for `source`, and wasm's.
 fn standard_and_wasm(source: &Path) -> (String, String) {
     let emitted = Command::new(almide_bin()).arg("emit").arg(source).output().unwrap();
     assert!(emitted.status.success(), "{}", String::from_utf8_lossy(&emitted.stderr));

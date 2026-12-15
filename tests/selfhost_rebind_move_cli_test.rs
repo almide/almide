@@ -1,23 +1,9 @@
-//! `x = f(x, …)` hands the dying `x` to `f` on the PRODUCT route: `almide run
-//! --target wasm`, the path the stdlib inspection measures on GCE.
-//!
-//! The in-process gate (crates/almide-wasm/tests/http_status_rebind.rs) ran
-//! 200 steps and measured 3 B/step, while the CLI copied the whole list every
-//! step. Both routes lower the same IR, so the route was not the cause: the loop
-//! bound was. A counted `while i < LIT` with LIT >= 1024 goes through the
-//! unrolled fast lane (unroll.rs), which lowered its body statement by statement
-//! and skipped the block walk that finds a rebind's move-in. So `x = st(x, c)`
-//! shared `x` into the call, the callee met refcount 2, and its `list.set`
-//! copied. These probes run through the binary at both a rolled and an unrolled
-//! bound, with the other argument a call (`a1()`), the shape the inspection
-//! passes.
 use std::process::Command;
 
 fn almide() -> Command {
     Command::new(env!("CARGO_BIN_EXE_almide"))
 }
 
-/// stdout and the bytes the module requested from `$alloc`.
 fn run_counted(src: &str) -> (String, u64) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("rebind.almd");
@@ -60,8 +46,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-// with_headers puts the body's Content-Type first (row 11e), so the response
-// holds 2001 headers.
 fn http_status(steps: u32) -> String {
     format!(
         "import http
@@ -81,8 +65,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// Bytes per step over the zero-step program; a copy of the 2000-slot list
-/// is 8000 bytes at least, a fresh status string a handful.
 fn per_step(shape: fn(u32) -> String, steps: u32, want: &str, base_want: &str) -> u64 {
     let (out0, base) = run_counted(&shape(0));
     assert_eq!(out0, base_want);
@@ -107,8 +89,6 @@ fn an_http_status_rebind_moves_the_dying_response_at_rolled_and_unrolled_bounds(
     }
 }
 
-/// Value semantics inside the unrolled lane: an alias taken before a rebind
-/// keeps the old status, on both legs.
 const ALIAS: &str = r#"import http
 
 fn a1() -> Int = 201
@@ -141,10 +121,6 @@ fn an_alias_kept_across_unrolled_rebinds_keeps_its_status_on_both_legs() {
     assert_eq!(String::from_utf8_lossy(&native.stdout), want, "native");
 }
 
-/// The TAIL-CALL shape: the dying `x` is a PARAM whose last read is the
-/// argument of a consuming call inside the self tail call. The inner call
-/// runs before the tail transfer releases the frame, so a shared `x` meets
-/// its callee at refcount 2 and `list.set` copies.
 fn user_tail(depth: u32) -> String {
     format!(
         "fn a1() -> Int = 201
@@ -195,9 +171,6 @@ fn an_http_status_tail_call_moves_its_dying_param_into_the_inner_call() {
     }
 }
 
-/// Value semantics in the tail shape: the caller's `x0`, an alias the frame
-/// keeps in a later argument, and an element read before the call all keep
-/// the old values, on both legs.
 const TAIL_ALIAS: &str = r#"import http
 
 fn a1() -> Int = 201

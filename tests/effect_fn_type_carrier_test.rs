@@ -1,17 +1,3 @@
-//! #2664: after lowering, no `effect (A) -> B` fn TYPE survives anywhere a
-//! backend reads a type. `normalize_effect_fn_types` rewrites the slot to its
-//! carrier `(A) -> Result[B, String]`, but it covered expression, param,
-//! return, field and var-table types only: a `let`'s declared type (on the
-//! STATEMENT), a pattern binder's type and a call's type arguments kept the
-//! effect form while the value bound there was the carrier. The structural
-//! wasm leg interns fn signatures by type, so one value got two signatures and
-//! the program was refused (`ty-mismatch:Fn`) — every program in which an
-//! effect fn value flowed through a declared fn type.
-//!
-//! The second test runs the shape the spec corpus cannot hold: a TOP-LEVEL
-//! `let app = http.wrap(...)`. The incumbent leg walls a top-level handler, so
-//! as a spec fixture it would be a new walled-real row; here it is held to
-//! native on the structural leg, which serves it since this fix.
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::lexer::Lexer;
@@ -30,7 +16,6 @@ fn lower(input: &str) -> almide::ir::IrProgram {
     lower_program(&prog, &checker.env, &checker.type_map)
 }
 
-/// Every JSON path under `v` holding a `Ty::Fn` with `is_effect: true`.
 fn effect_fn_types(v: &serde_json::Value, path: &str, out: &mut Vec<String>) {
     match v {
         serde_json::Value::Object(m) => {
@@ -83,8 +68,6 @@ effect fn main() -> Unit = {
 fn no_effect_fn_type_survives_lowering() {
     let ir = lower(PROGRAM);
     let mut hits = Vec::new();
-    // `def_table` is the declaration record (the checker's spelling of each
-    // definition), read by name mangling only — never typed from by a backend.
     let parts = [
         ("functions", serde_json::to_value(&ir.functions).unwrap()),
         ("top_lets", serde_json::to_value(&ir.top_lets).unwrap()),
@@ -142,13 +125,6 @@ fn top_level_wrapped_router_runs_on_the_structural_leg() {
     }
 }
 
-/// A stdlib call slot typed by an ALIAS of an effect fn type (`http.wrap`'s
-/// `handler: HttpHandler`) receiving a pure lambda through an `if`, a `match`
-/// or a block. A lambda written straight in the slot is checked as an effect
-/// body; one reached through a branch types pure and needs the call-site
-/// `ok(...)` adapter, which matched the slot only when it was spelled as a
-/// literal `effect (A) -> B` — the alias kept native rustc and the wasm leg
-/// on two different closure types.
 const BRANCHED_HANDLER_ARGS: &str = r#"import http
 
 effect fn hit(h: HttpHandler) -> String = http.body(h(http.new_request("GET", "/", "", []))!)
@@ -192,15 +168,6 @@ fn branched_lambdas_into_an_aliased_effect_slot_run_on_both_legs() {
     }
 }
 
-/// The arms of one branch disagree: one is already an effect handler (a call
-/// returning `HttpHandler`), the other a pure lambda. The branch as a whole
-/// types as the effect handler, so the whole-value adapter never fired and the
-/// pure arm reached the slot unwrapped (rustc E0308: expected `Result<..>`,
-/// found `AlmideHttpResponse`; the wasm leg walled `ty-mismatch`). Every
-/// route a value reaches an effect slot by is held here: a stdlib call (`if`,
-/// `match`, a block's tail), a `let` annotated by the alias, a same-module user
-/// fn, and a fn of another user module. A block handed to a user fn's
-/// borrowed fn param yields the closure handle, which the borrow derefs.
 const MIXED_ARM_HOOKS: &str = r#"import http
 
 effect fn hit(h: HttpHandler) -> String = http.body(h(http.new_request("GET", "/", "", []))!)
@@ -258,9 +225,6 @@ fn mixed_effect_and_pure_arms_into_an_effect_slot_run_on_both_legs() {
     }
 }
 
-/// Run `src` on both legs and hold each to `expected`. Both legs run before
-/// anything is asserted, and a failure names every leg that went wrong, so a
-/// native failure cannot hide what the wasm leg did.
 fn runs_on_both_legs(src: &str, expected: &str) {
     let bin = std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string());
     let dir = tempfile::tempdir().unwrap();
@@ -283,14 +247,6 @@ fn runs_on_both_legs(src: &str, expected: &str) {
     assert!(wrong.is_empty(), "expected {expected:?} on both legs:\n{}", wrong.join("\n"));
 }
 
-/// A pure lambda reaching an effect-closure type through DATA, not as a call
-/// argument or a branch arm: inside `some` / `ok`, a list, tuple, record or
-/// map literal, the fallback of `??`, or returned from a callback whose
-/// expected return holds a handler (`option.unwrap_or_else(x, () => (req) =>
-/// …)`). The expected type never reached the lambda, so it typed pure while
-/// the slot it filled was the carrier — check passed and rustc refused
-/// (E0308 `expected Result<AlmideHttpResponse, String>`), the wasm leg walled.
-/// Minimized from the stdlib inspection's parity fuzz, plus #3749's list case.
 const HANDLERS_THROUGH_DATA: &str = r#"import http
 
 type Boxed = { name: String, h: HttpHandler }
@@ -330,9 +286,6 @@ fn pure_lambdas_reaching_an_effect_type_through_data_run_on_both_legs() {
     runs_on_both_legs(HANDLERS_THROUGH_DATA, "abcdefghib\n");
 }
 
-/// #3749: a lambda nested in another lambda whose declared type returns an
-/// effect closure — the documented middleware spelling `(next) => (x) => …
-/// next(x)! …` — against a `let` annotation and against a user fn's param.
 const NESTED_MIDDLEWARE_3749: &str = r#"type H = effect (Int) -> Int
 fn wrap(h: H, m: (H) -> H) -> H = m(h)
 effect fn main() -> Unit = {
@@ -348,14 +301,6 @@ fn nested_middleware_lambdas_take_the_declared_effect_type() {
     runs_on_both_legs(NESTED_MIDDLEWARE_3749, "41\n41\n");
 }
 
-/// The expected type of a GENERIC call's result flows back into the
-/// arguments that produce it: `map.get(m, k) ?? d` in a `HttpHandler` slot
-/// makes `V` the handler, so the map literal's value lambdas and the default
-/// are effect closures; `map.values(m)` in a `List[HttpMiddleware]` slot does
-/// the same for `m`'s values; and a `let` annotation reaches through a pipe
-/// into `list.map`'s callback (#3749's curried middleware built per index).
-/// The map shapes passed check and died in native lowering with "internal
-/// type resolution failed"; the pipe was refused with E001.
 const HANDLERS_THROUGH_GENERIC_RETURNS: &str = r#"import http
 
 effect fn hit(h: HttpHandler) -> String = http.body(h(http.new_request("GET", "/p", "", []))!)
@@ -375,12 +320,6 @@ fn effect_lambdas_shaped_through_a_generic_return_run_on_both_legs() {
     runs_on_both_legs(HANDLERS_THROUGH_GENERIC_RETURNS, "abcd11\n");
 }
 
-/// The other side of the generic-return flow: an argument that already holds
-/// PURE closures (an unannotated `let m = ["k": (req) => …]`) decides the
-/// generic, so the expected result does not turn a later lambda into an
-/// effect closure that `m`'s values are not (E001); the whole value is
-/// adapted at the effect slot. Plus the same flow through `??`, `get_or`,
-/// `map.get`, a fold's init and a `Result`.
 const GENERIC_RETURNS_DECIDED_BY_DATA: &str = r#"import http
 
 effect fn hit(h: HttpHandler) -> String = http.body(h(http.new_request("GET", "/p", "", []))!)

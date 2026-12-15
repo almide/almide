@@ -1,11 +1,3 @@
-//! `<>` generics are the single most likely transcription slip for an LLM
-//! trained on Rust/TS/Java — and CHEATSHEET's "Common mistakes" block
-//! predicts exactly this spelling. The steer must fire in EVERY position the
-//! mistake appears (#1736): the declaration head (`fn id<T>(x: T)` — the
-//! highest-frequency form), the type annotation (`let xs: List<Int> = []`),
-//! and the expression position that was already wired. A generic
-//! "expected token" fallback names no fix and costs the writer a retry.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

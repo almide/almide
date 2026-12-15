@@ -1,11 +1,3 @@
-//! #2485: `env.args()` is argv[1..] VERBATIM on every leg. A `--` among the
-//! program's arguments belongs to the program: `almide run app.almd -- a -- b`
-//! consumes its own separator (clap) and forwards `a -- b`, and a built binary
-//! run as `./p a -- b` sees exactly that. The native runtime used to search
-//! argv for a `--` and drop everything through it — a leftover from a launch
-//! shape that no longer exists — so `./p a -- b` answered `["b"]` where the
-//! wasm legs (WASI args_get, argv[0] skipped) answered `["a", "--", "b"]`.
-//! C-118's statement ("only the real program args") is the promise this pins.
 use std::path::Path;
 use std::process::Command;
 
@@ -42,12 +34,10 @@ fn a_program_argument_spelled_double_dash_reaches_env_args_on_every_leg() {
     std::fs::write(&source, SOURCE).expect("source");
     let want = "[\"a\", \"--\", \"b\"]\n";
 
-    // `almide run`: the CLI's own `--` is consumed, the program's is forwarded.
     let mut run = almide();
     run.arg("run").arg(&source).args(["--", "a", "--", "b"]);
     assert_eq!(stdout_of(run), want, "almide run -- a -- b (native)");
 
-    // A built binary sees its argv with nothing removed.
     let native = dir.path().join("native");
     let mut build = almide();
     build.arg("build").arg(&source).arg("-o").arg(&native);

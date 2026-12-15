@@ -1,11 +1,3 @@
-//! #2010 — the last shapes off the bump graveyard: closure envs (ruling B,
-//! the drop glue named in the env payload), C-319 cells (refcounted, one
-//! credit per capturing env), the self-assign through a module call, and
-//! Value blocks (tagged payload glue). Each row builds and drops the shape
-//! per iteration and pins a FLAT high-water mark across N=1000 vs N=8000
-//! (C-066: the structural leg reclaims what native frees). On the develop
-//! build before this change the rows grew 48 / 128 / 64 / 1968 B per round.
-
 mod harness;
 use harness::run_wasm;
 
@@ -31,8 +23,6 @@ fn looped(n: u32, prelude: &str, body: &str) -> String {
     )
 }
 
-/// A closure capturing a fresh string, built and called per round: the env
-/// block and its captured handle are released through the env's own glue.
 #[test]
 fn a_closure_env_releases_its_captures() {
     flat(
@@ -49,9 +39,6 @@ fn a_closure_env_releases_its_captures() {
     );
 }
 
-/// A closure handed to a fn that calls it in TAIL position: the param the
-/// exit plan releases cannot ride a frame-replacing jump, so the call is a
-/// plain one and the env is released at the callee's epilogue.
 #[test]
 fn a_tail_called_closure_param_is_released() {
     flat(
@@ -68,9 +55,6 @@ fn a_tail_called_closure_param_is_released() {
     );
 }
 
-/// A C-319 cell captured and mutated by a closure: the cell is released
-/// with its last holder (the frame's exit, the env's glue), and every
-/// replaced occupant as it is replaced.
 #[test]
 fn a_captured_cell_is_released_with_its_last_holder() {
     flat(
@@ -87,8 +71,6 @@ fn a_captured_cell_is_released_with_its_last_holder() {
     );
 }
 
-/// `s = string.to_upper(s)` / `t = set.insert(t, x)`: a module call never
-/// spends the var's credit, so the old occupant is released by the assign.
 #[test]
 fn a_self_assign_through_a_module_call_releases_the_old_value() {
     flat(
@@ -105,9 +87,6 @@ fn a_self_assign_through_a_module_call_releases_the_old_value() {
     );
 }
 
-/// Value blocks and Map[String, Value] values: every Value arm (merge, pick,
-/// omit, get, set_path, remove_path, as_object) takes its own
-/// credit on what it shares, so the tagged glue releases each exactly once.
 #[test]
 fn value_blocks_release_their_payloads() {
     flat(

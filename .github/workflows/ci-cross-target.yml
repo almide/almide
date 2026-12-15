@@ -98,15 +98,15 @@ jobs:
       - name: Cache wasmtime tarball
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: wasmtime-v50.0.1-x86_64-linux.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          path: wasmtime-v51.0.1-x86_64-linux.tar.xz
+          key: wasmtime-v51.0.1-x86_64-linux
       - name: Install wasmtime
         run: |
           # Pinned + cached + retried. On a cache hit the tarball is already here,
           # so the per-IP-rate-limited release download runs at most once per key.
           # `-f` turns a 403 rate-limit body into a retry instead of a 92-byte
           # "not a tar archive". Bump VERSION and the cache key together.
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
           tar -xf "$TARBALL"
@@ -141,7 +141,14 @@ jobs:
             # bare non-zero command (the first exit 5) would end the whole loop.
             rust_code=0; $ALMIDE test "$f" > /dev/null 2>&1 || rust_code=$?
             # C-462: a listed INCOMPLETE program carries the flag (scripts/lib/incomplete-verification.sh).
-            wasm_code=0; $ALMIDE test "$f" --target wasm $(incomplete_flag test "$f") > /dev/null 2>&1 || wasm_code=$?
+            wasm_code=0; wasm_out=$($ALMIDE test "$f" --target wasm $(incomplete_flag test "$f") 2>&1) || wasm_code=$?
+
+            # A file whose calls are declared off wasm (`@targets`, E081) has no
+            # second lane to compare: it must still pass natively.
+            if [ "$rust_code" -eq 0 ] && wasm_targets_skip "$f" "$wasm_code" "$wasm_out"; then
+              echo "SKIP $f (declared off wasm by @targets; native passes)"
+              rust_pass=$((rust_pass + 1)); selected=$((selected - 1)); continue
+            fi
 
             if [ "$rust_code" -eq 0 ]; then rust_pass=$((rust_pass + 1)); else rust_fail=$((rust_fail + 1)); fi
             if [ "$wasm_code" -eq 0 ]; then wasm_pass=$((wasm_pass + 1)); else wasm_fail=$((wasm_fail + 1)); fi
@@ -246,11 +253,11 @@ jobs:
       - name: Cache wasmtime tarball
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: wasmtime-v50.0.1-x86_64-linux.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          path: wasmtime-v51.0.1-x86_64-linux.tar.xz
+          key: wasmtime-v51.0.1-x86_64-linux
       - name: Install wasmtime
         run: |
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
           tar -xf "$TARBALL"

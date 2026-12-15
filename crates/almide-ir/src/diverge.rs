@@ -1,42 +1,3 @@
-//! A diverging operand ends its expression: a target-independent IR rewrite.
-//!
-//! `panic(..)`, `process.exit(..)` and a user fn declared `-> Never` are typed
-//! `Never`. Written where a VALUE is evaluated — an interpolation part, an
-//! operand, a call argument, a list, tuple or record element — the operands to
-//! its left still run, left to right (C-192), and then the program aborts at it
-//! (C-219). The value the surrounding expression would have built is never
-//! built. Every leg had to give that expression a type anyway, and they could
-//! not (#3144):
-//!
-//! - native rendered `Never` as `()`, so `format!("{} {}", f(), <panic>)` asked
-//!   rustc for `(): Display` (E0277), `vec![g(), die("p")]` found `()` where it
-//!   wanted `i64`, and `let n: Int = panic("p")` bound `let n: () = …`;
-//! - the structural wasm leg walled `diverging-call-untyped` (a diverging call
-//!   with no expected type), `bind-ty:Never`, or `bind-ty:Record` for a record
-//!   whose field type is `Never`.
-//!
-//! # The rewrite
-//!
-//! The expression the source asks for is exactly "evaluate the operands to the
-//! left, then diverge", so that is what this pass writes, once, for every leg:
-//!
-//! ```text
-//! "${f()} ${panic("p")}"      ⟹   { f(); panic("p") }      : String
-//! add(g(), die("p"))          ⟹   { g(); die("p") }        : Int
-//! { …; let n = <Never>; rest }  ⟹   { …; <Never> }
-//! ```
-//!
-//! An operand that comes after the diverging one never runs, so it is dropped,
-//! as are the statements after a `let` whose value diverges (its variable is
-//! never bound, so nothing after it can be reached). The replacement block
-//! keeps the expression's type, and its tail diverges, so an enclosing operand
-//! position rewrites in turn and the cut reaches the nearest statement.
-//!
-//! Only UNCONDITIONALLY evaluated operands are cut: the right side of `and` /
-//! `or`, a `??` fallback, `if` / `match` arms, a `guard`'s else, a lambda body
-//! and a loop body keep their own control flow — each leg already lowers a
-//! diverging call there under the arm's own expected type.
-
 use crate::visit_mut::{walk_expr_mut, IrMutVisitor};
 use crate::{BinOp, CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, IrStringPart};
 use almide_lang::types::Ty;
@@ -69,8 +30,6 @@ struct Cut {
 
 impl IrMutVisitor for Cut {
     fn visit_expr_mut(&mut self, expr: &mut IrExpr) {
-        // Children first, so a cut operand already diverges when its parent
-        // is examined, and the cut climbs to the nearest statement.
         walk_expr_mut(self, expr);
         if self.cut_block(expr) || self.cut_operands(expr) {
             self.rewritten += 1;
@@ -79,7 +38,6 @@ impl IrMutVisitor for Cut {
 }
 
 impl Cut {
-    /// `{ …; let x = <Never>; rest }` ⟹ `{ …; <Never> }`.
     fn cut_block(&mut self, expr: &mut IrExpr) -> bool {
         let block_ty = expr.ty.clone();
         let IrExprKind::Block { stmts, expr: tail } = &mut expr.kind else { return false };
@@ -89,8 +47,6 @@ impl Cut {
             _ => unreachable!("binds_never matched a non-binding statement"),
         };
         stmts.truncate(i);
-        // The value takes the tail's place, so it takes the tail's type — a
-        // block cut by `cut_operands` still carries the bound value's.
         if value.ty != Ty::Never {
             value.ty = block_ty;
         }
@@ -98,8 +54,6 @@ impl Cut {
         true
     }
 
-    /// An expression whose unconditionally evaluated operand diverges ⟹ the
-    /// operands to its left as statements, then the diverging one.
     fn cut_operands(&mut self, expr: &mut IrExpr) -> bool {
         let mut ops = strict_operands(&mut expr.kind);
         let Some(k) = ops.iter().position(|o| diverges(o)) else { return false };
@@ -110,10 +64,6 @@ impl Cut {
             .collect();
         let diverging = std::mem::take(&mut *ops[0]);
         drop(ops);
-        // The block keeps the type of the expression it replaces: a slot that
-        // reads its child's type (a lambda body's, an arm's) still reads the
-        // one the checker gave it. That the block diverges is structural —
-        // its tail does — which is what `diverges` follows upward.
         let ty = std::mem::replace(&mut expr.ty, Ty::Unit);
         *expr = IrExpr {
             kind: IrExprKind::Block { stmts, expr: Some(Box::new(diverging)) },
@@ -136,7 +86,6 @@ pub fn diverges(e: &IrExpr) -> bool {
     }
 }
 
-/// A `let` (plain or destructuring) whose value diverges.
 fn binds_never(s: &IrStmt) -> bool {
     match &s.kind {
         IrStmtKind::Bind { value, .. } | IrStmtKind::BindDestructure { value, .. } => diverges(value),
@@ -144,8 +93,6 @@ fn binds_never(s: &IrStmt) -> bool {
     }
 }
 
-/// An operand with no effect to keep: evaluating it as a statement before the
-/// diverging operand would only be noise in every leg's output.
 fn is_inert(e: &IrExpr) -> bool {
     matches!(
         e.kind,
@@ -156,11 +103,8 @@ fn is_inert(e: &IrExpr) -> bool {
     )
 }
 
-/// The operands of `kind` that run every time `kind` runs, in evaluation
-/// order. Empty for a node whose children are conditional or deferred.
 fn strict_operands(kind: &mut IrExprKind) -> Vec<&mut IrExpr> {
     match kind {
-        // `and` / `or` short-circuit: only the left side always runs.
         IrExprKind::BinOp { op: BinOp::And | BinOp::Or, left, .. } => vec![&mut **left],
         IrExprKind::BinOp { left: a, right: b, .. }
         | IrExprKind::Range { start: a, end: b, .. }
@@ -175,9 +119,7 @@ fn strict_operands(kind: &mut IrExprKind) -> Vec<&mut IrExpr> {
         | IrExprKind::Try { expr: e }
         | IrExprKind::Unwrap { expr: e }
         | IrExprKind::ToOption { expr: e }
-        // The fallback of `??` runs only on the miss; the subject always does.
         | IrExprKind::UnwrapOr { expr: e, .. }
-        // A condition / subject / iterable always runs; the arms do not.
         | IrExprKind::If { cond: e, .. }
         | IrExprKind::Match { subject: e, .. }
         | IrExprKind::ForIn { iterable: e, .. } => vec![&mut **e],
@@ -302,8 +244,6 @@ mod tests {
 
     #[test]
     fn the_cut_climbs_to_the_nearest_statement() {
-        // println("${f()} ${panic("p")}") — the interpolation becomes Never, so
-        // the println call is replaced by it.
         let interp = e(
             IrExprKind::StringInterp {
                 parts: vec![

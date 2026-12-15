@@ -3,7 +3,7 @@
 diff --git a/src/package_tree.rs b/src/package_tree.rs
 --- a/src/package_tree.rs
 +++ b/src/package_tree.rs
-@@ -229,7 +229,7 @@
+@@ -203,7 +203,7 @@ pub enum Links {
  pub fn dir_entries(dir: &Path, links: Links) -> Result<(Vec<PathBuf>, Vec<PathBuf>), PackageFormatError> {
      let (mut files, mut dirs) = (Vec::new(), Vec::new());
      for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {

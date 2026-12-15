@@ -1,27 +1,7 @@
-// `include!`d part of wasi_p3.rs — shares the parent module's imports and
-// items; nothing here is pub beyond the parent.
-//
-// The p3 fs service (#3140). The p3 shim used to answer a hand-written
-// subset of the fs ops (read/write/exists/mkdir/remove against the FIRST
-// preopen, errors without the `fs.<call>("<path>")` head), so a program that
-// built as a p1 module lost fs surface — and behaviour — as a p3 component.
-// Now the component carries the p1 fs service itself (crates/almide-wasi/src/
-// fs_service.wat, the code the stock-p1 artifact runs) with its preview-1
-// imports served by a small adapter over wasi:filesystem@0.3.0
-// (`p3_fs_adapter.wat`): path resolution against the full preopen table and
-// the cwd, list_dir / walk / glob, the metadata family, copy / rename, the
-// temp-dir family, the line readers and env.os / fs.temp_dir / env.cwd all
-// answer what the p1 artifact answers, because they are the same code.
-
 use crate::wasi::fs_service::{service_wat_ext, FsSplice, FsTypes, SpliceTargets, FS_PAGE};
 
-/// The adapter text: its imports, `;; @@FUNCS@@`, then its functions.
 const P3_FS_ADAPTER: &str = include_str!("p3_fs_adapter.wat");
 
-/// wasi_snapshot_preview1's `errno` value for each wasi:filesystem@0.3.0
-/// `error-code` case, by NAME (the service's `$errno_text` is keyed on the
-/// preview-1 numbers). `other(option<string>)` has no preview-1 twin and
-/// reads as `io`, which the service spells as its numbered fallback.
 const P1_ERRNO_BY_CASE: &[(&str, i32)] = &[
     ("access", 2),
     ("already", 7),
@@ -62,8 +42,6 @@ const P1_ERRNO_BY_CASE: &[(&str, i32)] = &[
     ("other", 29),
 ];
 
-/// wasi_snapshot_preview1's `filetype` for each `descriptor-type` case by
-/// name; a case without a preview-1 twin (fifo, other) is `unknown` (0).
 const P1_FILETYPE_BY_CASE: &[(&str, i32)] = &[
     ("block-device", 1),
     ("character-device", 2),
@@ -73,10 +51,6 @@ const P1_FILETYPE_BY_CASE: &[(&str, i32)] = &[
     ("symbolic-link", 7),
 ];
 
-/// The fs ops the p3 component answers through the service: every
-/// [`crate::wasi::FS_SERVICE_OPS`] op the module reaches, and read_text
-/// (op 1) whenever the fan await (41) is present — its fallback re-reads
-/// through op 1, so the service must carry that arm.
 fn p3_service_ops(host_ops: &[i32]) -> Vec<i32> {
     let mut ops: Vec<i32> = host_ops
         .iter()
@@ -91,13 +65,10 @@ fn p3_service_ops(host_ops: &[i32]) -> Vec<i32> {
     ops
 }
 
-/// The ops `shim_fs_call` forwards to the service: all of them but the fan
-/// prefetch triple, which the shim schedules itself (async opens).
 fn p3_forwarded_ops(ops: &[i32]) -> Vec<i32> {
     ops.iter().copied().filter(|op| !(40..=42).contains(op)).collect()
 }
 
-/// The record `id`'s field offsets by field name.
 fn field_offsets(
     resolve: &wit_parser::Resolve,
     sa: &wit_parser::SizeAlign,
@@ -122,7 +93,6 @@ fn offset_of(fields: &[(String, u64)], name: &str) -> anyhow::Result<u64> {
         .ok_or_else(|| anyhow::anyhow!("record field {name} not found"))
 }
 
-/// A type behind any chain of `type a = b` aliases.
 fn deref_alias(resolve: &wit_parser::Resolve, mut ty: wit_parser::Type) -> wit_parser::Type {
     while let wit_parser::Type::Id(id) = ty {
         match &resolve.types[id].kind {
@@ -133,8 +103,6 @@ fn deref_alias(resolve: &wit_parser::Resolve, mut ty: wit_parser::Type) -> wit_p
     ty
 }
 
-/// `case index -> value` arms of a generated WAT lookup function, from a
-/// variant's cases by name. `strict`: an unnamed case is a WIT drift.
 fn case_arms(
     resolve: &wit_parser::Resolve,
     id: wit_parser::TypeId,
@@ -158,17 +126,13 @@ fn case_arms(
     Ok(arms)
 }
 
-/// The adapter's `@NAME@` holes, DERIVED from the vendored WIT (the fs_abi
-/// doctrine), plus the generated `$p3_errno` / `$p3_ftype` lookups.
-fn adapter_funcs(resolve: &wit_parser::Resolve, abi: &FsAbi) -> anyhow::Result<String> {
+fn adapter_funcs(resolve: &wit_parser::Resolve, world: wit_parser::WorldId, abi: &FsAbi) -> anyhow::Result<String> {
     use wit_parser::Type;
     let mut sa = wit_parser::SizeAlign::default();
-    sa.fill(resolve)?;
+    sa.fill(resolve, world)?;
     let stat = field_offsets(resolve, &sa, fs_type(resolve, "descriptor-stat")?)?;
     let entry_id = fs_type(resolve, "directory-entry")?;
     let entry = field_offsets(resolve, &sa, entry_id)?;
-    // option<instant>: the payload sits past the 1-byte tag, at the
-    // instant's alignment; the instant is { seconds s64, nanoseconds u32 }.
     let wit_parser::TypeDefKind::Record(r) = &resolve.types[fs_type(resolve, "descriptor-stat")?].kind else {
         return Err(anyhow::anyhow!("descriptor-stat is not a record"));
     };
@@ -206,12 +170,9 @@ fn adapter_funcs(resolve: &wit_parser::Resolve, abi: &FsAbi) -> anyhow::Result<S
         ("DE_NAME", de_name),
         ("DE_NAME_LEN", de_name + 4),
         ("STAT_TYPE_AT", abi.stat_payload + offset_of(&stat, "type")?),
-        // the #2119 reservations, shared with the shims that lower the same lists
         ("PREOPEN_RESERVE", PREOPEN_RESERVE as u64),
         ("ENV_RESERVE", ENV_RESERVE as u64),
     ];
-    // The adapter's retptr scratch is fsp+128..240 (below the preopen table
-    // at fsp+256): every result it lands there must fit.
     if abi.stat_size > 112 {
         return Err(anyhow::anyhow!("the stat result ({} bytes) outgrew the adapter's scratch", abi.stat_size));
     }
@@ -235,11 +196,6 @@ fn adapter_funcs(resolve: &wit_parser::Resolve, abi: &FsAbi) -> anyhow::Result<S
     Ok(funcs)
 }
 
-/// The whole service WAT for the p3 component: the p1 template for `ops`
-/// with its preview-1 import lines replaced by the adapter's imports and the
-/// adapter's functions placed ahead of the dispatcher. `prefetch` adds the
-/// three pseudo-op arms the fan triple calls (-1 resolve, -2 UTF-8 check,
-/// -3 regular-file check).
 fn p3_service_wat(fsp: u32, ops: &[i32], funcs: &str, prefetch: bool) -> anyhow::Result<String> {
     let arms = if prefetch {
         "    (if (i32.eq (local.get $op) (i32.const -1)) (then (return (call $p3_resolve_op (local.get $a) (local.get $al)))))\n    \
@@ -275,21 +231,17 @@ fn p3_service_wat(fsp: u32, ops: &[i32], funcs: &str, prefetch: bool) -> anyhow:
     Ok(out)
 }
 
-/// The planned splice for one artifact.
 struct P3Fs {
     splice: FsSplice,
-    /// The ops `shim_fs_call` forwards to the dispatcher.
     forwarded: Vec<i32>,
 }
 
 impl P3Fs {
-    /// The service for `host_ops`, its page at `fsp`, or `None` when no fs
-    /// op is reached. `has(module, name)`: the import the artifact already
-    /// carries — only the others are appended.
     fn plan(
         host_ops: &[i32],
         fsp: u32,
         resolve: &wit_parser::Resolve,
+        world: wit_parser::WorldId,
         abi: &FsAbi,
         has: &dyn Fn(&str, &str) -> bool,
     ) -> anyhow::Result<Option<Self>> {
@@ -298,7 +250,7 @@ impl P3Fs {
             return Ok(None);
         }
         let prefetch = ops.iter().any(|op| (40..=42).contains(op));
-        let wat = p3_service_wat(fsp, &ops, &adapter_funcs(resolve, abi)?, prefetch)?;
+        let wat = p3_service_wat(fsp, &ops, &adapter_funcs(resolve, world, abi)?, prefetch)?;
         let shared = |module: &str, name: &str| {
             (module == "shim" && matches!(name, "fs_call" | "await" | "alloc" | "reserve")) || has(module, name)
         };
@@ -307,11 +259,8 @@ impl P3Fs {
     }
 }
 
-/// Where the service's imports and globals land in the p3 module.
 struct P3FsTargets<'a> {
-    /// Every import block already laid out (base, http, env).
     blocks: &'a [&'a [(u32, &'a str, &'a str, u32)]],
-    /// (`fs_call`, `$await`, `$alloc`, `$reserve`) — the shims the adapter calls.
     shims: (u32, u32, u32, u32),
 }
 
@@ -335,8 +284,6 @@ impl P3FsTargets<'_> {
     }
 }
 
-/// Append the service's fresh imports after `next_import` and answer where
-/// every service import lands.
 fn p3_fs_imports(
     fs: &P3Fs,
     imports: &mut ImportSection,
@@ -347,9 +294,6 @@ fn p3_fs_imports(
     fs.splice.import_mapped(imports, types, next_import, &|m, n| to.at(m, n))
 }
 
-/// Emit the shipped service bodies and statics (nothing when no service
-/// ships). `env`: the environment cache globals the adapter shares with the
-/// env service.
 fn p3_fs_emit(
     fs: Option<((&P3Fs, &FsTypes), &SpliceTargets)>,
     code: &mut CodeSection,

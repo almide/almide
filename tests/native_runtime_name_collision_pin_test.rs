@@ -1,26 +1,3 @@
-//! NATIVE-leg regression pins for #1821: a user type named after a runtime
-//! item must not collide with it in the generated Rust.
-//!
-//! Every runtime module is spliced flat into the user's Rust module, and the
-//! emitter spelled the runtime's `Value` enum, the `HttpRequest` /
-//! `HttpResponse` aliases and the `FileStat` / `ProcessStatus` twins by
-//! their Almide names — so `type Value = { n: Int }` beside anything that
-//! pulled the owning module in was E0428 / E0574 / E0560 at rustc after a green `almide check` (ALS-T6). The runtime spells
-//! them under reserved `Almide*` names now and the walker
-//! (`walker/runtime_owned.rs`) renders every reference with the reserved
-//! spelling, leaving the bare one to the user's declaration.
-//!
-//! The rlib fast path hides a collision (`use almide_rt::*` is shadowed
-//! legally by a local item), so every pin forces the inline build with
-//! `ALMIDE_NO_RTLIB=1`, the path the report's failures came through. The
-//! wasm leg has no runtime prelude to collide with, so this pins NATIVE only,
-//! per the tests/native_mut_param_pins_test.rs doctrine. Each program pulls
-//! the module whose runtime source defines the twin (json → value.rs,
-//! http → http.rs, fs → fs.rs, process → process.rs) and
-//! uses only functions that do not hand back the shadowed type, since the
-//! checker resolves a user `Value` and the runtime's `Value` to ONE name —
-//! that coexistence is a checker-side gap, not a spelling collision.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -35,7 +12,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// Build + run `source` on the inline native path; returns (success, stdout, stderr).
 fn run_inline(tag: &str, source: &str) -> (bool, String, String) {
     let dir = std::env::temp_dir().join(format!("almd_1821_{tag}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -66,8 +42,6 @@ fn assert_user_type_builds(tag: &str, source: &str, expected_stdout: &str) {
 
 #[test]
 fn user_type_named_value_builds_with_value_rs_spliced() {
-    // http.rs pulls value.rs in (the runtime `Value` enum) without handing
-    // a `Value` back to the program.
     assert_user_type_builds(
         "Value",
         "import http\ntype Value = { n: Int }\neffect fn main() -> Unit = {\n  let x = Value { n: 7 }\n  let r = http.response(200, \"body\")\n  println(\"${x.n} ${http.body(r)}\")\n}\n",
@@ -95,8 +69,6 @@ fn user_type_named_http_request_builds_with_http_rs_spliced() {
 
 #[test]
 fn user_type_named_http_response_builds_with_http_rs_spliced() {
-    // `http.request` hands back a String result, never an HttpResponse, so the
-    // user's HttpResponse is the only one the program spells.
     assert_user_type_builds(
         "HttpResponse",
         "import http\nimport json\ntype HttpResponse = { n: Int }\neffect fn main() -> Unit = {\n  let x = HttpResponse { n: 7 }\n  let v = json.parse(\"{\\\"a\\\":1}\")!\n  println(\"${x.n} ${json.stringify(v)}\")\n}\n",
@@ -106,9 +78,6 @@ fn user_type_named_http_response_builds_with_http_rs_spliced() {
 
 #[test]
 fn user_types_named_http_call_and_http_limits_build_beside_the_handle() {
-    // #2631: `HttpCall` is runtime-backed (`AlmideHttpCall`) and `HttpLimits`
-    // a bundled record; the program uses both the stdlib's (through
-    // `http.start`) and its own of the same names.
     assert_user_type_builds(
         "HttpCall",
         "import http\ntype HttpCall = { n: Int }\ntype HttpLimits = { n: Int }\neffect fn main() -> Unit = {\n  let x = HttpCall { n: 7 }\n  let y = HttpLimits { n: 8 }\n  let c = http.start(http.new_request(\"GET\", \"http://127.0.0.1:1/\", \"\", []), { total_ms: 500, idle_ms: 0 })!\n  let r: Result[HttpResponse, String] = http.wait(c)\n  println(\"${x.n} ${y.n} ${match r { ok(_) => \"ok\", err(_) => \"err\" }}\")\n}\n",
@@ -118,9 +87,6 @@ fn user_types_named_http_call_and_http_limits_build_beside_the_handle() {
 
 #[test]
 fn user_type_named_http_request_builds_beside_http() {
-    // `json.parse` / `json.stringify` hand back no HttpRequest, so the user's
-    // HttpRequest is the only one the program spells while http.rs (and its
-    // `AlmideHttpRequest`) is spliced in.
     assert_user_type_builds(
         "HttpRequestBesideHttp",
         "import http\nimport json\ntype HttpRequest = { n: Int }\neffect fn main() -> Unit = {\n  let x = HttpRequest { n: 7 }\n  let v = json.parse(\"{\\\"a\\\":1}\")!\n  println(\"${x.n} ${json.stringify(v)}\")\n}\n",
@@ -146,8 +112,6 @@ fn user_type_named_process_status_builds_with_process_rs_spliced() {
     );
 }
 
-/// The runtime-private items (`PathStep` in json.rs, `RxNode` in regex.rs)
-/// are spliced flat just the same; they carry the reserved prefix too.
 #[test]
 fn user_type_named_after_a_runtime_private_item_builds() {
     assert_user_type_builds(
@@ -162,11 +126,6 @@ fn user_type_named_after_a_runtime_private_item_builds() {
     );
 }
 
-/// A bare ctor PATTERN of a stdlib-owned variant rendered as a catch-all
-/// binding (E0170 at rustc) when the decl did not reach the program. The
-/// owned ctors qualify in construction and in patterns alike. (First pinned
-/// on `bytes.Endian` under the auto-import; no auto-imported stdlib variant
-/// remains, so this runs on `net.IpAddr` under an explicit import.)
 #[test]
 fn owned_variant_ctors_qualify_in_construction_and_patterns() {
     assert_user_type_builds(
@@ -176,9 +135,6 @@ fn owned_variant_ctors_qualify_in_construction_and_patterns() {
     );
 }
 
-/// The twins' repr impls moved from the walker-emitted decl into the runtime;
-/// their literal form, equality and record patterns must print exactly what
-/// they printed before (and what the wasm leg prints).
 #[test]
 fn runtime_twins_keep_their_repr_equality_and_patterns() {
     let source = "import fs\nimport process\nfn kind(m: FileStat) -> String = match m { FileStat { is_dir, .. } => if is_dir then \"dir\" else \"file\" }\neffect fn main() -> Unit = {\n  let p = \"/tmp/almd_1821_twin_repr_pin.txt\"\n  fs.write_text(p, \"abc\")!\n  let m = fs.stat(p)!\n  println(\"${m.size} ${m.is_file} ${m == m}\")\n  println(kind(m))\n  let s = process.output(process.ProcessCommand { cmd: \"true\", args: [] })!\n  println(\"${s.code} ${s} ${s == s}\")\n}\n";
@@ -191,7 +147,6 @@ fn runtime_twins_keep_their_repr_equality_and_patterns() {
     );
 }
 
-/// Run `almide <args>` in `dir`; returns (success, stdout, stderr).
 fn almide_in(dir: &Path, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(almide_bin()).args(args).current_dir(dir).output().expect("failed to spawn almide");
     (
@@ -201,15 +156,6 @@ fn almide_in(dir: &Path, args: &[&str]) -> (bool, String, String) {
     )
 }
 
-/// #4282: the fs runtime opened with a crate-level `use std::path::Path;`,
-/// and a package module that uses `value.Path` gets the stdlib newtype
-/// emitted at the same level as `pub struct Path(..)` — so the native test
-/// build of a module holding both was E0255 (then E0117 / E0609 / E0277) at
-/// rustc while the wasm leg passed. The shape is almide-shell's: a user enum
-/// with a `Path(String)` case (#4275) beside fs and value paths. The runtime
-/// spells std items by full path now, and the build script refuses a
-/// name-binding crate-level `use` in any runtime source. Native and wasm must
-/// both pass the test file and print the same thing from a main.
 #[test]
 fn package_module_with_fs_and_value_path_builds_natively_and_agrees_with_wasm() {
     let dir = std::env::temp_dir().join(format!("almd_4282_pkg_{}", std::process::id()));
@@ -255,8 +201,6 @@ fn package_module_with_fs_and_value_path_builds_natively_and_agrees_with_wasm() 
     assert_eq!(runs[0], runs[1], "native and wasm disagree");
 }
 
-/// The rest of the #4282 class: the names the random (`Cell`) and zlib
-/// (`Compression`, `Status`, …) runtimes used to import at the crate root.
 #[test]
 fn user_types_named_after_formerly_imported_std_and_crate_items_build() {
     assert_user_type_builds(
@@ -271,13 +215,6 @@ fn user_types_named_after_formerly_imported_std_and_crate_items_build() {
     );
 }
 
-/// #4284: the generated preamble opened with a crate-level
-/// `use std::collections::HashMap;` / `use std::collections::HashSet;`, so a
-/// user type of either name was E0255 at rustc beside it. The preamble binds
-/// no std name now; every emitted reference spells `std::collections::…`.
-/// The program pulls the map and set runtimes and interpolates a map, so the
-/// string-boundary conversion over `std::collections::HashMap` is emitted too.
-/// The wasm leg has no preamble; it runs the same program for agreement.
 #[test]
 fn user_types_named_hash_map_and_hash_set_build() {
     let source = "type HashMap = { n: Int }\ntype HashSet = | HashSet(Int) | Empty\n\nfn pick(h: HashSet) -> Int = match h {\n  HashSet(v) => v,\n  Empty => 0,\n}\n\neffect fn main() -> Unit = {\n  let x = HashMap { n: 7 }\n  let m = map.from_list([(\"a\", 1), (\"b\", 2)])\n  let s = set.from_list([1, 2, 2])\n  println(\"${x.n} ${map.len(m)} ${set.len(s)} ${pick(HashSet(3))} ${pick(Empty)} ${m}\")\n}\n";

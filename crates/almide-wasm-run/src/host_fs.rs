@@ -1,23 +1,6 @@
-// The `almide.fs_call` op dispatch of the embedded host: the fs, env, http
-// and random ops a structural wasm guest crosses to, each answering
-// `(status<<32 | len, buffer)`. `include!`d by host.rs (split out for the
-// 800-line file budget); everything here is host.rs's module scope.
-
-/// io_err — VERBATIM the native runtime's formatting, so error strings
-/// (`fs.read_text("/nope/x"): No such file or directory (os error 2)`) match by
-/// construction. The twin lives in `runtime/rs/src/fs.rs`; #2090 gave both the
-/// call name and the operand, and they move together or C-215 breaks.
-///
-/// The structural wasm leg crosses `almide.fs_call` to THIS host for every
-/// `fs.*` call, so this file — not the generated WAT — is where the default
-/// `--target wasm` message is built. An io error's suffix goes through the
-/// same classifier native's does (`almide_base::fs_errno::fs_io_error_text`,
-/// C-273): ENOTEMPTY / ENAMETOOLONG / EXDEV answer their errno-free text.
 fn io_err(call: &str, args: &str, e: impl FsErrSuffix) -> String {
     format!("{call}({args}): {}", e.fs_err_suffix())
 }
-/// What follows `<call>(<args>): ` — an io error's classified-or-Display
-/// text, or a fixed message verbatim.
 trait FsErrSuffix {
     fn fs_err_suffix(&self) -> String;
 }
@@ -31,24 +14,12 @@ impl FsErrSuffix for &str {
         (*self).to_string()
     }
 }
-/// Source-shaped quoting — the twin of `fs.rs`'s `fs_q`: quotes plus C-418's
-/// control/bidi escapes, the ONE function every leg runs (almide-base's
-/// err_text.rs, #4126). Deliberately not `{:?}`; see fs.rs for why.
 fn q(s: &str) -> String {
     almide_base::err_text::almide_rt_errtext_quote(s)
 }
-/// The Almide call an fs op came from — ONE table with the p1 fs service
-/// (`almide_wasi::fs_op_name`), so the stock-runtime artifact and this host
-/// cannot spell a call two ways (#2090, #2742).
 use crate::wasi::fs_op_name;
-/// Every fs call below goes through `std::fs`'s names in the shared facade:
-/// the plain `std::fs` call without `[permissions] fs`, and beneath the
-/// granted root's held descriptor under it (host_fs_scope.rs, #4084) — the
-/// same core the native runtime's scoped calls run.
 use almide_rt_core::fs_beneath_core::almide_sfs as sfs;
 
-/// Length-prefixed string frames (u32 LE + bytes) — the list-of-strings
-/// result encoding the guest decoder walks.
 fn frames(names: &[String]) -> Vec<u8> {
     let mut b = Vec::new();
     for n in names {
@@ -58,12 +29,6 @@ fn frames(names: &[String]) -> Vec<u8> {
     b
 }
 
-/// status<<32 | len: 0 = ok, 1 = err (buffer holds the message), 2 =
-/// ok-none (the *_if_exists shapes). `flag` rides len for bool ops.
-/// Parse the http_framed cell frame (#1710 increment 3): decimal
-/// CHAR-count lengths (string.len semantics — the guest counts chars,
-/// so this parser walks chars, not bytes), `<len>\n<payload>` cells:
-/// method, body, then key/value pairs until the frame ends.
 type HttpFrame = (String, String, Vec<(String, String)>);
 
 fn parse_http_frame(frame: &str) -> Result<HttpFrame, String> {
@@ -93,8 +58,6 @@ fn pack(status: i64, len: usize) -> i64 {
     (status << 32) | (len as i64 & 0xFFFF_FFFF)
 }
 
-/// The WRITE-side ops — split from fs_dispatch for the complexity
-/// budget. Bodies verbatim from the native runtime (io_err = Display).
 fn fs_dispatch_w(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     use std::path::Path;
     let _writing = sfs::writing();
@@ -105,8 +68,6 @@ fn fs_dispatch_w(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     };
     match op {
         2 | 15 => unit(sfs::write(a, b).map_err(|e| io_err(fs_op_name(op), &q(a), e))),
-        // write_bytes: b is the guest List[Int] payload — i64 LE slots,
-        // low byte each (native `x as u8`).
         3 => {
             let (slots, _) = b.as_chunks::<8>();
             let data: Vec<u8> = slots.iter().map(|c| i64::from_le_bytes(*c) as u8).collect();
@@ -134,22 +95,15 @@ fn fs_dispatch_w(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
                 .create(true)
                 .append(true)
                 .open(a)
-                .and_then(|mut f| std::io::Write::write_all(&mut f, b))
+                .and_then(|mut f| {
+                    std::io::Write::write_all(&mut f, b)?;
+                    if op == 164 { f.sync_data() } else { Ok(()) }
+                })
                 .map_err(|e| io_err(fs_op_name(op), &q(a), e)),
         ),
     }
 }
 
-/// The structured READ ops (temp dir / list_dir / read_lines /
-/// if-exists / read_bytes) — split for the complexity budget.
-/// The streaming walkers' answer (ops 51/52, `fold_lines` / `for_each_line`).
-/// Native reads line by line, so invalid UTF-8 errs only when the line holding
-/// it is read — AFTER the callbacks for the lines before it ran (C-220). A
-/// valid file is status 0 and its lines; an invalid one is status 3 (#3758):
-/// the frames of every line before the first invalid one, then the err
-/// message as the LAST frame, which the guest answers once it has folded the
-/// rest. The first invalid line is the one holding `valid_up_to` — a `\n` is
-/// ASCII, so every line ending before it is valid and that one is not.
 fn stream_line_frames(op: i32, a: &str, bytes: Vec<u8>) -> (i64, Vec<u8>) {
     let k = match std::str::from_utf8(&bytes) {
         Ok(t) => {
@@ -171,8 +125,6 @@ fn fs_dispatch_r2(op: i32, a: &str) -> (i64, Vec<u8>) {
     let ok_text = |t: String| (pack(0, t.len()), t.into_bytes());
     let err_s = |m: String| (pack(1, m.len()), m.into_bytes());
     match op {
-        // A new private temp dir under an OS-entropy name, created
-        // exclusively (#4113): native's fs_temp_create.
         10 => match almide_rt_core::fs_beneath_core::fs_temp_create(a, true) {
             Ok(p) => ok_text(p),
             Err((p, e)) => err_s(io_err(fs_op_name(op), &q(&p), e)),
@@ -192,11 +144,6 @@ fn fs_dispatch_r2(op: i32, a: &str) -> (i64, Vec<u8>) {
             }
             Err(e) => err_s(io_err(fs_op_name(op), &q(a), e)),
         },
-        // 51/52 (fold_lines / for_each_line) are op 12's body under their own
-        // name (#2090). They MUST share this arm: the `_` fallthrough below is the
-        // raw-BYTES reader, and routing them there fed the guest bytes where it
-        // decodes length-prefixed frames — `fs.fold_lines` then summed an empty
-        // walk and answered 0 instead of 6, silently.
         12 => match sfs::read_to_string_bounded(a) {
             Ok(t) => {
                 let lines: Vec<String> = t.lines().map(str::to_string).collect();
@@ -209,9 +156,6 @@ fn fs_dispatch_r2(op: i32, a: &str) -> (i64, Vec<u8>) {
             Ok(bytes) => stream_line_frames(op, a, bytes),
             Err(e) => err_s(io_err(fs_op_name(op), &q(a), e)),
         },
-        // Absence is the READ's own NotFound, as native classifies it
-        // (C-215): an `exists` pre-check read a symlink loop (ELOOP) or a
-        // file parent (ENOTDIR) as absent where native errs (#4154).
         13 => match sfs::read_to_string_bounded(a) {
             Ok(t) => ok_text(t),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (pack(2, 0), Vec::new()),
@@ -224,12 +168,8 @@ fn fs_dispatch_r2(op: i32, a: &str) -> (i64, Vec<u8>) {
     }
 }
 
-/// The metadata / host-environment ops (19+) — split for the
-/// complexity budget. Bodies verbatim from the native runtime.
 fn fs_dispatch_meta(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     match op {
-        // 62 is fold_lines_chunked's size probe (#2744), native's `metadata`
-        // before the workers.
         62 => match sfs::metadata(a) {
             Ok(m) => fs_ok_i64(m.len() as i64),
             Err(e) => fs_err(io_err(fs_op_name(op), &q(a), e)),
@@ -241,8 +181,6 @@ fn fs_dispatch_meta(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
         38 => fs_stat(op, a),
         39 => fs_glob(a),
         24 => fs_read_lines(a),
-        // 64 is `read_bytes_raw_if_exists`: op 25's body under its own name
-        // (#2890).
         25 | 64 => match sfs::read_bounded(a) {
             Ok(bytes) => (pack(0, bytes.len()), bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (pack(2, 0), Vec::new()),
@@ -252,12 +190,10 @@ fn fs_dispatch_meta(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     }
 }
 
-/// An err answer: the buffer holds the message.
 fn fs_err(m: String) -> (i64, Vec<u8>) {
     (pack(1, m.len()), m.into_bytes())
 }
 
-/// An ok answer carrying one i64 LE.
 fn fs_ok_i64(v: i64) -> (i64, Vec<u8>) {
     (pack(0, 8), v.to_le_bytes().to_vec())
 }
@@ -266,16 +202,11 @@ fn same_file(a: &str, b: &str) -> bool {
     matches!((sfs::canonicalize(a), sfs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
-/// ops 19 / 20: copy / rename `a` to the path in `b`.
 fn fs_copy_or_rename(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     let to = String::from_utf8_lossy(b);
-    // fs.copy of a directory fails as reading it does (EISDIR, C-215): the
-    // twin of runtime/rs/src/fs.rs `almide_rt_fs_copy`.
     let r = if op == 19 {
         match sfs::is_dir(a).then(|| sfs::read(a)) {
             Some(Err(e)) => Err(e),
-            // Onto the same file the copy is already done (truncating it
-            // first would empty it): the twin of native's `fs_same_file`.
             _ if same_file(a, &to) => Ok(()),
             _ => sfs::copy(a, to.as_ref()).map(|_| ()),
         }
@@ -288,20 +219,16 @@ fn fs_copy_or_rename(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     }
 }
 
-/// fs.stat (#1423 stage 4): the four FileStat fields as i64 LE — native's
-/// almide_rt_fs_stat field for field (modified = Unix seconds, 0 when the
-/// host cannot say).
 fn fs_stat(op: i32, a: &str) -> (i64, Vec<u8>) {
     match sfs::metadata(a) {
         Ok(m) => {
-            let modified = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let mut buf = Vec::with_capacity(32);
-            for v in [m.len() as i64, i64::from(m.is_dir()), i64::from(m.is_file()), modified] {
+            let since = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            let modified = since.map(|d| d.as_secs() as i64).unwrap_or(0);
+            let modified_ns = since.map(|d| d.as_nanos() as i64).unwrap_or(0);
+            let (device, inode) = m.identity();
+            let (device, inode, changed_ns) = (device as i64, inode as i64, m.changed_ns());
+            let mut buf = Vec::with_capacity(64);
+            for v in [m.len() as i64, i64::from(m.is_dir()), i64::from(m.is_file()), modified, device, inode, modified_ns, changed_ns] {
                 buf.extend_from_slice(&v.to_le_bytes());
             }
             (pack(0, buf.len()), buf)
@@ -310,7 +237,6 @@ fn fs_stat(op: i32, a: &str) -> (i64, Vec<u8>) {
     }
 }
 
-/// op 24: read a text file as framed lines (none-class on NotFound).
 fn fs_read_lines(path: &str) -> (i64, Vec<u8>) {
     match sfs::read_to_string_bounded(path) {
         Ok(t) => {
@@ -326,8 +252,6 @@ fn fs_read_lines(path: &str) -> (i64, Vec<u8>) {
     }
 }
 
-/// op 21: a new, empty, private temp file under an OS-entropy name,
-/// created exclusively (#4113): native's fs_temp_create.
 fn fs_temp_file(prefix: &str) -> (i64, Vec<u8>) {
     match almide_rt_core::fs_beneath_core::fs_temp_create(prefix, false) {
         Ok(t) => (pack(0, t.len()), t.into_bytes()),
@@ -338,15 +262,8 @@ fn fs_temp_file(prefix: &str) -> (i64, Vec<u8>) {
     }
 }
 
-/// op 23: recursive directory listing, sorted, framed.
-/// fs.glob (#1423 stage 4): the SEGMENT-WISE matcher of C-228, transcribed
-/// from runtime/rs/src/fs.rs (almide_rt_fs_glob / glob_walk /
-/// glob_segs_match / glob_star_match) so the embedded host answers the
-/// same list, in the same order, with the same walk errors as native.
 fn fs_glob(pattern: &str) -> (i64, Vec<u8>) {
     use std::path::Path;
-    // A symlinked directory is an entry, never descended (#4143): the
-    // shared descriptor walk native's glob runs.
     fn walk(dir: &Path, rel_prefix: &str, depth: Option<usize>, out: &mut Vec<String>) -> Result<(), String> {
         use almide_rt_core::fs_beneath_core::{fs_walk_join, fs_walk_nofollow};
         let d = dir.to_string_lossy();
@@ -424,8 +341,6 @@ fn fs_glob(pattern: &str) -> (i64, Vec<u8>) {
 
 fn fs_walk_sorted(root: &str) -> (i64, Vec<u8>) {
     use std::path::Path;
-    // A symlink is an entry, never a level (#4143): the shared descriptor
-    // walk native's fs.walk runs.
     fn walk(dir: &Path, out: &mut Vec<String>) -> Result<(), String> {
         use almide_rt_core::fs_beneath_core::{fs_walk_join, fs_walk_nofollow};
         let d = dir.to_string_lossy();
@@ -444,14 +359,6 @@ fn fs_walk_sorted(root: &str) -> (i64, Vec<u8>) {
     }
 }
 
-/// The env.set overlay (op 37), scoped to ONE run: a native program's
-/// `setenv` lives as long as its process, and every native test file is its
-/// own process, so a run is the unit here too. It is thread-local because a
-/// run executes on the thread that called `run_wasm_*` (the guest call is
-/// synchronous), and `run_wasm_src` clears it before the module starts —
-/// `almide test` runs many files in one process, concurrently on worker
-/// threads and one after another on each (#3046), and a process-wide map let
-/// one file's `env.set` leak into every later file's `env.get`.
 fn with_env_overlay<R>(f: impl FnOnce(&mut std::collections::HashMap<String, String>) -> R) -> R {
     thread_local! {
         static OVERLAY: std::cell::RefCell<std::collections::HashMap<String, String>> =
@@ -460,12 +367,6 @@ fn with_env_overlay<R>(f: impl FnOnce(&mut std::collections::HashMap<String, Str
     OVERLAY.with(|o| f(&mut o.borrow_mut()))
 }
 
-/// The variables the launcher exports to the program it runs (#4774):
-/// `almide run` hands the native child `ALMIDE_CWD` through its environment,
-/// and the embedded host is the wasm guest's environment, so the launcher
-/// gives it the same entries here. They sit between the run's `env.set`
-/// overlay and the process environment, as an exported variable overrides an
-/// inherited one in the native child.
 static LAUNCHER_ENV: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
 
 /// Export `vars` to every program this process runs on the embedded host
@@ -478,28 +379,17 @@ fn launcher_env(name: &str) -> Option<String> {
     LAUNCHER_ENV.get()?.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
 }
 
-/// fs_dispatch_meta for the complexity budget.
 fn fs_dispatch_host(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     let err_s = |m: String| (pack(1, m.len()), m.into_bytes());
     match op {
-        // Decomposed by op family (codopsy cc 38 -> per-family fns): the
-        // http and env arms live in `fs_dispatch_http` / `fs_dispatch_env`.
-        // Op 50 (framed raw-bytes http) is retired: no guest emits it.
         43..=49 => fs_dispatch_http(op, a, b),
         26 | 27 | 28 | 29 | 33 | 37 | 77 => fs_dispatch_env(op, a, b),
-        // incremental stdin (op 35) — same empty answer in the harness.
         35 => (pack(0, 0), Vec::new()),
         32 => fs_entropy(b.len()),
         _ => err_s(format!("unknown fs op {op}")),
     }
 }
 
-/// op 32 (`prim.random_get`, #4122): `n` bytes from the OS CSPRNG
-/// (getrandom(2) on Linux, getentropy(3) on macOS), the source the stock
-/// wasm leg's WASI `random_get` and native `random.*` draw from. A clock-seeded
-/// generator reseeded per call answered the SAME bytes to every call inside
-/// one clock tick. An OS entropy failure is a host fault, not a guest value:
-/// it aborts the run instead of handing out predictable bytes.
 fn fs_entropy(n: usize) -> (i64, Vec<u8>) {
     let mut out = vec![0u8; n];
     if let Err(e) = getrandom::fill(&mut out) {
@@ -508,12 +398,10 @@ fn fs_entropy(n: usize) -> (i64, Vec<u8>) {
     (pack(0, out.len()), out)
 }
 
-/// The http op family (43..=49) of `fs_dispatch_host`, verbatim.
 fn fs_dispatch_http(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     match op {
         48 | 49 => fs_http_framed(op, a, b),
         43..=47 => fs_http_plain(op, a, b),
-        // env.set (#1423 bucket C ruling): key in a, value in b.
         _ => fs_err(format!("unknown fs op {op}")),
     }
 }
@@ -525,11 +413,6 @@ fn fs_text_or_err(r: Result<String, String>) -> (i64, Vec<u8>) {
     }
 }
 
-/// http string client (#1710 increment 1, ops 43..=47): url in a, body
-/// (POST/PUT/PATCH) in b — THE native client transcribed (http_client.rs),
-/// so error texts and framing match native byte-for-byte. Stock artifacts
-/// never reach here (the build-path op audit refuses unserved ops); the
-/// embedded lane serves them.
 fn fs_http_plain(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     let method = match op {
         43 => "GET",
@@ -542,11 +425,6 @@ fn fs_http_plain(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     fs_text_or_err(almide_rt_core::http_client_core::request(method, a, &body, &[]))
 }
 
-/// The framed request family (#1710 increment 3, ops 48..=49): url in a, the
-/// decimal CHAR-length frame in b — method cell, body cell, then header
-/// key/value cells, `<len>\n<payload>` each, exactly as
-/// stdlib/http_framed.almd builds it. 48 answers the body text, 49 answers
-/// `<status>\n<body>`. Op 50 (raw bytes) is retired.
 fn fs_http_framed(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     use almide_rt_core::http_client_core as client;
     let frame = String::from_utf8_lossy(b).to_string();
@@ -560,17 +438,10 @@ fn fs_http_framed(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     }
 }
 
-/// The env op family (26/27/28/29/33/37/77) of `fs_dispatch_host`, verbatim.
 fn fs_dispatch_env(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     let ok_text = |t: String| (pack(0, t.len()), t.into_bytes());
     let err_s = |m: String| (pack(1, m.len()), m.into_bytes());
     match op {
-        // env.get consults the env.set overlay FIRST (op 37): native's
-        // process-level setenv makes a later get observe the set, and the
-        // overlay reproduces that observable without std::env::set_var
-        // (unsafe under threads — the wasmtime host runs multi-threaded).
-        // `env.remove`'s mark (#3908) is an overlay entry with the value
-        // NUL — the one value `env.set` refuses — and reads as unset.
         26 => match with_env_overlay(|o| o.get(a).cloned()) {
             Some(v) if v == "\0" => (pack(2, 0), Vec::new()),
             Some(v) => ok_text(v),
@@ -579,26 +450,11 @@ fn fs_dispatch_env(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
                 Err(_) => (pack(2, 0), Vec::new()),
             },
         },
-        // http string client (#1710 increment 1, ops 43..=47): url in a,
-        // body (POST/PUT/PATCH) in b — THE native client transcribed
-        // (http_client.rs), so error texts and framing match native
-        // byte-for-byte. Stock artifacts never reach here (the build-path
-        // op audit refuses unserved ops); the embedded lane serves them.
-        // The framed request family (#1710 increment 3, ops 48..=49):
-        // url in a, the decimal CHAR-length frame in b — method cell,
-        // body cell, then header key/value cells, `<len>\n<payload>`
-        // each, exactly as stdlib/http_framed.almd builds it. 48 answers
-        // the body text, 49 answers `<status>\n<body>`; 50 is retired.
-        // env.set (#1423 bucket C ruling): key in a, value in b.
         37 => {
             let v = String::from_utf8_lossy(b).to_string();
             with_env_overlay(|o| o.insert(a.to_string(), v));
             (pack(0, 0), Vec::new())
         }
-        // env.vars' leaf (#3908): `name=value` frames, the process
-        // environment first and the overlay's entries (sets and remove
-        // marks) after, by name so the answer is the same run to run. The
-        // guest's Almide body lets the later entry win, as on the stock legs.
         77 => {
             let mut entries: Vec<String> = std::env::vars_os()
                 .filter_map(|(k, v)| Some(format!("{}={}", k.into_string().ok()?, v.into_string().ok()?)))
@@ -612,32 +468,18 @@ fn fs_dispatch_env(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
         }
         27 => ok_text(std::env::consts::OS.to_string()),
         28 => ok_text(std::env::temp_dir().to_string_lossy().replace('\\', "/")),
-        // args without a run context (#1716): [argv0] only — the fs_call
-        // closure answers op 29 with the run's real args before dispatch
-        // reaches here, so this arm is the no-Host fallback.
-        // args without a run context (#1716): [argv0] only — the fs_call
-        // closure answers op 29 with the run's real args before dispatch
-        // reaches here, so this arm is the no-Host fallback.
         29 => {
             let buf = frames(&["wasm-harness".to_string()]);
             (pack(0, buf.len()), buf)
         }
-        // stdin read (up to n = a bytes) — the harness has no stdin.
-        // cwd — the same std::env the native runtime reads.
         33 => match std::env::current_dir() {
             Ok(p) => ok_text(p.to_string_lossy().replace('\\', "/")),
             Err(e) => err_s(io_err("env.cwd", "", e)),
         },
-        // host entropy: n = b_len bytes from a seeded-by-time xorshift
-        // (the range property is the only observable, C-112).
         _ => err_s(format!("unknown fs op {op}")),
     }
 }
 
-/// The rooted family's descriptor ops 120..=125 (#4084): `a` is
-/// `<root>\0<segments>`; the shared core (`almide_rt_core::fs_beneath_core`,
-/// which native includes) walks from the root without following a symlink.
-/// An io error names the plain call and `<root>/<segments>`, as native's.
 fn fs_dispatch_root(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     use almide_rt_core::fs_beneath_core as fb;
     let (dir, rel) = a.split_once('\0').unwrap_or((a, ""));
@@ -663,10 +505,6 @@ fn fs_dispatch(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     if (120..=125).contains(&op) {
         return fs_dispatch_root(op, a, b);
     }
-    // The fan prefetch pair (#1628 increment 2b). The guest re-sends the
-    // path at await, so the sequential host needs NO slot state: start is
-    // a no-op and await IS the read — byte-identical to sequential fan.
-    // (The p3 component's shim is where start actually goes async.)
     if op == 40 {
         return (pack(0, 0), Vec::new());
     }
@@ -676,13 +514,9 @@ fn fs_dispatch(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     if op == 42 {
         return (pack(0, 0), Vec::new());
     }
-    // 66 is `fs.append_bytes`: op 16's append under its own name (#4382).
-    if matches!(op, 2 | 3 | 7..=9 | 15 | 16 | 66) {
+    if matches!(op, 2 | 3 | 7..=9 | 15 | 16 | 66 | 164) {
         return fs_dispatch_w(op, a, b);
     }
-    // 51/52 are `fold_lines` / `for_each_line`: the SAME framed-lines body as
-    // op 12, carrying their own name so the message matches native (#2090).
-    // 63 is `read_bytes_raw`: op 14's bytes reader under its own name (#2890).
     if matches!(op, 10..=14 | 51 | 52 | 63) {
         return fs_dispatch_r2(op, a);
     }
@@ -696,11 +530,6 @@ fn fs_dispatch(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
             Ok(t) => ok_text(t),
             Err(e) => err_s(io_err(fs_op_name(op), &q(a), e)),
         },
-        // 61 is fold_lines_range (and fold_lines_chunked's worker read): the
-        // file's RAW bytes under the range's name (#2744). The guest walks
-        // the byte ranges and validates UTF-8 only in what it reads, as
-        // native's per-line `read_line` does (#3758) — a whole-file decode
-        // here failed ranges whose own lines are valid.
         61 => match sfs::read(a) {
             Ok(bytes) => (pack(0, bytes.len()), bytes),
             Err(e) => err_s(io_err(fs_op_name(op), &q(a), e)),

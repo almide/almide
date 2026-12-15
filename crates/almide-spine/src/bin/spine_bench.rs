@@ -1,8 +1,3 @@
-//! SPIKE S1 measurement harness. Run with:
-//!   cargo run --release -p almide-spine --bin spine_bench
-//! from the workspace root. Prints the (a)/(b)/(c) verdicts of
-//! ARCHITECTURE.md §6.5 over the real spec/ corpus.
-
 use almide_spine::{project_digest, Project, SourceFile, SpineDb, PARSE_EXECUTIONS};
 use salsa::Setter;
 use std::path::{Path, PathBuf};
@@ -57,8 +52,6 @@ fn main() {
 
     const ROUNDS: usize = 30;
 
-    // ── baseline: batch front-end (what `almide check`'s front end does every
-    // invocation — re-lex + re-parse the world) ─────────────────────────────
     let mut batch_ms = Vec::new();
     let mut sink = 0u64;
     for _ in 0..ROUNDS {
@@ -69,7 +62,6 @@ fn main() {
     let batch = median(batch_ms);
     println!("batch front-end re-parse: {batch:.2} ms (median of {ROUNDS})");
 
-    // ── salsa: cold ─────────────────────────────────────────────────────────
     let mut db = SpineDb::default();
     let inputs: Vec<SourceFile> = sources
         .iter()
@@ -84,7 +76,6 @@ fn main() {
     let overhead = (cold / batch - 1.0) * 100.0;
     println!("salsa cold: {cold:.2} ms ({cold_execs} parses), overhead vs batch: {overhead:+.1}%");
 
-    // ── salsa: warm — edit one file per round, re-derive the project ────────
     let mut warm_ms = Vec::new();
     let mut per_round_execs = Vec::new();
     for i in 0..ROUNDS {
@@ -102,7 +93,6 @@ fn main() {
     println!("salsa warm re-derive after 1-file edit: {warm:.3} ms (median of {ROUNDS})");
     println!("parses per warm round: max {max_execs} (claim (a) requires 1)");
 
-    // ── sanity: a memo hit round (no edit) must run 0 parses ────────────────
     PARSE_EXECUTIONS.store(0, Ordering::Relaxed);
     sink = sink.wrapping_add(*project_digest(&db, project));
     let hit_execs = PARSE_EXECUTIONS.load(Ordering::Relaxed);

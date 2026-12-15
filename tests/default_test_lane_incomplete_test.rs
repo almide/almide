@@ -1,15 +1,3 @@
-//! #4959: the default `almide test` lane (wasm first, native for what wasm
-//! cannot serve) stopped the whole run on a file whose wasm certificate is
-//! INCOMPLETE (C-462 refuses to run that module), where v0.69.1 passed it.
-//! Now the module is still not run, and the file goes to the native lane with
-//! a note, as any file the wasm leg cannot serve does. An explicit `--target
-//! wasm` still refuses it without `--allow-incomplete-verification`.
-//!
-//! The program slices a `Bytes` by a range, which the wasm producer does not
-//! certify today (`rhs:RuntimeCall:almide_rt_bytes_slice`, the
-//! spec/lang/index_access_test.almd row of proofs/incomplete-verification.toml).
-//! When the producer certifies it, pick another shape from that ledger.
-
 use std::process::Command;
 
 const PROGRAM: &str = r#"test "bytes range slice" {

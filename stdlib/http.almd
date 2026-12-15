@@ -1,3 +1,17 @@
+// @module(description = "HTTP client", effects = "effect fns Net.fetch")
+// The crates the runtime module (and `sse`, whose streaming transport it is)
+// is written against. rustls from 0.23.43: the hybrid key exchange group
+// (almide-rt-core's http_kx_core.rs) is written against its
+// `hybrid_component` hooks. libcrux-ml-kem is that group's ML-KEM-768, pure
+// Rust, so the set still asks a build machine for nothing beyond what ring
+// already does.
+// @crate rustls = { version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+// @crate webpki-roots = "0.26"
+// @crate rustls-native-certs = "0.8"
+// @crate libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768"] }
+// The network. `http`'s plain fns are request/response builders and the
+// router — values, not traffic; `http.serve` declares `Net.listen`.
+//
 // http — bundled-Almide stdlib module.
 //
 // `HttpRequest` / `HttpResponse` are nominal types backed by Rust structs in
@@ -73,6 +87,34 @@ effect fn serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits
 @instance_factory(handler, "almide_http_app")
 @category("Net.listen")
 local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = _
+
+// Connections kept for another request (#5139, C-475). A fn of its own and not
+// a field of `ServeLimits` or a defaulted parameter: a record literal that
+// writes the four fields has no fifth to fill in, and a fn used as a value has
+// the type of all its parameters, so either would have stopped programs that
+// compiled.
+/// `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.
+@concurrent(handler)
+@instance_closed(handler)
+@spread_record(limits, "__serve_keep_alive")
+@category("Net.listen")
+@targets(native, embedded)
+effect fn serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit = http.__serve_keep_alive(
+  port,
+  handler,
+  limits.max_in_flight,
+  limits.request_timeout_ms,
+  limits.max_body_bytes,
+  limits.host,
+  keep_alive_ms,
+)
+
+@intrinsic("almide_rt_http___serve_keep_alive")
+@concurrent(handler)
+@instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
+@category("Net.listen")
+local effect fn __serve_keep_alive(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = _
 
 // ── Response builders ──
 //

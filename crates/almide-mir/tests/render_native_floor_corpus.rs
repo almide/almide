@@ -1,18 +1,3 @@
-//! The certified native render over its whole corpus, inside the crate that
-//! holds it (#4006).
-//!
-//! `proofs/native-verified-floor.txt` lists the `spec/wasm_cross` programs the
-//! verified native renderer renders; the root `native_verified_floor_test`
-//! holds that list against the CLI. This test renders the same corpus through
-//! `almide_mir::pipeline::try_render_rust_source` from the MIR crate's own test
-//! binary, so each render path the floor takes, and each wall the rest of the
-//! corpus stops at, runs under the crate's tests:
-//!
-//! - every floor program renders (`Ok`), and its Rust names the v1 trust spine;
-//! - every other `spec/wasm_cross` program renders or walls, never panics;
-//! - the perf shape benches and the perf suite's programs render or wall the
-//!   same way, so the loop, fusion and arena paths they were written for run.
-
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -39,8 +24,6 @@ fn almd_files(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// Render `paths` on a thread with a deep stack, as the render corpus example
-/// does: (path, rendered Rust or the wall's text).
 fn render_all(paths: Vec<PathBuf>) -> Vec<(PathBuf, Result<String, String>)> {
     std::thread::Builder::new()
         .stack_size(512 << 20)
@@ -92,8 +75,6 @@ fn the_perf_shape_benches_and_suite_programs_render_or_wall_without_panicking() 
     }
     assert!(paths.len() > 20, "the perf corpus went missing: {}", paths.len());
     let rendered = render_all(paths);
-    // The pipeline shapes the certified render fuses, and the arena-window
-    // programs, are on the certified render.
     for name in ["range_map_fold_chain", "record_map_fold_chain", "list_map_fold_chain", "record_list_map", "btrees"] {
         let hit = rendered.iter().find(|(p, _)| p.file_stem().is_some_and(|s| s == name));
         let (p, r) = hit.unwrap_or_else(|| panic!("{name}: not in the perf corpus"));

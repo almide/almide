@@ -1,3 +1,7 @@
+// @module(description = "RFC 9562 identifiers (v4 random, v7 time-ordered)", effects = "effect fns Rand", registry = "bundled")
+// `uuid.v4` draws entropy; `v7` reads the clock too (declared there).
+// parse / to_string / the byte conversions / compare are pure.
+//
 // uuid — RFC 9562 identifiers (R-uuid-01, #3934): the random version 4 and
 // the time-ordered version 7, the 8-4-4-4-12 text form and the 16 raw bytes.
 // Requires `import uuid`.

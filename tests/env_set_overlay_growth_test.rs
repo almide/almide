@@ -1,14 +1,6 @@
-//! C-329: `env.set` / `env.get` behave identically on native, the embedded
-//! host and a stock p1 artifact (last write wins), at any size that fits in
-//! memory. The stock artifact's overlay log used to be one fixed 64 KiB page
-//! that refused (`env.set log full`) once the cumulative bytes passed it —
-//! a single large value, or enough re-sets of ONE name, aborted a program
-//! native runs to completion. Each scenario here runs on all three legs and
-//! the outputs must agree byte for byte.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// One 200 KB value set, then read back.
 const BIG: &str = r#"import env
 
 effect fn main() -> Unit = {
@@ -19,8 +11,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// 5000 overwrites of ONE name with 100-byte values: last write wins, and
-/// the overwritten values must not accumulate against any cap.
 const OVERWRITE: &str = r#"import env
 
 effect fn main() -> Unit = {
@@ -32,7 +22,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// 2000 distinct names with 100-byte values (~210 KB live), a few read back.
 const DISTINCT: &str = r#"import env
 
 effect fn main() -> Unit = {
@@ -80,8 +69,6 @@ fn run_leg(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(o.stdout).expect("utf8")
 }
 
-/// The shipped form: `almide build --target wasm` run by a stock wasmtime.
-/// `None` without wasmtime.
 fn run_stock_p1(dir: &Path) -> Option<String> {
     let wasm = dir.join("probe.wasm");
     let o = Command::new(almide_bin())

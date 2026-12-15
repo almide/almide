@@ -1,7 +1,3 @@
-// A for-in loop observes its iterable once. If its body can write that
-// place, preserve an owned snapshot before entering the loop. Use the shared
-// call-write analysis, including globals and closure captures; source names
-// and a list of known mutators are not substitutes for that analysis.
 fn snapshot_loop_iterables(ir: &mut IrProgram) {
     use almide_ir::{IrStmt, IrStmtKind, Mutability, VarTable};
     use almide_ir::call_writes::{CallWrites, mut_positions, place_root};
@@ -35,13 +31,6 @@ fn snapshot_loop_iterables(ir: &mut IrProgram) {
     for t in &mut ir.top_lets { visitor.visit_expr_mut(&mut t.value); }
 }
 
-/// `for i in a..<b` reads its bounds once, before the first round (#4662).
-/// The counting loop compares against the bound's own local, so a body that
-/// writes a variable the bound reads would move the bound under the loop:
-/// bind such a bound ahead of the loop. A `let`-bound range read only as a
-/// loop head is carried as its two bounds and counted at the loop, so its
-/// bounds are bound where the `let` stands unless nothing can change them.
-/// Runs again after `native_range_loops` has made counted loops of its own.
 pub(super) fn snapshot_range_bounds(ir: &mut IrProgram) {
     use almide_ir::{IrStmt, IrStmtKind, Mutability, VarTable};
     use almide_ir::call_writes::{CallWrites, mut_positions};
@@ -53,7 +42,6 @@ pub(super) fn snapshot_range_bounds(ir: &mut IrProgram) {
             let value = std::mem::replace(bound, IrExpr { kind: IrExprKind::Var { id: var }, ty: ty.clone(), span, def_id: None });
             out.push(IrStmt { kind: IrStmtKind::Bind { var, mutability: Mutability::Let, ty, value }, span });
         }
-        /// No later statement can change what `e` evaluates to.
         fn settled(&self, e: &IrExpr) -> bool {
             match &e.kind {
                 IrExprKind::LitInt { .. } => true,
@@ -69,7 +57,6 @@ pub(super) fn snapshot_range_bounds(ir: &mut IrProgram) {
                 let mut out = Vec::with_capacity(stmts.len());
                 for mut s in std::mem::take(stmts) {
                     if let IrStmtKind::Bind { value: IrExpr { kind: IrExprKind::Range { start, end, .. }, .. }, .. } = &mut s.kind {
-                        // Start before end, as the range reads them.
                         let unsettled = !self.settled(end);
                         if unsettled && !self.settled(start) { self.bind(start, &mut out); }
                         if unsettled { self.bind(end, &mut out); }
@@ -88,8 +75,6 @@ pub(super) fn snapshot_range_bounds(ir: &mut IrProgram) {
             let (start_moves, end_moves) = (moves(start), moves(end));
             if !start_moves && !end_moves { return; }
             let mut binds = Vec::new();
-            // A bound bound here is evaluated here, so start goes ahead of
-            // an end bound here: evaluating that end may write what start reads.
             if start_moves || (end_moves && !matches!(start.kind, IrExprKind::LitInt { .. })) { self.bind(start, &mut binds); }
             if end_moves { self.bind(end, &mut binds); }
             let old = std::mem::take(e);
@@ -104,9 +89,6 @@ pub(super) fn snapshot_range_bounds(ir: &mut IrProgram) {
     for t in &mut ir.top_lets { visitor.visit_expr_mut(&mut t.value); }
 }
 
-/// Arguments are values evaluated left to right. If a later argument may
-/// change an earlier read, bind the affected prefix before evaluating it.
-/// The same call-write analysis accounts for named callees and closures.
 fn snapshot_call_operands(ir: &mut IrProgram) {
     use almide_ir::{IrStmt, IrStmtKind, Mutability, VarTable};
     use almide_ir::call_writes::{CallWrites, call_mut_positions, mut_positions};
@@ -118,9 +100,6 @@ fn snapshot_call_operands(ir: &mut IrProgram) {
     impl IrMutVisitor for Snapshot<'_, '_> {
         fn visit_expr_mut(&mut self, e: &mut IrExpr) {
             almide_ir::walk_expr_mut(self, e);
-            // An argument snapshot can leave a block inside a literal.
-            // Bind every element in order, not just the block: an earlier
-            // variable read must precede the block's writes as well.
             let elements: Vec<&mut IrExpr> = match &mut e.kind {
                 IrExprKind::List { elements } | IrExprKind::Tuple { elements } => elements.iter_mut().collect(),
                 IrExprKind::Record { fields, .. } => fields.iter_mut().map(|(_, value)| value).collect(),
@@ -154,8 +133,6 @@ fn snapshot_call_operands(ir: &mut IrProgram) {
             };
             if last.is_none() && !callee_conflict { return; }
             let mut binds = Vec::new();
-            // Evaluate a computed callee before its arguments, including
-            // selecting the old closure when an argument rebinds that variable.
             if let CallTarget::Computed { callee } = target {
                 let (ty, span) = (callee.ty.clone(), callee.span);
                 let var = self.table.alloc_fresh("__native_callee_snapshot", ty.clone(), Mutability::Let, span);

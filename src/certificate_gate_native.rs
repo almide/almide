@@ -1,10 +1,3 @@
-//! The native build gate (#4828, #4930; owner ruling 2026-11-24 W2): the
-//! certificates the verified native v1 render returns — of the MIR it
-//! rendered — are judged by the linked almide-verify library
-//! ([`crate::certificate_gate::judge`]) against the exact Rust text that
-//! ships, before rustc sees it. A rejection stops the build: the render's own
-//! certificate does not hold, which is a compiler bug.
-
 /// The version-5 bundle of a native v1 render: the certificates
 /// `(property, function, witness)` of the MIR it rendered, pinned by SHA-256
 /// to the Rust text `rust` that the build hands rustc.
@@ -38,9 +31,6 @@ mod tests {
         vec![("ownership".to_string(), "main".to_string(), ownership.to_string())]
     }
 
-    /// The control: the judge accepts a balanced witness over the text it is
-    /// pinned to, and refuses a leaked or doubled release (the kernel's
-    /// verdict) and a witness pinned to other text.
     #[test]
     fn the_native_judge_refuses_a_rejected_or_mispinned_certificate() {
         let rust = "fn main() {}\n";

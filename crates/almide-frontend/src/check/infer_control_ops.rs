@@ -1,37 +1,13 @@
-// `infer_expr_inner` group 2 — literals, identifiers, simple containers,
-// and the operator / control-flow arms (Int … Match). Disjoint from every
-// other group; see `infer_expr_inner` for the dispatch contract. Split out
-// of `infer.rs` (via `include!`) to keep each file under the 1000-line
-// ceiling; imports come from `infer.rs` (this file is textually inlined).
-
-/// What [`Checker::infer_match_arms`] learned about a match's arms.
-///
-/// `types` are the JOIN types (an `err(..)` arm reads as `Never`, and in an
-/// effect fn a `Result[T, E]` arm reads as `T`); `real_types` are the
-/// un-substituted ones, which recover a concrete type when every arm is
-/// `Never`; `peers` is the #880 peer set — (arm type, span, body is
-/// literal-only) — which match arms join by exactly like list elements and
-/// `if` branches.
 #[derive(Default)]
 struct MatchArmTypes {
     types: Vec<Ty>,
     real_types: Vec<Ty>,
     peers: Vec<(Ty, Option<ast::Span>, bool)>,
-    /// Every `err(..)` arm's payload type and body span. The join reads such
-    /// an arm as `Never`, so its payload is judged separately against the
-    /// error type the match produces (#2722). The first element is the
-    /// arm's OK slot, joined with the match's own OK type when the match
-    /// produces a Result (#3415).
     err_payloads: Vec<(Ty, Ty, Option<ast::Span>)>,
-    /// Per arm: where its value is reported (a block body's tail) and the
-    /// un-`!`ed call it wraps in `ok(..)` / `some(..)`, if any (#2927).
     blame_spans: Vec<Option<ast::Span>>,
     bangs: Vec<Option<(ast::Span, String)>>,
 }
 
-/// The two operands of a time-typed binop as the S3 matrix reads them: each
-/// side's canonical type (`lc`/`rc`), its still-unsolved type (`lt`/`rt`), and
-/// its clock name (`None` when that side is not a time type).
 struct TimeOperands<'a> {
     lc: &'a Ty,
     rc: &'a Ty,
@@ -42,16 +18,12 @@ struct TimeOperands<'a> {
 }
 
 impl TimeOperands<'_> {
-    /// The canonical type of whichever side IS a time — the result type every
-    /// error arm reports, so the caller keeps inferring against something real.
     fn time_side(&self) -> &Ty {
         if self.l.is_some() { self.lc } else { self.rc }
     }
 }
 
-/// The clock name of a time type (`Compute`, `Duration`, …), or `None` for
-/// anything outside the ADR-0001 time family.
-fn time_clock_of(t: &Ty) -> Option<&'static str> {
+pub(super) fn time_clock_of(t: &Ty) -> Option<&'static str> {
     let Ty::Named(n, args) = t else { return None };
     let is_time = args.is_empty()
         && almide_lang::time_units::TIME_MODULES
@@ -60,8 +32,6 @@ fn time_clock_of(t: &Ty) -> Option<&'static str> {
     is_time.then(|| n.as_str())
 }
 
-/// The constructor module for a clock (`Compute` → `compute`), used by the
-/// "wrap it" hints.
 fn time_module_of(clock_name: &str) -> &'static str {
     almide_lang::time_units::TIME_MODULES
         .iter()
@@ -78,33 +48,17 @@ impl Checker {
         None
     }
 
-    /// Scalar literals, interpolated strings, and bare identifiers — the leaf forms
-    /// whose type needs no sub-expression.
-    ///
-    /// One group of the `infer_expr_inner` arm table, arms verbatim and in
-    /// source order. `None` means "not my group" — the dispatcher tries the
-    /// groups in that order, so the dispatch an expression sees is unchanged.
     pub(super) fn infer_expr_g2_literal(&mut self, expr: &mut ast::Expr) -> Option<Ty> {
         Some(match &mut expr.kind {
-            ExprKind::Int { .. } => Ty::Int,
-            ExprKind::Float { .. } => Ty::Float,
+            ExprKind::Int { .. } => self.number_literal(Ty::Int),
+            ExprKind::Float { .. } => self.number_literal(Ty::Float),
             ExprKind::String { .. } => Ty::String,
             ExprKind::InterpolatedString { parts, .. } => {
                 for part in parts.iter_mut() {
                     if let ast::StringPart::Expr { expr } = part {
                         let t = self.infer_expr(expr);
-                        // #1051: a segment the lowering will NOT auto-? (a
-                        // CALL in an effect-fn body takes the `?`; everything
-                        // else keeps its value) prints a Result as its debug
-                        // form. Queue it for the post-solve warning so
-                        // `"${resp}"` never surprises silently.
                         let auto_unwraps =
                             self.env.auto_unwrap && matches!(expr.kind, ExprKind::Call { .. });
-                        // Every segment takes the string-form checks (#2496:
-                        // a CALL segment in an effect fn skipped them, so
-                        // `"${bytes.from_list(xs)}"` reached rustc); the
-                        // Result-debug-form warning is the one that yields
-                        // to the implicit-propagation check below.
                         self.deferred_result_interp_checks.push(super::InterpSite {
                             ty: t.clone(),
                             span: expr.span,
@@ -112,16 +66,8 @@ impl Checker {
                             in_fn: self.current_fn.clone(),
                         });
                         if auto_unwraps {
-                            // #1123: the segment's Result is stripped implicitly.
                             self.deferred_implicit_prop_checks.push((t.clone(), expr.span, "of this interpolated call", false, false));
                         }
-                        // #1115: a segment whose type keeps an undecidable slot
-                        // (`"${none}"`, `"${some(none)}"`, `"${ok(none)}"`)
-                        // passed check and died at codegen (rustc E0282 or the
-                        // AllTypesConcrete gate), while `"${ok(1)}"` silently
-                        // concretized E — against the never-silently-defaulted
-                        // doctrine. Queue every segment for the post-solve E025
-                        // sweep so all four are the SAME check-time error.
                         self.deferred_unresolved_binding_checks.push(super::UnresolvedBindingSite {
                             ty: t, name: None, span: expr.span,
                         });
@@ -139,12 +85,6 @@ impl Checker {
         })
     }
 
-    /// Collections, indexing, operators, and the branching forms whose type is the
-    /// join of their parts.
-    ///
-    /// One group of the `infer_expr_inner` arm table, arms verbatim and in
-    /// source order. `None` means "not my group" — the dispatcher tries the
-    /// groups in that order, so the dispatch an expression sees is unchanged.
     pub(super) fn infer_expr_g2_collection(&mut self, expr: &mut ast::Expr) -> Option<Ty> {
         Some(match &mut expr.kind {
             ExprKind::List { elements, .. } => {
@@ -154,13 +94,6 @@ impl Checker {
                     ty
                 }
                 else {
-                    // #880: the list's element type is the SIZED peer's width when the
-                    // elements mix one in, not element 0's — `[1, u8v]` and `[u8v, 1]`
-                    // are the same list, and only the `[u8v, 1]` spelling used to say
-                    // so. The peer set is collected alongside the ORIGINAL infer /
-                    // constrain order (each element still unifies with element 0 as it
-                    // is inferred, since a later element's inference can read a var an
-                    // earlier constraint bound); only the RESULT type is the join.
                     let elem_expect = self.list_elem_expect.take();
                     if let Some(t) = &elem_expect {
                         self.expect_lambda(&elements[0], t);
@@ -178,12 +111,6 @@ impl Checker {
                         self.constrain(first.clone(), et, "list element");
                     }
                     let joined = self.join_sized_peers(&peers, "list element").unwrap_or(first);
-                    // The joined width is also the RANGE context for every bare
-                    // literal element (`[300, u8v]` is out of range, not a
-                    // wrap) — the same pinning an ANNOTATED element type does,
-                    // via the same helper. Without it the join would stamp
-                    // `300u8` at lowering and leave the diagnostic to rustc,
-                    // which is the acceptance gap this issue is about (#880).
                     if super::is_narrow_sized(&joined) {
                         for elem in elements.iter() {
                             self.record_int_literal_context(elem, &joined);
@@ -196,30 +123,12 @@ impl Checker {
             ExprKind::Tuple { elements, .. } => Ty::Tuple(elements.iter_mut().map(|e| self.infer_expr(e)).collect()),
             ExprKind::SpreadRecord { base, fields, .. } => {
                 let base_ty = self.infer_expr(base);
-                // E033: an update of a foreign opaque record builds a value of
-                // that type from fields the program chose — a Region with a
-                // forged length (ADR-0031), a Secret with a swapped payload.
                 let concrete_base = resolve_ty(&base_ty, &self.uf);
                 self.reject_foreign_opaque_record(&concrete_base, "update the fields of");
                 for f in fields.iter_mut() { self.infer_expr(&mut f.value); }
-                // An update builds a new value of the base's type field by
-                // field: of an opaque record outside its module it is a
-                // literal of it (E033, #4107).
                 self.reject_foreign_opaque_record(&resolve_ty(&base_ty, &self.uf), "build a record update of");
-                // Every spread form (`{ ...b }`, `{ ...b, f: v }`, `T { ...b }`)
-                // copies the base's fields; a base still open here is judged
-                // once it resolves.
-                // #4285: so is a base of a type parameter without a record
-                // shape (E122) — its instance could be such a record.
                 let shaped: Vec<Sym> = self.env.structural_bounds.keys().copied().collect();
                 self.deferred_opaque_spreads.push((base_ty.clone(), self.current_span, shaped));
-                // #3358: an updated field takes the base record's DECLARED field
-                // type, as the same field of a record literal does
-                // (`constrain_record_fields`). Without this the value was
-                // inferred bare: `{ ...r, rows: [] }` was E018 though `rows` is
-                // `List[Int]`, and `{ ...r, rows: ["x"] }` passed check. Only a
-                // base whose record shape is already known pins its fields; an
-                // unresolved base is left as before.
                 let decl = match self.env.resolve_named(&resolve_ty(&base_ty, &self.uf)) {
                     Ty::Record { fields } | Ty::OpenRecord { fields } => fields,
                     _ => Vec::new(),
@@ -265,37 +174,18 @@ impl Checker {
         joined
     }
 
-    /// #2722: an `err(..)` arm joins as `Never`, so nothing checked its payload
-    /// against the error type the match produces. `match r { ok(v) => ok(v),
-    /// err(e) => err(e) }` with `e: String` in a `-> T!E` fn passed check and
-    /// died in rustc (E0308) — while the same two ctors as `if` branches were
-    /// already E001. The payload flows into the joined `Result`'s error slot;
-    /// when the arms join to a plain value, the `err(..)` arm returns from the
-    /// fn, so it flows into the fn's own error channel.
-    ///
-    /// The constraint is DEFERRED (solved with the rest, not unified here): the
-    /// joined slot is often still open (#2599 leaves `ok(v)`'s error slot
-    /// fresh), and the payload must not pin it before the fn's declared return
-    /// does — the arm then reports at itself, not at the fn.
     fn check_err_arm_payloads(&mut self, joined: &Ty, err_payloads: Vec<(Ty, Ty, Option<ast::Span>)>) {
         if err_payloads.is_empty() {
             return;
         }
         let target = match resolve_ty(joined, &self.uf) {
             Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => {
-                // #3415: a match that PRODUCES a Result (`let n = match o {
-                // N(n) => ok(n), _ => err(..) }!`) carries its `err(..)` arms
-                // as values of that Result, not as early returns, so their OK
-                // slot is the match's — not the enclosing fn's declared one,
-                // which `open_result_slot` only offers as a default.
                 for (ok_slot, _, _) in &err_payloads {
                     self.unify_infer(ok_slot, &args[0]);
                 }
                 Some(args)
             }
             Ty::Never | Ty::Unknown | Ty::TypeVar(_) => None,
-            // ADR-0021: inside a lambda a value-join `err(..)` arm returns into
-            // the lambda's own channel — its error type joins ε.
             _ if self.env.lambda_depth > 0 => {
                 for (_, payload, span) in &err_payloads {
                     self.record_lambda_returned_err(&Ty::result(Ty::Unit, payload.clone()), false, *span);
@@ -317,9 +207,6 @@ impl Checker {
         }
     }
 
-    /// #4654: a branch whose value leaf is `err(..)`, typed `Result[T, E]`,
-    /// leaves the fn through its error channel, so `E` must be the channel's
-    /// type. Deferred like the match-arm payload check.
     fn constrain_err_leaf_payload(&mut self, branch: &ast::Expr, ty: &Ty) {
         fn leaf(e: &ast::Expr) -> &ast::Expr {
             match &e.kind {
@@ -328,8 +215,6 @@ impl Checker {
             }
         }
         let leaf = leaf(branch);
-        // Inside a lambda the branch returns into the lambda's own channel
-        // (ADR-0021), which is not the fn's.
         if self.env.lambda_depth > 0 || !matches!(leaf.kind, ExprKind::Err { .. }) {
             return;
         }
@@ -345,11 +230,6 @@ impl Checker {
         });
     }
 
-    /// The `err(..)` arm carries `String`, and a callback in this fn erased a
-    /// typed error into its `String` channel with a `!` — the value-consumed
-    /// form of #2601 (`let r = xs |> list.map((x) => ... f(x)! ...)` then
-    /// `match r { ..., err(e) => err(e) }`). Carried to the report, which names
-    /// the callback's `!` when the arm's error slot really is that typed error.
     fn erased_callback_behind(&self, payload: &Ty) -> Option<super::types::FixHint> {
         if resolve_ty(payload, &self.uf) != Ty::String {
             return None;
@@ -361,9 +241,6 @@ impl Checker {
             .map(|(erased, at, _)| super::types::FixHint::ErrArmErased { erased: erased.clone(), at: *at })
     }
 
-    /// #1123: a match over an effect call whose arms are VALUE patterns takes
-    /// the implicit strip (ok/err-pattern arms keep the Result). Queue for the
-    /// E041 deprecation.
     fn queue_match_implicit_prop(
         &mut self,
         subject: &ast::Expr,
@@ -383,24 +260,12 @@ impl Checker {
         }
     }
 
-    /// Infer every arm in its own scope, with the subject's pattern bindings
-    /// visible to that arm's guard and body.
     fn infer_match_arms(
         &mut self,
         subject_ty: &Ty,
         arms: &mut [ast::MatchArm],
         expect: Option<&super::types::TailExpect>,
     ) -> MatchArmTypes {
-        // If ANY arm is an explicit `ok(..)`/`err(..)` ctor, this match PRODUCES a Result (it
-        // re-wraps — base64 decode's `match bs { ok(b) => ok(bytes.to_string_lossy(b)), err(e) =>
-        // err(e) }`), so NO arm is auto-unwrapped: every arm keeps its Result type and the
-        // match types as Result, not its OK type. (Auto-unwrapping only the effect-call arms
-        // while a ctor arm stayed Result mismatched — `Result[(String,Int),String]` vs
-        // `(String,Int)` in toml parse_key_part; mistyping the whole match as the OK type
-        // walled the v1 MIR / mis-rewrapped native — base64 decode.) The pure auto-unwrap case
-        // (no ctor arm, just effect-call/value arms unifying to T) is unchanged.
-        // #3777: a position that takes a Result as its value (a `let r:
-        // Result[..] = match ..`) produces one too — no arm is unwrapped.
         let arms_have_result_ctor = self.expect_takes_result(expect)
             || arms.iter().any(|a| matches!(&a.body.kind, ExprKind::Ok { .. } | ExprKind::Err { .. }));
         let mut out = MatchArmTypes::default();
@@ -409,10 +274,6 @@ impl Checker {
             let sub_c = resolve_ty(subject_ty, &self.uf);
             self.bind_pattern(&arm.pattern, &sub_c);
             if let Some(ref mut guard) = arm.guard {
-                // A guard is a CONDITION: constrain it to Bool. Uninferred,
-                // `p if p + 1` passed check and native ran the Int as truthy
-                // (diagnostic sweep 2026-08-18) — the same discipline as an
-                // `if` condition, at the same rank.
                 let gty = self.infer_expr(guard);
                 self.constrain(crate::types::Ty::Bool, gty, "match guard");
             }
@@ -434,12 +295,6 @@ impl Checker {
         out
     }
 
-    /// The type an arm contributes to the JOIN, which is not always the type it
-    /// infers to: `err()` in a match arm is an early return, so it joins as
-    /// `Never` and does not constrain its siblings. In effect fn bodies an arm's
-    /// `Result[T, E]` auto-unwraps to `T` so arms mixing effect calls with pure
-    /// expressions unify — skipped when an arm is an explicit ok/err ctor, since
-    /// then the match re-wraps and ALL arms keep the Result.
     fn match_arm_join_ty(&mut self, arm: &ast::MatchArm, arm_ty: Ty, has_result_ctor: bool) -> Ty {
         if matches!(&arm.body.kind, ExprKind::Err { .. }) {
             return Ty::Never;
@@ -449,10 +304,6 @@ impl Checker {
         }
         match resolve_ty(&arm_ty, &self.uf) {
             Ty::Applied(TypeConstructorId::Result, ref args) if args.len() == 2 => {
-                // #2182: the strip is RECOVERY for the join; the arm's value
-                // is implicit propagation and is reported (E041 here — a
-                // statement-position or `-> Unit`-tail match upgrades it to
-                // the must-use E042 through the same leaf span).
                 self.queue_implicit_prop_leaves(&arm.body, "of this match arm's value", false);
                 args[0].clone()
             }
@@ -460,18 +311,9 @@ impl Checker {
         }
     }
 
-    /// Unify the arm types with each other (not with a shared result var that
-    /// external constraints could contaminate) and pick the match's own type.
-    ///
-    /// #2927: the arm the others are compared against is the first one the
-    /// tail expectation accepts (see `arm_blame.rs`), so a wrong FIRST arm is
-    /// the one reported — at its own span, not wherever inference ended.
     fn join_match_arms(&mut self, inferred: MatchArmTypes, expect: Option<&super::types::TailExpect>) -> Ty {
         let MatchArmTypes { types, real_types, peers, blame_spans, bangs, .. } = inferred;
         if types.is_empty() { return Ty::Unit };
-        // #3385: in a lifting tail each arm lifts into `ok(..)` on its own,
-        // so a value arm and an explicit `ok(..)` arm join at the lifted
-        // level — the same rule the `if` branches follow.
         let (types, peers) = match self.lift_mixed_tail_peers(expect, &types) {
             Some(lifted) => {
                 let peers = peers.into_iter().zip(&lifted).map(|((_, s, lit), t)| (t.clone(), s, lit)).collect();
@@ -486,21 +328,12 @@ impl Checker {
             let hint = FixHint::ArmBlame { anchor: blame_spans[anchor], declared: declared.clone(), bang: bangs[i].clone(), real: real_types[i].clone() };
             self.constrain_peer((&first, blame_spans[anchor]), (aty, blame_spans[i]), "match arm", Some(hint));
         }
-        // #880: a sized arm wins the join over canonical peers, the same rule
-        // the `if` arms and list elements follow. Checked before the `Never`
-        // recovery below because a numeric-scalar join and a `Never`/Result arm
-        // set are disjoint cases.
         if let Some(joined) = self.join_sized_peers(&peers, "match arm") {
             return joined;
         }
         if !matches!(first, Ty::Never) {
             return first;
         }
-        // The overall match type is the first non-`Never` arm type. `Never`
-        // arms (every `err(..)` arm) carry no useful result type but they DO
-        // produce a Result value, so when they are the only arms we recover the
-        // concrete type from the real (un-substituted) arm types — preferring an
-        // `err` arm's `Result[T, E]` so the match types as Result, never `Never`.
         types
             .iter()
             .find(|t| !matches!(t, Ty::Never))
@@ -516,10 +349,6 @@ impl Checker {
 
     fn infer_expr_g2_if_let(&mut self, expr: &mut ast::Expr) -> Ty {
         let ExprKind::IfLet { name, scrutinee, then, else_ } = &mut expr.kind else { unreachable!("infer_expr_g2_if_let called on the wrong ExprKind") };
-                // Swift-style implicit unwrap: `name` binds the value INSIDE the
-                // scrutinee's Option[T] / Result[T, E] (the T). Lowering desugars this
-                // to a `match` on Some/Ok once the scrutinee type is known; the checker
-                // only INFERS (no rewrite — desugar belongs in lowering).
                 let scrut_ty = self.infer_expr(scrutinee);
                 let resolved = resolve_ty(&scrut_ty, &self.uf);
                 let bound_ty = match &resolved {
@@ -545,7 +374,6 @@ impl Checker {
                 self.env.pop_scope();
                 let else_ty = self.infer_expr(else_);
                 self.constrain_with_hint(then_ty.clone(), else_ty.clone(), "if let branches", None);
-                // #2769: a diverging `then` arm types the if as its `else` arm.
                 if matches!(resolve_ty(&then_ty, &self.uf), Ty::Never) {
                     return else_ty;
                 }
@@ -561,34 +389,6 @@ impl Checker {
                 let then_ty = self.infer_expr(then);
                 self.tail_expect = expect.clone();
                 let else_ty = self.infer_expr(else_);
-                // In effect fn bodies, auto-unwrap Result[T, E] → T per
-                // branch before unifying them, mirroring the match-arm rule
-                // (see ExprKind::Match above). Without this, an `if` whose
-                // one branch is a `match` on an effect-fn call (auto-unwrapped
-                // to T) and whose other branch is an explicit `ok(...)`
-                // (stays Result[T, E]) fails E001 — the asymmetry is a
-                // checker artefact, not a real type error: codegen's
-                // wrap_tail_in_ok normalizes both to Result form. Scoped to
-                // `auto_unwrap`, so pure-fn / test if/else are untouched.
-                // Auto-unwrap Result[T, E] → T on BOTH branches for the
-                // cross-branch COMPARISON only, then return the THEN branch's
-                // real (non-unwrapped) type as the if-expression's type.
-                //
-                // Two requirements pull in opposite directions and this split
-                // satisfies both:
-                //   • M1 (E001): an `if` whose one branch is a `match` on an
-                //     effect-fn call (auto-unwrapped to `T` inside the match)
-                //     and whose other branch is an explicit `ok(...)`
-                //     (`Result[T, E]`) must not error. Comparing both at the
-                //     unwrapped `T` level removes the spurious asymmetry.
-                //   • No-regress (`validate_positive`: `if .. then ok(n) else
-                //     err(..)`): the if's TYPE must stay `Result[T, E]` so the
-                //     WASM emitter sees the real value shape (the branches are
-                //     genuine Result constructors). Returning the un-unwrapped
-                //     `then_ty` preserves this; codegen's wrap_tail_in_ok then
-                //     normalizes every branch to Result form regardless.
-                // Scoped to `auto_unwrap`, so pure-fn / test if/else are
-                // untouched (they keep the strict same-type rule).
                 let cmp_unwrap = |t: &Ty, uf: &_| -> Ty {
                     match resolve_ty(t, uf) {
                         Ty::Applied(TypeConstructorId::Result, ref args) if args.len() == 2 => args[0].clone(),
@@ -597,27 +397,13 @@ impl Checker {
                 };
                 let lifted = self.lift_mixed_tail_peers(expect.as_ref(), &[then_ty.clone(), else_ty.clone()]);
                 let (cmp_then, cmp_else) = if let Some(lifted) = lifted {
-                    // #3385 / #3395: a lifting tail (`-> T!`, or an effect fn
-                    // declaring `-> Result[..]`) lifts each branch on its own —
-                    // the same rule the match arms follow.
                     (lifted[0].clone(), lifted[1].clone())
                 } else if self.env.auto_unwrap && !self.expect_takes_result(expect.as_ref()) {
-                    // #3777: skipped where the position takes the Result as
-                    // its value — the branches are that value, unstripped.
-                    // #2182: a branch whose Result the comparison strips is
-                    // implicit propagation — report it at the branch's tail
-                    // leaves (the `else` side never reached any report: the
-                    // `if` types as its `then` arm, so no consumer saw the
-                    // Result). The strip itself stays, as recovery.
                     for branch in [&**then, &**else_] {
                         if resolve_ty(&self.type_map.get(&branch.id).cloned().unwrap_or(Ty::Unknown), &self.uf).is_result() {
                             self.queue_implicit_prop_leaves(branch, "of this if branch's value", false);
                         }
                     }
-                    // #4654: an `err(..)` branch returns from the fn through its
-                    // lifted channel, so its payload is that channel's type —
-                    // the strip below would otherwise drop it unchecked (the
-                    // match-arm rule, `check_err_arm_payloads`).
                     for (branch, ty) in [(&**then, &then_ty), (&**else_, &else_ty)] {
                         self.constrain_err_leaf_payload(branch, ty);
                     }
@@ -625,24 +411,12 @@ impl Checker {
                 } else {
                     (then_ty.clone(), else_ty.clone())
                 };
-                // Specialize the Unit-leak `try:` snippet: if an arm is a
-                // bare assignment `x = ...` (returns Unit), we want to cite
-                // the actual variable name in the suggested rewrite.
                 let hint = if_arm_fix_hint(then, else_);
-                // #880: the two arms are PEERS, but the if's type was the THEN
-                // arm's — so `if b then 1 else u8v` typed `Int` and emitted an
-                // i64 `if` whose else arm is a `u8`. The sized arm wins the join
-                // (a canonical arm may only be a literal); everything else keeps
-                // the then-arm rule, including the Result shape the auto-unwrap
-                // comment above depends on.
                 let peers = [
                     (cmp_then.clone(), then.span, super::is_literal_numeric_ast(then)),
                     (cmp_else.clone(), else_.span, super::is_literal_numeric_ast(else_)),
                 ];
                 let joined = self.join_sized_peers(&peers, "if branches");
-                // #2927: the `then` branch fixes the if's type unless the tail
-                // expectation rejects it and accepts the `else` — then the
-                // `then` branch is the one reported, and the if types as `else`.
                 let (anchor, declared) = self.pick_join_anchor(expect.as_ref(), &[then_ty.clone(), else_ty.clone()]);
                 let then_at = super::arm_blame::value_leaf_span(then);
                 let else_at = super::arm_blame::value_leaf_span(else_);
@@ -662,16 +436,6 @@ impl Checker {
                 if swapped {
                     return else_ty;
                 }
-                // The join only replaces the then-arm rule when the then arm is
-                // ITSELF a bare numeric scalar. `cmp_then` may be an auto-unwrapped
-                // `Result[T, E]`, and the paragraph above requires the if's type to
-                // keep that wrapper for the wasm emitter — handing back the
-                // unwrapped width there would retype the whole expression.
-                // #2769: a diverging `then` arm (`panic(..)`, `Never`) produces no
-                // value, so the if types as its `else` arm — the rule the match
-                // join already follows (the first non-`Never` arm). Typing the
-                // if `Never` made the value-producing `else` arm unreachable to
-                // every lowering: MIR dropped it and returned nothing.
                 if matches!(resolve_ty(&then_ty, &self.uf), Ty::Never) {
                     return else_ty;
                 }
@@ -716,13 +480,9 @@ impl Checker {
     fn infer_expr_g2_ident(&mut self, expr: &mut ast::Expr) -> Ty {
         let ExprKind::Ident { name, .. } = &mut expr.kind else { unreachable!("infer_expr_g2_ident called on the wrong ExprKind") };
                 self.env.used_vars.insert(sym(name));
-                // NOTE: no let-polymorphism here — the old `instantiate_ty`
-                // never freshened anything (its mapping was never written), so
-                // it was an identity deep copy of the already-cloned type.
                 if let Some(ty) = self.env.lookup_var(name).cloned() { ty }
                 else if let Some(ty) = self.selective_top_let_ty(name) { ty }
                 else if let Some(ty) = self.env.top_lets.get(&sym(name)).cloned() { ty }
-                // Const param: `N: Int` in generic params resolves to its underlying type
                 else if let Some(Ty::ConstParam { ty, .. }) = self.env.types.get(&sym(name)).cloned() {
                     *ty
                 }
@@ -740,11 +500,6 @@ impl Checker {
                 }
     }
 
-    /// A selectively imported fn named as a VALUE (`import p.common.{items}`
-    /// then `call(items)` / `xs |> list.map(f)`, #4329): the same signature
-    /// the bare CALL resolves (`resolve_call_sig_and_import`), through the
-    /// same module question the lowering asks (`TypeEnv::selective_fn_module`).
-    /// A file's own fn of that name still wins, as on the call path (#2375).
     fn selective_fn_value_ty(&mut self, name: &str, span: Option<crate::ast::Span>) -> Option<Ty> {
         let own_key = match &self.current_module_prefix {
             Some(p) => sym(&format!("{}.{}", p, name)),
@@ -768,13 +523,6 @@ impl Checker {
         Some(self.instantiated_fn_value_ty(name, &sig))
     }
 
-    /// The Ty a named fn carries when referenced as a VALUE (#1055, #1148):
-    /// the carrier baked into `ret` — an effect fn's value is a
-    /// `(A) -> Result[B, String]` closure — and `is_effect: false`, because
-    /// the effect BIT belongs to declared slot types only (there `ret` is the
-    /// unwrapped B). `FnSig.ret` stores the DECLARED B (registration.rs does
-    /// not wrap), so the bake happens here, mirroring
-    /// `finalize_call_return_ty`'s call-site wrap.
     pub(crate) fn fn_value_ty(&self, sig: &crate::types::FnSig) -> Ty {
         let ret = if sig.is_effect && !sig.ret.is_result() {
             Ty::result(sig.ret.clone(), Ty::String)
@@ -788,15 +536,6 @@ impl Checker {
         }
     }
 
-    /// [`Self::fn_value_ty`] of a module fn named as a value, with the
-    /// signature's own type parameters replaced by fresh inference vars —
-    /// the instantiation a call of it gets, and a constructor named as a
-    /// value gets (`ctor_fn_value_ty`). The slot the value lands in (a
-    /// `list.map` callback) then fixes them, so the eta-expanded lambda the
-    /// lowering builds from this type is typed from the use site. Kept as
-    /// the declared letters, `list.map(rows, list.len)` checked clean (a
-    /// rigid `A` unifies with anything) and reached codegen as a lambda over
-    /// `List[A]` (#4745).
     pub(crate) fn instantiated_fn_value_ty(&mut self, name: &str, sig: &crate::types::FnSig) -> Ty {
         let ty = self.fn_value_ty(sig);
         if sig.generics.is_empty() {
@@ -807,18 +546,7 @@ impl Checker {
         crate::types::substitute(&ty, &fresh)
     }
 
-    /// Emit the E003 for an identifier that resolves to nothing, and return the
-    /// recovery type.
-    ///
-    /// The hint is one of three, in order of how likely it is to be the actual
-    /// fix: a missing `import` for a module that needs one, a fuzzy match against
-    /// every visible name, or nothing better than "check the name". Only the
-    /// first two carry a `try_replace`, because only they name a concrete edit.
     fn report_undefined_variable(&mut self, name: &str) -> Ty {
-                // Only suggest `import` for modules that require explicit import
-                // and whose names won't be confused with common variable names.
-                // e.g. `value`, `error`, `string`, `list` are too common as
-                // variable names — suggesting `import value` is misleading.
                 let (hint, fix): (String, Option<String>) = if crate::stdlib::is_import_suggestable(name) {
                     let desc = crate::stdlib::module_description(name);
                     (format!("Add `import {}` (stdlib: {})\nOr run `almide fmt` to auto-add missing imports", name, desc),
@@ -834,25 +562,11 @@ impl Checker {
                 let mut diag = super::err(format!("undefined variable '{}'", name), hint, format!("variable {}", name)).with_code("E003");
                 if let Some(fix) = fix {
                     if let Some(stripped) = fix.strip_prefix("import ") {
-                        // Zero-width insert at the top of file — the
-                        // new `import <module>\n` line is prepended.
-                        // `apply_try_to` handles `end_col == col` as
-                        // an insertion point.
-                        //
-                        // SUGGESTION, not machine-applicable (#1312):
-                        // 1:1 is a PLACEMENT HEURISTIC, not this
-                        // diagnostic's own span — the import block's real
-                        // position depends on what is already there.
-                        // `almide fix` routes import insertion through
-                        // `auto_imports`, which owns that block.
                         diag = diag.with_suggested_fix(
                             1, 1, 1,
                             format!("import {}\n", stripped),
                         );
                     } else if let Some(span) = self.current_span {
-                        // Typo fuzzy suggestion: replace the
-                        // offending identifier with the suggested name.
-                        // SUGGESTION: an edit distance picked the name.
                         diag = diag.with_suggested_fix(
                             span.line, span.col, span.end_col,
                             fix,
@@ -867,11 +581,6 @@ impl Checker {
 
 }
 
-/// #1116: true when both sides are the SAME outer type constructor
-/// (`Option`/`Result`/`List`/`Map`/`Set`/named) applied to DIFFERENT, fully
-/// concrete arguments — `Result[Int, String]` vs `Result[Int, Int]`. Rigid
-/// generics and unresolved slots (any `TypeVar`/`Unknown`) exclude the pair:
-/// they may still unify, and the undecidable case is the E025 sweep's job.
 fn same_head_applied_mismatch(lc: &Ty, rc: &Ty) -> bool {
     fn fully_concrete(t: &Ty) -> bool {
         let hit = |t: &Ty| matches!(t, Ty::Unknown | Ty::TypeVar(_) | Ty::Never);
@@ -884,10 +593,6 @@ fn same_head_applied_mismatch(lc: &Ty, rc: &Ty) -> bool {
     }
 }
 
-/// #4018: both operands are concrete scalars of different kinds — a number, a
-/// `String`, a `Bool`, `Bytes`, `Unit`, a `Matrix` or a `RawPtr` — which no
-/// equality can relate. Numbers of different widths are one kind here: literal
-/// typing decides those, and this check must not second-guess it.
 fn scalar_kind_mismatch(lc: &Ty, rc: &Ty) -> bool {
     fn kind(t: &Ty) -> Option<u8> {
         Some(match t {

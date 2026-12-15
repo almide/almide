@@ -1,26 +1,3 @@
-//! Structural identity of a record shape against the DECLARED record types
-//! (#3189).
-//!
-//! A record whose type is structural (`Ty::Record` — an un-annotated literal,
-//! or one annotated with an anonymous record type) IS a declared record type
-//! when it has that type's field names AND field types, in any order: the
-//! checker unifies the two, and the wasm leg's type table has always matched
-//! on names and types together. Native and the interp keyed the match on the
-//! sorted field NAMES alone, so `{ v: Int, n: Int }` beside a declared
-//! `type R = { v: String, n: Int }` was built as `R`'s Rust struct (rustc
-//! E0308) and repr'd as `R { .. }` — a match on spelling where the full type
-//! decides, the #3176 family.
-//!
-//! [`RecordShapeIndex`] is the one answer both legs read. Field types compare
-//! structurally; a declared generic parameter matches any type (and its first
-//! binding is reported, so a caller can spell `Box<i64>`); an inference hole
-//! (`Unknown`, an un-substituted `TypeVar`) matches anything; a declared alias
-//! is seen through; a nominal type matches a structural record (the nested
-//! literal inside an outer one is inferred structurally too). When several
-//! declared types fit, a concrete one beats a generic one and the FIRST in
-//! declaration order wins — the wasm table's rule (its concrete decls take
-//! the first indices), now every leg's.
-
 use std::collections::HashMap;
 use almide_base::intern::Sym;
 use almide_lang::types::Ty;
@@ -155,8 +132,6 @@ impl RecordShapeIndex {
     }
 }
 
-/// Alias chains deeper than this are treated as a fit (a cycle is a checker
-/// error long before codegen; this only keeps the walk finite).
 const MAX_DEPTH: usize = 32;
 
 struct Matcher<'a> {
@@ -166,14 +141,11 @@ struct Matcher<'a> {
 }
 
 impl Matcher<'_> {
-    /// Does an `actual` field type fit the `decl` field type?
     fn fits(&mut self, decl: &Ty, actual: &Ty, depth: usize) -> bool {
         if depth > MAX_DEPTH || is_hole(actual) {
             return true;
         }
         if let Some(i) = self.generic_slot(decl) {
-            // A parameter binds once; every later field it types must agree
-            // (`{ x: T, y: T }` is not `{ x: 1, y: "p" }`).
             return match self.bound[i].clone() {
                 Some(bound) => self.fits(&bound, actual, depth + 1),
                 None => {
@@ -210,7 +182,6 @@ impl Matcher<'_> {
         }
     }
 
-    /// Both sides are concrete and neither is an alias.
     fn fits_resolved(&mut self, decl: &Ty, actual: &Ty, depth: usize) -> bool {
         match (decl, actual) {
             (Ty::Named(a, xs), Ty::Named(b, ys)) => {
@@ -220,8 +191,6 @@ impl Matcher<'_> {
             (Ty::Named(n, _), Ty::Variant { name, .. }) | (Ty::Variant { name, .. }, Ty::Named(n, _)) => {
                 declared_type_name(n.as_str()) == declared_type_name(name.as_str())
             }
-            // A nominal record beside a structural one: the nested literal of
-            // an outer record is inferred structurally; the checker unified it.
             (Ty::Named(..), Ty::Record { .. } | Ty::OpenRecord { .. })
             | (Ty::Record { .. } | Ty::OpenRecord { .. }, Ty::Named(..)) => true,
             (Ty::Named(..), _) | (_, Ty::Named(..)) => false,
@@ -258,17 +227,10 @@ impl Matcher<'_> {
     }
 }
 
-/// A type that inference has not pinned: it fits whatever the decl says.
 fn is_hole(ty: &Ty) -> bool {
     matches!(ty, Ty::Unknown | Ty::TypeVar(_) | Ty::Never | Ty::ConstParam { .. })
 }
 
-/// Leaf equality of a `decl` field type and an `actual` one, with the
-/// same-width spellings (`Int64` is `Int`, `Float64` is `Float`) identified.
-/// An actual `Int` / `Float` also fits any sized integer / float decl: that is
-/// a bare literal, which the checker coerces into the sized slot
-/// (`let r: SizedRec = { b: 127, n: 1 }` with `b: Int8` keeps `b: Int` on the
-/// literal's structural type).
 fn same_scalar(decl: &Ty, actual: &Ty) -> bool {
     fn canon(t: &Ty) -> &Ty {
         match t {

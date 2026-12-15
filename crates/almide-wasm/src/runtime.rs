@@ -1,6 +1,3 @@
-//! The emitted-wasm runtime helpers — every one is BUILT structurally
-//! with wasm-encoder, never templated.
-
 use wasm_encoder::{BlockType, Function, MemArg, ValType};
 
 use crate::*;
@@ -11,18 +8,12 @@ pub(crate) use crate::runtime_line::{
     emit_append_copy, emit_append_i64, emit_buf_to_block, emit_line_grow, emit_line_print,
 };
 
-// ── emitted runtime helpers ─────────────────────────────────────────────
-
-/// `$*_block(base: i32)`: derive (payload, len) from the layout and call
-/// the given host import — the ONLY place a block is unpacked for printing.
-/// The (env, params...) forwarding shim for a plain fn's table slot —
-/// and, with `wrap`, the C-221 ok-wrap adapter (a PURE fn filling an
-/// EFFECT slot). Param 0 is the closure env block, ignored here.
 pub(crate) fn emit_env_shim(
     target_fn: u32,
     params: &[SliceTy],
     ret: Option<SliceTy>,
     wrap: bool,
+    host: bool,
 ) -> Function {
     let n = params.len() as u32;
     let (rawv, blk) = (n + 1, n + 2);
@@ -33,8 +24,11 @@ pub(crate) fn emit_env_shim(
         i.local_get(k + 1);
     }
     if !wrap {
-        // Plain forward — tail form keeps constant stack.
-        i.return_call(target_fn);
+        if host {
+            i.call(target_fn);
+        } else {
+            i.return_call(target_fn);
+        }
         i.end();
         return f;
     }
@@ -61,21 +55,15 @@ pub(crate) fn emit_block_print(import: u32) -> Function {
     f.instructions()
         .local_get(0)
         .i32_const(almide_layout::PAYLOAD as i32)
-        .i32_add() // payload ptr
+        .i32_add()
         .local_get(0)
-        .i32_load(len_memarg()) // len from the header
+        .i32_load(len_memarg())
         .call(import)
         .end();
     f
 }
 
-/// `$scan_*(block: i32, stride: i32, off: i32, needle) -> i32`: linear
-/// scan over a block's fixed-stride entries comparing the slot at `off`;
-/// returns the matching ENTRY's absolute address, or NULL_ADDR. One
-/// helper per comparison class (i64 value, raw i32 word, string bytes) —
-/// shared by Map (off = key offset) and Set (off = 0).
 pub(crate) fn emit_scan_w64() -> Function {
-    // params: 0=block, 1=stride, 2=off, 3=needle i64; locals: 4=p, 5=end
     let (blk, stride, off, needle, p, end) = (0u32, 1u32, 2u32, 3u32, 4u32, 5u32);
     let slot = MemArg { offset: 0, align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
     let mut f = Function::new([(2, ValType::I32)]);
@@ -95,11 +83,6 @@ pub(crate) fn emit_scan_w64() -> Function {
     f
 }
 
-/// The f64 lane of the scan family — a Helper (not a fixed function)
-/// because of its f64 needle. `key = false` compares with f64.eq, native
-/// PartialEq verbatim (-0.0 matches 0.0, NaN matches nothing); `key = true`
-/// is the collection key equality (ALS-C11): every NaN also matches every
-/// NaN.
 pub(crate) fn emit_scan_f64(key: bool) -> Function {
     let (blk, stride, off, needle, p, end, cur) = (0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32);
     let slot = MemArg { offset: 0, align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
@@ -171,21 +154,13 @@ pub(crate) fn emit_scan_str() -> Function {
     f
 }
 
-/// `$f16_to_f64(bits: i32) -> f64`: EXACT half-float widening by bit
-/// construction — sign/exponent/mantissa re-based into the f64 fields
-/// (normals and inf/nan), subnormals via exact integer-to-float scaling
-/// (m × 2⁻²⁴ is exactly representable).
 pub(crate) fn emit_f16_to_f64() -> Function {
-    // params: 0=bits i32; locals: 1=s i64, 2=e i64, 3=m i64
     let (bits, sgn, e, m) = (0u32, 1u32, 2u32, 3u32);
     let mut f = Function::new([(3, ValType::I64)]);
     let mut i = f.instructions();
     i.local_get(bits).i64_extend_i32_u().i64_const(15).i64_shr_u().i64_const(1).i64_and().local_set(sgn);
     i.local_get(bits).i64_extend_i32_u().i64_const(10).i64_shr_u().i64_const(0x1F).i64_and().local_set(e);
     i.local_get(bits).i64_extend_i32_u().i64_const(0x3FF).i64_and().local_set(m);
-    // e == 0: zero/subnormal → ±(m × 2⁻²⁴), exact in f64. The sign is a
-    // ±1.0 factor picked by select (an inner block would start with an
-    // EMPTY stack — the validator caught the f64_neg draft).
     i.local_get(e).i64_eqz().if_(BlockType::Empty);
     i.local_get(m).f64_convert_i64_u();
     i.f64_const(f64::powi(2.0, -24).into());
@@ -197,14 +172,12 @@ pub(crate) fn emit_f16_to_f64() -> Function {
     i.f64_mul();
     i.return_();
     i.end();
-    // e == 31: inf/nan → f64 bits with e=0x7FF, mantissa shifted
     i.local_get(e).i64_const(31).i64_eq().if_(BlockType::Empty);
     i.local_get(sgn).i64_const(63).i64_shl();
     i.i64_const(0x7FF).i64_const(52).i64_shl().i64_or();
     i.local_get(m).i64_const(42).i64_shl().i64_or();
     i.f64_reinterpret_i64().return_();
     i.end();
-    // normal: f64 bits = s<<63 | (e-15+1023)<<52 | m<<42
     i.local_get(sgn).i64_const(63).i64_shl();
     i.local_get(e).i64_const(1008).i64_add().i64_const(52).i64_shl().i64_or();
     i.local_get(m).i64_const(42).i64_shl().i64_or();
@@ -213,11 +186,7 @@ pub(crate) fn emit_f16_to_f64() -> Function {
     f
 }
 
-/// `$cp_off(base: i32, idx: i64) -> i32`: byte offset of the idx-th
-/// CODEPOINT start (clamped: negative → 0, past-the-end → byte len) —
-/// the oracle's string indices are codepoints, never bytes.
 pub(crate) fn emit_cp_off() -> Function {
-    // params: 0=base, 1=idx i64; locals: 2=p i32, 3=blen i32, 4=n i64
     let (bbase, idx, p, blen, n) = (0u32, 1u32, 2u32, 3u32, 4u32);
     let byte = MemArg { offset: u64::from(almide_layout::PAYLOAD), align: 0, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
     let mut f = Function::new([(2, ValType::I32), (1, ValType::I64)]);
@@ -228,13 +197,10 @@ pub(crate) fn emit_cp_off() -> Function {
     i.i64_const(0).local_set(n);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(p).local_get(blen).i32_ge_u().br_if(1);
-    // at a codepoint start: stop when n == clamp(idx)
     i.local_get(n).local_get(idx).i64_ge_s().br_if(1);
-    // advance one byte, then skip continuation bytes
     i.local_get(p).i32_const(1).i32_add().local_set(p);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(p).local_get(blen).i32_ge_u().br_if(1);
-    // #4005: the read under the inner loop's exit test, in the bounds witness.
     let site = crate::witness::bounds::helper_loop_exit(&f);
     f.instructions().local_get(bbase).local_get(p).i32_add().i32_load8_u(byte);
     crate::witness::bounds::helper_read(site, &f);
@@ -250,15 +216,11 @@ pub(crate) fn emit_cp_off() -> Function {
     f
 }
 
-/// `$str_slice(base, start_cp, end_cp) -> i32`: the oracle's clamped
-/// codepoint slice (start/end clamp to [0, count]; start >= end → "").
 pub(crate) fn emit_str_slice() -> Function {
-    // params: 0=base, 1=s i64, 2=e i64; locals: 3=so i32, 4=eo i32, 5=r i32
     let (bbase, sidx, eidx, so, eo, r) = (0u32, 1u32, 2u32, 3u32, 4u32, 5u32);
     let payload = almide_layout::PAYLOAD as i32;
     let mut f = Function::new([(3, ValType::I32)]);
     let mut i = f.instructions();
-    // negative indices clamp to 0 before the scan
     i.local_get(bbase);
     i.local_get(sidx).i64_const(0).i64_lt_s().if_(BlockType::Result(ValType::I64));
     i.i64_const(0);
@@ -282,39 +244,17 @@ pub(crate) fn emit_str_slice() -> Function {
     f
 }
 
-/// `$str_repeat(base, n) -> i32`: n clamps at 0; the oracle aborts past
-/// 2 GiB (`ALMIDE_REPEAT_MAX_BYTES`) — here that is a trap in the same
-/// abort-pending class.
 pub(crate) fn emit_str_repeat(repeat_msg: u32) -> Function {
-    // params: 0=base, 1=n i64; locals: 2=len i32, 3=total i64, 4=r i32, 5=k i64
     let (bbase, n, len, total, r, k) = (0u32, 1u32, 2u32, 3u32, 4u32, 5u32);
     let payload = almide_layout::PAYLOAD as i32;
     let mut f =
         Function::new([(1, ValType::I32), (1, ValType::I64), (1, ValType::I32), (1, ValType::I64)]);
     let mut i = f.instructions();
     i.local_get(bbase).i32_load(len_memarg()).local_set(len);
-    // An EMPTY base is the empty result at ANY count (#2690): the copy
-    // loop below runs `n` times whatever `len` is, so `repeat("",
-    // i64::MAX)` spun ~2^63 zero-byte copies and never returned while
-    // native printed `""` (nightly soak finding, v0.64.0-rc3).
     i.local_get(n).i64_const(0).i64_le_s();
     i.local_get(len).i32_eqz().i32_or().if_(BlockType::Empty);
     i.i32_const(0).call(F_ALLOC).return_();
     i.end();
-    // The C-161 ceiling, tested by DIVISION (`n > 2^31 / len`, the
-    // stdlib/string_repeat.almd guard verbatim): `len * n` is the very
-    // multiplication that overflows for a huge n, and a guard computed
-    // from the wrapped product tests nothing. Past it is the DEFINED
-    // abort — `Error: repeat result too large`, exit 1 — the same line
-    // the native runtime and the self-host print. Before, this helper
-    // trapped a bare `unreachable` with NOTHING on stderr; the fixture
-    // that pins the line (repeat_size_ceiling) imported env and so rode
-    // the incumbent, which is why the structural leg's silence went
-    // unmeasured until env programs routed structurally (#1921).
-    // NESTED ifs, not `i32.and`: wasm evaluates both operands of `and`
-    // eagerly, so the division ran for an EMPTY string too and trapped
-    // on the zero divisor (`string.repeat("", 3)` — three nightly
-    // findings, 2026-09-06). The division only exists under `len > 0`.
     i.local_get(len).i32_const(0).i32_gt_u().if_(BlockType::Empty);
     i.local_get(n).i64_const(1 << 31).local_get(len).i64_extend_i32_u().i64_div_u().i64_gt_s();
     i.if_(BlockType::Empty);
@@ -340,12 +280,7 @@ pub(crate) fn emit_str_repeat(repeat_msg: u32) -> Function {
 }
 
 
-
-/// `$str_len_chars(base: i32) -> i64`: codepoint count — the oracle's
-/// `string.len` is `chars().count()`, i.e. bytes that are NOT UTF-8
-/// continuation bytes (`b & 0xC0 != 0x80`).
 pub(crate) fn emit_str_len_chars() -> Function {
-    // params: 0=base i32; locals: 1=i i32, 2=blen i32, 3=n i64
     let (bbase, idx, blen, n) = (0u32, 1u32, 2u32, 3u32);
     let byte = MemArg { offset: u64::from(almide_layout::PAYLOAD), align: 0, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
     let mut f = Function::new([(2, ValType::I32), (1, ValType::I64)]);
@@ -356,7 +291,6 @@ pub(crate) fn emit_str_len_chars() -> Function {
     i.i64_const(0).local_set(n);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(idx).local_get(blen).i32_ge_u().br_if(1);
-    // #4005: the read under the loop's exit test, in the bounds witness.
     let site = crate::witness::bounds::helper_loop_exit(&f);
     f.instructions().local_get(bbase).local_get(idx).i32_add().i32_load8_u(byte);
     crate::witness::bounds::helper_read(site, &f);
@@ -372,18 +306,11 @@ pub(crate) fn emit_str_len_chars() -> Function {
     f
 }
 
-/// `$itoa(v: i64) -> i32`: decimal-render `v` into the scratch region
-/// (digits back-to-front, ending at ITOA_END) and return the byte length —
-/// the rendering starts at `ITOA_END - len`. Works in the NEGATIVE domain
-/// so `i64::MIN` never overflows: `u = v < 0 ? v : -v`, digit =
-/// `-(u % 10)`, and `u / 10` truncates toward zero so the loop terminates.
 pub(crate) fn emit_itoa() -> Function {
-    // params: 0=v i64; locals: 1=p i32, 2=u i64, 3=neg i32
     let (v, p, u, neg) = (0u32, 1u32, 2u32, 3u32);
     let mut f = Function::new([(1, ValType::I32), (1, ValType::I64), (1, ValType::I32)]);
     let byte = MemArg { offset: 0, align: 0, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
     let mut i = f.instructions();
-    // p = ITOA_END; neg = v < 0; u = neg ? v : 0 - v
     i.i32_const(ITOA_END as i32).local_set(p);
     i.local_get(v).i64_const(0).i64_lt_s().local_set(neg);
     i.local_get(neg).if_(BlockType::Empty);
@@ -391,38 +318,32 @@ pub(crate) fn emit_itoa() -> Function {
     i.else_();
     i.i64_const(0).local_get(v).i64_sub().local_set(u);
     i.end();
-    // do-while: write digits back-to-front (always at least one → renders 0)
     i.loop_(BlockType::Empty);
     i.local_get(p).i32_const(1).i32_sub().local_set(p);
     i.local_get(p);
     i.i64_const(i64::from(b'0'));
-    i.i64_const(0).local_get(u).i64_const(10).i64_rem_s().i64_sub(); // -(u%10) ∈ 0..=9
+    i.i64_const(0).local_get(u).i64_const(10).i64_rem_s().i64_sub();
     i.i64_add().i32_wrap_i64().i32_store8(byte);
     i.local_get(u).i64_const(10).i64_div_s().local_set(u);
     i.local_get(u).i64_const(0).i64_ne().br_if(0);
     i.end();
-    // sign
     i.local_get(neg).if_(BlockType::Empty);
     i.local_get(p).i32_const(1).i32_sub().local_set(p);
     i.local_get(p).i32_const(i32::from(b'-')).i32_store8(byte);
     i.end();
-    // return ITOA_END - p
     i.i32_const(ITOA_END as i32).local_get(p).i32_sub();
     i.end();
     f
 }
 
-/// `$int_to_string(v: i64) -> i32`: itoa into the scratch, then a fresh
-/// layout block holding the rendering; returns the block BASE.
 pub(crate) fn emit_int_to_string() -> Function {
-    // params: 0=v i64; locals: 1=len i32, 2=base i32
     let (v, len, base) = (0u32, 1u32, 2u32);
     let mut f = Function::new([(2, ValType::I32)]);
     let mut i = f.instructions();
     i.local_get(v).call(F_ITOA).local_set(len);
     i.local_get(len).call(F_ALLOC).local_set(base);
-    i.local_get(base).i32_const(almide_layout::PAYLOAD as i32).i32_add(); // dst
-    i.i32_const(ITOA_END as i32).local_get(len).i32_sub(); // src
+    i.local_get(base).i32_const(almide_layout::PAYLOAD as i32).i32_add();
+    i.i32_const(ITOA_END as i32).local_get(len).i32_sub();
     i.local_get(len);
     i.call(F_COPY);
     i.local_get(base);
@@ -430,11 +351,7 @@ pub(crate) fn emit_int_to_string() -> Function {
     f
 }
 
-/// `$concat(a: i32, b: i32) -> i32`: fresh block holding a's bytes then
-/// b's bytes; returns the block BASE.
 pub(crate) fn emit_concat() -> Function {
-    // params: 0=a i32, 1=b i32; locals: 2=la i32, 3=lb i32, 4=base i32,
-    // 5=dst i32, 6=src i32, 7=end i32
     let (a, b, la, lb, base) = (0u32, 1u32, 2u32, 3u32, 4u32);
     let (dst, src, endp) = (5u32, 6u32, 7u32);
     let payload = almide_layout::PAYLOAD as i32;
@@ -443,14 +360,8 @@ pub(crate) fn emit_concat() -> Function {
     let mut i = f.instructions();
     i.local_get(a).i32_load(len_memarg()).local_set(la);
     i.local_get(b).i32_load(len_memarg()).local_set(lb);
-    // #4396: SATURATED — `s + s` sums two lengths of one block, which can
-    // pass 2^32 though each fits; the wrapped sum sized a block smaller than
-    // the copies below. Saturated, it is a request $alloc refuses (C-197).
     crate::runtime_alloc::emit_add_len_sat(&mut i, la, lb, endp);
     i.local_get(endp).call(F_ALLOC).local_set(base);
-    // Tiny copies take a BYTE LOOP: wasmtime lowers memory.copy to an
-    // out-of-line libcall whose fixed cost dwarfs a 2-8 byte move (the
-    // stage-54 micro-profile put ~20ns on each tiny concat).
     for (which, off_by_la) in [(a, false), (b, true)] {
         let ln = if which == a { la } else { lb };
         i.local_get(base).i32_const(payload).i32_add();
@@ -479,8 +390,6 @@ pub(crate) fn emit_concat() -> Function {
     f
 }
 
-/// `$append_bool(cur: i32, b: i32) -> i32`: append `"true"`/`"false"`
-/// (interned pool blocks) at the cursor, return the advanced cursor.
 pub(crate) fn emit_append_bool(true_base: u32, false_base: u32) -> Function {
     let payload = |base: u32| (base + almide_layout::PAYLOAD) as i32;
     let mut f = Function::new([]);
@@ -499,14 +408,11 @@ pub(crate) fn emit_append_bool(true_base: u32, false_base: u32) -> Function {
     f
 }
 
-/// `$str_eq(a: i32, b: i32) -> i32`: byte equality of two blocks.
 pub(crate) fn emit_str_eq() -> Function {
-    // params: 0=a i32, 1=b i32; locals: 2=la i32, 3=i i32
     let (a, b, la, idx) = (0u32, 1u32, 2u32, 3u32);
     let byte = MemArg { offset: u64::from(almide_layout::PAYLOAD), align: 0, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
     let mut f = Function::new([(2, ValType::I32)]);
     let mut i = f.instructions();
-    // The same block is equal to itself.
     i.local_get(a).local_get(b).i32_eq().if_(BlockType::Empty);
     i.i32_const(1).return_();
     i.end();
@@ -515,10 +421,6 @@ pub(crate) fn emit_str_eq() -> Function {
     i.i32_const(0).return_();
     i.end();
     i.i32_const(0).local_set(idx);
-    // Eight bytes at a time while a whole word is left (wasm loads need no
-    // alignment), then the tail byte by byte. A byte loop cost about ten
-    // instructions per byte, and where it stopped depended on how long a
-    // prefix the two strings shared.
     let word = MemArg { offset: u64::from(almide_layout::PAYLOAD), align: 0, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(idx).i32_const(8).i32_add().local_get(la).i32_gt_u().br_if(1);
@@ -547,15 +449,11 @@ pub(crate) fn emit_str_eq() -> Function {
     f
 }
 
-/// `$list_get_{8,4}(list: i32, idx: i64) -> i32`: `list.get` — a fresh
-/// `some` block holding element `idx`, or NULL_ADDR when out of bounds.
 pub(crate) fn emit_list_get(s: Scalar) -> Function {
-    // params: 0=list i32, 1=idx i64; locals: 2=base i32
     let (list, idx, base) = (0u32, 1u32, 2u32);
     let stride = s.slot_size();
     let mut f = Function::new([(1, ValType::I32)]);
     let mut i = f.instructions();
-    // out of bounds (idx < 0 or idx >= count) → none
     i.local_get(idx).i64_const(0).i64_lt_s();
     i.local_get(idx);
     i.local_get(list).i32_load(len_memarg()).i32_const(stride as i32).i32_div_u();
@@ -563,7 +461,6 @@ pub(crate) fn emit_list_get(s: Scalar) -> Function {
     i.i32_or().if_(BlockType::Empty);
     i.i32_const(almide_layout::NULL_ADDR as i32).return_();
     i.end();
-    // some(element)
     i.i32_const(stride as i32).call(F_ALLOC).local_set(base);
     i.local_get(base);
     i.local_get(list).i64_extend_i32_u().local_get(idx).i64_const(i64::from(stride)).i64_mul().i64_add().i32_wrap_i64();
@@ -580,10 +477,7 @@ pub(crate) fn emit_list_get(s: Scalar) -> Function {
     f
 }
 
-/// `$block_copy(src: i32) -> i32`: a fresh block with src's live bytes —
-/// the deep copy behind List value semantics at every bind/assign.
 pub(crate) fn emit_block_copy() -> Function {
-    // params: 0=src i32; locals: 1=len i32, 2=base i32
     let (src, len, base) = (0u32, 1u32, 2u32);
     let payload = almide_layout::PAYLOAD as i32;
     let mut f = Function::new([(2, ValType::I32)]);
@@ -599,18 +493,7 @@ pub(crate) fn emit_block_copy() -> Function {
     f
 }
 
-/// `$list_join(list: i32, sep: i32) -> i32`: join a List[String]'s blocks
-/// with `sep` in TWO PASSES — pass 1 sums the piece lengths plus n-1
-/// separators, ONE `$alloc`, pass 2 cursor-copies pieces and separators.
-/// The old repeated-`$concat` body re-copied the whole accumulator per
-/// element and never freed the outgrown generation, so n pieces churned
-/// and retained O(n²) bytes (#1729's strchurn row) — and generations past
-/// the 512 KiB freelist ceiling never recycle, so the fix is reuse-shaped:
-/// one result block, zero intermediates. Pieces are borrowed, the result
-/// is fresh — the ownership contract is unchanged.
 pub(crate) fn emit_list_join() -> Function {
-    // params: 0=list i32, 1=sep i32; locals: 2=n, 3=i, 4=total, 5=base,
-    // 6=cur, 7=ph, 8=pl, 9=sl (all i32)
     let (list, sep, n, idx, total) = (0u32, 1u32, 2u32, 3u32, 4u32);
     let (base, cur, ph, pl, sl) = (5u32, 6u32, 7u32, 8u32, 9u32);
     let payload = almide_layout::PAYLOAD as i32;
@@ -650,12 +533,6 @@ pub(crate) fn emit_list_join() -> Function {
     f
 }
 
-/// `$copy(dst, src, len)`: len < 16 copies inline — wasmtime lowers
-/// memory.copy to an out-of-line libcall whose fixed cost dwarfs a
-/// small move (stage 54: ~20ns per tiny concat) — else one memory.copy.
-/// The inline path is exact for disjoint blocks and for an overlapping move
-/// toward lower addresses (dst <= src); like the byte walk before it, it
-/// does not support an overlapping move toward higher addresses.
 pub(crate) fn emit_copy() -> Function {
     let (dst, src, len, endp) = (0u32, 1u32, 2u32, 3u32);
     let byte = MemArg { offset: 0, align: 0, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
@@ -663,9 +540,6 @@ pub(crate) fn emit_copy() -> Function {
     let mut i = f.instructions();
     i.local_get(len).i32_const(16).i32_lt_u().if_(BlockType::Empty);
     i.local_get(src).local_get(len).i32_add().local_set(endp);
-    // #4612: under 16 bytes, one 8-byte word and one 4-byte word go whole
-    // (each loaded before it is stored, so a forward overlapping move stays
-    // exact), and only the last 0..=3 bytes walk.
     let word = MemArg { offset: 0, align: 0, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
     for (w, wide) in [(8, true), (4, false)] {
         i.local_get(endp).local_get(src).i32_sub().i32_const(w).i32_ge_u().if_(BlockType::Empty);

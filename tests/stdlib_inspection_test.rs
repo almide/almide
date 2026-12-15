@@ -1,27 +1,11 @@
-//! The stdlib inspection ledger (`proofs/stdlib-inspection.toml`): one row per
-//! public stdlib function, and an `inspected` stamp only on a row whose
-//! evidence is filled in. The rules are in the ledger's header.
-//!
-//! This test holds the ledger to the stdlib as it is: every public function
-//! (from `almide query interface <module> --json`, the same extraction the docs-gen
-//! count uses, plus the checker-surface `compute` / `duration` constructors)
-//! has exactly one row, no row names a function that no longer exists, and a
-//! row's `sig` is the function's current signature, so a signature change
-//! clears the stamp and the function goes back to the queue. The number of
-//! uninspected rows may only fall (`uninspected_ceiling`).
-//!
-//! `ALMIDE_UPDATE_INSPECTION=1` appends a skeleton row for each function the
-//! ledger lacks and rewrites stale signatures as uninspected, then fails, so
-//! the change is reviewed rather than silently accepted.
 use std::collections::BTreeMap;
 use std::process::Command;
 
+use almide::stdlib_info::targets::{Targets, Wasm};
 use serde_json::Value;
 
 const LEDGER: &str = "proofs/stdlib-inspection.toml";
 
-/// Checker-surface constructors with no stdlib module (docs/stdlib/compute.md,
-/// docs/stdlib/duration.md): `ns / us / ms / s / min / h`, each `(Int) -> T`.
 const CHECKER_SURFACE: &[(&str, &str)] = &[("compute", "Compute"), ("duration", "Duration")];
 const UNITS: &[&str] = &["ns", "us", "ms", "s", "min", "h"];
 
@@ -75,7 +59,6 @@ fn sig(f: &Value) -> String {
     format!("{effect}({params}) -> {}{err}", ty(&f["return"]))
 }
 
-/// A type variable anywhere in the interface type `t`.
 fn has_type_var(t: &Value) -> bool {
     match t {
         Value::Object(o) => o.get("kind").and_then(|k| k.as_str()) == Some("type_var") || o.values().any(has_type_var),
@@ -84,7 +67,6 @@ fn has_type_var(t: &Value) -> bool {
     }
 }
 
-/// `module.fn` -> (signature, class, generic) for every public stdlib function.
 fn surface() -> BTreeMap<String, (String, &'static str, bool)> {
     let mut out = BTreeMap::new();
     let mut modules: Vec<String> = std::fs::read_dir(root().join("docs/stdlib"))
@@ -101,7 +83,7 @@ fn surface() -> BTreeMap<String, (String, &'static str, bool)> {
             .output()
             .expect("almide query interface");
         if !o.status.success() {
-            continue; // a docs page that is not a module (index pages); the count gate owns that list
+            continue;
         }
         let v: Value = serde_json::from_slice::<Value>(&o.stdout).expect("interface json")["result"].clone();
         for f in v["functions"].as_array().into_iter().flatten() {
@@ -124,19 +106,84 @@ fn surface() -> BTreeMap<String, (String, &'static str, bool)> {
 
 const EVIDENCE: &[&str] = &["stamp", "order", "parity", "complexity", "diamond", "alloc"];
 
-/// The criteria the harness measures once per instantiation of a generic.
+fn declared_targets(name: &str) -> Targets {
+    let (module, func) = name.split_once('.').unwrap_or((name, ""));
+    almide::stdlib_info::targets::stdlib_fn_targets(module, func)
+}
+
+const ALLOC_NO_WASM: &str = "n/a: no wasm target declared";
+
+fn declared_targets_problem(declared: Targets, inspected: bool, field: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    const MEASURED: &[&str] = &["parity", "complexity", "diamond", "alloc"];
+    if declared.is_all() {
+        return MEASURED
+            .iter()
+            .find(|k| field(k).is_some_and(|v| v.contains("(targets: ") || v == ALLOC_NO_WASM))
+            .map(|k| format!("`{k}` names a target set, and the function declares no `@targets`: it is inspected on every target"));
+    }
+    if !inspected {
+        return None;
+    }
+    let pass = format!("PASS (targets: {}): ", declared.spelling());
+    let passes = |k: &str| field(k).is_some_and(|v| v.starts_with(&pass));
+    for k in ["parity", "complexity", "diamond"] {
+        if !passes(k) {
+            return Some(format!("declared `@targets({})`, so `{k}` must read \"{pass}...\"", declared.spelling()));
+        }
+    }
+    let parity = field("parity").unwrap_or_default();
+    if !(parity.contains("seed") && parity.contains("program")) {
+        return Some("`parity` must name its fuzz seed and program count".into());
+    }
+    let alloc_ok = if declared.wasm == Wasm::None { field("alloc").as_deref() == Some(ALLOC_NO_WASM) } else { passes("alloc") };
+    if !alloc_ok {
+        return Some(if declared.wasm == Wasm::None {
+            format!("declared with no wasm target, so `alloc` is \"{ALLOC_NO_WASM}\"")
+        } else {
+            format!("`alloc` must read \"{pass}...\", measured on its wasm target")
+        });
+    }
+    None
+}
+
+#[test]
+fn the_declared_targets_rule_refuses_its_negative_controls() {
+    let row = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
+    let native = Targets::parse_args("native").unwrap();
+    let host = Targets::parse_args("native, embedded").unwrap();
+    let good_native: &[(&str, &str)] = &[
+        ("parity", "PASS (targets: native): self-check, seed 7, 200 programs"),
+        ("complexity", "PASS (targets: native): n (instructions:u)"),
+        ("diamond", "PASS (targets: native): direct = via left = via right"),
+        ("alloc", "n/a: no wasm target declared"),
+    ];
+    assert_eq!(declared_targets_problem(native, true, &row(good_native)), None);
+    let good_host: &[(&str, &str)] = &[
+        ("parity", "PASS (targets: native, embedded): seed 7, 200 programs"),
+        ("complexity", "PASS (targets: native, embedded): n"),
+        ("diamond", "PASS (targets: native, embedded): ok"),
+        ("alloc", "PASS (targets: native, embedded): call live=0"),
+    ];
+    assert_eq!(declared_targets_problem(host, true, &row(good_host)), None);
+    assert_eq!(declared_targets_problem(Targets::ALL, true, &row(&[("parity", "PASS: seed 1, 200 programs")])), None);
+    assert!(declared_targets_problem(Targets::ALL, false, &row(good_native)).is_some());
+    assert!(declared_targets_problem(host, true, &row(good_native)).is_some());
+    assert!(declared_targets_problem(native, true, &row(good_host)).is_some());
+    assert!(declared_targets_problem(native, true, &row(&[("parity", "PASS: seed 1, 200 programs"), ("complexity", "PASS: n"), ("diamond", "PASS: ok"), ("alloc", "PASS: live=0")])).is_some());
+    let skipped: &[(&str, &str)] = &[("parity", "PASS (targets: native): seed 7, 200 programs"), ("complexity", "not stampable: no PMU (targets: native)"), ("diamond", "PASS (targets: native): ok"), ("alloc", "n/a: no wasm target declared")];
+    assert!(declared_targets_problem(native, true, &row(skipped)).is_some());
+    let seedless: &[(&str, &str)] = &[("parity", "PASS (targets: native): self-check"), ("complexity", "PASS (targets: native): n"), ("diamond", "PASS (targets: native): ok"), ("alloc", "n/a: no wasm target declared")];
+    assert!(declared_targets_problem(native, true, &row(seedless)).is_some());
+    let alloc: &[(&str, &str)] = &[("parity", "PASS (targets: native): seed 7, 200 programs"), ("complexity", "PASS (targets: native): n"), ("diamond", "PASS (targets: native): ok"), ("alloc", "PASS: call live=0")];
+    assert!(declared_targets_problem(native, true, &row(alloc)).is_some());
+    let host_na: &[(&str, &str)] = &[("parity", "PASS (targets: native, embedded): seed 7, 200 programs"), ("complexity", "PASS (targets: native, embedded): n"), ("diamond", "PASS (targets: native, embedded): ok"), ("alloc", "n/a: no wasm target declared")];
+    assert!(declared_targets_problem(host, true, &row(host_na)).is_some());
+}
+
 const HEAP_EVIDENCE: &[&str] = &["complexity", "alloc", "diamond"];
 
-/// One type variable of a generic stdlib function: `None` when unbounded,
-/// else every type the checker accepts for all of its bounds, each with
-/// whether it is a refcounted heap block (`is_heap_ty`).
 type VarBound = Option<Vec<(String, bool)>>;
 
-/// Every type the checker accepts for protocol `proto`, with its heap
-/// classification: the built-in table's conformers and named conformers
-/// (`register_builtin_protocols` seeds `type_protocols` from exactly these),
-/// then each bundled type whose declaration names the protocol
-/// (`type BigInt: Numeric, Integer = …`, `mod type Fd: Read, … = Int`).
 fn conformers(proto: &str) -> Vec<(String, bool)> {
     use almide::types::{is_heap_ty, Ty};
     let declared = |name: &str| -> Option<(Vec<String>, Ty)> {
@@ -150,16 +197,10 @@ fn conformers(proto: &str) -> Vec<(String, bool)> {
             _ => None,
         })
     };
-    // A runtime-backed type with no `type` declaration (HttpRequest) is a
-    // nominal, which is a heap block by the same classification.
     let named_heap = |name: &str| {
         declared(name).map_or_else(|| is_heap_ty(&Ty::Named(almide::intern::sym(name), Default::default())), |(_, t)| is_heap_ty(&t))
     };
     let mut out: Vec<(String, bool)> = Vec::new();
-    // A protocol the checker judges by STRUCTURE (`Ord`, #4758) lists no
-    // conformers in the table: its admitted types are the candidates the
-    // checker's own predicate accepts — every primitive, each table
-    // protocol's conformers, and each bundled type.
     let env = almide::types::TypeEnv::new();
     let psym = almide::intern::sym(proto);
     if env.structural_bound_admits(psym, &Ty::Int).is_some() {
@@ -197,11 +238,6 @@ fn conformers(proto: &str) -> Vec<(String, bool)> {
     out
 }
 
-/// Each type variable of stdlib function `module.fn`, with the types its
-/// bounds admit (the intersection over a variable's several bounds). The
-/// bounds are read from the fn's declaration in the bundled source the
-/// checker parses (`[S: Numeric]`); a fn not found there counts as one
-/// unbounded variable, which keeps the String requirement.
 fn bounds_of(name: &str) -> Vec<VarBound> {
     let Some((m, f)) = name.split_once('.') else { return vec![None] };
     let Some(program) = almide::stdlib_info::bundled_source(m).and_then(almide_lang::parse_cached) else {
@@ -228,9 +264,6 @@ fn bounds_of(name: &str) -> Vec<VarBound> {
                 let more = conformers(b.as_str());
                 admitted.retain(|(n, _)| more.iter().any(|(m, _)| m == n));
             }
-            // At an `@input_sink` the checker admits a `Decode`-bounded
-            // variable only an INPUT type: one that is not also sent out
-            // (`: Encode`, by protocol closure; E110, check/input_sink.rs).
             if sink && bs.iter().any(|b| protocol_closure(b.as_str()).contains(&DECODE_PROTOCOL)) {
                 let sent_out = sent_out_conformers();
                 admitted.retain(|(n, _)| !sent_out.contains(n));
@@ -242,8 +275,6 @@ fn bounds_of(name: &str) -> Vec<VarBound> {
 
 use almide_frontend::canonicalize::protocols::{protocol_closure, DECODE_PROTOCOL, ENCODE_PROTOCOL};
 
-/// Every bundled or built-in type the checker counts as sent out: a
-/// conformer of a protocol whose closure holds `Encode` (`Encode`, `Codec`).
 fn sent_out_conformers() -> Vec<String> {
     ["Encode", "Codec"]
         .iter()
@@ -253,10 +284,6 @@ fn sent_out_conformers() -> Vec<String> {
         .collect()
 }
 
-/// The bound protocols of `module.fn` when every type variable is bounded and
-/// no stdlib type is admissible for any of them, so only a user-declared type
-/// can conform (an `@input_sink`'s input type: owner ruling 2026-11-17).
-/// Decided from the checker's conformance data, never from the fn's name.
 fn user_only_bounds(name: &str) -> Option<Vec<String>> {
     let vars = bounds_of(name);
     if vars.is_empty() || !vars.iter().all(|v| v.as_ref().is_some_and(|c| c.is_empty())) {
@@ -272,18 +299,12 @@ fn user_only_bounds(name: &str) -> Option<Vec<String>> {
     })
 }
 
-/// What a user-only row's per-instantiation `field` lacks (owner ruling
-/// 2026-11-17): every `[vars=X]` tag names a type the harness fixture
-/// declares in the evidence as `[decl type X: … = { … }]`, whose declared
-/// protocols reach every bound, none reaching `Encode` (an input type, not
-/// sent out), and which holds a heap-backed field.
 fn user_conformer_problem(field: &str, protos: &[String]) -> Option<String> {
     let tags: Vec<&str> = field.split("[vars=").skip(1).filter_map(|s| s.split_once(']').map(|(t, _)| t)).collect();
     if tags.is_empty() {
         return Some("has no [vars=…] measurement".into());
     }
     for tag in tags {
-        // A declaration's record body holds `]` (`List[Int]`): it ends at `}]`.
         let Some(decl) = field.split("[decl ").skip(1).filter_map(|s| s.split_once("}]").map(|(d, _)| format!("{d}}}"))).find(|d| d.starts_with(&format!("type {tag}:"))) else {
             return Some(format!("[vars={tag}] names no fixture declaration ([decl type {tag}: … ])"));
         };
@@ -319,8 +340,6 @@ fn user_conformer_problem(field: &str, protos: &[String]) -> Option<String> {
     None
 }
 
-/// What a generic row's per-instantiation `field` lacks under its variables'
-/// bounds, or `None` when it carries what the rule needs.
 fn instantiation_problem(field: &str, vars: &[VarBound]) -> Option<String> {
     let string_bindable = vars.is_empty()
         || vars.iter().any(|v| v.as_ref().is_none_or(|c| c.iter().any(|(n, _)| n == "String")));
@@ -372,27 +391,18 @@ fn instantiation_problem(field: &str, vars: &[VarBound]) -> Option<String> {
     Some(why.join("; "))
 }
 
-/// The bounded-instantiation rule refuses each of its negative controls and
-/// accepts the measurements it exists for, over the real conformance tables.
 #[test]
 fn the_bounded_instantiation_rule_refuses_its_negative_controls() {
     let bound = |p: &str| -> Vec<VarBound> { vec![Some(conformers(p))] };
-    // The tables themselves: what the controls stand on.
     assert!(conformers("Body").iter().any(|(n, _)| n == "String"), "{:?}", conformers("Body"));
     assert!(conformers("Numeric").iter().any(|(n, h)| n == "BigInt" && *h), "{:?}", conformers("Numeric"));
     assert!(conformers("Read").iter().all(|(_, h)| !*h), "{:?}", conformers("Read"));
     assert!(conformers("HttpMessage").iter().all(|(_, h)| *h), "{:?}", conformers("HttpMessage"));
-    // Refused: the bound admits String, and only a conformer was measured.
     assert!(instantiation_problem("PASS: [vars=Bytes] call … || [vars=SafeHtml] call …", &bound("Body")).is_some());
-    // Refused: the second tag names a type that does not conform.
     assert!(instantiation_problem("PASS: [vars=Int] call … || [vars=Bytes] call …", &bound("Numeric")).is_some());
-    // Refused: a non-heap second tag where a heap-backed conformer exists.
     assert!(instantiation_problem("PASS: [vars=Int] call … || [vars=Float] call …", &bound("Numeric")).is_some());
-    // Refused: one instantiation only.
     assert!(instantiation_problem("PASS: [vars=Stdin] call …", &bound("Read")).is_some());
-    // Refused: an unbounded variable still needs String.
     assert!(instantiation_problem("PASS: [vars=Int] call … || [vars=Float] call …", &[None]).is_some());
-    // Accepted.
     assert_eq!(instantiation_problem("PASS: [vars=Bytes] call … || [vars=String] call …", &bound("Body")), None);
     assert_eq!(instantiation_problem("PASS: [vars=Int] call … || [vars=BigInt] call …", &bound("Numeric")), None);
     assert_eq!(instantiation_problem("PASS: [vars=Stdin] call … || [vars=Fd] call …", &bound("Read")), None);
@@ -400,28 +410,20 @@ fn the_bounded_instantiation_rule_refuses_its_negative_controls() {
         instantiation_problem("PASS: [vars=HttpRequest] call … || [vars=HttpResponse] call …", &bound("HttpMessage")),
         None
     );
-    // The signatures the rule reads: a Numeric conversion and a Read handle
-    // bind no String, `list.map` binds it freely.
     let int_from = bounds_of("int.from");
     assert!(int_from.iter().all(|v| v.as_ref().is_some_and(|c| !c.iter().any(|(n, _)| n == "String"))), "{int_from:?}");
     assert!(bounds_of("io.read").iter().all(|v| v.is_some()));
     assert!(bounds_of("list.map").iter().any(|v| v.is_none()));
 }
 
-/// The user-only extension (owner ruling 2026-11-17) and its controls.
 #[test]
 fn the_user_only_conformer_rule_refuses_its_negative_controls() {
     const DECL: &str = "[decl type In: Decode = { k: List[Int], s: String }]";
-    // Read off checker data: the sink's Decode variable admits no stdlib
-    // type; a Numeric conversion's variable does.
     assert_eq!(user_only_bounds("http.decode_json"), Some(vec!["Decode".to_string()]));
     assert_eq!(user_only_bounds("int.from"), None);
     assert_eq!(user_only_bounds("list.map"), None);
-    // Refused where a stdlib conformer exists: the ordinary rule applies,
-    // and a fixture type is not among its conformers.
     let numeric = vec![Some(conformers("Numeric"))];
     assert!(instantiation_problem(&format!("PASS: [vars=Int] {DECL} call … || [vars=In] {DECL} call …"), &numeric).is_some());
-    // Refused when the type is not a real conformer.
     let decode = ["Decode".to_string()];
     for (why, field) in [
         ("no tag", format!("PASS: {DECL} call …")),
@@ -433,7 +435,6 @@ fn the_user_only_conformer_rule_refuses_its_negative_controls() {
     ] {
         assert!(user_conformer_problem(&field, &decode).is_some(), "{why}: {field}");
     }
-    // Accepted.
     assert_eq!(user_conformer_problem(&format!("PASS: [vars=In] {DECL} call … || [vars=In] {DECL} call …"), &decode), None);
 }
 
@@ -453,11 +454,7 @@ fn every_public_stdlib_function_has_one_ledger_row_and_stamps_carry_evidence() {
     let mut stale_impl = Vec::new();
     let mut missing_impl = Vec::new();
     let fp = Sources::load();
-    // The emitter reading is derived, so a refactor that hides the dispatch
-    // from it would silently shrink every fingerprint back to the stdlib body.
     let lowered = want.keys().filter(|n| fp.wasm.contains_key(*n)).count();
-    // Measured 256 after dialect epoch 15 removed the off-target spellings
-    // (their emitter arms went with them); it was above 300 before.
     assert!(lowered > 250, "the wasm emitter dispatch serves only {lowered} public functions — has its shape changed?");
     for r in &rows {
         let name = r.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -472,6 +469,10 @@ fn every_public_stdlib_function_has_one_ledger_row_and_stamps_carry_evidence() {
             }
             _ => {}
         }
+        let field = |k: &str| r.get(k).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
+        if let Some(p) = declared_targets_problem(declared_targets(&name), status == "inspected", &field) {
+            problems.push(format!("{name}: {p}"));
+        }
         match status {
             "uninspected" => uninspected += 1,
             "inspected" => {
@@ -480,19 +481,6 @@ fn every_public_stdlib_function_has_one_ledger_row_and_stamps_carry_evidence() {
                         problems.push(format!("{name}: inspected without `{k}`"));
                     }
                 }
-                // A generic function is measured with its type variables at
-                // Int AND at String (the 10-16 ruling): the heap-element path
-                // is a different lowering from Int's, and an Int-only stamp
-                // never ran it (wasm list.flat_map was O(n^2) bytes there).
-                // String is still required wherever it can be bound: an
-                // unbounded variable, or a bound String conforms to. A bound
-                // String does NOT conform to (`[S: Numeric]`, `[H: Read]`,
-                // `[M: HttpMessage]`) takes a second measured conformer
-                // instead (the owner's 11-16 ruling), read off the checker's
-                // own conformance data: a heap-backed conformer when the bound
-                // has one (BigInt, HttpResponse — the heap path the String
-                // rule exists to run), else one that differs from the first
-                // instantiation; the named type must really conform.
                 if want.get(&name).is_some_and(|w| w.2) {
                     let vars = bounds_of(&name);
                     let user_only = user_only_bounds(&name);
@@ -507,8 +495,6 @@ fn every_public_stdlib_function_has_one_ledger_row_and_stamps_carry_evidence() {
                         }
                     }
                 }
-                // The stamp names the implementation it inspected: a change to
-                // it voids the stamp, as a signature change does.
                 let now = impl_fingerprint(&fp, &name);
                 match (r.get("impl").and_then(|v| v.as_str()), now.as_deref()) {
                     (Some(was), Some(now)) if was != now => {
@@ -545,15 +531,12 @@ fn every_public_stdlib_function_has_one_ledger_row_and_stamps_carry_evidence() {
     let bless = std::env::var("ALMIDE_UPDATE_INSPECTION").is_ok();
     if bless && !(missing.is_empty() && stale_sig.is_empty() && stale_impl.is_empty() && missing_impl.is_empty()) {
         let mut out = text.clone();
-        // A fresh stamp gets the fingerprint of what was just inspected.
         for (n, now) in &missing_impl {
             let start = out.find(&format!("name = \"{n}\"")).expect("row");
             let at = start + out[start..].find("status = \"inspected\"\n").expect("status") + "status = \"inspected\"\n".len();
             out.insert_str(at, &format!("impl = \"{now}\"\n"));
         }
-        // A changed implementation voids the stamp, as a changed signature does.
         for n in stale_sig.iter().chain(&stale_impl) {
-            // A changed signature voids the stamp: the row is rewritten whole.
             let start = out.find(&format!("name = \"{n}\"")).expect("row");
             let head = out[..start].rfind("[[fn]]").expect("row head");
             let end = out[start..].find("\n[[fn]]").map(|e| start + e + 1).unwrap_or(out.len());
@@ -573,51 +556,14 @@ fn row(name: &str, sig: &str, class: &str) -> String {
     format!("\n[[fn]]\nname = \"{name}\"\nsig = {}\nclass = \"{class}\"\nstatus = \"uninspected\"\n", toml::Value::from(sig))
 }
 
-/// The sources one stdlib function's behaviour is read from, for the `impl`
-/// fingerprint of a stamp. The fingerprint covers a CLOSURE of source blocks,
-/// followed from the function's declaration by the identifiers each block
-/// names, to fixpoint — derived from the source, never from a list of names:
-///
-/// - Almide: the declaration block of `fn f` in `stdlib/<module>.almd`
-///   (attributes, signature, a pure-Almide body), and every top-level item
-///   (`fn`, `type`) of the SAME file a reached block references — calls
-///   (`g(`), names a private `__` helper or a type anywhere (`|> __step`), bare
-///   or qualified by the file's own module (`http.__with_path` inside
-///   `http.almd`). So a rewritten private `__` helper voids every stamp that
-///   reaches it, and only those. A call qualified by another module is that
-///   module's own row; a parameter named like a function is not a reference.
-/// - Native: for each `@intrinsic("sym")` a reached block declares, the
-///   top-level `fn sym` and its `sym_owned` twin in `runtime/rs/src`, and every
-///   top-level `fn` a reached body calls unqualified (not `.m(` / `T::m(`) and
-///   `CONST` / `STATIC` it names, in the same file.
-/// - Self-host: for each reached item `g` of `stdlib/<m>.almd` the wasm leg
-///   links a pure-Almide body for (`self_host_registry.rs` rows, the
-///   `self_host_fn_tables.rs` tables they name, and `@implements("m.g")`
-///   declarations), that impl fn's block in its own file, and the items of
-///   that file it reaches as above.
-///
-/// - Wasm: the crates/almide-wasm emitter blocks that dispatch on the name of
-///   a reached item `stem.name` and the lowering helpers they reach (see
-///   [`wasm_arms`]).
-///
-/// NOT covered: a runtime trait method or macro-generated fn, a runtime helper
-/// in another file or passed by name (`.map(helper)`), a non-`__` Almide fn
-/// passed by name, a private helper called through UFCS (`x.__h()`), and the
-/// emitter code [`wasm_arms`] lists as not covered. That gap is the ledger
-/// header's, closed by re-inspecting every stamped row on a schedule.
 struct Sources {
     root: std::path::PathBuf,
-    /// `stdlib/<stem>.almd` stem -> top-level item name -> block.
     almide: BTreeMap<String, BTreeMap<String, String>>,
-    /// `runtime/rs/src/<file>` -> top-level item name -> block.
     rust: BTreeMap<String, BTreeMap<String, String>>,
-    /// Call name (`m.f`, or a bare private `__f`) -> (stem, impl fn).
     self_host: BTreeMap<String, Vec<(String, String)>>,
-    /// `m.f` -> the wasm emitter code that lowers it ([`wasm_arms`]).
     wasm: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-/// One closure member: (source path, item name) -> its block.
 type Closure = BTreeMap<(String, String), String>;
 
 impl Sources {
@@ -661,8 +607,6 @@ impl Sources {
         Sources { root: root.to_path_buf(), almide, rust, self_host, wasm }
     }
 
-    /// Every source block `module.func`'s behaviour is read from (see
-    /// [`Sources`]); `None` when the module declares no such function.
     fn closure(&self, module: &str, func: &str) -> Option<Closure> {
         self.almide.get(module)?.get(func)?;
         let mut out = Closure::new();
@@ -676,8 +620,6 @@ impl Sources {
                 let Some(block) = self.almide.get(stem).and_then(|items| items.get(name)) else { continue };
                 let items = &self.almide[stem];
                 for (qual, id, called) in idents(block) {
-                    // A call, a private `__` helper or a type: a parameter or
-                    // local that shares a function's name is not a reference.
                     let referent = called || id.starts_with("__") || id.starts_with(|c: char| c.is_ascii_uppercase());
                     if referent && id != *name && items.contains_key(&id) && qual.as_deref().is_none_or(|q| q == stem) {
                         work.push((path.clone(), id));
@@ -697,7 +639,6 @@ impl Sources {
                         work.push((format!("stdlib/{s}.almd"), imp.clone()));
                     }
                 }
-                // The wasm emitter's lowering of `stem.name`, when it has one.
                 for (label, text) in self.wasm.get(&format!("{stem}.{name}")).into_iter().flatten() {
                     out.insert((wasm_arms::DIR.to_string(), label.clone()), text.clone());
                 }
@@ -706,7 +647,6 @@ impl Sources {
                 let Some(items) = self.rust.get(path) else { continue };
                 let Some(block) = items.get(name) else { continue };
                 for (qual, id, called) in idents(block) {
-                    // A call, or a `CONST` / `STATIC`.
                     let referent = called || id.starts_with(|c: char| c.is_ascii_uppercase());
                     if referent && qual.is_none() && id != *name && items.contains_key(&id) {
                         work.push((path.clone(), id));
@@ -719,10 +659,6 @@ impl Sources {
     }
 }
 
-/// The top-level items of an Almide source, name -> declaration block: the
-/// attribute lines directly above (doc and `@sized_by` lines skipped), then every line to the
-/// next blank line (stdlib bodies hold no blank line; a gate would notice the
-/// fingerprint shrinking, not growing, if one did).
 fn almide_items(src: &str) -> BTreeMap<String, String> {
     let lines: Vec<&str> = src.lines().collect();
     let mut out: BTreeMap<String, String> = BTreeMap::new();
@@ -741,12 +677,6 @@ fn almide_items(src: &str) -> BTreeMap<String, String> {
             start -= 1;
         }
         let end = (at..lines.len()).find(|&i| lines[i].trim().is_empty()).unwrap_or(lines.len());
-        // Doc lines are prose: editing one does not change what was inspected.
-        // A `@sized_by(p, …)` line is read only by the checker's @bounded
-        // shape rule (owner ruling 2026-11-22): declaring it does not change
-        // what the function computes, so it is not part of the fingerprint.
-        // A `@category(…)` line is likewise read only by the capability check
-        // (owner ruling 2026-11-23).
         let block = lines[start..end]
             .iter()
             .filter(|l| !l.starts_with("///") && !l.starts_with("@sized_by(") && !l.starts_with("@category("))
@@ -758,9 +688,6 @@ fn almide_items(src: &str) -> BTreeMap<String, String> {
     out
 }
 
-/// The top-level `fn` / `const` / `static` items of a Rust source, name ->
-/// text from the item's first line through its closing `}` or `;` (cfg twins
-/// of one name are joined).
 fn rust_items(src: &str) -> BTreeMap<String, String> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();
     let mut offset = 0;
@@ -768,7 +695,6 @@ fn rust_items(src: &str) -> BTreeMap<String, String> {
         let start = offset;
         offset += line.len();
         let mut l = line;
-        // An attribute on the item's own line: `#[inline(always)] pub fn ...`.
         while let Some(r) = l.strip_prefix("#[") {
             let mut depth = 1;
             let Some(close) = r.char_indices().find_map(|(i, c)| {
@@ -805,9 +731,6 @@ fn rust_items(src: &str) -> BTreeMap<String, String> {
     out
 }
 
-/// The end of the Rust item starting at `from`: past the `}` closing a fn's
-/// body, or the `;` ending a bodiless fn or a `const` / `static`, skipping
-/// comments, strings and char literals.
 fn rust_item_end(src: &str, from: usize, is_fn: bool) -> Option<usize> {
     let b = src.as_bytes();
     let is_id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -847,9 +770,6 @@ fn rust_item_end(src: &str, from: usize, is_fn: bool) -> Option<usize> {
     None
 }
 
-/// The identifiers of a block, each with the identifier qualifying it
-/// (`q.id`), or `Some("")` after `::` / a non-identifier `.` receiver, and
-/// whether it is called (`id(` or a turbofish `id::<`).
 fn idents(block: &str) -> Vec<(Option<String>, String, bool)> {
     let b = block.as_bytes();
     let is_id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -878,9 +798,6 @@ fn idents(block: &str) -> Vec<(Option<String>, String, bool)> {
     out
 }
 
-/// `(stem, impl fn, call name)` for each row of the self-host registry: each
-/// `crate::embedded::SRC_<STEM>` and the `("impl", "call")` pairs after it,
-/// including those of a `self_host_fn_tables.rs` table it names.
 fn registry(reg: &str, tables: &str) -> Vec<(String, String, String)> {
     let mut consts = BTreeMap::new();
     for part in tables.split("const ").skip(1) {
@@ -903,7 +820,6 @@ fn registry(reg: &str, tables: &str) -> Vec<(String, String, String)> {
     out
 }
 
-/// Every `("a", "b")` in `s`.
 fn pairs(s: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut rest = s;
@@ -919,14 +835,8 @@ fn pairs(s: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The sources a checker-surface constructor is made of: it has no stdlib
-/// declaration — the checker resolves it from the unit table and the
-/// lowering erases it to `n * factor` — so a change to either voids its stamp.
 const CHECKER_SURFACE_SOURCES: &[&str] = &["crates/almide-types/src/time_units.rs", "crates/almide-frontend/src/lower/calls_time.rs"];
 
-/// FNV-1a 64 over the function's sources ([`Sources::closure`]): stable
-/// across toolchains, unlike `DefaultHasher`. `None` when the function has
-/// no declaration to read.
 fn impl_fingerprint(src: &Sources, name: &str) -> Option<String> {
     let (module, func) = name.split_once('.')?;
     if CHECKER_SURFACE.iter().any(|(m, _)| *m == module) {
@@ -937,38 +847,6 @@ fn impl_fingerprint(src: &Sources, name: &str) -> Option<String> {
     Some(fnv1a(&parts))
 }
 
-/// The crates/almide-wasm emitter, read for the code that lowers each stdlib
-/// function on the wasm leg (#3796). Derived from the emitter's own dispatch,
-/// never from a list of names:
-///
-/// - The function-name and module-name VARIABLES are seeded where the emitter
-///   destructures a call (`CallTarget::Module { module, func, .. }`), and
-///   followed through calls: a callee handed one of them (`func.as_str()`,
-///   `&func`) in parameter position i has its parameter i become one, and a
-///   string literal handed alongside a function name (`lower_random_call("list",
-///   func, ..)`) names a module. A callee handed a function name is a
-///   DISPATCHER, and inherits the module the calling arm is guarded by.
-/// - A guarded block — a `match` arm, or an `if` condition and its then-branch
-///   — SERVES `m.f` when it compares a function-name variable to `"f"` (in its
-///   pattern, against the scrutinee position that reads the variable, or in
-///   its guard / condition, `==` or `matches!`) and the nearest guard comparing
-///   a module-name variable says `"m"` (else the dispatcher's inherited
-///   module).
-/// - A LOWERING HELPER is a non-dispatcher fn every call site of which lies in
-///   a serving block or in another lowering helper (a greatest fixpoint, with
-///   fns nobody calls by name excluded). Shared emitter infrastructure — a fn
-///   general expression lowering also calls (`lower_arg`) — is not one.
-///
-/// `m.f`'s part of the fingerprint is the text of each block serving it and of
-/// every lowering helper those blocks reach, through lowering helpers. Text is
-/// the token stream (comments, doc attributes and layout excluded) and carries
-/// no file or fn location, so a mechanical move or reflow moves nothing.
-///
-/// NOT covered: a dispatcher's frame (the code around its arms, e.g. a
-/// fallback `_ =>` that links the self-host body), a shared helper that general
-/// lowering also calls, a name membership test (`MATRIX_COMPOSITIONS`), a
-/// fusion that matches a call shape without naming the function in a guard,
-/// and a fn passed by name rather than called.
 mod wasm_arms {
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -978,16 +856,12 @@ mod wasm_arms {
 
     pub const DIR: &str = "crates/almide-wasm/src";
 
-    /// A match arm, or an `if` condition with its then-branch.
     struct Block {
         parent: Option<usize>,
-        /// (the variables a discriminant reads, the string literal it is compared to)
         discr: Vec<(BTreeSet<String>, String)>,
         text: String,
     }
 
-    /// A call by name: callee, each argument as (plain variable, string literal),
-    /// and the innermost block it sits in.
     struct Call {
         callee: String,
         args: Vec<(Option<String>, Option<String>)>,
@@ -1001,14 +875,11 @@ mod wasm_arms {
         params: Vec<String>,
         blocks: Vec<Block>,
         calls: Vec<Call>,
-        /// Variables bound to a call's module / function name.
         mv: BTreeSet<String>,
         fv: BTreeSet<String>,
-        /// Modules a dispatcher inherits from its callers' guards.
         ctx: BTreeSet<String>,
     }
 
-    /// Every single-segment path a expression reads.
     fn vars(e: &Expr) -> BTreeSet<String> {
         struct V(BTreeSet<String>);
         impl Visit<'_> for V {
@@ -1035,8 +906,6 @@ mod wasm_arms {
         v.0
     }
 
-    /// A pattern's string literals, each paired with the scrutinee variables
-    /// its position reads.
     fn pat_discr(p: &Pat, scrut: &[BTreeSet<String>], tuple: bool, out: &mut Vec<(BTreeSet<String>, String)>) {
         match p {
             Pat::Guard(g) => {
@@ -1067,7 +936,6 @@ mod wasm_arms {
         }
     }
 
-    /// A guard's or condition's comparisons of variables to string literals.
     fn cond_discr(e: &Expr, out: &mut Vec<(BTreeSet<String>, String)>) {
         match e {
             Expr::Binary(b) if matches!(b.op, BinOp::And(_) | BinOp::Or(_)) => {
@@ -1106,8 +974,6 @@ mod wasm_arms {
         }
     }
 
-    /// An argument as a plain variable (through `&`, `*` and a no-argument
-    /// method such as `.as_str()`), or a string literal.
     fn arg(e: &Expr) -> (Option<String>, Option<String>) {
         match e {
             Expr::Path(p) => (p.path.get_ident().map(|i| i.to_string()), None),
@@ -1148,7 +1014,6 @@ mod wasm_arms {
                 let mut discr = Vec::new();
                 pat_discr(&a.pat, &scrut, tuple, &mut discr);
                 self.open(discr, a.to_token_stream().to_string());
-                // The pattern holds the guard (`Pat::Guard`): its calls are the arm's.
                 self.visit_pat(&a.pat);
                 self.visit_expr(&a.body);
                 self.stack.pop();
@@ -1183,7 +1048,6 @@ mod wasm_arms {
             visit::visit_expr_call(self, c);
         }
 
-        /// `CallTarget::Module { module, func, .. }` binds the call's names.
         fn visit_pat_struct(&mut self, p: &syn::PatStruct) {
             let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
             if segs.ends_with(&["CallTarget".to_string(), "Module".to_string()]) {
@@ -1223,7 +1087,6 @@ mod wasm_arms {
         defs.push(def);
     }
 
-    /// The token text of an item with its doc attributes dropped.
     fn undoc<T: ToTokens + Clone>(item: &T, attrs: impl FnOnce(&mut T) -> &mut Vec<syn::Attribute>) -> String {
         let mut it = item.clone();
         attrs(&mut it).retain(|a| !a.path().is_ident("doc"));
@@ -1285,8 +1148,6 @@ mod wasm_arms {
         serve(&defs, &by_name)
     }
 
-    /// The module and function literals a block compares its def's name
-    /// variables to.
     fn names(d: &Def, b: usize) -> (BTreeSet<String>, BTreeSet<String>) {
         let (mut ms, mut fs) = (BTreeSet::new(), BTreeSet::new());
         for (vs, s) in &d.blocks[b].discr {
@@ -1300,8 +1161,6 @@ mod wasm_arms {
         (ms, fs)
     }
 
-    /// The modules in force at a block: the nearest enclosing guard naming
-    /// one, else the def's inherited modules.
     fn modules(d: &Def, mut b: Option<usize>) -> BTreeSet<String> {
         while let Some(i) = b {
             let (ms, _) = names(d, i);
@@ -1313,12 +1172,8 @@ mod wasm_arms {
         d.ctx.clone()
     }
 
-    /// What one call hands its callee: (callee def, a parameter that becomes a
-    /// module-name variable, one that becomes a function-name variable, the
-    /// modules it inherits).
     type Grant = (usize, Option<String>, Option<String>, BTreeSet<String>);
 
-    /// Follow the name variables through calls, to fixpoint.
     fn propagate(defs: &mut [Def], by_name: &BTreeMap<String, Vec<usize>>) {
         loop {
             let mut grants: Vec<Grant> = Vec::new();
@@ -1362,7 +1217,6 @@ mod wasm_arms {
     }
 
     fn serve(defs: &[Def], by_name: &BTreeMap<String, Vec<usize>>) -> BTreeMap<String, BTreeMap<String, String>> {
-        // What each block serves: `m.f` for its function literals under its modules.
         let served: Vec<Vec<BTreeSet<String>>> = defs
             .iter()
             .map(|d| {
@@ -1384,9 +1238,6 @@ mod wasm_arms {
             }
             false
         };
-        // Lowering helpers: a greatest fixpoint over the call sites. A
-        // dispatcher qualifies too — a per-family kernel handed the name
-        // (`lower_matrix_unary(func, ..)`); its other functions' arms are cut.
         let mut sites: BTreeMap<&str, Vec<(usize, Option<usize>)>> = BTreeMap::new();
         for (i, d) in defs.iter().enumerate() {
             for c in &d.calls {
@@ -1414,7 +1265,6 @@ mod wasm_arms {
         let keys: BTreeSet<&String> = served.iter().flatten().flatten().collect();
         let mut out: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         for key in keys {
-            // The blocks serving `key`, then every helper their calls reach.
             let mut parts = BTreeMap::new();
             let mut work: Vec<&str> = Vec::new();
             for (d, def) in defs.iter().enumerate() {
@@ -1435,7 +1285,6 @@ mod wasm_arms {
                 let mut texts = Vec::new();
                 for &d in &by_name[n] {
                     let def = &defs[d];
-                    // Another function's arm in a shared kernel is not this one's lowering.
                     let other = |i: usize| !served[d][i].is_empty() && !served[d][i].contains(key);
                     let mut text = def.text.clone();
                     for b in 0..def.blocks.len() {
@@ -1465,10 +1314,6 @@ fn fnv1a(parts: &[String]) -> String {
     format!("fnv1a:{h:016x}")
 }
 
-/// Editing one source block changes the fingerprint of exactly the public
-/// functions whose closure reaches it: through a chain of same-file private
-/// helpers, a self-qualified call, an `@implements` body and its helpers, and
-/// a native intrinsic's private Rust helper — and of no other function.
 #[test]
 fn a_helper_edit_voids_exactly_the_functions_that_reach_it() {
     const MODULE: &str = "\
@@ -1568,11 +1413,6 @@ pub fn almide_rt_m_f(x: i64) -> i64 { x.other() }
     }
 }
 
-/// A function's wasm lowering is part of what a stamp inspected: editing the
-/// emitter arm that dispatches on the function's name, or a lowering helper
-/// only stdlib arms reach, changes the fingerprint of exactly the functions
-/// that arm serves (#3796). Shared emitter infrastructure (reached from
-/// general expression lowering too) and other modules' arms move nothing.
 #[test]
 fn an_emitter_arm_edit_voids_exactly_the_functions_it_serves() {
     const MODULE: &str = "\

@@ -1,22 +1,3 @@
-//! Split a write through a field path two or more records deep into one-level
-//! writes (#4621). `list.push(o.buf.xs, v)` and `o.buf.xs = e` reach the
-//! lowering as the spread chain `o = { ...o, buf: { ...o.buf, xs: … } }`, whose
-//! inner base `o.buf` is a second read of a place the outer spread also reads:
-//! the render borrows it, copies the list for every append and clones every
-//! sibling field, so a build loop over a nested field is quadratic. Bound
-//! through one local per level,
-//!
-//! ```text
-//! { var p1 = o.buf; list.push(p1.xs, v); o.buf = p1 }
-//! ```
-//!
-//! every level is a one-field write on a local var — the shape whose read the
-//! render already moves — and the value is the same: `p1` holds `o.buf`, and
-//! nothing writes `o` between the bind and the write-back. Reads of the path
-//! in the operands are rewritten onto the locals so the outer var is not read
-//! again before its write-back. Only a local root qualifies: a mutable global
-//! can be rebound by a call in an operand, and a var a lambda captures can be
-//! written by that lambda.
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrMutVisitor, IrProgram, IrStmt, IrStmtKind, Mutability, VarId, VarTable};
 use almide_lang::intern::Sym;
 use std::collections::HashSet;
@@ -31,7 +12,6 @@ pub(crate) fn expand(ir: &mut IrProgram) {
     }
 }
 
-/// Every var free in some lambda of the body.
 fn captured_vars(body: &IrExpr) -> HashSet<VarId> {
     struct C(HashSet<VarId>);
     impl almide_ir::visit::IrVisitor for C {
@@ -50,7 +30,6 @@ fn captured_vars(body: &IrExpr) -> HashSet<VarId> {
 
 struct Split<'a> { globals: &'a HashSet<VarId>, mutable_globals: &'a HashSet<VarId>, captured: HashSet<VarId>, vars: &'a mut VarTable }
 
-/// `o.f1.….fk` as its root and field path.
 fn path_of(e: &IrExpr) -> Option<(VarId, Vec<Sym>)> {
     match &e.kind {
         IrExprKind::Var { id } => Some((*id, vec![])),
@@ -67,12 +46,9 @@ fn var(id: VarId, e: &IrExpr) -> IrExpr {
     IrExpr { kind: IrExprKind::Var { id }, ty: e.ty.clone(), span: e.span, def_id: None }
 }
 
-/// The record locals of one split: `locals[i]` holds `root.path[..=i]`.
 struct Levels { root: VarId, path: Vec<Sym>, locals: Vec<VarId> }
 
 impl Levels {
-    /// Rewrite every read of `root.path[..=i]…` in `e` onto `locals[i]` (the
-    /// deepest bound prefix), so the operand does not read the root again.
     fn retarget(&self, e: &mut IrExpr) {
         struct R<'l>(&'l Levels);
         impl IrMutVisitor for R<'_> {
@@ -94,7 +70,6 @@ impl Levels {
     }
 }
 
-/// `local.rest…` with the types of the original chain `e`.
 fn rebuild(local: VarId, rest: &[Sym], e: &IrExpr) -> IrExpr {
     let mut chain = vec![];
     let mut cur = e;
@@ -111,10 +86,6 @@ fn rebuild(local: VarId, rest: &[Sym], e: &IrExpr) -> IrExpr {
     out
 }
 
-/// An operand a mutable global's write may evaluate while the global is taken
-/// out of its slot: no call, closure or early exit can observe the slot. A
-/// stdlib call is one: the stdlib cannot name a program's globals, and its
-/// arguments here carry no callback that could.
 fn slot_free(e: &IrExpr) -> bool {
     struct P(bool);
     impl almide_ir::visit::IrVisitor for P {
@@ -137,11 +108,6 @@ fn slot_free(e: &IrExpr) -> bool {
 }
 
 impl Split<'_> {
-    /// Split the write of `place` (`root.f1.….fk`): `body` builds the one-level
-    /// write on the deepest local from the retargeted place and operands.
-    /// A local root needs k >= 2; a mutable global is first taken into a local
-    /// (`var t = g; …; g = t`), which needs k >= 1 and operands that cannot
-    /// reach the global's slot while it is taken.
     fn split(&mut self, place: &IrExpr, operands: &[&IrExpr],
              body: impl FnOnce(&IrExpr, Vec<IrExpr>) -> IrStmt) -> Option<Vec<IrStmt>> {
         let (root, path) = path_of(place)?;
@@ -178,8 +144,6 @@ impl Split<'_> {
         Some(stmts)
     }
 
-    /// Bind `p1 = root.f1, …, p(k-1) = p(k-2).f(k-1)` for the place `e`
-    /// (`root.f1.….fk`); the statements and the levels.
     fn bind_levels(&mut self, e: &IrExpr, root: VarId, path: Vec<Sym>, stmts: &mut Vec<IrStmt>) -> Levels {
         let mut levels = Levels { root, path, locals: vec![] };
         for p in prefixes_of(e) {
@@ -192,7 +156,6 @@ impl Split<'_> {
         levels
     }
 
-    /// The write-backs `p(k-2).f(k-1) = p(k-1)`, …, `root.f1 = p1`.
     fn write_back(levels: &Levels, places: &[&IrExpr], stmts: &mut Vec<IrStmt>) {
         for i in (0..levels.locals.len()).rev() {
             let target = if i == 0 { levels.root } else { levels.locals[i - 1] };
@@ -201,8 +164,6 @@ impl Split<'_> {
         }
     }
 
-    /// A mutator call on a field place, in any position: the split, then the
-    /// call's result (bound before the write-backs) as the block's value.
     fn split_call(&mut self, expr: &IrExpr) -> Option<IrExpr> {
         let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &expr.kind else { return None };
         let name = format!("{module}.{func}");
@@ -228,8 +189,6 @@ impl Split<'_> {
         Some(IrExpr { kind: IrExprKind::Block { stmts, expr: tail }, ty: expr.ty.clone(), span: expr.span, def_id: expr.def_id })
     }
 
-    /// `root.f1 = { ...root.f1, f2: … { ...root.f1.….f(k-1), fk: e } }`: the
-    /// nested field write the source `root.f1.….fk = e` lowers to.
     fn split_field_assign(&mut self, target: VarId, field: Sym, value: &IrExpr) -> Option<Vec<IrStmt>> {
         let mut path = vec![field];
         let mut inner = value;
@@ -244,7 +203,6 @@ impl Split<'_> {
             inner = v;
         }
         if path.len() == 1 {
-            // The root var's own type: the one-level place `target.field`.
             let IrExprKind::Member { object, .. } = &mut place.kind else { unreachable!() };
             object.ty = self.vars.get(target).ty.clone();
         }
@@ -256,7 +214,6 @@ impl Split<'_> {
     }
 }
 
-/// The root var, `root.f1`, …, the place's parent — in that order.
 fn prefixes_with_root(e: &IrExpr) -> Vec<&IrExpr> {
     let mut out = vec![];
     let mut cur = e;
@@ -265,7 +222,6 @@ fn prefixes_with_root(e: &IrExpr) -> Vec<&IrExpr> {
     out
 }
 
-/// `root.f1`, `root.f1.f2`, …, the place's parent — in that order.
 fn prefixes_of(e: &IrExpr) -> Vec<&IrExpr> {
     let mut out = vec![];
     let mut cur = e;
@@ -276,11 +232,6 @@ fn prefixes_of(e: &IrExpr) -> Vec<&IrExpr> {
 }
 
 impl Split<'_> {
-    /// The frontend's own split of a source write `root.f1.….fk = e`
-    /// (`lower_place_write`): `var t1 = root.f1; …; t(k).fk = e; …; root.f1 = t1`.
-    /// Its `e` still reads the path from the root, so the root's field is read
-    /// again after `t1` took it and the bind must copy it. The reads move onto
-    /// the bound levels, as `split` does for its own.
     fn retarget_place_write(&self, stmts: &mut [IrStmt]) {
         let mut levels: Option<Levels> = None;
         let mut write = None;
@@ -300,7 +251,6 @@ impl Split<'_> {
             }
         }
         let (Some(levels), Some(w)) = (levels, write) else { return };
-        // The write-backs that close the shape: `t(i-1).fi = ti`, …, `root.f1 = t1`.
         let backs = &stmts[w + 1..];
         let closes = backs.len() == levels.locals.len() && backs.iter().rev().enumerate().all(|(i, s)| {
             let holder = if i == 0 { levels.root } else { levels.locals[i - 1] };
@@ -326,8 +276,6 @@ impl Split<'_> {
 }
 
 impl Split<'_> {
-    /// The mutable global a statement writes through a field place, when it
-    /// is a mutator call or a field write whose operands cannot reach a slot.
     fn global_write(&self, s: &IrStmt) -> Option<VarId> {
         let (root, operands): (VarId, Vec<&IrExpr>) = match &s.kind {
             IrStmtKind::Expr { expr } => {
@@ -344,10 +292,6 @@ impl Split<'_> {
         (self.mutable_globals.contains(&root) && operands.into_iter().all(slot_free)).then_some(root)
     }
 
-    /// A run of such writes takes each global it touches out of its slot
-    /// once (`var t = g` before, `g = t` after) and writes the locals: one
-    /// take and one store per global instead of per write. Nothing in the run
-    /// can observe a slot while its value is out.
     fn take_globals(&mut self, run: &[IrStmt]) -> Vec<IrStmt> {
         let mut roots: Vec<VarId> = vec![];
         for s in run {
@@ -366,7 +310,6 @@ impl Split<'_> {
             backs.push(IrStmt { span: None, kind: IrStmtKind::Assign { var: g, value: tv.clone() } });
             body = body.iter().map(|s| {
                 let mut s = almide_ir::substitute::substitute_var_in_stmt(s, g, &tv);
-                // A field write's target is a var, not an expression.
                 if let IrStmtKind::FieldAssign { target, .. } = &mut s.kind {
                     if *target == g { *target = t; }
                 }
@@ -376,7 +319,6 @@ impl Split<'_> {
         binds.into_iter().chain(body).chain(backs).collect()
     }
 
-    /// Group the runs of two or more global field writes in a statement list.
     fn group_global_writes(&mut self, stmts: &mut Vec<IrStmt>) {
         let mut out = Vec::with_capacity(stmts.len());
         let mut k = 0;
@@ -396,8 +338,6 @@ impl Split<'_> {
         *stmts = out;
     }
 
-    /// A loop whose whole body is global field writes, over a range or
-    /// condition that cannot reach a slot, takes the globals once around it.
     fn hoist_global_loop(&mut self, e: &IrExpr) -> Option<IrExpr> {
         let (head, body) = match &e.kind {
             IrExprKind::ForIn { iterable, body, .. } => (&**iterable, body),

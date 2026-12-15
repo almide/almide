@@ -1,48 +1,7 @@
-//! Per-parameter move modes on the native render (#4006, class P).
-//!
-//! The v1 calling convention borrows every heap parameter: the caller keeps
-//! its reference, and a body that returns or stores a parameter first copies
-//! it (`Dup`, a `.clone()` on this render). `keep(xs) = xs` therefore copied
-//! the whole list on every call where the standard codegen moves it.
-//!
-//! Here a heap parameter becomes a MOVE parameter when the only thing its body
-//! does with it is take its own reference, once, at the top level of the body
-//! (`Dup { dst, src: p }`, no other op naming `p`). The `Dup` goes and the
-//! parameter IS `dst`: it enters holding the reference the caller hands over.
-//!
-//! Every call to such a function hands that reference over at the call: the
-//! argument's `Consume` right after the call (the call-site move, recorded in
-//! [`MirFunction::call_moves`]). The argument is the caller's own value when
-//! its next occurrence after the call is its release in the same block
-//! (that release goes: the callee takes it over); otherwise the caller copies
-//! it first (`Dup` before the call, the copy moved) — the copy the callee
-//! used to make, now made at the one site that needs it.
-//!
-//! The certificate states both sides: the callee's parameter line starts at
-//! the handed-over reference, the caller's line moves the argument out at the
-//! call (`M`), and `proofs/NativeCalls.v` binds every moved argument of every
-//! site to that event (`certificate_native_calls`). A function or a site the
-//! ownership mirror refuses after the rewrite keeps the borrow convention.
-//!
-//! Out of scope, by one rule — a function whose callers are not all its
-//! direct named call sites keeps borrowing: `main`, a function taken as a
-//! value (`FuncRef`, so a closure call may reach it), a linked stdlib entry
-//! (a dotted name, whose call the render may serve through its runtime
-//! body), and a function an op reaches other than by a named call (a
-//! generated drop, a fan arm the render spawns on a thread, a linked body
-//! a declared runtime route may serve instead). A linked
-//! private helper (`__r2o_arr`) is called by name like any other function, as
-//! is a dotted name the program itself defines (a type's `T.decode`, its
-//! derived workers, a lifted `__almd_lift_N`).
-
 use crate::{MirFunction, Op, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A declared floor or runtime-served call that takes its argument `k` by
-/// value: handed there at its last use, the argument moves in.
 pub(crate) fn by_value(name: &str, k: usize) -> bool {
-    // A call the floor declares renders through the floor body, whose own
-    // modes decide; only a call it does not reaches the runtime route.
     match crate::native_floor::declared(name) {
         Some(_) => crate::native_floor::takes_by_value(name, k),
         None => crate::native_hof::takes_by_value(name, k) || (!has_body(name) && crate::native_hof::served_by_value(name, k)),
@@ -61,7 +20,6 @@ pub(crate) fn is_release(op: &Op, v: ValueId) -> bool {
         && values(op) == [v]
 }
 
-/// Nesting depth before each op (an `Else` sits at its `IfThen`'s depth).
 fn depths(func: &MirFunction) -> Vec<i32> {
     let mut d = 0i32;
     func.ops
@@ -80,14 +38,7 @@ fn depths(func: &MirFunction) -> Vec<i32> {
         .collect()
 }
 
-/// The parameters of `func` that can be moved in: (param index, the `Dup` op
-/// index), where `takes(k)` holds: every call site hands a heap handle at that
-/// position. The copy may be rebound (a `mut` param's write-back, `out =
-/// emit(out)`): taken over, the param IS that slot, and a copy that feeds it
-/// after a call moved it out is certified as the share-out of the copy's
-/// source (`certificate_b.rs` `dup_step`), never as an alias on the slot's
-/// own line.
-fn movable_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool) -> Vec<(usize, usize)> {
+fn movable_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool, owned: &Modes<'_>) -> Vec<(usize, usize)> {
     let depth = depths(func);
     let mut out = Vec::new();
     for (k, p) in func.params.iter().enumerate() {
@@ -97,10 +48,10 @@ fn movable_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool) -> Vec<(usi
         let named: Vec<usize> =
             func.ops.iter().enumerate().filter(|(_, op)| values(op).contains(&p.value)).map(|(i, _)| i).collect();
         let [at] = named.as_slice() else { continue };
-        let Op::Dup { src, .. } = func.ops[*at] else { continue };
-        // A copy that only lends stays the borrowed param's own reference.
+        let Op::Dup { src, dst } = func.ops[*at] else { continue };
         let lent = lent_copy(func, *at, &crate::render_native_borrow_read::roots(func),
-            &crate::native_capture_borrow::closure_lent_copies(func));
+            &crate::native_capture_borrow::closure_lent_copies(func))
+            && !handed_to_move(func, dst, owned);
         if depth[*at] == 0 && src == p.value && takes(k) && !lent {
             out.push((k, *at));
         }
@@ -108,17 +59,16 @@ fn movable_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool) -> Vec<(usi
     out
 }
 
-/// The parameters of `func` its body consumes (P step 2): every op naming the
-/// param sits at the top level of the body, and the last one is a
-/// concatenation with the param on its left — the list or string the body
-/// grows (`list.push(ys, x)` on a `mut` param lowers to `ys + [x]`). Taken
-/// over, the param is released right after that concatenation, so the
-/// render grows the caller's own buffer in place (`last_use`) instead of
-/// copying it into a new one. A list of heap elements counts too (the `_rc`
-/// spelling of `+`, #4503): the loop-converted self tail call over a
-/// `List[List[Int]]` carry starts its slot as `acc + []`, which copied every
-/// element list per call where the standard codegen moves the argument in.
-/// Returns (param index, the concatenation's op index).
+fn handed_to_move(func: &MirFunction, v: ValueId, owned: &Modes<'_>) -> bool {
+    func.ops.iter().any(|op| match op {
+        Op::CallFn { args, .. } | Op::CallIndirect { args, .. } => args
+            .iter()
+            .enumerate()
+            .any(|(k, a)| matches!(a, crate::CallArg::Handle(x) if *x == v) && owned.moves(op, k)),
+        _ => false,
+    })
+}
+
 fn consumed_params(
     func: &MirFunction,
     takes: &dyn Fn(usize) -> bool,
@@ -138,19 +88,13 @@ fn consumed_params(
             func.ops.iter().enumerate().filter(|(_, op)| values(op).contains(&p.value)).map(|(i, _)| i).collect();
         let Some(&last) = named.last() else { continue };
         let at_top = named.iter().all(|&i| depth[i] == 0);
-        // Or a floor call that takes it by value there (`map.set(m, k, v)`
-        // on a `mut` param): the body's last use gives it away.
         let grows = matches!(&func.ops[last], Op::CallFn { name, args, .. }
             if (((crate::native_list_ops::is_list_concat(name) || name == "__str_concat")
                 && matches!(args.first(), Some(crate::CallArg::Handle(v)) if *v == p.value))
                 || args.iter().position(|a| matches!(a, crate::CallArg::Handle(v) if *v == p.value))
                     .is_some_and(|k| by_value(name, k)
-                        // Or a program function whose own param there is a
-                        // move param: the body hands the param on (`poke(mut
-                        // b) = bytes.put_u8(b, 0, v)` over a linked body).
                         || owned.moves(&func.ops[last], k)))
                 && values(&func.ops[last]).iter().filter(|x| **x == p.value).count() == 1)
-            // Or a closure call whose every possible callee takes it over there.
             || matches!(&func.ops[last], Op::CallIndirect { args, .. }
                 if args.iter().position(|a| matches!(a, crate::CallArg::Handle(v) if *v == p.value))
                     .is_some_and(|k| owned.moves(&func.ops[last], k))
@@ -161,21 +105,14 @@ fn consumed_params(
             out.push((k, last));
             continue;
         }
-        // Or given away on each path once — copied (`if c then … else xs`'s
-        // write-back copy) or handed to a by-value position (`if c then
-        // grow(xs, x)`): each of those is its last use there.
         let gives = |i: usize| match &func.ops[i] {
             Op::Dup { src, .. } => *src == p.value
                 && !lent_copy(func, i, &root, closure_lent.get_or_init(|| crate::native_capture_borrow::closure_lent_copies(func))),
             Op::CallFn { name, args, .. } => {
                 values(&func.ops[i]).iter().filter(|x| **x == p.value).count() == 1
                     && args.iter().position(|a| matches!(a, crate::CallArg::Handle(v) if *v == p.value)).is_some_and(|j| {
-                        // A reuse twin pays only where every caller hands over;
-                        // a lambda's caller is the HOF that owns what it passes
-                        // (a fold's accumulator), as before the twin rule.
                         (by_value(name, j) && (hands(k) || lambda || !crate::native_floor::by_value_only_through_twin(name, j)))
                             || owned.moves(&func.ops[i], j)
-                            // The list or string a concatenation grows in place.
                             || (j == 0 && (crate::native_list_ops::is_list_concat(name) || name == "__str_concat"))
                     })
             }
@@ -188,26 +125,16 @@ fn consumed_params(
             }
             _ => false,
         };
-        let (live, liveness) = (std::cell::OnceCell::new(), || crate::mir_liveness::live_after_sites(func, p.value)); // reads before them stay the param's; liveness built once
+        let (live, liveness) = (std::cell::OnceCell::new(), || crate::mir_liveness::live_after_sites(func, p.value));
         let given: Vec<usize> = named.iter().copied().filter(|&i| gives(i) && !live.get_or_init(liveness)(i)).collect();
         if !given.is_empty() && func.ret != Some(p.value) && crate::mir_liveness::last_use_on_every_path(func, p.value, &given) {
             out.extend(given.iter().map(|&i| (k, i)));
             continue;
         }
-        // Or given away on some arms and never read again on the others
-        // (`some(..) => runs + [..], none => [(c, 1)]`): taken over, it is
-        // released where it dies unread, at the start of each such arm (the
-        // release lands after the op before that start).
         if let Some(releases) = dead_arm_releases(func, p.value, &given) {
             out.extend(releases.into_iter().map(|i| (k, i)));
             continue;
         }
-        // Or given away in one arm of a top-level `if` and only read in the
-        // other (`match r { ok(_) => r, err(e) => err(f(e)) }`): taken over,
-        // the other arm releases it at its end. Only where every call site
-        // hands over a value it releases right after the call: a site that
-        // reads its argument again would copy it on both arms, where the
-        // borrowing body copies on the giving arm only.
         if !given.is_empty() && func.ret != Some(p.value) && hands(k) {
             if let Some(at) = arm_release(func, p.value, &given, &depth) {
                 out.extend(given.iter().map(|&i| (k, i)));
@@ -215,12 +142,6 @@ fn consumed_params(
                 continue;
             }
         }
-        // Or a field of it is given away (`{ ...b, m: map.set(b.m, k, v) }`):
-        // taken over, the record dies after its last read, so the field it
-        // hands to a by-value position at its own last use moves out of it
-        // instead of being copied. A caller that reads its argument again
-        // copies the record for the call, as the standard codegen's by-value
-        // convention does; one whose release follows the call hands it over.
         let exits_before = |end: usize| func.ops[..end].iter().any(|op| matches!(op, Op::Return { .. }));
         if plain && func.ret != Some(p.value) {
             if let Some(end) = field_given(func, p.value, owned)
@@ -234,11 +155,6 @@ fn consumed_params(
     out
 }
 
-/// The op after which the non-giving arm of the top-level `if` that holds
-/// every give of `p` (`given`) releases it: that arm's last op (its `IfThen`
-/// or `Else` when it is empty). `None` unless the gives all sit in one arm,
-/// the other arm neither exits nor breaks, nothing after the `if` reads `p`,
-/// and with the release every path from the entry passes one of them.
 fn arm_release(func: &MirFunction, p: ValueId, given: &[usize], depth: &[i32]) -> Option<usize> {
     let &first = given.first()?;
     if given.iter().any(|&g| depth[g] < 1) {
@@ -278,9 +194,6 @@ fn arm_release(func: &MirFunction, p: ValueId, given: &[usize], depth: &[i32]) -
     crate::mir_liveness::last_use_on_every_path(&f, p, &moved).then_some(at)
 }
 
-/// The last op that reads `p` or anything loaded from it, when `p` is only
-/// read (its fields, its scalar slots) and a field loaded from it is handed
-/// to a by-value position at that field's last use.
 fn field_given(func: &MirFunction, p: ValueId, owned: &Modes<'_>) -> Option<(usize, FieldGives)> {
     let mut derived: BTreeSet<ValueId> = [p].into_iter().collect();
     let mut children: BTreeSet<ValueId> = BTreeSet::new();
@@ -305,8 +218,6 @@ fn field_given(func: &MirFunction, p: ValueId, owned: &Modes<'_>) -> Option<(usi
                 gives.loads.push(i);
             }
             Op::Prim { kind: crate::PrimKind::Load { .. }, .. } | Op::ListGetScalar { .. } => {}
-            // A field copied at its own last use (a spread's other fields):
-            // out of a record that dies, the copy is the field itself.
             Op::Dup { src, .. } if children.contains(src) => {
                 if !crate::mir_liveness::live_after(func, i, *src) {
                     gives.at.push(i);
@@ -314,15 +225,12 @@ fn field_given(func: &MirFunction, p: ValueId, owned: &Modes<'_>) -> Option<(usi
                 }
             }
             Op::CallFn { name, args, .. } => {
-                // A loaded field reaches a call once: given at a by-value
-                // position at its own last use, else lent to a read.
                 let at = args.iter().position(|a| matches!(a, crate::CallArg::Handle(v) if children.contains(v)))?;
                 let crate::CallArg::Handle(c) = args[at] else { return None };
                 if vs.iter().filter(|v| derived.contains(v)).count() != 1 {
                     return None;
                 }
                 let keeps = by_value(name, at)
-                    // The list or string a concatenation grows in place.
                     || (at == 0 && (crate::native_list_ops::is_list_concat(name) || name == "__str_concat"));
                 if (keeps || owned.moves(op, at)) && !crate::mir_liveness::live_after(func, i, c) {
                     gives.at.push(i);
@@ -337,15 +245,13 @@ fn field_given(func: &MirFunction, p: ValueId, owned: &Modes<'_>) -> Option<(usi
     (!gives.at.is_empty()).then_some(end).flatten().map(|end| (end, gives))
 }
 
-/// Make the movable parameters of `func` move parameters, if the ownership
-/// mirror accepts the result.
 fn own_params(
     func: &MirFunction,
     takes: &dyn Fn(usize) -> bool,
     hands: &dyn Fn(usize) -> bool,
     owned: &Modes<'_>,
 ) -> Option<MirFunction> {
-    let movable = movable_params(func, takes);
+    let movable = movable_params(func, takes, owned);
     let consumed: Vec<(usize, usize)> = consumed_params(func, takes, hands, owned)
         .into_iter()
         .filter(|(k, _)| !movable.iter().any(|m| m.0 == *k))
@@ -354,8 +260,6 @@ fn own_params(
         return None;
     }
     let mut f = func.clone();
-    // The consumed params' releases, right after each last use, inserted
-    // latest first so the earlier indices stay put.
     let mut releases: Vec<(usize, crate::ValueId)> =
         consumed.iter().map(|&(k, at)| (at, func.params[k].value)).collect();
     releases.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
@@ -363,7 +267,6 @@ fn own_params(
         f.ops.insert(at + 1, Op::Drop { v: p });
         f.owned_params.insert(p);
     }
-    // A movable param's Dup index shifts by the releases inserted before it.
     let movable: Vec<(usize, usize)> = movable
         .into_iter()
         .map(|(k, at)| (k, at + releases.iter().filter(|(r, _)| *r < at).count()))
@@ -379,31 +282,20 @@ fn own_params(
         f.ops.remove(i);
     }
     let (verified, poisoned) = judged(func, &f, &movable, &consumed);
-    // Unverified: no takeover. Consumed in an arm of an arm: the same body as sibling early returns.
     if !verified { return None; } else if poisoned { return own_unnested(func, takes, hands, owned); }
     Some(f)
 }
 
-/// The rewrite leaves a certificate the kernel-proven checker cannot accept
-/// where the lowered body's could be: a taken-over param released in one arm
-/// of a region and given away in an arm nested inside the other carries
-/// grouped events in a nested arm, which the flat arm body cannot hold, so the
-/// certificate scan emits its always-rejecting poison. The mirror accepts that
-/// body; the certificate the native wall judges does not.
 fn newly_poisoned(before: &MirFunction, after: &MirFunction) -> bool {
     crate::certificate::ownership_certificate_with_poison(after).1
         && !crate::certificate::ownership_certificate_with_poison(before).1
 }
 
-/// Whether the caller can move `v` into the call at `call` without a copy:
-/// its next occurrence is its release in the same block, and nothing derived
-/// from it is read before that.
 fn release_after(func: &MirFunction, call: usize, v: ValueId, depth: &[i32]) -> Option<usize> {
     let ops = &func.ops;
     if values(&ops[call]).iter().filter(|x| **x == v).count() != 1 {
         return None;
     }
-    // Values read off `v` before the call (an address, a loaded child).
     let mut derived: BTreeSet<ValueId> = [v].into_iter().collect();
     for op in &ops[..call] {
         if crate::render_native_move::bookkeeping(op) {
@@ -419,9 +311,6 @@ fn release_after(func: &MirFunction, call: usize, v: ValueId, depth: &[i32]) -> 
     derived.remove(&v);
     let base = depth[call];
     for j in call + 1..ops.len() {
-        // The block ends where the depth drops below the call's: an `Else`,
-        // `EndIf` or `LoopEnd` at the call's own depth closes a region nested
-        // in the block, which the scan passes (it reads nothing of `v`).
         if depth[j] < base {
             return None;
         }
@@ -449,8 +338,6 @@ fn next_value(func: &MirFunction) -> u32 {
     max + 1
 }
 
-/// The `IfThen` and the `Else` (if any) of the region the `EndIf` at `end`
-/// closes.
 fn region_of(ops: &[Op], end: usize) -> Option<(usize, Option<usize>)> {
     let mut depth = 0i32;
     let mut els = None;
@@ -470,7 +357,6 @@ fn region_of(ops: &[Op], end: usize) -> Option<(usize, Option<usize>)> {
     None
 }
 
-/// Whether `ops` hands `s` to a move position of a program function.
 fn hands_over(ops: &[Op], s: ValueId, owned: &Modes<'_>) -> bool {
     ops.iter().any(|op| match op {
         Op::CallFn { args, .. } | Op::CallIndirect { args, .. } => {
@@ -480,16 +366,6 @@ fn hands_over(ops: &[Op], s: ValueId, owned: &Modes<'_>) -> bool {
     })
 }
 
-/// Sink a join's release into the arms it joins: `if … { … } else { … };
-/// Drop s; s = merge` — a `mut` slot's write-back after a `match` whose arms
-/// hand `s` to a call (`38 => emit_str(out, "&amp;")`) — becomes the same
-/// release at the end of each arm. The release then follows the call in the
-/// call's own block, so the call takes the slot over (`release_after`)
-/// instead of copying it. The arm's last op writes the slot's current
-/// binding either way, so the rewrite releases exactly what the join did.
-/// Nested regions sink in turn (a release that lands right after an inner
-/// `EndIf` whose merge is the arm's value). Not across an arm that exits,
-/// breaks, or yields `s` itself.
 fn sink_join_releases(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
     let mut f = func.clone();
     'again: loop {
@@ -520,7 +396,6 @@ fn sink_join_releases(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
     }
 }
 
-/// Hand every owned-parameter argument of `func`'s calls over at the call.
 fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
     let mut f = func.clone();
     let mut fresh = next_value(&f);
@@ -572,20 +447,12 @@ fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
     f
 }
 
-/// The call modes the solver reads at a call site: each program function's
-/// heap-param modes by name, and the closure table — every function some
-/// `FuncRef` names, with each param's heap-ness — that a `CallIndirect` may
-/// reach.
 pub(crate) struct Modes<'t> {
     by_name: BTreeMap<String, Vec<bool>>,
     table: &'t [(String, Vec<bool>)],
 }
 
 impl Modes<'_> {
-    /// The possible callees of a closure call: the table entries whose param
-    /// shape (arity, heap-ness per slot) matches its arguments — the same
-    /// over-approximation the native-calls witness rows the site against
-    /// (`certificate_c::indirect_callee_indices`).
     fn possible<'a>(&'a self, args: &'a [crate::CallArg]) -> impl Iterator<Item = &'a str> + 'a {
         self.table
             .iter()
@@ -596,12 +463,6 @@ impl Modes<'_> {
             .map(|(n, _)| n.as_str())
     }
 
-    /// The modes `op` hands its arguments over in: a call to a program
-    /// function with a move param, or a closure call whose one possible
-    /// callee has one. A closure call that may reach several callees lends:
-    /// the native-calls witness rows the site once per possible callee and
-    /// the checker binds each row's move to its own mark, while the site
-    /// makes one move (proofs/NativeCalls.v `marks_ok`).
     fn of(&self, op: &Op) -> Option<Vec<bool>> {
         match op {
             Op::CallFn { name, .. } => self.by_name.get(name.as_str()).cloned(),
@@ -613,14 +474,10 @@ impl Modes<'_> {
         }
     }
 
-    /// `op` takes its argument `k` over.
     fn moves(&self, op: &Op, k: usize) -> bool {
         self.of(op).is_some_and(|m| m.get(k).copied().unwrap_or(false))
     }
 
-    /// The closure-table entries with a move param that a closure call of
-    /// several possible callees may reach: that site lends ([`Self::of`]),
-    /// and the checker refuses a lending row against a move param.
     fn disagreeing(&self, functions: &[MirFunction]) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         for op in functions.iter().flat_map(|f| f.ops.iter()) {
@@ -634,18 +491,6 @@ impl Modes<'_> {
     }
 }
 
-/// The pass: move parameters where the body takes its parameter over, and
-/// the call-site moves that feed them. All or nothing per program: a caller
-/// the ownership mirror refuses after the rewrite leaves the whole program on
-/// the borrow convention.
-///
-/// A lifted lambda (a declared closure signature, `crate::lambda_sigs`) is
-/// reached only through closure calls: the `CallIndirect` sites whose one
-/// possible callee it is, and the runtime callback adapters, which hand over
-/// the values the runtime gives them. Its user params take part like any
-/// other function's; its env (param 0) is always lent. A lambda that a
-/// closure call of several possible callees may reach keeps borrowing, and
-/// the modes are solved again.
 pub(crate) fn rewrite(functions: &mut [MirFunction], own: &BTreeSet<String>, sigs: &crate::render_native::NativeSigs) {
     if crate::render_native_move::drill_no_moves() {
         return;
@@ -655,7 +500,6 @@ pub(crate) fn rewrite(functions: &mut [MirFunction], own: &BTreeSet<String>, sig
     BODIES.with(|d| *d.borrow_mut() = functions.iter().map(|f| f.name.clone()).collect());
     NATIVE_RESULTS.with(|d| *d.borrow_mut() = native_result_params(sigs));
     let reached_otherwise = reached_otherwise(functions);
-    // The closure table: every taken function in the program, by param shape.
     let table = closure_table(functions, &taken);
     let not_handle = not_handle_positions(functions, &table);
     let kept = kept_positions(functions);
@@ -668,23 +512,15 @@ pub(crate) fn rewrite(functions: &mut [MirFunction], own: &BTreeSet<String>, sig
         };
         let eligible = |f: &MirFunction| {
             f.name != "main" && !representation_pinned.contains(&f.name)
-                // A fan group borrows its captures for the scoped threads.
-                // Per-call moves would split the group's consecutive launches.
                 && crate::fan_native::arm(&f.name).is_none()
                 && (!f.name.contains('.') || own.contains(&f.name))
                 && (closure(f) || (!taken.contains(&f.name) && !reached_otherwise.contains(&f.name)))
-                // A linked body a declared runtime route may serve instead:
-                // that call lends, whatever the body's modes.
                 && crate::native_hof::of(&f.name).is_none()
         };
-        // A native `Result` param is the callee's own already (there is no
-        // borrowed Result kind): taking it over changes nothing.
         let takes_at = |f: &MirFunction, k: usize| {
             !not_handle.contains(&(f.name.clone(), k)) && !(closure(f) && k == 0) && !native_result(&f.name, k)
         };
         let Some((best, owned)) = solve_modes(functions, &table, &eligible, &takes_at, &hands_at) else {
-            // A closure call the mirror refuses to hand over at leaves every
-            // closure borrowing, as before closures took part.
             let closures: Vec<String> = functions.iter().filter(|f| closure(f)).map(|f| f.name.clone()).collect();
             if closures.is_empty() {
                 return;
@@ -692,8 +528,6 @@ pub(crate) fn rewrite(functions: &mut [MirFunction], own: &BTreeSet<String>, sig
             pinned.extend(closures);
             continue;
         };
-        // Only eligible closures carry modes, and a pinned one is not
-        // eligible: every retry pins at least one more, so this ends.
         let disagree = owned.disagreeing(&best);
         if disagree.is_empty() {
             functions.clone_from_slice(&best);
@@ -703,15 +537,7 @@ pub(crate) fn rewrite(functions: &mut [MirFunction], own: &BTreeSet<String>, sig
     }
 }
 
-/// The ownership mirror finds nothing wrong in `after` that it did not find
-/// in `before`, the function as it was lowered. A body the rewrite leaves
-/// alone is the lowering's; a linked body whose raw slot loads the mirror
-/// does not model (`LoadHandle` of an address it does not track) reads as a
-/// use of an unknown value both before and after its call sites hand an
-/// argument over, and the moves add no violation of their own.
 fn no_new_violations(before: &MirFunction, after: &MirFunction) -> bool {
-    // Preserve the portable certificate's representability as well as the
-    // mirror's modeled obligations. Later stages still verify the full body.
     if crate::certificate::ownership_certificate_with_poison(after).1
         && !crate::certificate::ownership_certificate_with_poison(before).1 { return false; }
     let Err(found) = crate::verify_ownership(after) else { return true };
@@ -725,12 +551,6 @@ fn no_new_violations(before: &MirFunction, after: &MirFunction) -> bool {
     found.iter().all(|v| known.contains(&(v.value, format!("{:?}", v.kind))))
 }
 
-/// The modes to a fixpoint, and the rewritten functions under them.
-/// To a fixpoint: a body that hands its param to a callee's move param takes
-/// it over in turn, once that callee's mode is known. From no move params up
-/// first; then, for functions that hand a param to each other (`collect(xs) =
-/// … step(xs)`, `step(xs) = … collect(xs)`), from every handle position down,
-/// kept only if every body it leaves verifies.
 fn solve_modes<'t>(
     functions: &[MirFunction],
     table: &'t [(String, Vec<bool>)],
@@ -772,8 +592,6 @@ fn solve_modes<'t>(
             return Some((functions.to_vec(), owned));
         }
         for (f, before) in next.iter_mut().zip(functions) {
-            // The join releases sunk into the arms first, so an arm's call takes
-            // the slot over (judged once); the plain body if the mirror refuses.
             let sunk = move_at_sites(&sink_join_releases(f, &owned), &owned);
             let accepted = no_new_violations(before, &sunk) && !newly_poisoned(before, &sunk);
             let moved = if accepted { sunk } else { move_at_sites(f, &owned) };

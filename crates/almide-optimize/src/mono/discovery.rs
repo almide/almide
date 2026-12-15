@@ -4,7 +4,6 @@ use almide_ir::visit::{IrVisitor, walk_expr};
 use almide_lang::types::Ty;
 use super::utils::{MonoKey, BoundedParam, mangle_suffix};
 
-/// Collect type variable bindings for a monomorphization call site.
 pub(super) fn collect_mono_bindings(
     bounded_params: &[BoundedParam],
     args: &[IrExpr],
@@ -22,24 +21,12 @@ pub(super) fn collect_mono_bindings(
         .collect()
 }
 
-/// A call site of a module generic, as the module mono reads it: the args
-/// bind the letters the params carry; the explicit type args and the call's
-/// own type bind the rest.
 pub(super) struct CallSite<'a> {
     pub(super) args: &'a [IrExpr],
     pub(super) type_args: &'a [Ty],
     pub(super) ty: &'a Ty,
 }
 
-/// A module generic's bindings at one call site. A letter that appears only in
-/// the return type (`dekode[T](s: String) -> T?`) is never carried by an arg;
-/// it is pinned by the call's checked type against the declared return type,
-/// or, when that type says nothing, by the explicit `[Int]` (positional against
-/// the declaration). The checked type goes first: inside a generic caller it
-/// still reads `Option[U]` and so waits for the caller's own specialization,
-/// whereas the lowered type arg `U` cannot be told from a user type `U`.
-/// Without this the instance was never discovered, the generic was pruned,
-/// and the call stayed unresolved (#3494).
 pub(super) fn module_call_bindings(
     g: &super::ModuleGeneric,
     param_types: &[Ty],
@@ -65,8 +52,6 @@ pub(super) fn module_call_bindings(
     bindings
 }
 
-/// Discover all concrete instantiations of structurally-bounded functions.
-/// Scans all functions and top-level lets.
 pub(super) fn discover_instances(
     program: &IrProgram,
     bound_fns: &HashMap<String, Vec<BoundedParam>>,
@@ -85,7 +70,6 @@ pub(super) fn discover_instances(
     visitor.instances
 }
 
-/// Discover instances only in the given frontier functions (newly added specializations).
 pub(super) fn discover_instances_in_frontier(
     frontier: &[IrFunction],
     bound_fns: &HashMap<String, Vec<BoundedParam>>,
@@ -101,8 +85,6 @@ pub(super) fn discover_instances_in_frontier(
     }
     visitor.instances
 }
-
-// ── Visitor implementation ────────────────────────────────────────
 
 struct DiscoverVisitor<'a> {
     bound_fns: &'a HashMap<String, Vec<BoundedParam>>,
@@ -128,23 +110,19 @@ impl<'a> DiscoverVisitor<'a> {
         }
     }
 
-    /// UFCS method call: check if the method name matches a generic function.
     fn check_method_call(&mut self, expr: &IrExpr, object: &IrExpr, method: &str, args: &[IrExpr]) {
         let Some(bounded_params) = self.bound_fns.get::<str>(method) else { return };
         let orig_fn = self.program_functions.iter().find(|f| !f.is_test && f.name == *method);
         let param_types: Vec<Ty> = orig_fn
             .map(|f| f.params.iter().map(|p| p.ty.clone()).collect())
             .unwrap_or_default();
-        // Synthetic args: [object, ...args]
         let mut ufcs_args: Vec<IrExpr> = vec![object.clone()];
         ufcs_args.extend(args.iter().cloned());
         let mut bindings = collect_mono_bindings(bounded_params, &ufcs_args, &param_types);
-        // Infer from return type
         self.infer_from_return_type(orig_fn, expr, &mut bindings);
         self.try_insert(method.to_string(), bindings);
     }
 
-    /// Direct named call: check if the callee name matches a generic function.
     fn check_named_call(&mut self, expr: &IrExpr, name: &str, args: &[IrExpr], type_args: &[Ty]) {
         let Some(bounded_params) = self.bound_fns.get::<str>(name) else { return };
         let orig_fn = self.program_functions.iter().find(|f| !f.is_test && f.name == *name);
@@ -152,11 +130,9 @@ impl<'a> DiscoverVisitor<'a> {
             .map(|f| f.params.iter().map(|p| p.ty.clone()).collect())
             .unwrap_or_default();
         let mut bindings = collect_mono_bindings(bounded_params, args, &param_types);
-        // Explicit type_args
         if !type_args.is_empty() {
             bind_explicit_type_args(orig_fn, type_args, &mut bindings);
         }
-        // Infer from return type
         self.infer_from_return_type(orig_fn, expr, &mut bindings);
         self.try_insert(name.to_string(), bindings);
     }
@@ -192,8 +168,6 @@ impl<'a> DiscoverVisitor<'a> {
     }
 }
 
-/// Supplement `bindings` from explicit call-site `type_args`, matched positionally
-/// against `orig_fn`'s generics. Only fills type vars not already bound.
 fn bind_explicit_type_args(orig_fn: Option<&IrFunction>, type_args: &[Ty], bindings: &mut HashMap<String, Ty>) {
     let Some(func) = orig_fn else { return };
     let Some(ref generics) = func.generics else { return };
@@ -204,7 +178,6 @@ fn bind_explicit_type_args(orig_fn: Option<&IrFunction>, type_args: &[Ty], bindi
     }
 }
 
-/// Extract the concrete type for a TypeVar by matching parameter type structure against argument type.
 pub(super) fn extract_typevar_binding(param_ty: &Ty, arg_ty: &Ty, var_name: &str) -> Ty {
     match (param_ty, arg_ty) {
         (Ty::TypeVar(n), _) if n == var_name => arg_ty.clone(),
@@ -213,12 +186,6 @@ pub(super) fn extract_typevar_binding(param_ty: &Ty, arg_ty: &Ty, var_name: &str
         (Ty::Named(_, _), _) if var_name.starts_with("__open_") => arg_ty.clone(),
         (Ty::Fn { params: p_params, ret: p_ret, .. }, Ty::Fn { params: a_params, ret: a_ret, .. }) if p_params.len() == a_params.len() =>
             extract_typevar_binding_fn(p_params, p_ret, a_params, a_ret, var_name),
-        // A QUALIFIED/bare Named pair (`cell.Cell[T]` param vs a bare `Cell[Int]`
-        // arg, or vice versa) is the SAME nominal type under the checker's
-        // names_match doctrine — descend into the type args instead of letting
-        // the constructor_id string mismatch bind T to Unknown (#788's second
-        // layer: `next_id.get()` never specialized, E0425 on the unsuffixed
-        // call while its sibling `update` survived via the lambda arg).
         (Ty::Named(pn, p_args), Ty::Named(an, a_args))
             if p_args.len() == a_args.len()
                 && !p_args.is_empty()
@@ -268,12 +235,6 @@ fn extract_typevar_binding_fallback(param_ty: &Ty, arg_ty: &Ty, var_name: &str) 
     Ty::Unknown
 }
 
-/// #1589: bind the letters an APPLIED protocol bound names but no parameter
-/// carries (`[V, R: Repository[Int, V]](r: R) -> V?`). `R`'s binding is a
-/// concrete type, and that type declares exactly one conformance to the
-/// protocol (`type UserRepo: Repository[Int, User]`), so `V` is a FUNCTION of
-/// `R` — read off the conformance positionally, never searched for. The
-/// instance's key (suffix) is unchanged: it is already determined by `R`.
 pub(super) fn bind_from_conformances(
     func: &IrFunction,
     bindings: &HashMap<String, Ty>,
@@ -282,8 +243,6 @@ pub(super) fn bind_from_conformances(
     let mut out = bindings.clone();
     let Some(generics) = func.generics.as_ref() else { return out };
     let letters: std::collections::HashSet<&str> = generics.iter().map(|g| g.name.as_str()).collect();
-    // A letter can be pinned by a conformance that is itself reached through
-    // a letter the previous pass pinned; iterate to the fixed point.
     loop {
         let before = out.len();
         for g in generics {

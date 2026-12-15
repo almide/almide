@@ -1,5 +1,3 @@
-/// Project configuration (almide.toml) and dependency management.
-
 use std::path::{Path, PathBuf};
 
 use almide_base::diagnostic::Diagnostic;
@@ -130,6 +128,10 @@ pub struct Exceptions {
 
 pub const EVERY_PLACE: &str = "*";
 
+/// The `proc` entry that is this program itself, started as
+/// `process.current_exe()!` (#5202); `native` spells the project's own code so.
+pub const SELF_COMMAND: &str = ".";
+
 /// Where a package comes from (#4834): the typed git source and the
 /// directory in it, or the canonical local directory of a `path`
 /// dependency. Two packages with one declared name but different origins
@@ -191,6 +193,7 @@ pub struct Package {
     /// Minimum compiler version required (Cargo `rust-version` style).
     /// `None` = no check (backward compatible).
     pub almide_min: Option<String>,
+    pub repository: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -301,6 +304,10 @@ pub struct Project {
     /// Native Rust crate dependencies added to generated Cargo.toml.
     /// e.g., [("wasmtime", "42.0.0")]
     pub native_deps: Vec<NativeDep>,
+    /// `[build] allocator = "mimalloc"` (#5130): the allocator a musl binary
+    /// of this package is built with. `None` (no key) = the target's own.
+    /// Only the building package's manifest decides it.
+    pub allocator: Option<Allocator>,
     /// Directory containing this project's almide.toml. almide.lock lives here,
     /// never in the invoking process's cwd.
     pub root: PathBuf,
@@ -316,17 +323,12 @@ pub struct NativeDep {
     pub target: Option<String>,
 }
 
-/// `almide.toml` as the `toml` crate reads it (#3253). The manifest used to
-/// be read one line at a time, so any value spread over several lines was
-/// lost: `allow = [` with its names on the lines below read as `allow = []`,
-/// which means "every capability". Each array spelling TOML has (multi-line,
-/// a trailing comma, comments between items) and a multi-line inline table
-/// now read as TOML says.
-///
-/// Two views of one parse: `values` for what the keys hold, `spans` (the
-/// crate's spanned document) for what a `toml::Table` drops — the line an
-/// `allow` name is written on, and the order the dependency tables write
-/// their entries in (a TOML table has no order of its own).
+/// The allocators `[build] allocator` can name (#5130).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Allocator {
+    Mimalloc,
+}
+
 struct Manifest<'i> {
     values: toml::Table,
     spans: toml::de::DeTable<'i>,
@@ -334,14 +336,10 @@ struct Manifest<'i> {
 
 type SpannedValue<'i> = toml::Spanned<toml::de::DeValue<'i>>;
 
-/// The 1-based line holding byte `offset` of `content`.
 fn line_of(content: &str, offset: usize) -> usize {
     content.as_bytes()[..offset.min(content.len())].iter().filter(|&&b| b == b'\n').count() + 1
 }
 
-/// The byte offset each line of `content` starts at, so N lookups cost one
-/// scan plus N binary searches. `line_of` per warning rescanned the file from
-/// its start, and a manifest of N unknown tables took O(N²) (#4194).
 struct LineStarts(Vec<usize>);
 
 impl LineStarts {
@@ -351,7 +349,6 @@ impl LineStarts {
         LineStarts(starts)
     }
 
-    /// Equal to [`line_of`] at every offset.
     fn line(&self, offset: usize) -> usize {
         self.0.partition_point(|&start| start <= offset)
     }
@@ -413,24 +410,14 @@ pub fn read_project_file(path: &Path) -> Result<String, String> {
         .map_err(|e| format!("Failed to read {}: stream did not contain valid UTF-8 ({e})", path.display()))
 }
 
-/// Manifest text as it may be printed: every control and bidi character
-/// escaped (the one escaper for printed user data, `almide_base::err_text`). A key or value
-/// from a cloned repository is never written to a terminal raw (#4126).
 fn shown(s: &str) -> String {
     almide_base::err_text::almide_rt_errtext_escape(s)
 }
 
-/// [`shown`] line by line: for a multi-line message (a TOML error quoting
-/// its source line) whose own line breaks are layout.
 fn shown_lines(s: &str) -> String {
     s.split('\n').map(shown).collect::<Vec<_>>().join("\n")
 }
 
-/// Refuse a manifest whose keys, or whose strings that name a package or a
-/// dependency, hold a control or bidi character (#4126): every one of them is
-/// printed by some command (`Built …`, `Fetching … from …`), and none can be
-/// written meaningfully with one. Other string values (a `description`)
-/// may hold a newline or a tab. Every other such character is refused.
 fn refuse_control_text(path: &Path, content: &str, table: &toml::de::DeTable<'_>, trail: &[&str]) -> Result<(), String> {
     let bad = |s: &str, strict: bool| {
         s.chars().any(|c| almide_base::err_text::almide_rt_errtext_is_escaped(c) && (strict || !matches!(c, '\n' | '\t' | '\r')))
@@ -470,12 +457,10 @@ fn refuse_control_text(path: &Path, content: &str, table: &toml::de::DeTable<'_>
     Ok(())
 }
 
-/// `path:line: message`, the line found from a byte offset.
 fn located(path: &Path, content: &str, offset: usize, message: &str) -> String {
     format!("{}:{}: {message}", path.display(), line_of(content, offset))
 }
 
-/// Parse `content` as the manifest, or say where it is not TOML.
 fn read_manifest<'i>(path: &Path, content: &'i str) -> Result<Manifest<'i>, String> {
     let not_toml = |e: toml::de::Error| {
         let message = format!(
@@ -493,19 +478,15 @@ fn read_manifest<'i>(path: &Path, content: &'i str) -> Result<Manifest<'i>, Stri
     Ok(Manifest { values, spans })
 }
 
-/// The spanned value under `key` in a spanned table.
 fn spanned_entry<'a, 'i>(table: &'a toml::de::DeTable<'i>, key: &str) -> Option<&'a SpannedValue<'i>> {
     table.iter().find(|(k, _)| k.get_ref().as_ref() == key).map(|(_, v)| v)
 }
 
-/// A string value as written; any other value as its TOML text (an inline
-/// table stays a table, so a `[native-deps]` spec reaches Cargo.toml intact).
 fn value_text(v: &toml::Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), str::to_string)
 }
 
 impl Manifest<'_> {
-    /// `[table]`'s entries in the order the file writes them.
     fn entries_in_file_order(&self, table: &str) -> Vec<(String, toml::Value)> {
         debug_assert!(TOP_LEVEL_KEYS.contains(&table), "[{table}] is read but not in TOP_LEVEL_KEYS");
         let Some(values) = self.values.get(table).and_then(toml::Value::as_table) else { return Vec::new() };
@@ -517,10 +498,6 @@ impl Manifest<'_> {
         keys.into_iter().filter_map(|(_, k)| values.get(&k).map(|v| (k, v.clone()))).collect()
     }
 
-    /// Every `[target.<key>.native-deps]` entry (#3350), tables in file order
-    /// and entries in file order within each. A `<key>` Cargo would refuse,
-    /// a `[target.<key>]` table holding anything but `native-deps`, or a
-    /// `native-deps` that is not a table is refused on the line that writes it.
     fn target_native_deps(&self, path: &Path, content: &str) -> Result<Vec<NativeDep>, String> {
         let Some(target) = spanned_entry(&self.spans, "target") else { return Ok(Vec::new()) };
         let Some(platforms) = target.get_ref().as_table() else {
@@ -563,12 +540,8 @@ impl Manifest<'_> {
         Ok(out)
     }
 
-    /// `[dependencies]` in file order, each validated (a `subdir` is refused
-    /// on its line — #3381).
     fn dependencies(&self, path: &Path, content: &str) -> Result<Vec<Dependency>, String> {
         let spans = spanned_entry(&self.spans, "dependencies").and_then(|t| t.get_ref().as_table());
-        // One index and one line table for the whole section: a lookup per
-        // entry was O(N) each, so N dependencies cost O(N²) (#4194).
         let by_name: std::collections::HashMap<&str, &SpannedValue<'_>> =
             spans.map(|t| t.iter().map(|(k, v)| (k.get_ref().as_ref(), v)).collect()).unwrap_or_default();
         let lines = LineStarts::new(content);
@@ -582,23 +555,16 @@ impl Manifest<'_> {
         Ok(out)
     }
 
-    /// `[package].<key>` as text. `key` must be one of [`PACKAGE_KEYS`] — the
-    /// list the unknown-key warning judges against (#3382).
     fn package_field(&self, key: &str) -> Option<String> {
         debug_assert!(PACKAGE_KEYS.contains(&key), "[package].{key} is read but not in PACKAGE_KEYS");
         self.values.get("package").and_then(|p| p.get(key)).map(value_text)
     }
 
-    /// `[permissions].<key>` as strings, each with the byte offset it is
-    /// written at; `None` when the key is absent. Anything but an array of
-    /// strings is refused on its line, never read as an empty list.
     fn permission_list(&self, path: &Path, content: &str, key: &str) -> Result<Option<Vec<(String, usize)>>, String> {
         debug_assert!(PERMISSION_KEYS.contains(&key), "[permissions].{key} is read but not in PERMISSION_KEYS");
         self.string_list(path, content, "permissions", key)
     }
 
-    /// `[trust].owners` (#4093), each entry checked to be `host/owner` on
-    /// its line.
     fn trust_owners(&self, path: &Path, content: &str) -> Result<Vec<String>, String> {
         let owners = self.string_list(path, content, "trust", "owners")?.unwrap_or_default();
         owners
@@ -607,8 +573,6 @@ impl Manifest<'_> {
             .collect()
     }
 
-    /// `[trust].media` (ADR-0032 D7): a table from a package source to the
-    /// media types it is granted. Anything else is refused on its line.
     fn media_grants(&self, path: &Path, content: &str) -> Result<Vec<MediaGrant>, String> {
         let Some(trust) = spanned_entry(&self.spans, "trust") else { return Ok(Vec::new()) };
         let Some(trust) = trust.get_ref().as_table() else { return Ok(Vec::new()) };
@@ -631,7 +595,23 @@ impl Manifest<'_> {
             .collect()
     }
 
-    /// `[<table>].<key>` as an array of strings, as in [`Self::permission_list`].
+    fn allocator(&self, path: &Path, content: &str) -> Result<Option<Allocator>, String> {
+        let Some(build) = spanned_entry(&self.spans, "build") else { return Ok(None) };
+        let Some(table) = build.get_ref().as_table() else {
+            return Err(located(path, content, build.span().start, "[build] must be a table"));
+        };
+        let Some(value) = spanned_entry(table, "allocator") else { return Ok(None) };
+        if value.get_ref().as_str() == Some("mimalloc") {
+            return Ok(Some(Allocator::Mimalloc));
+        }
+        let written = self.values.get("build").and_then(|b| b.get("allocator")).map(value_text).unwrap_or_default();
+        Err(located(path, content, value.span().start, &format!(
+            "[build].allocator cannot be `{}` — the allocator it can name is \"mimalloc\"\n  \
+             hint: write `allocator = \"mimalloc\"`, or delete the key to keep the target's own allocator",
+            shown(&written)
+        )))
+    }
+
     fn string_list(&self, path: &Path, content: &str, table_name: &str, key: &str) -> Result<Option<Vec<(String, usize)>>, String> {
         let Some(perm) = spanned_entry(&self.spans, table_name) else { return Ok(None) };
         let Some(table) = perm.get_ref().as_table() else {
@@ -650,9 +630,6 @@ impl Manifest<'_> {
     }
 }
 
-/// One `[dependencies]` entry: a table naming `git` or `path`. Any other
-/// shape is not a dependency this reader knows, as before. `entry` is the
-/// entry's spanned value, for the line of a `subdir` that is refused.
 fn dependency_from(
     name: String,
     value: &toml::Value,
@@ -671,7 +648,6 @@ fn dependency_from(
     if git_text.is_empty() && dep_path.is_none() {
         return Ok(None);
     }
-    // The byte offset of `key` in this entry (its value), else of the entry.
     let offset_of = |key: &str| -> usize {
         let Some(entry) = entry else { return 0 };
         entry
@@ -681,8 +657,6 @@ fn dependency_from(
             .map_or(entry.span().start, |v| v.span().start)
     };
     let declared_at = Some(format!("{}:{}", path.display(), lines.line(offset_of("git"))));
-    // ADR-0035 D1: the source is read here, once; everything after uses the
-    // typed value. A refused form is an error on its manifest line.
     let git = match git_text.is_empty() {
         true => None,
         false => Some(crate::git_source::GitSource::parse(&git_text).map_err(|e| {
@@ -712,8 +686,6 @@ fn dependency_from(
             })?)
         }
     };
-    // #4838: a `tag` / `branch` is a ref name, refused on its own line
-    // otherwise (an absolute or `..` value was joined into the cache path).
     let git_ref = |key: &str| -> Result<Option<crate::git_source::GitRef>, String> {
         match field(key) {
             None => Ok(None),
@@ -802,10 +774,6 @@ fn validate_package_name(name: &str) -> Result<(), String> {
             name.replace('-', "_"),
         ));
     }
-    // The name is an import name and, for build / compile / install, a file
-    // name: one grammar for every route that reads the manifest, so a name
-    // `check` accepts is a name `build` accepts. A manifest without a name
-    // declares none.
     if name.is_empty() {
         return Ok(());
     }
@@ -814,8 +782,6 @@ fn validate_package_name(name: &str) -> Result<(), String> {
     })
 }
 
-/// The project root is the directory containing `almide.toml` — `.` when
-/// that directory is empty (a bare relative filename). Extracted verbatim.
 fn project_root_from_toml_path(path: &Path) -> PathBuf {
     match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
@@ -823,10 +789,6 @@ fn project_root_from_toml_path(path: &Path) -> PathBuf {
     }
 }
 
-/// A `[permissions] fs` root as an absolute path (#4022): a relative one is
-/// the project's own directory, anchored to the manifest like a relative
-/// dependency path, so the scope does not move with the working directory
-/// the program is started from. Canonical when it exists.
 fn anchor_fs_root(root: &Path, dir: &str) -> String {
     let joined = if Path::new(dir).is_absolute() { PathBuf::from(dir) } else { root.join(dir) };
     let abs = if joined.is_absolute() {
@@ -837,15 +799,6 @@ fn anchor_fs_root(root: &Path, dir: &str) -> String {
     std::fs::canonicalize(&abs).unwrap_or(abs).to_string_lossy().into_owned()
 }
 
-/// A relative `path` dependency is relative to the directory of the
-/// `almide.toml` that declares it (the Cargo rule), never to the process
-/// working directory. Anchoring it here, where the manifest's own directory is
-/// in hand, means every consumer of `Dependency::path` (the fetch walk, native
-/// dep injection, `dep-path`) sees one resolved spelling. A dependency's own
-/// relative path dependency used to be looked up from wherever `almide` was
-/// started, so `b = { path = "../deps/b" }` whose manifest said
-/// `d = { path = "../d" }` looked for `d` beside the app (#2844). A manifest
-/// in the working directory (root `.`) keeps its paths as written.
 fn anchor_relative_dep_paths(deps: Vec<Dependency>, root: &Path) -> Vec<Dependency> {
     if root == Path::new(".") {
         return deps;
@@ -855,9 +808,6 @@ fn anchor_relative_dep_paths(deps: Vec<Dependency>, root: &Path) -> Vec<Dependen
             if let Some(p) = dep.path.as_deref()
                 && Path::new(p).is_relative()
             {
-                // Canonical when it exists, so two dependencies naming the
-                // same directory by different relative spellings (a diamond:
-                // `deps/b/../d`, `deps/c/../d`) visit it once.
                 let joined = root.join(p);
                 let anchored = std::fs::canonicalize(&joined).unwrap_or(joined);
                 dep.path = Some(anchored.to_string_lossy().into_owned());
@@ -867,11 +817,6 @@ fn anchor_relative_dep_paths(deps: Vec<Dependency>, root: &Path) -> Vec<Dependen
         .collect()
 }
 
-/// The bare or quoted key a `key = value` line assigns, or `None` for any
-/// other line (blank, comment, header, or the continuation of a multi-line
-/// value). Only keys spelled the way TOML spells a key are answered, so a
-/// continuation line like `"a=b",` inside a multi-line array is not mistaken
-/// for an assignment.
 fn assigned_key(line: &str) -> Option<&str> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
@@ -892,25 +837,13 @@ fn assigned_key(line: &str) -> Option<&str> {
     (!quoted.contains(['"', '\''])).then_some(quoted)
 }
 
-/// A key (or a table header) written twice where TOML allows it once.
 struct DuplicateKey {
-    /// The table the key is in: `dependencies`, `package`, … or `""` for the
-    /// top level (the lock file's shape). For a repeated header, the table
-    /// itself.
     table: String,
-    /// The key, or `None` when the table header itself is repeated.
     key: Option<String>,
     first_line: usize,
     second_line: usize,
 }
 
-/// The first key assigned twice in one table of `content`, or the first
-/// table header written twice (#2583). TOML forbids both, and the `toml`
-/// crate refuses them too (the manifest reader is that crate since #3253),
-/// but only as a bare "duplicate key"; this names both lines and the fix.
-/// The line-based reader before it accepted the second line and kept BOTH
-/// dependencies, which the lock writer then recorded twice. `tables` limits
-/// the scan to the tables a reader actually reads (`None` = every table).
 fn find_duplicate_key(content: &str, tables: Option<&[&str]>) -> Option<DuplicateKey> {
     use std::collections::HashMap;
     let mut section = String::new();
@@ -953,8 +886,7 @@ fn find_duplicate_key(content: &str, tables: Option<&[&str]>) -> Option<Duplicat
     None
 }
 
-/// The tables `parse_toml` reads — a duplicate in any of them is refused.
-const MANIFEST_TABLES: &[&str] = &["package", "dependencies", "permissions", "native-deps", "trust"];
+const MANIFEST_TABLES: &[&str] = &["package", "dependencies", "permissions", "native-deps", "trust", "build"];
 
 /// Refuse an `almide.toml` that writes a key twice in a table the manifest
 /// reader reads, naming both lines and the fix (#2583).
@@ -1051,7 +983,6 @@ pub fn manifest_for_entry(entry: &str) -> Option<std::path::PathBuf> {
     let start = match &canon {
         Some(c) if c.is_dir() => Some(c.clone()),
         Some(c) => c.parent().map(std::path::Path::to_path_buf),
-        // An entry that does not exist yet: its directory decides.
         None => path
             .parent()
             .map(|p| if p.as_os_str().is_empty() { std::path::Path::new(".") } else { p })
@@ -1060,9 +991,6 @@ pub fn manifest_for_entry(entry: &str) -> Option<std::path::PathBuf> {
     let mut dir = start;
     while let Some(d) = dir {
         let candidate = d.join("almide.toml");
-        // Whatever stands there governs — a link to a device, a dangling
-        // link, a directory — and the reader refuses what is not a regular
-        // file; skipping it would build under the manifest above, or none.
         if std::fs::symlink_metadata(&candidate).is_ok() {
             return Some(candidate);
         }
@@ -1152,38 +1080,24 @@ pub fn check_manifest(path: &Path, content: &str) -> Result<(), String> {
     for (name, at) in manifest.permission_list(path, content, "allow")?.unwrap_or_default() {
         allowed_effects(std::slice::from_ref(&name)).map_err(|e| located(path, content, at, &e))?;
     }
-    // #4829: everything `parse_toml` refuses is refused here too, so the gate
-    // and the readers cannot accept different manifests. The error names the
-    // manifest, which the command may not have read from the cwd.
     parse_toml(path).map(|_| ()).map_err(|e| naming(path, e))
 }
 
-/// `e`, prefixed with `path` unless it already names it.
 fn naming(path: &Path, e: String) -> String {
     let shown = path.display().to_string();
     if e.contains(&shown) { e } else { format!("{shown}: {e}") }
 }
 
-// ── Unknown keys (#3382, refused since dialect epoch 17) ──────────────
-//
-// Each list below is the set of keys its table's reader reads, and
-// [`MANIFEST_SCHEMA`] binds each list to its section: the one place the
-// unknown-key refusal takes its vocabulary from. The readers `debug_assert!`
-// that every key they read is listed, and `tests/manifest_unknown_key_test.rs`
-// asserts the other direction: each listed key changes what `parse_toml`
-// returns, so a listed key the reader stopped reading (or a new reader key
-// nobody listed) fails a test instead of drifting.
-
 /// The top-level tables `parse_toml` reads.
-pub const TOP_LEVEL_KEYS: &[&str] = &["package", "dependencies", "native-deps", "permissions", "target", "trust"];
+pub const TOP_LEVEL_KEYS: &[&str] = &["package", "dependencies", "native-deps", "permissions", "target", "trust", "build"];
 /// The keys `[package]` has.
-pub const PACKAGE_KEYS: &[&str] = &["name", "version", "almide"];
+pub const PACKAGE_KEYS: &[&str] = &["name", "version", "almide", "repository"];
 /// `[package]` keys that describe the package and that no reader reads, so
 /// they are accepted and change nothing: `edition` is what `almide init` writes, and the
 /// others are the metadata manifests in use already carry (`description` is
 /// in most of them). A key here must change nothing — the test asserts it —
 /// so a reader that starts reading one moves it to [`PACKAGE_KEYS`].
-pub const PACKAGE_METADATA_KEYS: &[&str] = &["description", "edition", "license", "repository"];
+pub const PACKAGE_METADATA_KEYS: &[&str] = &["description", "edition", "license"];
 /// The keys one `[dependencies]` entry has.
 pub const DEPENDENCY_KEYS: &[&str] = &["git", "tag", "branch", "version", "path", "subdir"];
 /// The keys `[permissions]` has.
@@ -1194,6 +1108,8 @@ pub const FS_PLACE_KEYS: &[&str] = &["read", "write"];
 pub const EXCEPT_KEYS: &[&str] = &["fs", "net", "env"];
 /// The keys `[trust]` has (#4093).
 pub const TRUST_KEYS: &[&str] = &["owners", "media"];
+/// The keys `[build]` has (#5130).
+pub const BUILD_KEYS: &[&str] = &["allocator"];
 /// The tables a `[target.<platform>]` table may hold.
 pub const TARGET_PLATFORM_KEYS: &[&str] = &["native-deps"];
 
@@ -1236,6 +1152,7 @@ pub const MANIFEST_SCHEMA: &[Section] = &[
     Section { at: SectionAt::Table("package"), keys: PACKAGE_KEYS, inert: PACKAGE_METADATA_KEYS },
     Section { at: SectionAt::Table("permissions"), keys: PERMISSION_KEYS, inert: &[] },
     Section { at: SectionAt::Table("trust"), keys: TRUST_KEYS, inert: &[] },
+    Section { at: SectionAt::Table("build"), keys: BUILD_KEYS, inert: &[] },
     Section { at: SectionAt::DependencyEntry, keys: DEPENDENCY_KEYS, inert: &[] },
     Section { at: SectionAt::TargetPlatform, keys: TARGET_PLATFORM_KEYS, inert: &[] },
     Section { at: SectionAt::PackageGrant, keys: PACKAGE_GRANT_KEYS, inert: &[] },
@@ -1244,9 +1161,6 @@ pub const MANIFEST_SCHEMA: &[Section] = &[
     Section { at: SectionAt::Except, keys: EXCEPT_KEYS, inert: &[] },
 ];
 
-/// `a` and `b` differ by at most one insertion, deletion, substitution or
-/// swap of two adjacent characters (Damerau-Levenshtein ≤ 1) — `brnach` is
-/// one swap from `branch`, which plain Levenshtein counts as two.
 fn within_one_edit(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if a == b {
@@ -1262,7 +1176,6 @@ fn within_one_edit(a: &str, b: &str) -> bool {
     }
 }
 
-/// A warning located at byte `offset` of the manifest.
 fn manifest_warning(path: &Path, lines: &LineStarts, offset: usize, message: String, hint: String) -> Diagnostic {
     let mut d = Diagnostic::warning(message, hint, String::new());
     d.file = Some(path.display().to_string());
@@ -1270,8 +1183,6 @@ fn manifest_warning(path: &Path, lines: &LineStarts, offset: usize, message: Str
     d
 }
 
-/// The tables under the top-level table `name` of `spans`, each with the name
-/// `site` gives it, in file order; entries that are not tables are skipped.
 fn entry_tables<'a, 'i>(spans: &'a toml::de::DeTable<'i>, name: &str, site: fn(&str) -> String) -> Vec<(String, &'a toml::de::DeTable<'i>)> {
     let Some(t) = spanned_entry(spans, name).and_then(|t| t.get_ref().as_table()) else { return Vec::new() };
     let mut keyed: Vec<_> = t.iter().filter_map(|(k, v)| v.get_ref().as_table().map(|v| (k, v))).collect();
@@ -1279,8 +1190,6 @@ fn entry_tables<'a, 'i>(spans: &'a toml::de::DeTable<'i>, name: &str, site: fn(&
     keyed.into_iter().map(|(k, v)| (site(&shown(k.get_ref().as_ref())), v)).collect()
 }
 
-/// Each table of `spans` that `at` names, with the name a reader calls it by,
-/// in file order.
 fn section_tables<'a, 'i>(spans: &'a toml::de::DeTable<'i>, at: SectionAt) -> Vec<(String, &'a toml::de::DeTable<'i>)> {
     match at {
         SectionAt::Root => vec![("almide.toml".to_string(), spans)],
@@ -1432,6 +1341,11 @@ fn places_of(path: &Path, content: &str, table: &toml::de::DeTable<'_>, site: &s
             (both.clone(), both)
         }
     };
+    if site.starts_with("[permissions.of.")
+        && let Some((_, at)) = strings_at(path, content, table, site, "proc")?.unwrap_or_default().iter().find(|(item, _)| item == SELF_COMMAND)
+    {
+        return Err(located(path, content, *at, &format!("{site}.proc lists `\".\"`: `\".\"` is the program itself, which only the program's own [permissions] proc may name")));
+    }
     Ok(Places { fs_read, fs_write, net: list("net")?, env: list("env")?, kv: list("kv")?, proc: list("proc")? })
 }
 
@@ -1510,15 +1424,8 @@ fn test_allow(path: &Path, content: &str, spans: &toml::de::DeTable<'_>) -> Resu
     effect_names(path, content, names).map(Some)
 }
 
-/// Refuse every key `almide.toml` writes outside its section's declaration in
-/// [`MANIFEST_SCHEMA`] (#3382, #4851; an error since dialect epoch 17): a
-/// misspelled key or table used to be dropped with a warning, so `brnach`
-/// built from the default ref and `[permission]` left every capability
-/// granted. Each unknown key is named on its line, in file order, with the
-/// keys its section declares and the one a single edit away.
 fn refuse_unknown_keys(path: &Path, content: &str, manifest: &Manifest<'_>) -> Result<(), String> {
     let mut found: Vec<(usize, String)> = Vec::new();
-    // One scan for every refusal's line (#4194: a rescan per key is O(N²)).
     let lines = LineStarts::new(content);
     for section in MANIFEST_SCHEMA {
         let what = if section.at == SectionAt::Root { "table" } else { "key" };
@@ -1603,6 +1510,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         name,
         version: manifest.package_field("version").unwrap_or_else(|| "0.1.0".to_string()),
         almide_min: manifest.package_field("almide"),
+        repository: manifest.package_field("repository"),
     };
     let names = |key: &str| -> Result<Option<Vec<String>>, String> {
         Ok(manifest.permission_list(path, &content, key)?.map(|l| l.into_iter().map(|(n, _)| n).collect()))
@@ -1619,8 +1527,6 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         .into_iter()
         .map(|(entry, at)| NativeGrant::parse(&root, &entry).map(|g| (entry, g)).map_err(|e| located(path, &content, at, &e)))
         .collect::<Result<Vec<_>, String>>()?;
-    // Relative roots are the project's own directories: anchored to the
-    // manifest, as relative dependency paths are.
     let places = match permissions_table(&manifest.spans) {
         Some(perm) => places_of(path, &content, perm, "[permissions]")?,
         None => Places::default(),
@@ -1656,6 +1562,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         trust_owners,
         media_grants,
         native_deps,
+        allocator: manifest.allocator(path, &content)?,
         root,
     })
 }
@@ -1676,8 +1583,6 @@ pub fn check_compiler_version(project: &Project) -> Result<(), String> {
 pub fn check_compiler_version_with(project: &Project, skip: bool) -> Result<(), String> {
     let Some(required) = project.package.almide_min.as_deref() else { return Ok(()); };
     if skip { return Ok(()); }
-    // The field is a MINIMUM; `almide = ">=0.60"` spells the same thing and
-    // is accepted as it (#4172). Any other operator stays an invalid pin.
     let required = required.trim().strip_prefix(">=").map(str::trim).unwrap_or(required.trim());
     let installed = env!("CARGO_PKG_VERSION");
     let req = semver::VersionReq::parse(&format!(">={}", required))
@@ -1718,6 +1623,7 @@ pub struct LockedDep {
     /// manifest's normalized `subdir`; `None` = the repository root. Several
     /// entries may share one `(git, commit)` — one clone, distinct packages.
     pub subdir: Option<String>,
+    pub unchecked: bool,
 }
 
 /// Parse almide.lock. The write format below is valid TOML (one inline table
@@ -1744,9 +1650,6 @@ pub fn parse_lock_file_for_sums(path: &Path) -> Result<Vec<LockedDep>, String> {
 
 fn read_lock_file(path: &Path, sumless_ok: bool) -> Result<Vec<LockedDep>, String> {
     let content = read_project_file(path)?;
-    // A lock written by a compiler that accepted a duplicated dependency in
-    // almide.toml holds the same entry twice (#2583). The `toml` crate refuses
-    // that as a bare "duplicate key"; say which lines and what to do instead.
     if let Some(dup) = find_duplicate_key(&content, None) {
         let what = match &dup.key {
             Some(key) => format!("lock entry `{}` appears twice", shown(key)),
@@ -1765,8 +1668,6 @@ fn read_lock_file(path: &Path, sumless_ok: bool) -> Result<Vec<LockedDep>, Strin
             lock = path.display(),
         ));
     }
-    // Every string of the lock is printed by some command (`Fetching …
-    // (locked: <commit>)`), so a control or bidi character is refused (#4126).
     if let Ok(spans) = toml::de::DeTable::parse(&content) {
         refuse_control_text(path, &content, spans.get_ref(), &["dependencies"])?;
     }
@@ -1791,8 +1692,6 @@ fn read_lock_file(path: &Path, sumless_ok: bool) -> Result<Vec<LockedDep>, Strin
         let regenerate = "hint: almide.lock is generated; delete the entry and the next `almide check` rewrites it";
         let git = crate::git_source::GitSource::parse(&required("git")?)
             .map_err(|e| format!("{}: lock entry '{}': {e}\n  {regenerate}", path.display(), name))?;
-        // #4812: the commit is typed — 40 or 64 lowercase hex — so it can
-        // never be a path or an option.
         let commit = crate::git_source::CommitId::parse(&required("commit")?).map_err(|e| {
             format!("{}: lock entry '{}' has a `commit` that is not a hex commit hash: {e}\n  {regenerate}", path.display(), name)
         })?;
@@ -1823,13 +1722,17 @@ fn read_lock_file(path: &Path, sumless_ok: bool) -> Result<Vec<LockedDep>, Strin
                 })
             })
             .transpose()?;
-        locked.push(LockedDep { name, git, ref_name, commit, sum, subdir });
+        let unchecked = match entry.get("unchecked") {
+            None => false,
+            Some(v) => v
+                .as_bool()
+                .ok_or_else(|| format!("{}: lock entry '{}' has an `unchecked` that is not true or false\n  {regenerate}", path.display(), name))?,
+        };
+        locked.push(LockedDep { name, git, ref_name, commit, sum, subdir, unchecked });
     }
     Ok(locked)
 }
 
-/// One TOML-escaped quoted string, so a `"` or `\` in a ref/url survives the
-/// round trip — the writer half of #1465.
 fn toml_quoted(s: &str) -> String {
     toml::Value::String(s.to_string()).to_string()
 }
@@ -1837,38 +1740,25 @@ fn toml_quoted(s: &str) -> String {
 /// Write almide.lock
 pub fn write_lock_file(path: &Path, locked: &[LockedDep]) -> Result<(), String> {
     let mut content = String::from("# almide.lock — auto-generated, do not edit\n\n");
-    // One entry per name, whatever the caller hands in: a name written twice
-    // makes the lock unreadable to every later run (#2583). The first entry
-    // wins — the manifest's own first declaration.
     let mut written = std::collections::HashSet::new();
     for dep in locked.iter().filter(|d| written.insert(d.name.as_str())) {
-        // `subdir` only when there is one, so a lock without subdir
-        // dependencies stays byte-identical to what earlier compilers wrote.
         let subdir = dep.subdir.as_deref().map(|s| format!(", subdir = {}", toml_quoted(s))).unwrap_or_default();
         let sum = dep.sum.map(|s| format!(", sum = {}", toml_quoted(&s.to_string()))).unwrap_or_default();
         let bare = !dep.name.is_empty() && dep.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         content.push_str(&format!(
-            "{} = {{ git = {}, ref = {}, commit = {}{}{} }}\n",
+            "{} = {{ git = {}, ref = {}, commit = {}{}{}{} }}\n",
             if bare { dep.name.clone() } else { toml_quoted(&dep.name) },
             toml_quoted(&dep.git.to_string()),
             toml_quoted(&dep.ref_name),
             toml_quoted(dep.commit.as_str()),
             sum,
-            subdir
+            subdir,
+            if dep.unchecked { ", unchecked = true" } else { "" }
         ));
     }
     replace_lock_file(path, &content)
 }
 
-/// Put `content` at `path` so that no reader ever sees a partial lock (#4472).
-/// Every dependency resolution writes the lock, and `almide test` resolves on
-/// every parallel test thread: an in-place `fs::write` (truncate, then write)
-/// let a concurrent reader see an empty file — an empty TOML table, i.e. no
-/// lock — and resolve a locked git dependency at its branch head. So:
-/// - identical content is not rewritten (the common case: nothing changed);
-/// - a read-only lock stays as it is, as it did under `fs::write`;
-/// - otherwise the bytes go to a sibling temp file renamed over the lock, so a
-///   reader sees the old lock or the new one, never a torn one.
 fn replace_lock_file(path: &Path, content: &str) -> Result<(), String> {
     use std::io::Write;
     let fail = |e: std::io::Error| format!("Failed to write {}: {}", path.display(), e);

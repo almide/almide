@@ -1,26 +1,5 @@
-//! #2154: `list.sort_by` with a COMPOUND key orders on both legs, and the leg
-//! that cannot order it refuses instead of emitting a trapping artifact.
-//!
-//! `entries |> list.sort_by(((w, c)) => (0 - c, w))` — count descending, word
-//! ascending, the word-count idiom — type-checked, ran on native, and walled
-//! the structural leg (`list-sort-by-key:Tuple(4)`). The build therefore fell
-//! to the incumbent, whose cached-key twins declare `f: (Int) -> Int` and
-//! compare the cached key as a raw i64. The key closure hands back an i32
-//! HANDLE, so the sort's `call_indirect` was an `indirect call type mismatch`
-//! trap at run time — out of an artifact `build --target wasm` had just
-//! reported `verified`. Had the two signatures lined up, the sort would have
-//! ordered by the key's ADDRESS instead: a silent wrong answer.
-//!
-//! The structural leg now hands the key type to `emit_val_cmp`, the same
-//! type-directed comparator `list.sort` uses for a compound ELEMENT, so the
-//! key domain is stated in exactly one place. The checks below are the
-//! halves of the fix: the answer agrees on the leg that now orders it, and the
-//! cached keys are released exactly once. (The incumbent's mis-render is
-//! unreachable by construction since #2752: no route reaches that leg.)
-
 use std::process::Command;
 
-/// The issue's shape, reduced: a `(Int, String)` key over heap elements.
 const TUPLE_KEY: &str = r#"
 effect fn main() -> Unit = {
   let entries = [("pear", 2), ("fig", 3), ("apple", 2), ("date", 1)]
@@ -30,8 +9,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A nested-List key over heap elements — the same routing question with the
-/// other compound shape, and the one whose comparator recurses.
 const LIST_KEY: &str = r#"
 effect fn main() -> Unit = {
   let entries = [("pear", 2), ("fig", 3), ("apple", 2), ("date", 1)]
@@ -41,8 +18,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// An Option key over a SCALAR element list — the non-`_rc` route, which the
-/// incumbent reached through a different arm of the same router.
 const OPTION_KEY_SCALAR_ELEM: &str = r#"
 effect fn main() -> Unit = {
   for n in [3, 1, 4, 1, 5] |> list.sort_by((x) => (if x > 2 then some(0 - x) else none)) {
@@ -59,11 +34,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Build and run `program` on both legs, asserting the observable agrees. The
-/// wasm build must also come from the STRUCTURAL leg: an answer that agrees
-/// only because the build silently fell back is the state this issue was.
-/// Every wasm build carries the double-free trap (#4023): a second release of
-/// a freed block traps instead of wrapping its refcount to 0xFFFF_FFFF.
 fn agree_on_the_structural_leg(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");
@@ -152,13 +122,6 @@ fn an_option_sort_key_over_scalar_elements_orders_the_same_on_both_legs() {
     assert_eq!(out, "1\n1\n5\n4\n3\n", "none < some, some by payload");
 }
 
-/// The other half of the release: the sort now hands the cached keys to the
-/// typed `$drop_list` for the key type instead of freeing the buffer flat. A
-/// release too many is the failure mode that trade buys, and it is invisible
-/// without the trap armed — a second release of a freed block just wraps the
-/// refcount to 0xFFFF_FFFF and the program prints the right answer anyway. The
-/// loop sorts the same source repeatedly so a key block handed back twice is
-/// reused while still referenced.
 const REPEATED_TUPLE_KEY_SORTS: &str = r#"
 fn round(xs: List[(String, Int)], i: Int) -> Int = {
   let s = xs |> list.sort_by(((w, c)) => (0 - c + i % 3, w))

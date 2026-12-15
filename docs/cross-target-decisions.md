@@ -38,7 +38,7 @@ Each of these was probed or read, and found to answer from the same source on bo
 ## Known, tracked elsewhere
 
 - **#2503.** An effect callee is excluded from wasm's call-site copy-on-write, and so is a mut argument that is a record field (`param_mut` requires `!is_effect`; `lower_mut_param_arg` takes only a `Var`). Native clones at bind in both cases.
-- **`almide-mir/src/purity.rs`.** Its `PURE_MODULES` is the capability-witness admit list that the MIR lowering and the inliner read. It is a third module vocabulary: `zlib` is pure there but an effect for fusion. Today it only admits scalar-returning stdlib calls into inlined bodies, which stay calls, so no divergence was found. It should converge on `almide_ir::fusion`'s vocabulary.
+- **`almide-mir/src/purity.rs`.** Its `is_pure_module` is the capability-witness admit list that the MIR lowering and the inliner read. It is a third module vocabulary: `zlib` is pure there but an effect for fusion. Today it only admits scalar-returning stdlib calls into inlined bodies, which stay calls, so no divergence was found. It should converge on `almide_ir::fusion`'s vocabulary.
 
 ## When you add a decision
 

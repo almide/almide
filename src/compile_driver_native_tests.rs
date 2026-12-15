@@ -108,8 +108,6 @@ fn render_checked_with_scope(entry: &Path, roots: Option<Vec<String>>) -> String
         entry.to_str().unwrap(), false, &codegen::CodegenOptions::default(),
     ).expect("entry and imported modules check");
     let (ir, checker) = pending.native_input.take().expect("checked frontend input");
-    // The native handoff must consume the checked input, not read or parse
-    // the entry again. The retained source is only for optional debug output.
     let original_input = std::fs::read(entry).unwrap();
     std::fs::remove_file(entry).unwrap();
     let (rust, certs) = std::thread::Builder::new().stack_size(512 << 20)
@@ -230,9 +228,6 @@ fn checked_native_input_keeps_an_unreferenced_module_c_export_visible() {
 
 #[test]
 fn checked_native_input_keeps_an_unreferenced_module_c_export_with_a_region_parameter() {
-    // C-452: an `@export(c)` Region parameter has its native adapter (the
-    // caller's `(ptr, len)` lent as a block for the call), so the v1 render
-    // keeps the symbol of an export nothing in the program calls.
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(dir.path(), "src/helper.almd", "import ffi\n@export(c, \"keep\")\neffect fn keep(r: Region) -> Int = ffi.len(r)\nfn used() -> Int = 7\n");
@@ -246,9 +241,6 @@ fn checked_native_input_keeps_an_unreferenced_module_c_export_with_a_region_para
     assert!(rust.contains("almide_rt_ffi_block_lend("), "the Region parameter is not lent through its adapter:\n{rust}");
 }
 
-/// Export the actual CLI frontend's witnesses for the independent verifier.
-/// This deliberately does not call the standalone source producer: that
-/// producer cannot validate this handoff or its resolved modules.
 #[test]
 #[ignore = "whole-corpus artifact export for the verification VM"]
 fn export_checked_native_corpus_certificates() {
@@ -308,8 +300,6 @@ fn export_checked_native_paths(mut paths: Vec<std::path::PathBuf>) {
         ).unwrap()).unwrap();
     }
     assert!(errors.is_empty(), "{} refused programs; evidence: {}", errors.len(), evidence.display());
-    // Success means every artifact was exported, not that it has been
-    // independently checked or that its execution is equivalent.
 }
 
 #[test]

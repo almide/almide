@@ -1,27 +1,3 @@
-//! #4196 (bigint half): `bigint.parse` / `bigint.to_string` cost time quadratic
-//! in the digit count (320,000 decimal digits: 18 s native, 19 s wasm; 160,000
-//! hex digits parsed and printed back: over 60 s), and `bigint.pow(b, huge)`
-//! ran until the CPU limit.
-//!
-//! The fix, gated here:
-//! - a power-of-two radix (2, 4, 8, 16, 32) moves bits straight between the
-//!   digits and the limbs, in linear time and with no limit;
-//! - any other radix keeps the quadratic conversion and is limited to 4300
-//!   digits (Python's default limit, CVE-2020-10735): `parse_radix` answers
-//!   `err("integer string conversion exceeds the limit of 4300 digits")` after
-//!   one linear scan, and `to_string_radix` aborts with the same text, refusing
-//!   a magnitude of 2^(4300 * bit_length(radix)) or more before any division;
-//! - `pow` refuses (aborts with `pow result too large`) a result sure to pass
-//!   30 * 2^28 bits, the 2^28-limb list ceiling `bshl` meets, before computing.
-//!
-//! The scaling is pinned by a DOUBLING RATIO: the cost at 2n over the cost at
-//! n is about 2 for a linear conversion and about 4 for a quadratic one. On
-//! the stock wasm artifact the cost is wasmtime FUEL (one unit per wasm
-//! instruction), found by bisection, so the verdict does not move with the
-//! machine's load; natively it is the best of five runs of the child's own
-//! CPU time (wait4's rusage; wall time off unix). Every run
-//! has a budget (fuel cap / timeout) a quadratic conversion exceeds many times
-//! over, so a regression fails instead of hanging.
 #[path = "support/cpu_time.rs"]
 mod cpu_time;
 use cpu_time::reap_cpu_time;
@@ -68,7 +44,6 @@ fn expected(mode: &str, n: u64) -> String {
     }
 }
 
-/// The scratch dir holding the program, its native binary and its stock wasm.
 fn build(tag: &str) -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("almide-bigint-linear-{tag}-{}", std::process::id()));
@@ -93,8 +68,6 @@ fn build(tag: &str) -> PathBuf {
     dir
 }
 
-/// Runs `cmd` to completion within `limit`, killing it past that: its CPU
-/// time (`reap_cpu_time`), exit code, stdout and stderr.
 fn run_within(mut cmd: Command, limit: Duration) -> Option<(Duration, i32, String, String)> {
     let start = Instant::now();
     let mut child = cmd
@@ -115,7 +88,6 @@ fn run_within(mut cmd: Command, limit: Duration) -> Option<(Duration, i32, Strin
     Some((took, code, out.join().expect("stdout"), err.join().expect("stderr")))
 }
 
-/// One native run's CPU time; panics on a wrong answer or a run past 20 s.
 fn native_time(dir: &Path, mode: &str, n: u64) -> Duration {
     let mut cmd = Command::new(dir.join("lin"));
     cmd.args([mode, &n.to_string()]);
@@ -129,10 +101,6 @@ fn native_time(dir: &Path, mode: &str, n: u64) -> Duration {
     took
 }
 
-/// Best of five runs at `n` and at `2n`, interleaved so a burst of load on a
-/// shared runner lands on both sizes rather than on one (#4340). Each run is
-/// timed by its own CPU time, not the wall clock: wall-clock ratios of 3.22
-/// and 3.36 on busy runners read 2.0 on a dedicated VM (#4331).
 fn native_pair(dir: &Path, mode: &str, n: u64) -> (Duration, Duration) {
     (0..5).fold((Duration::MAX, Duration::MAX), |(a, b), _| {
         (a.min(native_time(dir, mode, n)), b.min(native_time(dir, mode, 2 * n)))
@@ -151,7 +119,6 @@ fn has_wasmtime() -> bool {
     ok
 }
 
-/// One stock run under `fuel`: `None` when the fuel ran out.
 fn fueled(dir: &Path, mode: &str, n: u64, fuel: u64) -> Option<(i32, String, String)> {
     let o = Command::new("wasmtime")
         .args([
@@ -176,11 +143,8 @@ fn fueled(dir: &Path, mode: &str, n: u64, fuel: u64) -> Option<(i32, String, Str
     ))
 }
 
-/// The fuel of the 2n run of the hex mode is about 350 million; a quadratic
-/// conversion of the same digits needs tens of billions.
 const FUEL_CAP: u64 = 2_000_000_000;
 
-/// The instructions one stock run needs, to within 1/64, by bisection.
 fn fuel_needed(dir: &Path, mode: &str, n: u64) -> u64 {
     let (code, out, err) = fueled(dir, mode, n, FUEL_CAP).unwrap_or_else(|| {
         panic!("wasm {mode} {n} needs more than {FUEL_CAP} instructions — quadratic again?")
@@ -230,8 +194,6 @@ fn power_of_two_text_and_the_decimal_refusal_scale_linearly() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The refusals come before the work: printing a 4,000,001-bit value in
-/// decimal, or raising 7 to i64::MAX, aborts at once on both legs.
 #[test]
 fn decimal_print_and_pow_refuse_before_computing() {
     let dir = build("refuse");

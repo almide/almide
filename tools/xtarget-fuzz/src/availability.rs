@@ -1,22 +1,3 @@
-//! #1423 stage 5, first step (ruling 2026-09-04): the campaign summary names
-//! the walls that contradict the target-availability declaration — a wall
-//! on a fn the matrix declares AVAILABLE on the stock-p1 leg — as a WARNING
-//! histogram, not a finding. The promotion to a finding class waits for
-//! stage 4's pending-self-host rows to reach zero (the ledger's
-//! `pending_self_host_ceiling`, 56 at schema 3 — 25 matrix rows and
-//! list.partition are one list-layout blocker, #1423 2026-09-08); until then every such
-//! line is a frontier row the declaration cannot see (the probe measures a
-//! minimal call per public fn, the fuzzer hits the typed twins).
-//!
-//! The wall reasons that name functions are the `unlinked stdlib/runtime
-//! call(s) with no wasm definition: <names> — …` class, and the names are
-//! the lowering's typed twins (`list.zip_with_x`, `map.from_list_hval_wall`,
-//! `list.take_while_heapelem`). A twin maps to its public fn by stripping
-//! trailing `_segment`s until the name is one the module interface exports
-//! (`almide compile <module> --json`, the same enumeration the availability
-//! probe uses) — never a fixed suffix list, which would rot with every new
-//! twin.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::process::Command;
@@ -91,8 +72,6 @@ pub fn unavailable_rows(toml: &str) -> HashMap<String, Vec<String>> {
     rows
 }
 
-/// The public fns of `module` per the compiler's own interface, or an empty
-/// set when the module has none (an unknown module, a compile failure).
 fn public_fns(almide: &Path, module: &str) -> BTreeSet<String> {
     let out = Command::new(almide)
         .args(["query", "interface", module, "--json"])
@@ -133,7 +112,7 @@ pub fn declared_available_walls(
                 .or_insert_with(|| public_fns(almide, &module));
             let public_name = public_of_twin(&name, public);
             if !public.contains(&public_name) {
-                continue; // no public fn behind the twin: not the declaration's subject
+                continue;
             }
             let declared = unavailable
                 .get(&public_name)

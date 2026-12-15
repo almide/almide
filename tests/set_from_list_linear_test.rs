@@ -1,18 +1,3 @@
-//! #3552: on wasm, `set.from_list` scanned the set built so far for every
-//! element and copy-grew it on every append — O(n²), 2.4 GB allocated for the
-//! 60,000 elements below. It now probes through the key index and appends in
-//! place with amortized growth over the fresh block it owns, as
-//! `map.from_list` does since #3544.
-//!
-//! The expected output is the pre-change compiler's:
-//! - empty input; duplicates, where the first position is kept;
-//! - shared String elements;
-//! - tuple and Bool elements;
-//! - Int and String sets past the index threshold;
-//! - element order.
-//!
-//! Native and wasm must both print it, wasm must free everything, and wasm
-//! must allocate linearly.
 use std::process::Command;
 
 const SOURCE: &str = r#"effect fn main() -> Unit = {

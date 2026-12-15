@@ -39,6 +39,7 @@
   (import "wasi:filesystem/types@0.3.0" "[method]descriptor.create-directory-at" (func $p3_mkdir (param i32 i32 i32 i32)))
   (import "wasi:filesystem/types@0.3.0" "[method]descriptor.unlink-file-at" (func $p3_unlink (param i32 i32 i32 i32)))
   (import "wasi:filesystem/types@0.3.0" "[method]descriptor.remove-directory-at" (func $p3_rmdir (param i32 i32 i32 i32)))
+  (import "wasi:filesystem/types@0.3.0" "[method]descriptor.sync-data" (func $p3_sync_data (param i32 i32)))
   (import "wasi:filesystem/types@0.3.0" "[method]descriptor.rename-at" (func $p3_rename (param i32 i32 i32 i32 i32 i32 i32)))
   (import "wasi:filesystem/types@0.3.0" "[method]descriptor.read-directory" (func $p3_readdir (param i32 i32)))
   (import "wasi:filesystem/types@0.3.0" "[async-lower][stream-read-0][method]descriptor.read-directory" (func $p3_readdir_read (param i32 i32 i32) (result i32)))
@@ -393,6 +394,15 @@
     (local.set $h (call $ad_handle (local.get $fd)))
     (if (i32.lt_s (local.get $h) (i32.const 0)) (then (return (i32.const 8))))
     (call $p3_unlink (local.get $h) (local.get $p) (local.get $l) (call $ad_ret))
+    (call $ad_status (call $ad_ret) (i32.const @UNIT_PAY@)))
+
+  ;; fs.append_text_synced (#5132): the service's fd_datasync before the
+  ;; close, served by the descriptor's sync-data.
+  (func $fd_datasync (param $fd i32) (result i32)
+    (local $h i32)
+    (local.set $h (call $ad_handle (local.get $fd)))
+    (if (i32.lt_s (local.get $h) (i32.const 0)) (then (return (i32.const 8))))
+    (call $p3_sync_data (local.get $h) (call $ad_ret))
     (call $ad_status (call $ad_ret) (i32.const @UNIT_PAY@)))
 
   (func $path_rename (param $fd i32) (param $p i32) (param $l i32) (param $fd2 i32) (param $p2 i32) (param $l2 i32) (result i32)

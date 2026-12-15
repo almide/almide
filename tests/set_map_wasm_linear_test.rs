@@ -1,8 +1,3 @@
-//! #3552 / #3704 family: on wasm, `set.map` scanned the result set built so
-//! far for every mapped member — O(n²), 9.7 s for the 400,000 members
-//! below. An Int or String result member now dedups through the key index
-//! while the result grows in place (the result is a Set, so its own drop
-//! retires the index); a Bool or Float member keeps the scan.
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -30,9 +25,6 @@ fn set_map_is_linear_on_wasm_and_keeps_its_answers() {
     let native = Command::new(env!("CARGO_BIN_EXE_almide")).arg("run").arg(&file).output().expect("native run");
     assert!(native.status.success(), "{}", String::from_utf8_lossy(&native.stderr));
     assert_eq!(String::from_utf8_lossy(&native.stdout), EXPECTED, "native");
-    // Warm the wasm build cache so only the run is timed: `check` builds no
-    // wasm, and a cold build of the program (seconds on a loaded runner) once
-    // timed past the bound on develop with set.map itself still linear.
     let warm = Command::new(env!("CARGO_BIN_EXE_almide"))
         .arg("run")
         .arg(&file)
@@ -53,10 +45,6 @@ fn set_map_is_linear_on_wasm_and_keeps_its_answers() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED, "wasm");
     let counts = String::from_utf8_lossy(&run.stderr);
     assert!(counts.contains("live=0"), "wasm must free everything: {counts}");
-    // The bound is RELATIVE: the same program at a quarter of the sizes, timed
-    // interleaved on the same runner. Linear work grows ~4x, quadratic ~16x;
-    // an absolute bound (4 s) failed merge-queue runs at 7.4 s and 9 s on a
-    // loaded runner while the same build ran it in 0.18 s locally.
     let _ = took;
     let quarter = dir.path().join("set_map_quarter.almd");
     std::fs::write(&quarter, quarter_source()).expect("quarter source");
@@ -76,7 +64,6 @@ fn set_map_is_linear_on_wasm_and_keeps_its_answers() {
     assert!(full < small * 8, "wasm set.map at 400,000 members took {full:?} against {small:?} at a quarter of the size — quadratic again?");
 }
 
-/// SOURCE with every collection size divided by four.
 fn quarter_source() -> String {
     SOURCE
         .replace("300000", "75000")

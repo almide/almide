@@ -1,11 +1,11 @@
 diff --git a/crates/almide-wasm/src/calls.rs b/crates/almide-wasm/src/calls.rs
-index 0a4e65f069..da92ab6a7d 100644
+index bbd36f5..f7ef9b5 100644
 --- a/crates/almide-wasm/src/calls.rs
 +++ b/crates/almide-wasm/src/calls.rs
-@@ -143,8 +143,6 @@ impl Emitter<'_> {
-                     // it `pred(v)` inside `ok(v) => …` freed the payload
-                     // the caller still held (the nightly fuzz's
-                     // zeroed-string findings).
+@@ -71,8 +71,6 @@ impl Emitter<'_> {
+                 self.f.instructions().local_get(h);
+                 for (a, p) in args.iter().zip(def.params.iter()) {
+                     self.lower(a, Some(*p))?;
 -                    self.rc_arg_guard(a, *p);
 -                    self.witness_arg(a, *p);
                  }

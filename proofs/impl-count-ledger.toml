@@ -3,7 +3,7 @@
 # definitions in crates/almide-wasm/src, `<mod>.<fn>[_shape]` rows in
 # self_host_registry.rs), re-derived by scripts/lib/impl-count-enumerate.py.
 # Gated by tools/almide-gates impl-count: a total may not grow without its row.
-# holes = 801  implementations = 1766
+# holes = 804  implementations = 1769
 [[hole]]
 module   = "base64"
 name     = "encode"
@@ -1253,6 +1253,20 @@ total    = 2
 [[hole]]
 module   = "fs"
 name     = "append_bytes"
+native   = 1
+emitter  = 0
+selfhost = 0
+total    = 1
+[[hole]]
+module   = "fs"
+name     = "append_text_synced"
+native   = 1
+emitter  = 0
+selfhost = 0
+total    = 1
+[[hole]]
+module   = "fs"
+name     = "append_text_private"
 native   = 1
 emitter  = 0
 selfhost = 0
@@ -4358,6 +4372,13 @@ native   = 1
 emitter  = 0
 selfhost = 1
 total    = 2
+[[hole]]
+module   = "process"
+name     = "current_exe"
+native   = 1
+emitter  = 0
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "process"
 name     = "__os_poll"

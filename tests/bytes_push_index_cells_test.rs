@@ -1,26 +1,4 @@
-//! The Bytes push and index cells (#4006): `bytes.__append` (the functional
-//! push a `bytes.push(buf, x)` statement lowers to) and `bytes.__index` (the
-//! checked `b[i]`) in stdlib/bytes.almd, each an `@intrinsic` over
-//! runtime/rs/src/bytes.rs and each the generic the self-hosted `bytes.append`
-//! / `bytes.index` body specializes, so the certified native render serves them
-//! from the declared floor.
-//!
-//! The index write `b[i] = x` lowers to `bytes.__set_u8`, already declared
-//! over its runtime item; its self-hosted body is registered under that name
-//! itself, and the native floor serves it by writing the caller's own buffer
-//! in place (`mut b`, `&mut Vec<u8>`).
-//!
-//! A `mut b: Bytes` fn the move-mode rewrite calls for its result
-//! (`b = bytes.append_u16_le(b, x)`) edits its own copy of the arg — the arg
-//! itself when it dies at the call — on the same `&mut Vec<u8>` floor entry.
-//!
-//! The family is the three shapes the MIR lowering produces for a Bytes
-//! receiver: a functional append, a checked read and an in-place write. Every
-//! other Bytes call has a public declaration of its own.
-
 const CELLS: &[(&str, &str, &str, &str, bool)] = &[
-    // (cell, its runtime item, the self-hosted body, its file, whether that
-    //  body specializes the cell rather than being registered under its name)
     ("__append", "almide_rt_bytes_append_fresh", "bytes_append", "stdlib/bytes_core.almd", true),
     ("__index", "almide_rt_bytes_index_checked", "bytes_index", "stdlib/bytes_core.almd", true),
     ("__set_u8", "almide_rt_bytes_set_u8", "bytes_set_u8", "stdlib/bytes_mutate.almd", false),
@@ -31,7 +9,6 @@ fn every_cell_is_declared_specialized_and_on_the_native_floor() {
     let decls = std::fs::read_to_string("stdlib/bytes.almd").unwrap();
     let rt = std::fs::read_to_string("runtime/rs/src/bytes.rs").unwrap();
     for (cell, symbol, body, file, specializes) in CELLS {
-        // The declaration's attributes (`@reuse(b)` among them) sit between.
         let declared = decls
             .split(&format!("@intrinsic(\"{symbol}\")\n"))
             .nth(1)
@@ -66,8 +43,6 @@ const PROGRAM: &str = r#"fn main() -> Unit = {
 }
 "#;
 
-/// What v0, the certified native render and wasm print (measured on all three):
-/// the last read is past the end and aborts.
 const EXPECTED_OUT: &str = "[1, 2, 44, 255] 1 255\n[1, 2, 44, 255, 7] 7 4\n[9, 44, 44, 255]\n[9, 44, 44, 255, 2, 1]\n";
 
 fn run(args: &[&str]) -> std::process::Output {
@@ -82,7 +57,7 @@ fn run(args: &[&str]) -> std::process::Output {
 fn both_backends_print_every_cell_identically_and_abort_past_the_end() {
     for (leg, out) in [("native", run(&["run"])), ("wasm", run(&["run", "--target", "wasm"]))] {
         if leg == "wasm" && String::from_utf8_lossy(&out.stderr).contains("wasmtime") && out.stdout.is_empty() {
-            continue; // no wasm runner on this host
+            continue;
         }
         assert_eq!(String::from_utf8_lossy(&out.stdout), EXPECTED_OUT, "{leg}");
         assert_eq!(out.status.code(), Some(1), "{leg}");

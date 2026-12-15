@@ -8,6 +8,8 @@ pub const SRC_ARGS: &str = r#"
 
 
 
+
+
 import env
 
 /// True on --name before `--`; a one-letter name also matches -name. No short form is derived. Err on a dash-written or empty name.
@@ -202,6 +204,8 @@ pub const SRC_BASE64: &str = r#"
 
 
 
+
+
 /// Standard base64 with + / and = padding.
 @intrinsic("almide_rt_base64_encode")
 fn encode(b: Bytes) -> String = _
@@ -382,6 +386,8 @@ fn base64_decode(s: String) -> Result[Bytes, String] = __b64d_decode(s, 43, 47)
 fn base64_decode_url(s: String) -> Result[Bytes, String] = __b64d_decode(s, 45, 95)
 "#;
 pub const SRC_BIGINT: &str = r#"
+
+
 
 
 
@@ -969,6 +975,8 @@ pub const SRC_BOOL: &str = r#"
 
 
 
+
+
 /// "true" or "false"; bool.parse reads it back.
 @scalar_text
 fn to_string(b: Bool) -> String = if b then "true" else "false"
@@ -985,6 +993,8 @@ fn compare(a: Bool, b: Bool) -> Int = if a == b then 0
 else if b then -1 else 1
 "#;
 pub const SRC_BYTES: &str = r#"
+
+
 
 
 
@@ -4587,6 +4597,9 @@ pub const SRC_DATETIME: &str = r#"
 
 
 
+
+
+
 /// ts + n * 86400; no DST or calendar logic.
 @intrinsic("almide_rt_datetime_add_days")
 fn add_days(ts: Int, n: Int) -> Int = _
@@ -5069,6 +5082,8 @@ pub const SRC_DEQUE: &str = r#"
 
 
 
+
+
 /// A double-ended queue, front to back.
 mod type Deque[A] = { front: List[A], back: List[A] }
 
@@ -5350,7 +5365,10 @@ fn sum[A: Numeric](d: Deque[A]) -> A = A.__sum(to_list(d))
 /// Product of the elements; 1 when empty; integers wrap on overflow.
 fn product[A: Numeric](d: Deque[A]) -> A = A.__product(to_list(d))
 "#;
-pub const SRC_ENV: &str = r#"import secret
+pub const SRC_ENV: &str = r#"
+
+
+import secret
 
 /// Program arguments, argv[0] excluded.
 @intrinsic("almide_rt_env_args")
@@ -5903,6 +5921,13 @@ pub const SRC_FFI: &str = r#"
 
 
 
+
+
+
+
+
+
+
 /// A view of memory: base, length, permission and owner (ADR-0031 D1). The
 /// view starts `off` bytes past `base`: 0 for every mint, the slice's offset
 /// for `slice`, so narrowing a region needs no address arithmetic.
@@ -6092,6 +6117,8 @@ fn ffi_store(base: Handle, off: Int, b: Bytes) -> Unit = {
 }
 "#;
 pub const SRC_FLOAT: &str = r#"
+
+
 
 
 
@@ -6334,7 +6361,8 @@ local fn double_from(l: List[Int], i: Int, carry: Int, acc: List[Int]) -> List[I
 
 local fn pad9(s: String) -> String = if string.len(s) >= 9 then s else pad9("0" + s)
 "#;
-pub const SRC_FLOAT32: &str = r#"/// Shortest f32 round-trip digits, no exponent; 0.1 stays 0.1, 2.0 keeps .0.
+pub const SRC_FLOAT32: &str = r#"
+/// Shortest f32 round-trip digits, no exponent; 0.1 stays 0.1, 2.0 keeps .0.
 @intrinsic("almide_rt_float32_to_string")
 fn to_string(x: Float32) -> String = _
 
@@ -6493,7 +6521,8 @@ fn __product(xs: List[Float32]) -> Float32 = {
   list.fold(xs, one, (a, b) => a * b)
 }
 "#;
-pub const SRC_FLOAT64: &str = r#"/// Nearest Float32; overflow becomes infinity.
+pub const SRC_FLOAT64: &str = r#"
+/// Nearest Float32; overflow becomes infinity.
 fn __raw_to_float32(x: Float64) -> Float32 = float.__raw_to_float32(float.__from_float64(x))
 
 /// Plain decimal, never an exponent; 2.0 keeps .0.
@@ -6669,7 +6698,7 @@ pub const SRC_FLOAT_CONVERT: &str = r#"
 
 
 
-fn float_to_uint64(f: Float) -> UInt64 = {
+fn float_to_uint64(f: Float) -> Int = {
   let lt0 = prim.flt(f, 0.0)
   if lt0 then 0
   else {
@@ -7769,10 +7798,12 @@ pub const SRC_FS: &str = r#"
 
 
 
+
+
 import env
 
-/// Path metadata; modified is Unix seconds.
-type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
+/// Path metadata; modified is Unix seconds. device and inode name the file (0 where the platform has none); modified_ns and changed_ns are the content's and the metadata's last change in Unix nanoseconds (changed_ns 0 where the platform has none).
+type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }
 
 
 
@@ -7825,6 +7856,27 @@ effect fn append_text(path: String, content: String) -> Result[Unit, String] = _
 @fs_path(path)
 @category("FS.write")
 effect fn append_bytes(path: String, data: Bytes) -> Result[Unit, String] = _
+
+
+
+
+/// Appends content as append_text does and returns once the data is on disk.
+@ordered
+@intrinsic("almide_rt_fs_append_synced")
+@fs_path(path)
+@category("FS.write")
+effect fn append_text_synced(path: String, content: String) -> Result[Unit, String] = _
+
+
+
+
+/// Appends content to a file only its owner can read (made so if missing); err at a symlink.
+@ordered
+@targets(native)
+@intrinsic("almide_rt_fs_append_private")
+@fs_path(path)
+@category("FS.write")
+effect fn append_text_private(path: String, content: String) -> Result[Unit, String] = _
 
 /// Creates dir and parents; ok if it exists.
 @ordered
@@ -7988,7 +8040,7 @@ effect fn remove_all(path: String) -> Result[Unit, String] = _
 @category("Env.read")
 effect fn temp_dir() -> String = _
 
-/// Size, kind and mtime; err if missing.
+/// Size, kind, times and identity; err if missing.
 @intrinsic("almide_rt_fs_stat")
 @fs_path(path)
 effect fn stat(path: String) -> Result[FileStat, String] = _
@@ -9310,7 +9362,8 @@ pub const SRC_FS_STAT: &str = r#"
 
 
 
-effect fn fs_stat(path: String) -> Result[{ size: Int, is_dir: Bool, is_file: Bool, modified: Int }, String] = {
+
+effect fn fs_stat(path: String) -> Result[{ size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }, String] = {
   let buf = prim.alloc_bytes(64)
   let p = prim.handle(buf) + 12
   let errno = prim.path_filestat(p, path)
@@ -9322,6 +9375,10 @@ effect fn fs_stat(path: String) -> Result[{ size: Int, is_dir: Bool, is_file: Bo
       is_dir: ftype == 3,
       is_file: ftype == 4,
       modified: prim.load64(p + 48) / 1000000000,
+      device: prim.load64(p),
+      inode: prim.load64(p + 8),
+      modified_ns: prim.load64(p + 48),
+      changed_ns: prim.load64(p + 56),
     })
   }
 }
@@ -9573,6 +9630,8 @@ effect fn fs_write_bytes(path: String, data: Bytes) -> Result[Unit, String] = {
 }
 "#;
 pub const SRC_HASH: &str = r#"
+
+
 
 
 
@@ -10163,6 +10222,8 @@ pub const SRC_HEAP: &str = r#"
 
 
 
+
+
 /// A priority queue; the least element by its order comes out first.
 mod type Heap[A] = { slots: List[(A, Int)], next: Int, cmp: (A, A) -> Int }
 
@@ -10380,6 +10441,8 @@ pub const SRC_HEX: &str = r#"
 
 
 
+
+
 /// Lowercase hex, two chars per byte.
 @intrinsic("almide_rt_hex_encode")
 fn encode(b: Bytes) -> String = _
@@ -10465,6 +10528,8 @@ fn hex_decode(s: String) -> Result[Bytes, String] = {
 }
 "#;
 pub const SRC_HTML: &str = r##"
+
+
 
 
 
@@ -10662,6 +10727,20 @@ pub const SRC_HTTP: &str = r##"
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import json
 import url
 
@@ -10712,6 +10791,34 @@ effect fn serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits
 @instance_factory(handler, "almide_http_app")
 @category("Net.listen")
 local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = _
+
+
+
+
+
+
+/// `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.
+@concurrent(handler)
+@instance_closed(handler)
+@spread_record(limits, "__serve_keep_alive")
+@category("Net.listen")
+@targets(native, embedded)
+effect fn serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit = http.__serve_keep_alive(
+  port,
+  handler,
+  limits.max_in_flight,
+  limits.request_timeout_ms,
+  limits.max_body_bytes,
+  limits.host,
+  keep_alive_ms,
+)
+
+@intrinsic("almide_rt_http___serve_keep_alive")
+@concurrent(handler)
+@instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
+@category("Net.listen")
+local effect fn __serve_keep_alive(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = _
 
 
 
@@ -12381,7 +12488,32 @@ effect fn __hs_loop(f: effect (List[String]) -> List[String]) -> Unit = {
   }
 }
 "#;
+pub const SRC_HTTP_SERVE_KEEP: &str = r#"
+
+
+
+import http
+
+local effect fn __http_serve_bind(operand: String) -> Result[Unit, String] = _
+
+@implements("http.__serve_keep_alive")
+effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = {
+  __http_serve_bind("keep ${keep_alive_ms}")!
+  http.serve_with_limits(
+    port,
+    f,
+    {
+      max_in_flight: max_in_flight,
+      request_timeout_ms: request_timeout_ms,
+      max_body_bytes: max_body_bytes,
+      host: host,
+    },
+  )!
+}
+"#;
 pub const SRC_INT: &str = r#"
+
+
 
 
 
@@ -12901,7 +13033,8 @@ fn __sum(xs: List[Int]) -> Int = list.__sum_int(xs)
 
 fn __product(xs: List[Int]) -> Int = list.__product_int(xs)
 "#;
-pub const SRC_INT16: &str = r#"/// Decimal digits, with - when negative.
+pub const SRC_INT16: &str = r#"
+/// Decimal digits, with - when negative.
 fn to_string(x: Int16) -> String = int.to_string(int.__from_int16(x))
 
 
@@ -13113,7 +13246,8 @@ fn int16_to_string(x: Int16) -> String = {
   int.to_string(i)
 }
 "#;
-pub const SRC_INT32: &str = r#"/// Decimal digits, with - when negative.
+pub const SRC_INT32: &str = r#"
+/// Decimal digits, with - when negative.
 fn to_string(x: Int32) -> String = int.to_string(int.__from_int32(x))
 
 
@@ -13325,7 +13459,8 @@ fn int32_to_string(x: Int32) -> String = {
   int.to_string(i)
 }
 "#;
-pub const SRC_INT64: &str = r#"/// Decimal digits, with - when negative.
+pub const SRC_INT64: &str = r#"
+/// Decimal digits, with - when negative.
 fn to_string(x: Int64) -> String = int.to_string(int.__from_int64(x))
 
 
@@ -13523,7 +13658,8 @@ fn int64_to_string(x: Int64) -> String = {
   int.to_string(v)
 }
 "#;
-pub const SRC_INT8: &str = r#"/// Decimal digits, with - when negative.
+pub const SRC_INT8: &str = r#"
+/// Decimal digits, with - when negative.
 fn to_string(x: Int8) -> String = int.to_string(int.__from_int8(x))
 
 
@@ -14237,6 +14373,8 @@ pub const SRC_IO: &str = r#"
 
 
 
+
+
 /// The standard input stream; a Read handle.
 mod type Stdin: Read = Int
 
@@ -14513,6 +14651,8 @@ fn io_write_stderr(data: Bytes) -> Unit = {
 }
 "#;
 pub const SRC_JSON: &str = r#"
+
+
 
 
 
@@ -15915,6 +16055,12 @@ pub const SRC_KV: &str = r#"
 
 
 
+
+
+
+
+import secret
+
 /// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
 type KvLimits = { max_keys: Int, max_key_bytes: Int, max_value_bytes: Int, max_bytes: Int, ttl_ms: Int, max_update_ms: Int }
 
@@ -16199,6 +16345,8 @@ effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, Str
 )
 "#;
 pub const SRC_LIST: &str = r#"
+
+
 
 
 
@@ -16832,23 +16980,29 @@ fn unzip[A, B](xs: List[(A, B)]) -> (List[A], List[B]) = {
   (firsts, seconds)
 }
 
-
-
-
+local fn range_step_count(start: Int, end: Int, step: Int) -> Int = {
+  let up = step > 0
+  let last = if up then end - start - 1 else start - end - 1
+  let width = if up then step else 0 - step
+  if up and start >= end or not up and start <= end then 0
+  else if width < 0 then if last < 0 then 2 else 1
+  else if last >= 0 then int.min(last / width, 9223372036854775806) + 1
+  else {
+    let half = int.bshr_logical(last, 1) / width
+    let rest = last - half * 2 * width
+    if half >= 4611686018427387903 then 9223372036854775807
+    else if rest < 0 or rest >= width then half * 2 + 2
+    else half * 2 + 1
+  }
+}
 
 /// start, start + step, ... before end; counts down for step < 0; step = 0 aborts.
 fn range_step(start: Int, end: Int, step: Int) -> List[Int] = {
   if step == 0 then panic("list.range_step: step must not be 0") else ()
-  var out: List[Int] = []
-  var x = start
-  var more = if step > 0 then start < end else start > end
-  while more {
-    list.push(out, x)
-    more = if step > 0 then x <= 9223372036854775807 - step and x + step < end
-    else x >= -9223372036854775807 - 1 - step and x + step > end
-    if more then {
-      x = x + step
-    } else ()
+  let count = range_step_count(start, end, step)
+  var out = list.range(0, count)
+  for i in 0..<count {
+    out[i] = start + i * step
   }
   out
 }
@@ -22351,6 +22505,8 @@ pub const SRC_MAP: &str = r#"
 
 
 
+
+
 /// An empty Map[K, V].
 @intrinsic("almide_rt_map_new")
 fn new[K, V]() -> Map[K, V] = _
@@ -26176,7 +26332,8 @@ fn set_insert_srec(s: Set[String], x: Value) -> Set[String] = set.insert(s, __sr
 
 fn set_contains_srec(s: Set[String], x: Value) -> Bool = set.contains(s, __srec_key(x))
 "#;
-pub const SRC_MATH: &str = r#"/// Arctangent in radians, within -pi/2..pi/2.
+pub const SRC_MATH: &str = r#"
+/// Arctangent in radians, within -pi/2..pi/2.
 @intrinsic("almide_rt_math_atan")
 fn atan(x: Float) -> Float = _
 
@@ -28563,6 +28720,8 @@ pub const SRC_MATRIX: &str = r#"
 
 
 
+
+
 /// rows x cols of 0.0; negatives clamp to 0.
 @intrinsic("almide_rt_matrix_zeros")
 fn zeros(rows: Int, cols: Int) -> Matrix = _
@@ -29947,6 +30106,12 @@ pub const SRC_NET: &str = r#"
 
 
 
+
+
+
+
+
+
 /// A connected TCP stream; Read, Write and Close.
 mod type TcpStream: Read, Write, Close = Int
 
@@ -30061,6 +30226,101 @@ fn is_loopback(ip: IpAddr) -> Bool = match ip {
     0,
     1
   ],
+}
+
+/// An address range: the first `bits` bits of `addr` are fixed and the rest are free (`10.0.0.0/8` is V4(10, 0, 0, 0) and 8).
+type IpRange = { addr: IpAddr, bits: Int }
+
+/// The range s spells: an address, `/`, and its prefix length (0..=32 for IPv4, 0..=128 for IPv6); err if a bit after the prefix is set.
+@category
+fn parse_range(s: String) -> Result[IpRange, String] = match string.split_once(s, "/") {
+  none => err("net.parse_range: no prefix length: \"${s}\""),
+  some((head, tail)) => match parse_ip(head) {
+    err(_) => err("net.parse_range: not an IP address: \"${s}\""),
+    ok(ip) => match __prefix(tail, __width(ip)) {
+      none => err("net.parse_range: not a prefix length for this address: \"${s}\""),
+      some(bits) => if __masked(ip, bits) == ip then ok(IpRange { addr: ip, bits: bits })
+      else err("net.parse_range: bits set after the prefix: \"${s}\""),
+    },
+  },
+}
+
+/// True when ip is in r. An IPv4 address and its IPv4-mapped IPv6 form (`::ffff:10.0.0.1`) are the same address here.
+@category
+fn range_holds(r: IpRange, ip: IpAddr) -> Bool = {
+  let it = match (r.addr, ip) {
+    (V4(_, _, _, _), V6(_)) => canonical(ip),
+    (V6(_), V4(a, b, c, d)) => V6([
+      0,
+      0,
+      0,
+      0,
+      0,
+      65535,
+      a * 256 + b,
+      c * 256 + d
+    ]),
+    _ => ip,
+  }
+  let bits = int.clamp(r.bits, 0, __width(r.addr))
+  __width(r.addr) == __width(it) and __masked(r.addr, bits) == __masked(it, bits)
+}
+
+/// r as text: its address as ip_to_string writes it, `/`, and its prefix length.
+@category
+fn range_to_string(r: IpRange) -> String = "${ip_to_string(r.addr)}/${r.bits}"
+
+/// The address ip reaches: an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is its IPv4 address; every other address is itself.
+@category
+fn canonical(ip: IpAddr) -> IpAddr = match ip {
+  V4(a, b, c, d) => V4(a, b, c, d),
+  V6(gs) => if list.len(gs) == 8 and list.take(gs, 6) == [
+    0,
+    0,
+    0,
+    0,
+    0,
+    65535
+  ] then {
+    let hi = list.get(gs, 6) ?? 0
+    let lo = list.get(gs, 7) ?? 0
+    V4(hi / 256, hi % 256, lo / 256, lo % 256)
+  } else V6(gs),
+}
+
+
+local fn __width(ip: IpAddr) -> Int = match ip {
+  V4(_, _, _, _) => 32,
+  V6(_) => 128,
+}
+
+
+
+
+local fn __prefix(t: String, width: Int) -> Int? = match int.parse(t) {
+  ok(n) => if n >= 0 and n <= width and int.to_string(n) == t then some(n) else none,
+  err(_) => none,
+}
+
+
+
+local fn __keep(v: Int, at: Int, width: Int, bits: Int) -> Int =
+  if bits <= at then 0
+  else if bits >= at + width then v
+  else {
+    let drop = int.pow(2, at + width - bits)
+    v / drop * drop
+  }
+
+
+local fn __masked(ip: IpAddr, bits: Int) -> IpAddr = match ip {
+  V4(a, b, c, d) => V4(
+    __keep(a, 0, 8, bits),
+    __keep(b, 8, 8, bits),
+    __keep(c, 16, 8, bits),
+    __keep(d, 24, 8, bits),
+  ),
+  V6(gs) => V6(list.range(0, list.len(gs)) |> list.map((i) => __keep(list.get(gs, i) ?? 0, i * 16, 16, bits))),
 }
 
 
@@ -30196,12 +30456,11 @@ local fn __udp(u: UdpSocket) -> Int = match u {
 }
 
 
-local fn __octet(t: String) -> Int? =
-  if string.len(t) == 0 or string.len(t) > 3 or (string.len(t) > 1 and string.starts_with(t, "0")) then none
-  else match int.parse(t) {
-    ok(n) => if n >= 0 and n <= 255 and string.to_list(t) |> list.all((c) => string.contains("0123456789", c)) then some(n) else none,
-    err(_) => none,
-  }
+
+local fn __octet(t: String) -> Int? = match int.parse(t) {
+  ok(n) => if n >= 0 and n <= 255 and int.to_string(n) == t then some(n) else none,
+  err(_) => none,
+}
 
 local fn __parse_v4(t: String, whole: String) -> Result[IpAddr, String] = {
   let parts = string.split(t, ".") |> list.map((p) => __octet(p))
@@ -30211,13 +30470,14 @@ local fn __parse_v4(t: String, whole: String) -> Result[IpAddr, String] = {
   }
 }
 
+
+
 local fn __group(t: String) -> Int? =
   if string.len(t) == 0 or string.len(t) > 4 then none
-  else if string.to_list(string.to_lower(t)) |> list.all((c) => string.contains("0123456789abcdef", c)) then int.parse_radix(
-    t,
-    16,
-  )?
-  else none
+  else match int.parse_radix(t, 16) {
+    ok(n) => if n >= 0 and string.pad_start(int.to_hex(n), string.len(t), "0") == string.to_lower(t) then some(n) else none,
+    err(_) => none,
+  }
 
 
 
@@ -30512,6 +30772,8 @@ effect fn __net_lookup_host_impl(host: String) -> Result[List[String], String] =
 }
 "#;
 pub const SRC_OPTION: &str = r#"
+
+
 
 
 
@@ -31956,6 +32218,10 @@ pub const SRC_PATH: &str = r#"
 
 
 
+
+
+
+
 local fn stays_inside(s: String) -> Bool = {
   let segs = string.split(string.replace(s, "\\", "/"), "/")
   let first = list.first(segs) ?? ""
@@ -32107,6 +32373,11 @@ fn with_extension(path: String, ext: String) -> String = {
 }
 "#;
 pub const SRC_PRIM: &str = r#"
+
+
+
+
+
 
 
 
@@ -32751,6 +33022,10 @@ pub const SRC_PROCESS: &str = r#"
 
 
 
+
+
+
+
 /// Exit code plus captured stdout and stderr; code -1 if a signal ended the child.
 type ProcessStatus = { code: Int, stdout: String, stderr: String }
 
@@ -32866,6 +33141,36 @@ effect fn exit(code: Int) -> Never = _
 @category("Env.read")
 effect fn pid() -> Int = _
 
+/// A finished child's exit code (-1 if a signal ended it) and the bytes it wrote, each kept up to a limit; cut is true when either stream wrote more than was kept.
+type ProcessBytes = { code: Int, stdout: Bytes, stderr: Bytes, cut: Bool }
+
+/// Runs c to its end as output does, with stdin given as bytes (c.stdin is not read; empty bytes give it none). At most max bytes of stdout and of stderr are kept (0 keeps everything); the rest is read and dropped and the child runs on. The input is written while the output is read, so a child that writes before it reads never stops on a full pipe.
+@ordered
+@targets(native, embedded)
+effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[ProcessBytes, String] = {
+  let t = __os_output_bytes(c.cmd, c.args, c.dir, stdin, c.timeout_ms, max)!
+  ok(ProcessBytes { code: t.0, stdout: t.1, stderr: t.2, cut: t.3 })
+}
+
+/// Starts c detached and returns its pid at once: the child runs in a session of its own with no controlling terminal (a Ctrl-C or hangup at this terminal does not reach it), is reparented to init (no zombie is left here), has an empty stdin, and its stdout and stderr appended to the file log, made if missing. It runs on after this program ends; stop it with kill. err if it cannot start, if log cannot be opened, or if c sets stdin or timeout_ms.
+@ordered
+@targets(native, embedded)
+@category("Proc", "FS.write")
+effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(
+  log,
+  c.cmd,
+  c.args,
+  c.dir,
+  c.stdin,
+  c.timeout_ms,
+)
+
+/// The path of the executable file this program runs from.
+@targets(native)
+@intrinsic("almide_rt_process_current_exe")
+@category("Env.read")
+effect fn current_exe() -> Result[String, String] = _
+
 
 local fn __child(c: ProcessChild) -> Int = match c {
   ProcessChild(h) => h
@@ -32901,6 +33206,18 @@ effect fn __os_read_new(h: Int, which: Int) -> String = _
 
 @intrinsic("almide_rt_process___os_child_pid")
 effect fn __os_child_pid(h: Int) -> Int = _
+
+@ordered
+@intrinsic("almide_rt_process___os_output_bytes")
+@spawns_process(cmd)
+local effect fn __os_output_bytes(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = _
+
+@ordered
+@intrinsic("almide_rt_process___os_spawn_detached")
+@spawns_process(cmd)
+@fs_path(log)
+@category("Proc", "FS.write")
+local effect fn __os_spawn_detached(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = _
 "#;
 pub const SRC_PROCESS_WASM: &str = r#"
 
@@ -33043,8 +33360,63 @@ fn __process_child_pid_impl(h: Int) -> Int = match __proc_child_pid(int.to_strin
   ok(p) => int.parse(p) ?? -1,
   _ => -1,
 }
+
+
+
+
+
+
+
+
+
+fn __proc_bytes_cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn __proc_text_cell(s: String) -> Bytes = __proc_bytes_cell(bytes.from_string(s))
+
+fn __proc_int_cell(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __proc_bytes_cell(out)
+}
+
+fn __proc_text_cells(xs: List[String]) -> Bytes = list.fold(
+  xs,
+  __proc_int_cell(list.len(xs)),
+  (acc, x) => acc + __proc_text_cell(x),
+)
+
+
+
+
+local effect fn __proc_output_bytes(frame: Bytes) -> Result[Bytes, String] = _
+
+
+
+local effect fn __proc_spawn_detached(frame: Bytes) -> Result[Bytes, String] = _
+
+@implements("process.__os_output_bytes")
+effect fn __process_output_bytes_impl(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = {
+  let f = __proc_output_bytes(__proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_bytes_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_int_cell(max) + __proc_text_cells(args))!
+  let n = bytes.get_i64_le(f, 16) ?? 0
+  ok((bytes.get_i64_le(f, 0) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(
+    f,
+    8,
+  ) ?? 0) != 0))
+}
+
+@implements("process.__os_spawn_detached")
+effect fn __process_spawn_detached_impl(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = {
+  let f = __proc_spawn_detached(__proc_text_cell(log) + __proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_text_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_text_cells(args))!
+  ok(bytes.get_i64_le(f, 0) ?? -1)
+}
 "#;
 pub const SRC_RANDOM: &str = r#"
+
+
 
 
 
@@ -33367,6 +33739,8 @@ fn random_shuffle_pair(xs: List[(String, String)]) -> List[(String, String)] = {
 }
 "#;
 pub const SRC_REGEX: &str = r#"
+
+
 
 
 
@@ -36011,6 +36385,8 @@ pub const SRC_RESULT: &str = r#"
 
 
 
+
+
 /// ok(f(v)) for ok(v); err passes through.
 @intrinsic("almide_rt_result_map")
 @consume(r)
@@ -37192,6 +37568,8 @@ pub const SRC_SECRET: &str = r#"
 
 
 
+
+
 /// A value that prints as `Secret(***)` everywhere; `secret.reveal` reads it.
 mod type Secret[A] = { hidden: A }
 
@@ -37207,6 +37585,8 @@ fn reveal[A](s: Secret[A]) -> A = s.hidden
 mod fn Secret.repr[A](s: Secret[A]) -> String = "Secret(***)"
 "#;
 pub const SRC_SET: &str = r#"
+
+
 
 
 
@@ -38753,6 +39133,8 @@ pub const SRC_STRING: &str = r#"
 
 
 
+
+
 /// s without leading/trailing whitespace.
 @intrinsic("almide_rt_string_trim")
 @reuse(s)
@@ -39646,10 +40028,11 @@ fn __et_char(c: String, n: Int) -> String = match n {
   _ => if __et_escaped(n) then "\\u{" + int.to_hex(n) + "}" else c,
 }
 
+
+
+
 @implements("string.__err_text")
-fn err_text_escape(s: String) -> String =
-  if string.to_list(s) |> list.any((c) => __et_escaped(string.to_codepoint(c) ?? 0)) then string.to_list(s) |> list.map((c) => __et_char(c, string.to_codepoint(c) ?? 0)) |> list.join("")
-  else s
+fn err_text_escape(s: String) -> String = string.to_list(s) |> list.map((c) => __et_char(c, string.to_codepoint(c) ?? 0)) |> list.join("")
 "#;
 pub const SRC_STRING_FIRST_LAST: &str = r#"
 
@@ -41676,6 +42059,11 @@ pub const SRC_TESTING: &str = r#"
 
 
 
+
+
+
+
+
 /// Fails unless f, run alone in a child, aborts with text containing expected.
 @category
 @halts
@@ -41875,7 +42263,1053 @@ fn testing_assert_err_sc(r: Result[Int, String]) -> Unit = {
   if prim.load32(h + 4) != 0 then () else prim.die(prim.handle("assert_err failed\n"))
 }
 "#;
-pub const SRC_UINT16: &str = r#"/// Decimal digits; never a sign.
+pub const SRC_TOML: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/// The TOML 1.0.0 document `text` as a Value; err names what is wrong, and the line and column.
+fn parse(text: String) -> Result[Value, String] = {
+  let b = bytes.from_string(text)
+  let n = bytes.len(b)
+  var kinds: Map[String, Int] = [:]
+  var counts: Map[Int, Int] = [:]
+  var entries: List[TomlEntry] = []
+  var here = __tm_root()
+  var failure = ""
+  var p = if n >= 3 and __tm_at(b, 0) == 239 and __tm_at(b, 1) == 187 and __tm_at(b, 2) == 191 then 3 else 0
+  while failure == "" and p < n {
+    p = __tm_ws(b, n, p)
+    let c = __tm_at(b, p)
+    if c == 10 or c == 13 or c == 35 or c < 0 then match __tm_eol(b, n, p) {
+      ok(q) => {
+        p = q
+      },
+      err(e) => {
+        failure = e
+      },
+    } else if c == 91 then {
+      __tm_header(b, n, p, kinds, counts, entries, here, failure)
+    } else match __tm_keyval(b, n, p, here.depth) {
+      ok((keys, v, q)) => {
+        __tm_put(kinds, counts, entries, failure, here, keys, v, b, p)
+        if failure != "" then ()
+        else match __tm_eol(b, n, q) {
+          ok(r) => {
+            p = r
+          },
+          err(e) => {
+            failure = e
+          },
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    }
+  }
+  if failure == "" then ok(__tm_build(entries, kinds, counts))
+  else err(failure)
+}
+
+
+fn __tm_max_depth() -> Int = 1000
+
+
+fn __tm_at(b: Bytes, p: Int) -> Int = bytes.get(b, p) ?? -1
+
+
+fn __tm_err(b: Bytes, p: Int, what: String) -> String = {
+  var line = 1
+  var col = 1
+  var i = 0
+  while i < p {
+    let c = __tm_at(b, i)
+    if c == 10 then {
+      line = line + 1
+      col = 1
+    } else if c < 128 or c >= 192 then {
+      col = col + 1
+    } else ()
+    i = i + 1
+  }
+  "toml: ${what} at line ${int.to_string(line)}, column ${int.to_string(col)}"
+}
+
+
+fn __tm_ws(b: Bytes, n: Int, p0: Int) -> Int = {
+  var p = p0
+  while p < n and (__tm_at(b, p) == 32 or __tm_at(b, p) == 9) {
+    p = p + 1
+  }
+  p
+}
+
+
+
+fn __tm_control(c: Int) -> Bool = (c >= 0 and c < 32 and c != 9) or c == 127
+
+
+
+
+fn __tm_eol(b: Bytes, n: Int, p0: Int) -> Result[Int, String] = {
+  var p = __tm_ws(b, n, p0)
+  var failure = ""
+  if __tm_at(b, p) == 35 then {
+    p = p + 1
+    while failure == "" and p < n and __tm_at(b, p) != 10 and __tm_at(b, p) != 13 {
+      if __tm_control(__tm_at(b, p)) then {
+        failure = __tm_err(b, p, "a control character in a comment")
+      } else {
+        p = p + 1
+      }
+    }
+  } else ()
+  let c = __tm_at(b, p)
+  if failure != "" then err(failure)
+  else if c < 0 then ok(n)
+  else if c == 10 then ok(p + 1)
+  else if c == 13 and __tm_at(b, p + 1) == 10 then ok(p + 2)
+  else if c == 13 then err(__tm_err(b, p, "a carriage return not followed by a line feed"))
+  else err(__tm_err(b, p, "expected the end of the line"))
+}
+
+
+
+fn __tm_blank(b: Bytes, n: Int, p0: Int) -> Result[Int, String] = {
+  var p = p0
+  var failure = ""
+  var going = true
+  while going and failure == "" {
+    p = __tm_ws(b, n, p)
+    let c = __tm_at(b, p)
+    if c == 10 or c == 13 or c == 35 then match __tm_eol(b, n, p) {
+      ok(q) => {
+        p = q
+      },
+      err(e) => {
+        failure = e
+      },
+    } else {
+      going = false
+    }
+  }
+  if failure == "" then ok(p) else err(failure)
+}
+
+
+fn __tm_bare(c: Int) -> Bool = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95 or c == 45
+
+
+fn __tm_key(b: Bytes, n: Int, p0: Int) -> Result[(List[String], Int), String] = {
+  var keys: List[String] = []
+  var p = __tm_ws(b, n, p0)
+  var failure = ""
+  var going = true
+  while going and failure == "" {
+    match __tm_simple_key(b, n, p) {
+      ok((k, q)) => {
+        list.push(keys, k)
+        let r = __tm_ws(b, n, q)
+        if list.len(keys) > __tm_max_depth() then {
+          failure = __tm_err(b, p, "nesting deeper than 1000")
+        } else if __tm_at(b, r) == 46 then {
+          p = __tm_ws(b, n, r + 1)
+        } else {
+          p = r
+          going = false
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    }
+  }
+  if failure == "" then ok((keys, p)) else err(failure)
+}
+
+fn __tm_simple_key(b: Bytes, n: Int, p: Int) -> Result[(String, Int), String] = {
+  let c = __tm_at(b, p)
+  if c == 34 then {
+    if __tm_at(b, p + 1) == 34 and __tm_at(b, p + 2) == 34 then err(__tm_err(
+      b,
+      p,
+      "a key cannot be a multi-line string",
+    ))
+    else __tm_basic(b, n, p)
+  } else if c == 39 then {
+    if __tm_at(b, p + 1) == 39 and __tm_at(b, p + 2) == 39 then err(__tm_err(
+      b,
+      p,
+      "a key cannot be a multi-line string",
+    ))
+    else __tm_literal(b, n, p)
+  } else {
+    var q = p
+    while q < n and __tm_bare(__tm_at(b, q)) {
+      q = q + 1
+    }
+    if q == p then err(__tm_err(b, p, "expected a key"))
+    else ok((__tm_text(b, p, q), q))
+  }
+}
+
+
+fn __tm_text(b: Bytes, from: Int, to: Int) -> String = bytes.to_string(bytes.slice(b, from, to)) ?? ""
+
+
+fn __tm_keyval(b: Bytes, n: Int, p: Int, depth: Int) -> Result[(List[String], Value, Int), String] = {
+  let (keys, q) = __tm_key(b, n, p)!
+  let at = depth + list.len(keys) - 1
+  if __tm_at(b, q) != 61 then err(__tm_err(b, q, "expected = after the key"))
+  else if at > __tm_max_depth() then err(__tm_err(b, p, "nesting deeper than 1000"))
+  else {
+    let (v, r) = __tm_value(b, n, __tm_ws(b, n, q + 1), at)!
+    ok((keys, v, r))
+  }
+}
+
+
+
+
+
+
+
+
+local type TomlPlace = { id: Int, depth: Int }
+
+local type TomlEntry = { depth: Int, parent: Int, seq: Int, key: String, id: Int, kind: Int, v: Value }
+
+fn __tm_root() -> TomlPlace = TomlPlace { id: 0, depth: 0 }
+
+
+
+fn __tm_key_of(place: TomlPlace, k: String) -> String = "${place.id}k${k}"
+
+fn __tm_elem_of(place: TomlPlace, i: Int) -> String = "${place.id}i${i}"
+
+fn __tm_below(place: TomlPlace, id: Int) -> TomlPlace = TomlPlace { id: id, depth: place.depth + 1 }
+
+
+
+fn __tm_mark(id: Int, kind: Int) -> Int = id * 8 + kind
+
+fn __tm_kind(mark: Int) -> Int = mark % 8
+
+fn __tm_id(mark: Int) -> Int = mark / 8
+
+fn __tm_next(kinds: Map[String, Int]) -> Int = map.len(kinds) + 1
+
+fn __tm_dotted(keys: List[String]) -> String = list.join(keys, ".")
+
+fn __tm_kind_name(kind: Int) -> String = if kind == 6 then "value"
+else if kind == 7 or kind == 5 then "array" else "table"
+
+fn __tm_add(mut entries: List[TomlEntry], parent: TomlPlace, key: String, id: Int, kind: Int, v: Value) -> Unit = {
+  let seq = list.len(entries)
+  list.push(
+    entries,
+    TomlEntry {
+      depth: parent.depth,
+      parent: parent.id,
+      seq: seq,
+      key: key,
+      id: id,
+      kind: kind,
+      v: v,
+    },
+  )
+}
+
+
+
+
+fn __tm_build(entries: List[TomlEntry], kinds: Map[String, Int], counts: Map[Int, Int]) -> Value = {
+  let sorted = entries |> list.sort_by((e) => (0 - e.depth, e.parent, e.seq))
+  var built: Map[Int, Value] = [:]
+  var pairs: List[(String, Value)] = []
+  var current = 0
+  var started = false
+  for e in sorted {
+    if started and e.parent != current then {
+      built[current] = value.object(pairs)
+      pairs = []
+    } else ()
+    started = true
+    current = e.parent
+    let v = if e.kind == 5 then {
+      let array = TomlPlace { id: e.id, depth: 0 }
+      value.array(list.range(0, counts[e.id] ?? 0) |> list.map((i) => built[__tm_id(kinds[__tm_elem_of(array, i)] ?? 0)] ?? value.object([])))
+    } else if e.kind <= 3 then built[e.id] ?? value.object([])
+    else e.v
+    list.push(pairs, (e.key, v))
+  }
+  if started then {
+    built[current] = value.object(pairs)
+  } else ()
+  built[0] ?? value.object([])
+}
+
+
+
+
+
+
+
+
+fn __tm_descend(kinds: Map[String, Int], counts: Map[Int, Int], start: TomlPlace, keys: List[String], dotted: Bool, b: Bytes, at: Int) -> (TomlPlace, String, List[(TomlPlace, String, Int)]) = {
+  var place = start
+  var failure = ""
+  var made: List[(TomlPlace, String, Int)] = []
+  var walked = 0
+  for k in keys {
+    if failure == "" then {
+      walked = walked + 1
+      let mark = if list.is_empty(made) then kinds[__tm_key_of(place, k)] ?? 0
+      else 0
+      let kind = __tm_kind(mark)
+      let child = __tm_below(place, __tm_id(mark))
+      if kind == 0 then {
+        let id = __tm_next(kinds) + list.len(made)
+        list.push(made, (place, k, if dotted then 2 else 1))
+        place = __tm_below(place, id)
+      } else if kind == 5 and dotted then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(list.take(keys, walked))}` is an array of tables; dotted keys cannot add to it",
+        )
+      } else if kind == 5 then {
+        let last = kinds[__tm_elem_of(child, (counts[child.id] ?? 0) - 1)] ?? 0
+        place = __tm_below(child, __tm_id(last))
+      } else if kind == 4 then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(list.take(keys, walked))}` is an inline table, complete as written",
+        )
+      } else if kind >= 6 then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(list.take(keys, walked))}` is a ${__tm_kind_name(kind)}, not a table",
+        )
+      } else if dotted and kind == 3 then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(list.take(keys, walked))}` is defined by a header; dotted keys cannot add to it",
+        )
+      } else {
+        place = child
+      }
+    } else ()
+  }
+  (place, failure, made)
+}
+
+
+
+
+
+fn __tm_header(b: Bytes, n: Int, mut pos: Int, mut kinds: Map[String, Int], mut counts: Map[Int, Int], mut entries: List[TomlEntry], mut here: TomlPlace, mut failure: String) -> Unit = {
+  let p = pos
+  let many = __tm_at(b, p + 1) == 91
+  match __tm_key(b, n, if many then p + 2 else p + 1) {
+    err(e) => {
+      failure = e
+    },
+    ok((keys, q)) => if __tm_at(b, q) != 93 then {
+      failure = __tm_err(b, q, "expected ] to end the table header")
+    } else if many and __tm_at(b, q + 1) != 93 then {
+      failure = __tm_err(b, q + 1, "expected ]] to end the header of an array of tables")
+    } else match __tm_eol(b, n, if many then q + 2 else q + 1) {
+      err(e) => {
+        failure = e
+      },
+      ok(next) => {
+        let count = list.len(keys)
+        let (parent, wrong, made) = __tm_descend(
+          kinds,
+          counts,
+          __tm_root(),
+          list.take(keys, count - 1),
+          false,
+          b,
+          p,
+        )
+        for (at, k, kind) in made {
+          let id = __tm_next(kinds)
+          __tm_add(entries, at, k, id, kind, value.null())
+          kinds[__tm_key_of(at, k)] = __tm_mark(id, kind)
+        }
+        let last = list.last(keys) ?? ""
+        let name = __tm_key_of(parent, last)
+        let shown = __tm_dotted(keys)
+        let mark = kinds[name] ?? 0
+        let kind = __tm_kind(mark)
+        let place = __tm_below(parent, if kind == 0 then __tm_next(kinds) else __tm_id(mark))
+        if wrong != "" then {
+          failure = wrong
+        } else if many and kind == 0 then {
+          __tm_add(entries, parent, last, place.id, 5, value.null())
+          kinds[name] = __tm_mark(place.id, 5)
+          counts[place.id] = 1
+          let first = __tm_next(kinds)
+          kinds[__tm_elem_of(place, 0)] = __tm_mark(first, 3)
+          here = __tm_below(place, first)
+          pos = next
+        } else if many and kind == 5 then {
+          let count2 = counts[place.id] ?? 0
+          counts[place.id] = count2 + 1
+          let added = __tm_next(kinds)
+          kinds[__tm_elem_of(place, count2)] = __tm_mark(added, 3)
+          here = __tm_below(place, added)
+          pos = next
+        } else if many then {
+          failure = __tm_err(
+            b,
+            p,
+            "`${shown}` is a ${__tm_kind_name(kind)}, not an array of tables",
+          )
+        } else if kind == 0 then {
+          __tm_add(entries, parent, last, place.id, 3, value.null())
+          kinds[name] = __tm_mark(place.id, 3)
+          here = place
+          pos = next
+        } else if kind == 1 then {
+          kinds[name] = __tm_mark(place.id, 3)
+          here = place
+          pos = next
+        } else if kind == 5 then {
+          failure = __tm_err(b, p, "`${shown}` is an array of tables; [[${shown}]] adds to it")
+        } else if kind == 2 then {
+          failure = __tm_err(
+            b,
+            p,
+            "`${shown}` is defined by dotted keys; a header cannot define it again",
+          )
+        } else if kind == 3 then {
+          failure = __tm_err(b, p, "the table `${shown}` is defined twice")
+        } else {
+          failure = __tm_err(b, p, "`${shown}` is a ${__tm_kind_name(kind)}, not a table")
+        }
+      },
+    },
+  }
+}
+
+
+
+fn __tm_put(mut kinds: Map[String, Int], counts: Map[Int, Int], mut entries: List[TomlEntry], mut failure: String, here: TomlPlace, keys: List[String], v: Value, b: Bytes, at: Int) -> Unit = {
+  let count = list.len(keys)
+  let (parent, wrong, made) = __tm_descend(
+    kinds,
+    counts,
+    here,
+    list.take(keys, count - 1),
+    true,
+    b,
+    at,
+  )
+  for (place, k, kind) in made {
+    let id = __tm_next(kinds)
+    __tm_add(entries, place, k, id, kind, value.null())
+    kinds[__tm_key_of(place, k)] = __tm_mark(id, kind)
+  }
+  if wrong != "" then {
+    failure = wrong
+  } else ()
+  let last = list.last(keys) ?? ""
+  let name = __tm_key_of(parent, last)
+  if failure == "" and (kinds[name] ?? 0) != 0 then {
+    failure = __tm_err(b, at, "the key `${__tm_dotted(keys)}` is defined twice")
+  } else if failure == "" then {
+    let kind = match value.as_object(v) {
+      ok(_) => 4,
+      err(_) => match value.as_array(v) {
+        ok(_) => 7,
+        err(_) => 6,
+      },
+    }
+    let id = __tm_next(kinds)
+    __tm_add(entries, parent, last, id, kind, v)
+    kinds[name] = __tm_mark(id, kind)
+  } else ()
+}
+
+
+fn __tm_value(b: Bytes, n: Int, p: Int, depth: Int) -> Result[(Value, Int), String] = {
+  let c = __tm_at(b, p)
+  if c == 34 then {
+    if __tm_at(b, p + 1) == 34 and __tm_at(b, p + 2) == 34 then __tm_ml(b, n, p, 34) |> __tm_as_string
+    else __tm_basic(b, n, p) |> __tm_as_string
+  } else if c == 39 then {
+    if __tm_at(b, p + 1) == 39 and __tm_at(b, p + 2) == 39 then __tm_ml(b, n, p, 39) |> __tm_as_string
+    else __tm_literal(b, n, p) |> __tm_as_string
+  } else if c == 91 or c == 123 then {
+    if depth >= __tm_max_depth() then err(__tm_err(b, p, "nesting deeper than 1000"))
+    else if c == 91 then __tm_array(b, n, p, depth + 1)
+    else __tm_inline(b, n, p, depth + 1)
+  } else if __tm_word(b, p, "true") then ok((value.bool(true), p + 4))
+  else if __tm_word(b, p, "false") then ok((value.bool(false), p + 5))
+  else if (c >= 48 and c <= 57) or c == 43 or c == 45 or c == 105 or c == 110 then __tm_scalar(
+    b,
+    n,
+    p,
+  )
+  else if c < 0 or c == 10 or c == 13 then err(__tm_err(b, p, "expected a value"))
+  else err(__tm_err(b, p, "expected a value"))
+}
+
+fn __tm_as_string(r: Result[(String, Int), String]) -> Result[(Value, Int), String] = match r {
+  ok((s, q)) => ok((value.string(s), q)),
+  err(e) => err(e),
+}
+
+
+fn __tm_word(b: Bytes, p: Int, word: String) -> Bool = {
+  let w = bytes.from_string(word)
+  let k = bytes.len(w)
+  var i = 0
+  var same = true
+  while same and i < k {
+    if __tm_at(b, p + i) != __tm_at(w, i) then {
+      same = false
+    } else ()
+    i = i + 1
+  }
+  same and not __tm_bare(__tm_at(b, p + k))
+}
+
+fn __tm_array(b: Bytes, n: Int, p0: Int, depth: Int) -> Result[(Value, Int), String] = {
+  var items: List[Value] = []
+  var p = __tm_blank(b, n, p0 + 1)!
+  var failure = ""
+  var done = false
+  while not done and failure == "" {
+    if __tm_at(b, p) == 93 then {
+      p = p + 1
+      done = true
+    } else match __tm_value(b, n, p, depth) {
+      ok((v, q)) => {
+        items = items + [v]
+        match __tm_blank(b, n, q) {
+          ok(r) => {
+            let c = __tm_at(b, r)
+            if c == 44 then match __tm_blank(b, n, r + 1) {
+              ok(s) => {
+                p = s
+              },
+              err(e) => {
+                failure = e
+              },
+            } else if c == 93 then {
+              p = r + 1
+              done = true
+            } else {
+              failure = __tm_err(b, r, "expected , or ] in an array")
+            }
+          },
+          err(e) => {
+            failure = e
+          },
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    }
+  }
+  if failure == "" then ok((value.array(items), p)) else err(failure)
+}
+
+
+fn __tm_inline(b: Bytes, n: Int, p0: Int, depth: Int) -> Result[(Value, Int), String] = {
+  var kinds: Map[String, Int] = [:]
+  var counts: Map[Int, Int] = [:]
+  var entries: List[TomlEntry] = []
+  var p = __tm_ws(b, n, p0 + 1)
+  var failure = ""
+  var done = false
+  if __tm_at(b, p) == 125 then {
+    p = p + 1
+    done = true
+  } else ()
+  while not done and failure == "" {
+    match __tm_keyval(b, n, p, depth) {
+      ok((keys, v, q)) => {
+        __tm_put(kinds, counts, entries, failure, __tm_root(), keys, v, b, p)
+        if failure != "" then ()
+        else {
+          let r = __tm_ws(b, n, q)
+          let c = __tm_at(b, r)
+          if c == 44 then {
+            p = __tm_ws(b, n, r + 1)
+            if __tm_at(b, p) == 125 then {
+              failure = __tm_err(b, p, "a comma after the last pair of an inline table")
+            } else ()
+          } else if c == 125 then {
+            p = r + 1
+            done = true
+          } else {
+            failure = __tm_err(b, r, "expected , or } in an inline table")
+          }
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    }
+  }
+  if failure == "" then ok((__tm_build(entries, kinds, counts), p))
+  else err(failure)
+}
+
+
+
+
+fn __tm_basic(b: Bytes, n: Int, p0: Int) -> Result[(String, Int), String] = {
+  var out = bytes.new()
+  var p = p0 + 1
+  var failure = ""
+  var done = false
+  while not done and failure == "" {
+    let c = __tm_at(b, p)
+    if c < 0 or c == 10 or c == 13 then {
+      failure = __tm_err(b, p0, "a string not closed on its line")
+    } else if c == 34 then {
+      p = p + 1
+      done = true
+    } else if c == 92 then match __tm_escape(b, p, out) {
+      ok(q) => {
+        p = q
+      },
+      err(e) => {
+        failure = e
+      },
+    } else if __tm_control(c) then {
+      failure = __tm_err(b, p, "a control character in a string")
+    } else {
+      bytes.push(out, c)
+      p = p + 1
+    }
+  }
+  if failure == "" then ok((__tm_utf8(out), p)) else err(failure)
+}
+
+fn __tm_utf8(out: Bytes) -> String = bytes.to_string(out) ?? ""
+
+
+fn __tm_escape(b: Bytes, p: Int, mut out: Bytes) -> Result[Int, String] = {
+  let e = __tm_at(b, p + 1)
+  if e == 98 then {
+    bytes.push(out, 8)
+    ok(p + 2)
+  } else if e == 116 then {
+    bytes.push(out, 9)
+    ok(p + 2)
+  } else if e == 110 then {
+    bytes.push(out, 10)
+    ok(p + 2)
+  } else if e == 102 then {
+    bytes.push(out, 12)
+    ok(p + 2)
+  } else if e == 114 then {
+    bytes.push(out, 13)
+    ok(p + 2)
+  } else if e == 34 then {
+    bytes.push(out, 34)
+    ok(p + 2)
+  } else if e == 92 then {
+    bytes.push(out, 92)
+    ok(p + 2)
+  } else if e == 117 or e == 85 then {
+    let digits = if e == 117 then 4 else 8
+    var cp = 0
+    var i = 0
+    var bad = false
+    while not bad and i < digits {
+      let h = __tm_hex(__tm_at(b, p + 2 + i))
+      if h < 0 then {
+        bad = true
+      } else {
+        cp = cp * 16 + h
+      }
+      i = i + 1
+    }
+    if bad then err(__tm_err(b, p, "\\u needs 4 hex digits and \\U 8"))
+    else if (cp >= 55296 and cp <= 57343) or cp > 1114111 then err(__tm_err(
+      b,
+      p,
+      "an escape that is not a Unicode scalar value",
+    ))
+    else {
+      __tm_put_cp(out, cp)
+      ok(p + 2 + digits)
+    }
+  } else err(__tm_err(b, p, "an unknown escape"))
+}
+
+fn __tm_hex(c: Int) -> Int =
+  if c >= 48 and c <= 57 then c - 48
+  else if c >= 65 and c <= 70 then c - 55
+  else if c >= 97 and c <= 102 then c - 87
+  else -1
+
+
+fn __tm_put_cp(mut out: Bytes, cp: Int) -> Unit =
+  if cp < 128 then bytes.push(out, cp)
+  else if cp < 2048 then {
+    bytes.push(out, 192 + cp / 64)
+    bytes.push(out, 128 + cp % 64)
+  } else if cp < 65536 then {
+    bytes.push(out, 224 + cp / 4096)
+    bytes.push(out, 128 + cp / 64 % 64)
+    bytes.push(out, 128 + cp % 64)
+  } else {
+    bytes.push(out, 240 + cp / 262144)
+    bytes.push(out, 128 + cp / 4096 % 64)
+    bytes.push(out, 128 + cp / 64 % 64)
+    bytes.push(out, 128 + cp % 64)
+  }
+
+
+fn __tm_literal(b: Bytes, n: Int, p0: Int) -> Result[(String, Int), String] = {
+  var p = p0 + 1
+  var failure = ""
+  var done = false
+  while not done and failure == "" {
+    let c = __tm_at(b, p)
+    if c < 0 or c == 10 or c == 13 then {
+      failure = __tm_err(b, p0, "a string not closed on its line")
+    } else if c == 39 then {
+      done = true
+    } else if __tm_control(c) then {
+      failure = __tm_err(b, p, "a control character in a string")
+    } else {
+      p = p + 1
+    }
+  }
+  if failure == "" then ok((__tm_text(b, p0 + 1, p), p + 1))
+  else err(failure)
+}
+
+
+
+
+
+fn __tm_ml(b: Bytes, n: Int, p0: Int, q: Int) -> Result[(String, Int), String] = {
+  var out = bytes.new()
+  var p = p0 + 3
+  if __tm_at(b, p) == 10 then {
+    p = p + 1
+  } else if __tm_at(b, p) == 13 and __tm_at(b, p + 1) == 10 then {
+    p = p + 2
+  } else ()
+  var failure = ""
+  var done = false
+  while not done and failure == "" {
+    let c = __tm_at(b, p)
+    if c < 0 then {
+      failure = __tm_err(b, p0, "a multi-line string not closed")
+    } else if c == q then {
+      var run = 0
+      while __tm_at(b, p + run) == q {
+        run = run + 1
+      }
+      if run >= 3 then {
+        if run > 5 then {
+          failure = __tm_err(b, p, "too many quotes at the end of a multi-line string")
+        } else {
+          for _ in 0..<(run - 3) {
+            bytes.push(out, q)
+          }
+          p = p + run
+          done = true
+        }
+      } else {
+        for _ in 0..<run {
+          bytes.push(out, q)
+        }
+        p = p + run
+      }
+    } else if c == 10 then {
+      bytes.push(out, 10)
+      p = p + 1
+    } else if c == 13 then {
+      if __tm_at(b, p + 1) == 10 then {
+        bytes.push(out, 10)
+        p = p + 2
+      } else {
+        failure = __tm_err(b, p, "a carriage return not followed by a line feed")
+      }
+    } else if c == 92 and q == 34 then {
+      let s = __tm_ws(b, n, p + 1)
+      let d = __tm_at(b, s)
+      if d == 10 or d == 13 then {
+
+
+        var r = s
+        while __tm_at(b, r) == 32 or __tm_at(b, r) == 9 or __tm_at(b, r) == 10 or (__tm_at(b, r) == 13 and __tm_at(
+          b,
+          r + 1,
+        ) == 10) {
+          r = r + 1
+        }
+        p = r
+      } else match __tm_escape(b, p, out) {
+        ok(r) => {
+          p = r
+        },
+        err(e) => {
+          failure = e
+        },
+      }
+    } else if __tm_control(c) then {
+      failure = __tm_err(b, p, "a control character in a string")
+    } else {
+      bytes.push(out, c)
+      p = p + 1
+    }
+  }
+  if failure == "" then ok((__tm_utf8(out), p)) else err(failure)
+}
+
+
+fn __tm_digit(c: Int) -> Bool = c >= 48 and c <= 57
+
+
+
+fn __tm_token_end(b: Bytes, n: Int, p0: Int) -> Int = {
+  var p = p0
+  var going = true
+  while going and p < n {
+    let c = __tm_at(b, p)
+    if __tm_bare(c) or c == 43 or c == 46 or c == 58 then {
+      p = p + 1
+    } else if c == 32 and p - p0 == 10 and __tm_date_at(b, p0) and __tm_digit(__tm_at(b, p + 1)) then {
+      p = p + 1
+    } else {
+      going = false
+    }
+  }
+  p
+}
+
+
+fn __tm_date_at(b: Bytes, p: Int) -> Bool = __tm_digit(__tm_at(b, p)) and __tm_digit(__tm_at(b, p + 1)) and __tm_digit(__tm_at(b, p + 2)) and __tm_digit(__tm_at(b, p + 3)) and __tm_at(
+  b,
+  p + 4,
+) == 45 and __tm_digit(__tm_at(b, p + 5)) and __tm_digit(__tm_at(b, p + 6)) and __tm_at(b, p + 7) == 45 and __tm_digit(__tm_at(b, p + 8)) and __tm_digit(__tm_at(b, p + 9))
+
+
+fn __tm_time_at(b: Bytes, p: Int) -> Bool = __tm_digit(__tm_at(b, p)) and __tm_digit(__tm_at(b, p + 1)) and __tm_at(
+  b,
+  p + 2,
+) == 58 and __tm_digit(__tm_at(b, p + 3)) and __tm_digit(__tm_at(b, p + 4))
+
+fn __tm_scalar(b: Bytes, n: Int, p: Int) -> Result[(Value, Int), String] = {
+  let end = __tm_token_end(b, n, p)
+  if __tm_date_at(b, p) then __tm_datetime(b, p, end)
+  else if __tm_time_at(b, p) then match __tm_time(b, p, end) {
+    ok(q) => if q == end then ok((value.string(__tm_text(b, p, end)), end))
+    else err(__tm_err(b, p, "not a time")),
+    err(e) => err(e),
+  } else __tm_number(b, p, end)
+}
+
+fn __tm_two(b: Bytes, p: Int) -> Int = (__tm_at(b, p) - 48) * 10 + __tm_at(b, p + 1) - 48
+
+fn __tm_days(year: Int, month: Int) -> Int =
+  if month == 2 then {
+    if (year % 4 == 0 and year % 100 != 0) or year % 400 == 0 then 29 else 28
+  } else if month == 4 or month == 6 or month == 9 or month == 11 then 30
+  else 31
+
+
+fn __tm_time(b: Bytes, p: Int, end: Int) -> Result[Int, String] =
+  if not (__tm_time_at(b, p) and __tm_at(b, p + 5) == 58 and __tm_digit(__tm_at(b, p + 6)) and __tm_digit(__tm_at(b, p + 7))) then err(__tm_err(
+    b,
+    p,
+    "a time is HH:MM:SS",
+  ))
+  else if __tm_two(b, p) > 23 or __tm_two(b, p + 3) > 59 or __tm_two(b, p + 6) > 60 then err(__tm_err(
+    b,
+    p,
+    "a time out of range",
+  ))
+  else if __tm_at(b, p + 8) == 46 then {
+    var q = p + 9
+    while q < end and __tm_digit(__tm_at(b, q)) {
+      q = q + 1
+    }
+    if q == p + 9 then err(__tm_err(b, p, "a fraction of a second needs a digit"))
+    else ok(q)
+  } else ok(p + 8)
+
+
+fn __tm_datetime(b: Bytes, p: Int, end: Int) -> Result[(Value, Int), String] = {
+  let year = __tm_two(b, p) * 100 + __tm_two(b, p + 2)
+  let month = __tm_two(b, p + 5)
+  let day = __tm_two(b, p + 8)
+  if month < 1 or month > 12 or day < 1 or day > __tm_days(year, month) then err(__tm_err(
+    b,
+    p,
+    "a date out of range",
+  ))
+  else if end == p + 10 then ok((value.string(__tm_text(b, p, end)), end))
+  else {
+    let t = __tm_at(b, p + 10)
+    if t != 84 and t != 116 and t != 32 then err(__tm_err(b, p, "not a date"))
+    else {
+      let q = __tm_time(b, p + 11, end)!
+      let z = __tm_at(b, q)
+      let date = __tm_text(b, p, p + 10) + "T" + __tm_text(b, p + 11, q)
+      if q == end then ok((value.string(date), end))
+      else if (z == 90 or z == 122) and q + 1 == end then ok((value.string(date + "Z"), end))
+      else if (z == 43 or z == 45) and q + 6 == end and __tm_time_at(b, q + 1) then {
+        if __tm_two(b, q + 1) > 23 or __tm_two(b, q + 4) > 59 then err(__tm_err(
+          b,
+          q,
+          "an offset out of range",
+        ))
+        else ok((value.string(date + __tm_text(b, q, end)), end))
+      } else err(__tm_err(b, q, "not a date-time"))
+    }
+  }
+}
+
+
+fn __tm_digits(b: Bytes, from: Int, to: Int, radix: Int) -> Bool = {
+  var ok_so_far = to > from
+  var i = from
+  var last_digit = false
+  while ok_so_far and i < to {
+    let c = __tm_at(b, i)
+    if c == 95 then {
+      if not last_digit or i + 1 >= to then {
+        ok_so_far = false
+      } else ()
+      last_digit = false
+    } else {
+      let h = __tm_hex(c)
+      if h < 0 or h >= radix then {
+        ok_so_far = false
+      } else ()
+      last_digit = true
+    }
+    i = i + 1
+  }
+  ok_so_far
+}
+
+
+fn __tm_plain(b: Bytes, from: Int, to: Int) -> String = {
+  var out = bytes.new()
+  for i in from..<to {
+    let c = __tm_at(b, i)
+    if c != 95 then bytes.push(out, c) else ()
+  }
+  __tm_utf8(out)
+}
+
+fn __tm_number(b: Bytes, p: Int, end: Int) -> Result[(Value, Int), String] = {
+  let c = __tm_at(b, p)
+  let signed = c == 43 or c == 45
+  let s = if signed then p + 1 else p
+  let minus = c == 45
+  let rest = __tm_text(b, s, end)
+  if rest == "inf" then ok((value.float(if minus then 0.0 - float.infinity() else float.infinity()), end))
+  else if rest == "nan" then ok((value.float(float.nan()), end))
+  else if __tm_at(b, s) == 48 and (__tm_at(b, s + 1) == 120 or __tm_at(b, s + 1) == 111 or __tm_at(
+    b,
+    s + 1,
+  ) == 98) then {
+    let x = __tm_at(b, s + 1)
+    let radix = if x == 120 then 16
+    else if x == 111 then 8 else 2
+    if signed then err(__tm_err(b, p, "a hexadecimal, octal or binary integer takes no sign"))
+    else if not __tm_digits(b, s + 2, end, radix) then err(__tm_err(b, p, "not an integer"))
+    else match int.parse_radix(__tm_plain(b, s + 2, end), radix) {
+      ok(v) => ok((value.int(v), end)),
+      err(_) => err(__tm_err(b, p, "an integer out of range")),
+    }
+  } else {
+
+    var i = s
+    while i < end and (__tm_digit(__tm_at(b, i)) or __tm_at(b, i) == 95) {
+      i = i + 1
+    }
+    let int_end = i
+    var bad = not __tm_digits(b, s, int_end, 10) or (__tm_at(b, s) == 48 and int_end > s + 1)
+    var is_float = false
+    if not bad and __tm_at(b, i) == 46 then {
+      is_float = true
+      let f = i + 1
+      i = f
+      while i < end and (__tm_digit(__tm_at(b, i)) or __tm_at(b, i) == 95) {
+        i = i + 1
+      }
+      if not __tm_digits(b, f, i, 10) then {
+        bad = true
+      } else ()
+    } else ()
+    if not bad and (__tm_at(b, i) == 101 or __tm_at(b, i) == 69) then {
+      is_float = true
+      i = i + 1
+      if __tm_at(b, i) == 43 or __tm_at(b, i) == 45 then {
+        i = i + 1
+      } else ()
+      let e = i
+      while i < end and (__tm_digit(__tm_at(b, i)) or __tm_at(b, i) == 95) {
+        i = i + 1
+      }
+      if not __tm_digits(b, e, i, 10) then {
+        bad = true
+      } else ()
+    } else ()
+    if bad or i != end then err(__tm_err(b, p, "not a number"))
+    else if is_float then match float.parse(__tm_plain(b, p, end)) {
+      ok(v) => ok((value.float(v), end)),
+      err(_) => err(__tm_err(b, p, "not a number")),
+    } else match int.parse(__tm_plain(b, s, end)) {
+      ok(v) => ok((value.int(if minus then 0 - v else v), end)),
+      err(_) => {
+
+        if minus and __tm_plain(b, s, end) == "9223372036854775808" then ok((value.int(-9223372036854775807 - 1), end))
+        else err(__tm_err(b, p, "an integer out of range"))
+      },
+    }
+  }
+}
+"#;
+pub const SRC_UINT16: &str = r#"
+/// Decimal digits; never a sign.
 fn to_string(x: UInt16) -> String = int.to_string(int.__from_uint16(x))
 
 
@@ -42066,7 +43500,8 @@ pub const SRC_UINT16_CONVERT: &str = r#"fn uint16_to_string(x: UInt16) -> String
   int.to_string(i)
 }
 "#;
-pub const SRC_UINT32: &str = r#"/// Decimal digits; never a sign.
+pub const SRC_UINT32: &str = r#"
+/// Decimal digits; never a sign.
 fn to_string(x: UInt32) -> String = int.to_string(int.__from_uint32(x))
 
 
@@ -42258,6 +43693,8 @@ pub const SRC_UINT32_CONVERT: &str = r#"fn uint32_to_string(x: UInt32) -> String
 }
 "#;
 pub const SRC_UINT64: &str = r#"
+
+
 
 /// Float32 value; may round when x > 2^24.
 fn __raw_to_float32(x: UInt64) -> Float32 =
@@ -42579,7 +44016,8 @@ fn int_from_uint64_saturating(x: UInt64) -> Int = {
   if i >= 0 then i else 9223372036854775807
 }
 "#;
-pub const SRC_UINT8: &str = r#"/// Decimal digits; never a sign.
+pub const SRC_UINT8: &str = r#"
+/// Decimal digits; never a sign.
 fn to_string(x: UInt8) -> String = int.to_string(int.__from_uint8(x))
 
 
@@ -42765,6 +44203,11 @@ pub const SRC_UINT8_CONVERT: &str = r#"fn uint8_to_string(x: UInt8) -> String = 
 }
 "#;
 pub const SRC_UNIX: &str = r#"
+
+
+
+
+
 
 
 
@@ -43027,6 +44470,8 @@ effect fn __unix_impl_shm_read_impl(fd: Int, offset: Int, len: Int) -> Result[By
 )
 "#;
 pub const SRC_URL: &str = r##"
+
+
 
 
 
@@ -43529,6 +44974,10 @@ pub const SRC_UUID: &str = r#"
 
 
 
+
+
+
+
 import hex
 import random
 
@@ -43656,7 +45105,8 @@ fn uuid_v7_stamp(ms: Int) -> Int = {
   next
 }
 "#;
-pub const SRC_VALUE: &str = r#"/// Wraps xs as an Array Value.
+pub const SRC_VALUE: &str = r#"
+/// Wraps xs as an Array Value.
 @intrinsic("almide_rt_value_array")
 @reuse(xs)
 @value_op("make", "array")
@@ -45796,7 +47246,532 @@ fn __vu_refold(v: Value) -> Value = {
   else value.object(list.range(0, n) |> list.map((i) => __vu_pair(v, i)))
 }
 "#;
+pub const SRC_WASM: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/// One memory a binary defines: 64-bit or 32-bit, shared or not, its least and greatest size in pages.
+type WasmMemory = { memory64: Bool, shared: Bool, min: Int, max: Int? }
+
+/// What a binary is: `kind` is "module" or "component"; the outer imports and exports; every memory it defines; the outer custom sections in order, each its name and contents.
+type WasmSurface = { kind: String, imports: List[String], exports: List[String], memories: List[WasmMemory], customs: List[(String, Bytes)] }
+
+/// The surface of the WebAssembly binary `b`; err says what is wrong and at which byte.
+fn surface(b: Bytes) -> Result[WasmSurface, String] = {
+  let n = bytes.len(b)
+  let top = __wb_header(b, 0)!
+  var imports: List[String] = []
+  var exports: List[String] = []
+  var memories: List[WasmMemory] = []
+  var customs: List[(String, Bytes)] = []
+
+  var ends: List[Int] = [n]
+  var layers: List[Bool] = [top]
+
+  var ranks: List[Int] = [0]
+  var p = 8
+  var failure = ""
+  while failure == "" and list.len(ends) > 0 {
+    let end = list.last(ends) ?? n
+    let component = list.last(layers) ?? false
+    let outer = list.len(ends) == 1
+    if p == end then {
+      ends = list.take(ends, list.len(ends) - 1)
+      layers = list.take(layers, list.len(layers) - 1)
+      ranks = list.take(ranks, list.len(ranks) - 1)
+    } else if p > end then {
+      failure = __wb_err(p, "a section runs past the end of its layer")
+    } else match __wb_section(b, p, end) {
+      err(e) => {
+        failure = e
+      },
+      ok((id, body, next)) => {
+        let rank = __wb_rank(id, component)
+        let last = list.last(ranks) ?? 0
+        if id >= 128 then {
+          failure = __wb_err(p, "a malformed section id ${int.to_string(id)}")
+        } else if rank < 0 then {
+          p = next
+        } else if not component and id != 0 and rank <= last then {
+          failure = __wb_err(p, "section ${int.to_string(id)} out of order")
+        } else if component and (id == 1 or id == 4) then match __wb_header(b, body) {
+          ok(inner) => {
+            if inner != (id == 4) then {
+              failure = __wb_err(
+                body,
+                if id == 4 then "a component section that holds a core module"
+                else "a core module section that holds a component",
+              )
+            } else {
+              ends = ends + [next]
+              layers = layers + [inner]
+              ranks = ranks + [0]
+              p = body + 8
+            }
+          },
+          err(e) => {
+            failure = e
+          },
+        } else {
+          let read = if outer and id == 0 then __wb_custom(b, body, next)
+          else if not component and id == 5 then __wb_memories(b, body, next)
+          else if outer and not component and id == 2 then __wb_core_imports(b, body, next)
+          else if outer and not component and id == 7 then __wb_core_exports(b, body, next)
+          else if outer and component and id == 10 then __wb_component_imports(b, body, next)
+          else if outer and component and id == 11 then __wb_component_exports(b, body, next)
+          else ok(__wb_nothing())
+          match read {
+            ok(found) => {
+              if not component and id != 0 then {
+                ranks = list.take(ranks, list.len(ranks) - 1) + [rank]
+              } else ()
+
+
+              for x in found.imports {
+                list.push(imports, x)
+              }
+              for x in found.exports {
+                list.push(exports, x)
+              }
+              for x in found.memories {
+                list.push(memories, x)
+              }
+              for x in found.customs {
+                list.push(customs, x)
+              }
+              p = next
+            },
+            err(e) => {
+              failure = e
+            },
+          }
+        }
+      },
+    }
+  }
+  if failure != "" then err(failure)
+  else ok(WasmSurface {
+    kind: if top then "component" else "module",
+    imports: imports,
+    exports: exports,
+    memories: memories,
+    customs: customs,
+  })
+}
+
+
+
+
+
+
+
+fn __wb_rank(id: Int, component: Bool) -> Int =
+  if component then {
+    if id >= 0 and id <= 12 then id else -1
+  } else match id {
+    0 => 0,
+    1 => 1,
+    2 => 2,
+    3 => 3,
+    4 => 4,
+    5 => 5,
+    13 => 6,
+    6 => 7,
+    7 => 8,
+    8 => 9,
+    9 => 10,
+    12 => 11,
+    10 => 12,
+    11 => 13,
+    _ => -1,
+  }
+
+fn __wb_nothing() -> WasmSurface = WasmSurface {
+  kind: "",
+  imports: [],
+  exports: [],
+  memories: [],
+  customs: [],
+}
+
+fn __wb_err(p: Int, what: String) -> String = "wasm: ${what} at byte ${int.to_string(p)}"
+
+fn __wb_at(b: Bytes, p: Int) -> Int = bytes.get(b, p) ?? -1
+
+
+fn __wb_header(b: Bytes, p: Int) -> Result[Bool, String] =
+  if __wb_at(b, p) != 0 or __wb_at(b, p + 1) != 97 or __wb_at(b, p + 2) != 115 or __wb_at(b, p + 3) != 109 then err(__wb_err(
+    p,
+    "not WebAssembly: missing the \\0asm header",
+  ))
+  else {
+    let version = __wb_at(b, p + 4) + __wb_at(b, p + 5) * 256
+    let layer = __wb_at(b, p + 6) + __wb_at(b, p + 7) * 256
+    if layer == 0 and version == 1 then ok(false)
+    else if layer == 1 and version == 13 then ok(true)
+    else if layer < 0 or version < 0 then err(__wb_err(p, "a header cut short"))
+    else err(__wb_err(
+      p + 4,
+      "an unknown version ${int.to_string(version)} of layer ${int.to_string(layer)}",
+    ))
+  }
+
+
+
+fn __wb_uleb(b: Bytes, p: Int, end: Int) -> Result[(Int, Int), String] = {
+  var value = 0
+  var shift = 1
+  var q = p
+  var going = true
+  var failure = ""
+  while going and failure == "" {
+    if q >= end then {
+      failure = __wb_err(q, "a number cut short")
+    } else {
+      let byte = __wb_at(b, q)
+      let low = byte % 128
+
+      if q - p == 9 then {
+        if byte != 0 then {
+          failure = __wb_err(p, "a number too large")
+        } else {
+          q = q + 1
+          going = false
+        }
+      } else {
+        value = value + low * shift
+        q = q + 1
+        if byte < 128 then {
+          going = false
+        } else {
+          shift = shift * 128
+        }
+      }
+    }
+  }
+  if failure == "" then ok((value, q)) else err(failure)
+}
+
+
+fn __wb_section(b: Bytes, p: Int, end: Int) -> Result[(Int, Int, Int), String] = {
+  let id = __wb_at(b, p)
+  let (size, body) = __wb_uleb(b, p + 1, end)!
+
+  if size > end - body then err(__wb_err(p, "section ${int.to_string(id)} runs past the end"))
+  else ok((id, body, body + size))
+}
+
+
+fn __wb_name(b: Bytes, p: Int, end: Int) -> Result[(String, Int), String] = {
+  let (len, q) = __wb_uleb(b, p, end)!
+  if len > end - q then err(__wb_err(p, "a name runs past the end of its section"))
+  else match bytes.to_string(bytes.slice(b, q, q + len)) {
+    ok(s) => ok((s, q + len)),
+    err(_) => err(__wb_err(p, "a name that is not UTF-8")),
+  }
+}
+
+
+fn __wb_custom(b: Bytes, p: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (name, q) = __wb_name(b, p, end)!
+  ok({ ...__wb_nothing(), customs: [
+    (name, bytes.slice(b, q, end))
+  ] })
+}
+
+
+
+
+fn __wb_count(b: Bytes, p: Int, end: Int) -> Result[(Int, Int), String] = {
+  let (count, q) = __wb_uleb(b, p, end)!
+  if count > end - q then err(__wb_err(p, "a count larger than its section"))
+  else ok((count, q))
+}
+
+
+fn __wb_skip_type(b: Bytes, p: Int, end: Int) -> Result[Int, String] = {
+  let t = __wb_at(b, p)
+  if t == 99 or t == 100 then {
+    let q = if __wb_at(b, p + 1) == 101 then p + 2 else p + 1
+    let (_, r) = __wb_uleb(b, q, end)!
+    ok(r)
+  } else if t < 0 then err(__wb_err(p, "a type cut short"))
+  else ok(p + 1)
+}
+
+
+
+fn __wb_limits(b: Bytes, p: Int, end: Int, flag_bits: Int) -> Result[(WasmMemory, Int), String] = {
+  let flags = __wb_at(b, p)
+  if flags < 0 or flags >= flag_bits then err(__wb_err(p, "limits with unknown flags"))
+  else {
+    let (min, q) = __wb_uleb(b, p + 1, end)!
+    let has_max = flags % 2 == 1
+    let (max, r) = if has_max then {
+      let (m, r2) = __wb_uleb(b, q, end)!
+      (some(m), r2)
+    } else (none, q)
+
+    let s = if flags / 8 % 2 == 1 then {
+      let (_, s2) = __wb_uleb(b, r, end)!
+      s2
+    } else r
+    ok((WasmMemory { memory64: flags / 4 % 2 == 1, shared: flags / 2 % 2 == 1, min: min, max: max }, s))
+  }
+}
+
+fn __wb_memories(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var found: List[WasmMemory] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_limits(b, p, end, 16) {
+      ok((m, q)) => {
+        found = found + [m]
+        p = q
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the memory section has bytes after its last memory"))
+  else ok({ ...__wb_nothing(), memories: found })
+}
+
+
+fn __wb_skip_core_desc(b: Bytes, p: Int, end: Int) -> Result[Int, String] = {
+  let kind = __wb_at(b, p)
+  if kind == 0 or kind == 32 then {
+    let (_, q) = __wb_uleb(b, p + 1, end)!
+    ok(q)
+  } else if kind == 1 then {
+    let q = __wb_skip_type(b, p + 1, end)!
+    let (_, r) = __wb_limits(b, q, end, 8)!
+    ok(r)
+  } else if kind == 2 then {
+    let (_, q) = __wb_limits(b, p + 1, end, 16)!
+    ok(q)
+  } else if kind == 3 then {
+    let q = __wb_skip_type(b, p + 1, end)!
+    if __wb_at(b, q) == 0 or __wb_at(b, q) == 1 then ok(q + 1) else err(__wb_err(
+      q,
+      "a global's mutability is 0 or 1",
+    ))
+  } else if kind == 4 then {
+    if __wb_at(b, p + 1) != 0 then err(__wb_err(p + 1, "a tag's attribute is 0"))
+    else {
+      let (_, q) = __wb_uleb(b, p + 2, end)!
+      ok(q)
+    }
+  } else err(__wb_err(p, "an unknown kind of import"))
+}
+
+fn __wb_core_imports(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var names: List[String] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_name(b, p, end) {
+      ok((owner, q)) => match __wb_name(b, q, end) {
+        ok((field, r)) => {
+          let d = __wb_at(b, r)
+          if field == "" and (d == 127 or d == 126) then {
+            failure = __wb_err(r, "the compact import encoding is not supported")
+          } else match __wb_skip_core_desc(b, r, end) {
+            ok(s) => {
+              names = names + ["${owner}.${field}"]
+              p = s
+            },
+            err(e) => {
+              failure = e
+            },
+          }
+        },
+        err(e) => {
+          failure = e
+        },
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the import section has bytes after its last import"))
+  else ok({ ...__wb_nothing(), imports: names })
+}
+
+fn __wb_core_exports(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var names: List[String] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_name(b, p, end) {
+      ok((name, q)) => {
+        let kind = __wb_at(b, q)
+        if kind < 0 or (kind > 4 and kind != 32) then {
+          failure = __wb_err(q, "an unknown kind of export")
+        } else match __wb_uleb(b, q + 1, end) {
+          ok((_, r)) => {
+            names = names + [name]
+            p = r
+          },
+          err(e) => {
+            failure = e
+          },
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the export section has bytes after its last export"))
+  else ok({ ...__wb_nothing(), exports: names })
+}
+
+
+fn __wb_component_name(b: Bytes, p: Int, end: Int) -> Result[(String, Int), String] = {
+  let lead = __wb_at(b, p)
+  if lead == 0 or lead == 1 then __wb_name(b, p + 1, end)
+  else if lead == 2 then err(__wb_err(p, "a component name with options is not supported"))
+  else err(__wb_err(p, "an unknown kind of component name"))
+}
+
+
+
+fn __wb_component_kind(b: Bytes, p: Int) -> Result[(Int, Int), String] = {
+  let k = __wb_at(b, p)
+  if k == 0 then {
+    if __wb_at(b, p + 1) == 17 then ok((0, p + 2)) else err(__wb_err(
+      p,
+      "an unknown kind of core item",
+    ))
+  } else if k >= 1 and k <= 5 then ok((k, p + 1))
+  else err(__wb_err(p, "an unknown kind of component item"))
+}
+
+
+fn __wb_skip_type_ref(b: Bytes, p: Int, end: Int) -> Result[Int, String] = {
+  let (kind, q) = __wb_component_kind(b, p)!
+  if kind == 2 then {
+
+    let t = __wb_at(b, q)
+    if t >= 64 and t <= 127 then ok(q + 1)
+    else {
+      let (_, r) = __wb_uleb(b, q, end)!
+      ok(r)
+    }
+  } else if kind == 3 then {
+    let bound = __wb_at(b, q)
+    if bound == 1 then ok(q + 1)
+    else if bound == 0 then {
+      let (_, r) = __wb_uleb(b, q + 1, end)!
+      ok(r)
+    } else err(__wb_err(q, "an unknown type bound"))
+  } else {
+    let (_, r) = __wb_uleb(b, q, end)!
+    ok(r)
+  }
+}
+
+fn __wb_component_imports(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var names: List[String] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_component_name(b, p, end) {
+      ok((name, q)) => match __wb_skip_type_ref(b, q, end) {
+        ok(r) => {
+          names = names + [name]
+          p = r
+        },
+        err(e) => {
+          failure = e
+        },
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the import section has bytes after its last import"))
+  else ok({ ...__wb_nothing(), imports: names })
+}
+
+
+fn __wb_skip_export_type(b: Bytes, s: Int, end: Int) -> Result[Int, String] = {
+  let typed = __wb_at(b, s)
+  if typed == 0 then ok(s + 1)
+  else if typed == 1 then __wb_skip_type_ref(b, s + 1, end)
+  else err(__wb_err(s, "an export's type is 0, or 1 and a type"))
+}
+
+fn __wb_component_exports(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var names: List[String] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_component_name(b, p, end) {
+      ok((name, q)) => match __wb_component_kind(b, q) {
+        ok((_, r)) => match __wb_uleb(b, r, end) {
+          ok((_, s)) => match __wb_skip_export_type(b, s, end) {
+            ok(t) => {
+              names = names + [name]
+              p = t
+            },
+            err(e) => {
+              failure = e
+            },
+          },
+          err(e) => {
+            failure = e
+          },
+        },
+        err(e) => {
+          failure = e
+        },
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the export section has bytes after its last export"))
+  else ok({ ...__wb_nothing(), exports: names })
+}
+"#;
 pub const SRC_ZLIB: &str = r#"
+
+
+
+
+
+
 
 
 
@@ -46834,6 +48809,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "http_request" => Some(SRC_HTTP_REQUEST),
         "http_response" => Some(SRC_HTTP_RESPONSE),
         "http_serve" => Some(SRC_HTTP_SERVE),
+        "http_serve_keep" => Some(SRC_HTTP_SERVE_KEEP),
         "int" => Some(SRC_INT),
         "int16" => Some(SRC_INT16),
         "int16_convert" => Some(SRC_INT16_CONVERT),
@@ -47035,6 +49011,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "string_trim" => Some(SRC_STRING_TRIM),
         "testing" => Some(SRC_TESTING),
         "testing_assert" => Some(SRC_TESTING_ASSERT),
+        "toml" => Some(SRC_TOML),
         "uint16" => Some(SRC_UINT16),
         "uint16_convert" => Some(SRC_UINT16_CONVERT),
         "uint32" => Some(SRC_UINT32),
@@ -47051,6 +49028,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "value" => Some(SRC_VALUE),
         "value_core" => Some(SRC_VALUE_CORE),
         "value_utils" => Some(SRC_VALUE_UTILS),
+        "wasm" => Some(SRC_WASM),
         "zlib" => Some(SRC_ZLIB),
         "zlib_deflate" => Some(SRC_ZLIB_DEFLATE),
         "zlib_inflate" => Some(SRC_ZLIB_INFLATE),

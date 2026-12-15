@@ -1,13 +1,3 @@
-//! The shared http cores (#2631 call handle, #2650 server) driven through
-//! their public surface against loopback peers, so the code both lanes run
-//! is exercised by `cargo test` and measured by proofs/coverage.sh — the
-//! embedded-lane fixtures that drive it end to end run release-only and
-//! against the network, which the coverage job does not do.
-//!
-//! Every peer here is a thread on 127.0.0.1 with an ephemeral port; nothing
-//! leaves the host. Timing-sensitive cases use limits far below the peer's
-//! hold time, so the verdict never races the peer.
-
 use almide_rt_core::http_client_core as client;
 use almide_rt_core::http_server_core as server;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -16,29 +6,22 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-// ── peers ──
-
-/// The ephemeral port a listener was bound to.
 fn port_of(l: &TcpListener) -> u16 {
     l.local_addr().expect("a bound listener has an address").port()
 }
 
-/// Join a peer thread; a peer that panicked fails the test.
 fn join<T>(h: thread::JoinHandle<T>) -> T {
     h.join().expect("the peer thread finished")
 }
 
-/// The error a call ends with; an answered call fails the test.
 fn wait_err(sh: &client::AlmideHttpCallShared) -> String {
     client::http_call_wait(sh).expect_err("the call fails")
 }
 
-/// The server core's response bytes as text (they are ASCII + UTF-8 bodies).
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).expect("the response bytes are UTF-8")
 }
 
-/// A one-connection peer: accept, read the request head, then run `reply`.
 fn peer(reply: impl FnOnce(TcpStream) + Send + 'static) -> (String, thread::JoinHandle<()>) {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let url = format!("http://127.0.0.1:{}/path?q=1", port_of(&l));
@@ -56,8 +39,6 @@ fn peer(reply: impl FnOnce(TcpStream) + Send + 'static) -> (String, thread::Join
     (url, h)
 }
 
-/// A peer that answers `bytes` in the given pieces, pausing between them so
-/// the client sees them as separate reads, then closes.
 fn pieces_peer(pieces: Vec<Vec<u8>>) -> (String, thread::JoinHandle<()>) {
     peer(move |mut s| {
         for p in pieces {
@@ -68,8 +49,6 @@ fn pieces_peer(pieces: Vec<Vec<u8>>) -> (String, thread::JoinHandle<()>) {
     })
 }
 
-/// A peer that holds the connection open without answering until `release`
-/// fires (or the client goes away).
 fn silent_peer() -> (String, mpsc::Sender<()>, thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel::<()>();
     let (url, h) = peer(move |_s| {
@@ -83,7 +62,6 @@ fn start(url: &str, total_ms: i64, idle_ms: i64) -> std::sync::Arc<client::Almid
     client::http_call_spawn("GET", url, "", headers, total_ms, idle_ms).expect("call starts")
 }
 
-/// Drain a call through the streaming step until it ends.
 fn stream_all(sh: &client::AlmideHttpCallShared) -> (String, Result<(), String>) {
     let mut text = String::new();
     loop {
@@ -95,15 +73,13 @@ fn stream_all(sh: &client::AlmideHttpCallShared) -> (String, Result<(), String>)
     }
 }
 
-// ── the incomplete-UTF-8 tail ──
-
 #[test]
 fn utf8_tail_holds_back_only_an_unfinished_sequence() {
     assert_eq!(client::http_stream_incomplete_utf8_tail(b""), 0);
     assert_eq!(client::http_stream_incomplete_utf8_tail(b"abc"), 0);
-    let e_acute = "é".as_bytes(); // 2 bytes
-    let euro = "€".as_bytes(); // 3 bytes
-    let clef = "𝄞".as_bytes(); // 4 bytes
+    let e_acute = "é".as_bytes();
+    let euro = "€".as_bytes();
+    let clef = "𝄞".as_bytes();
     assert_eq!(client::http_stream_incomplete_utf8_tail(e_acute), 0);
     assert_eq!(client::http_stream_incomplete_utf8_tail(&e_acute[..1]), 1);
     assert_eq!(client::http_stream_incomplete_utf8_tail(euro), 0);
@@ -111,13 +87,9 @@ fn utf8_tail_holds_back_only_an_unfinished_sequence() {
     assert_eq!(client::http_stream_incomplete_utf8_tail(clef), 0);
     assert_eq!(client::http_stream_incomplete_utf8_tail(&clef[..3]), 3);
     assert_eq!(client::http_stream_incomplete_utf8_tail(&clef[..1]), 1);
-    // Four continuation bytes and no lead in reach: nothing to hold back.
     assert_eq!(client::http_stream_incomplete_utf8_tail(&[0x80, 0x80, 0x80, 0x80]), 0);
-    // A stray byte that is no lead (0xF8..) is complete on its own.
     assert_eq!(client::http_stream_incomplete_utf8_tail(&[b'a', 0xF8]), 0);
 }
-
-// ── start: the synchronous half ──
 
 #[test]
 fn start_refuses_negative_limits_before_any_thread() {
@@ -134,13 +106,10 @@ fn a_refused_connection_is_a_connection_error() {
     let sh = start(&format!("http://127.0.0.1:{port}/"), 0, 0);
     let e = wait_err(&sh);
     assert_eq!(e, want);
-    // The same with a wall clock set: the dial is bounded by it.
     let sh = start(&format!("http://127.0.0.1:{port}/"), 5_000, 0);
     let e = wait_err(&sh);
     assert_eq!(e, want);
 }
-
-// ── framings ──
 
 #[test]
 fn a_content_length_response_is_answered_whole() {
@@ -154,11 +123,9 @@ fn a_content_length_response_is_answered_whole() {
     assert_eq!(body, b"hello world");
     let a: Vec<&str> = headers.iter().filter(|(k, _)| k == "x-a").map(|(_, v)| v.as_str()).collect();
     assert_eq!(a, ["1", "2"], "wire order, repeats kept, names lowercased (C-455)");
-    // An ended call polls as its result, and read_new hands the body out once.
     assert!(matches!(client::http_call_poll(&sh), Some(Ok((201, _, _)))));
     assert_eq!(client::http_call_read_new(&sh), "hello world");
     assert_eq!(client::http_call_read_new(&sh), "");
-    // Cancelling an ended call leaves it as it is.
     sh.cancel();
     assert!(client::http_call_wait(&sh).is_ok());
     join(h);
@@ -190,9 +157,6 @@ fn a_chunk_size_line_split_mid_line_waits_for_the_rest() {
     join(h);
 }
 
-/// C-408 (#4137): the buffered client refuses a response that ended before
-/// its framing did, with the call-handle client's text, and both shapes agree
-/// on every case; a whole response in the same shapes is still answered.
 #[test]
 fn the_buffered_client_refuses_an_incomplete_response_as_the_call_client_does() {
     let cases: [&[u8]; 5] = [
@@ -224,9 +188,6 @@ fn the_buffered_client_refuses_an_incomplete_response_as_the_call_client_does() 
     }
 }
 
-/// C-405 (#4112, RFC 9112 §2.2 / §3 / §3.2): a malformed request line, a
-/// non-origin target, a bare LF or CR, and a missing or repeated Host are 400
-/// before the handler runs; an absolute-form target reaches it as origin-form.
 #[test]
 fn a_malformed_request_line_or_host_is_400() {
     for head in [
@@ -261,9 +222,6 @@ fn a_malformed_request_line_or_host_is_400() {
     }
 }
 
-/// C-407 (#4134, amended by the owner ruling 2026-11-25): every response
-/// carries `X-Content-Type-Options: nosniff` after the handler's fields; the
-/// field is the server's, so a handler's own (any case, any value) is dropped.
 #[test]
 fn the_response_always_carries_nosniff() {
     let plain = String::from_utf8(server::http_server_response_bytes(200, &[("X-A".into(), "1".into())], "x")).expect("utf8");
@@ -279,8 +237,6 @@ fn the_response_always_carries_nosniff() {
     }
 }
 
-/// C-402 (#4116): the client's URL splitter applies url.parse's rules where
-/// a browser could read the URL as pointing somewhere else.
 #[test]
 fn the_client_url_splitter_follows_url_parse_where_a_browser_could_disagree() {
     for bad in [
@@ -301,8 +257,6 @@ fn the_client_url_splitter_follows_url_parse_where_a_browser_could_disagree() {
     assert_eq!((u.host.as_str(), u.target.as_str()), ("127.0.0.1", "/"));
 }
 
-/// C-408: a response head that is not whole within HTTP_MAX_HEAD_BYTES is
-/// refused on the buffered path, as the call path refuses it.
 #[test]
 fn the_buffered_client_caps_the_response_head() {
     let mut head = b"HTTP/1.1 200 OK\r\n".to_vec();
@@ -332,17 +286,6 @@ fn a_close_before_the_head_is_an_error() {
     join(h);
 }
 
-// ── interrupted reads ──
-//
-// A read the kernel interrupts (EINTR, `ErrorKind::Interrupted`) moved no
-// bytes and is to be retried — never the end of the response. Linux returns
-// EINTR from a blocking `recv` on a socket with SO_RCVTIMEO whenever a
-// signal reaches the reading thread, SA_RESTART or not (signal(7)), and every
-// client read here runs under a timeout. A program that spawned a process
-// while a call was in flight got `malformed or incomplete response` natively
-// while the embedded lane, its reads on another process, answered.
-
-/// A stream that serves `pieces`, each preceded by one `Interrupted` read.
 struct Interrupting {
     pieces: std::collections::VecDeque<Vec<u8>>,
     interrupt_next: bool,
@@ -391,7 +334,6 @@ fn an_interrupted_read_is_retried_by_the_buffered_client() {
     assert_eq!(raw, INTERRUPTED_PIECES.concat());
 }
 
-/// The env var that turns `signalled_call_child` into the scenario below.
 struct EndsWithoutCloseNotify {
     head: Option<Vec<u8>>,
 }
@@ -441,13 +383,6 @@ fn the_call_client_ends_a_head_answer_at_its_head() {
 #[cfg(target_os = "linux")]
 const SIGNALLED_CALL_URL: &str = "ALMIDE_TEST_SIGNALLED_CALL_URL";
 
-/// The call handle end to end, the way the finding arose: a program spawns a
-/// command that does not exist while a call with `idle_ms` waits for its
-/// response. The child exits while the spawning thread still blocks every
-/// signal (posix_spawn), so its SIGCHLD goes to a thread that does not — the
-/// call's worker, in a process that has only those two threads. That is the
-/// shape of a compiled program, so the scenario runs in a fresh copy of this
-/// test binary (one test, on the main thread); the peer stays here.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_signal_during_a_timed_read_does_not_end_the_call() {
@@ -468,7 +403,6 @@ fn a_signal_during_a_timed_read_does_not_end_the_call() {
     }
 }
 
-/// The child half of the test above; a no-op unless its env var is set.
 #[cfg(target_os = "linux")]
 #[test]
 fn signalled_call_child() {
@@ -481,13 +415,10 @@ fn signalled_call_child() {
     println!("answered {status} {}", String::from_utf8_lossy(&body));
 }
 
-// ── streaming ──
-
 #[test]
 fn the_stream_step_splits_only_between_characters() {
     let body = "añb€c";
     let bytes = body.as_bytes();
-    // Split inside `ñ` and inside `€`.
     let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", bytes.len());
     let mut first = head.into_bytes();
     first.extend_from_slice(&bytes[..2]);
@@ -509,8 +440,6 @@ fn a_non_2xx_stream_is_refused_with_its_body_quoted() {
     join(h);
 }
 
-// ── limits and cancel ──
-
 #[test]
 fn an_idle_peer_trips_idle_ms() {
     let (url, tx, h) = silent_peer();
@@ -525,7 +454,6 @@ fn a_silent_peer_trips_total_ms() {
     let (url, tx, h) = silent_peer();
     let sh = start(&url, 200, 0);
     assert_eq!(wait_err(&sh), "request timeout: total_ms 200 exceeded");
-    // Both limits set: the wall clock is the shorter one and names itself.
     let _ = tx.send(());
     join(h);
     let (url, tx, h) = silent_peer();
@@ -540,7 +468,6 @@ fn the_wall_clock_is_checked_from_the_callers_side() {
     let (url, tx, h) = silent_peer();
     let sh = start(&url, 100, 0);
     thread::sleep(Duration::from_millis(250));
-    // poll and read_new check the deadline themselves.
     assert_eq!(client::http_call_read_new(&sh), "");
     assert_eq!(client::http_call_poll(&sh), Some(Err("request timeout: total_ms 100 exceeded".to_string())));
     let _ = tx.send(());
@@ -567,7 +494,6 @@ fn cancel_ends_a_running_call_and_drops_unread_bytes() {
         let _ = rx.recv_timeout(Duration::from_secs(10));
     });
     let sh = start(&url, 0, 0);
-    // Wait until the partial body is in, without consuming it.
     let mut seen = false;
     for _ in 0..200 {
         if client::http_call_poll(&sh).is_none() {
@@ -601,8 +527,6 @@ fn cancel_before_the_head_arrives() {
     let _ = tx.send(());
     join(h);
 }
-
-// ── the server core ──
 
 #[test]
 fn the_response_bytes_carry_the_registered_reason_and_close_the_connection() {
@@ -660,14 +584,12 @@ fn a_bind_failure_names_itself() {
     assert!(e.starts_with("bind failed: "), "{e}");
 }
 
-/// A connection to the server on `port` that has sent `raw`.
 fn connect_send(port: u16, raw: &[u8]) -> std::io::Result<TcpStream> {
     let mut s = TcpStream::connect(("127.0.0.1", port))?;
     s.write_all(raw)?;
     Ok(s)
 }
 
-/// Send `raw` on a fresh connection and read the answer to the close.
 fn fetch(port: u16, raw: &[u8]) -> std::io::Result<String> {
     let mut s = connect_send(port, raw)?;
     let mut out = String::new();
@@ -675,9 +597,6 @@ fn fetch(port: u16, raw: &[u8]) -> std::io::Result<String> {
     Ok(out)
 }
 
-/// One raw exchange against `http_server_next_with`: the client sends `raw`
-/// (then half-closes when `half_close`), the server either answers the
-/// request itself or hands it over, and `serve` gets what was handed over.
 fn exchange(
     raw: &'static [u8],
     half_close: bool,
@@ -693,7 +612,6 @@ fn exchange(
         }
         let mut resp = Vec::new();
         let _ = s.read_to_end(&mut resp);
-        // The core answered: a second connection proves it keeps serving.
         let second = fetch(port, b"GET /next HTTP/1.1\r\nHost: a\r\n\r\n").expect("the second request is answered");
         (String::from_utf8_lossy(&resp).into_owned(), second)
     });
@@ -749,12 +667,6 @@ fn a_short_body_is_400_and_a_stalled_one_is_503() {
     assert_eq!(status_line(&stalled), "HTTP/1.1 503 Service Unavailable");
 }
 
-/// A declared length is the client's word until its bytes arrive. With the
-/// largest `max_body_bytes` a program may write (`ServeLimits`, any Int), a
-/// request that declares 2^62 bytes and sends none of them is given a small
-/// buffer and the request timeout's 503. Room for the whole declared length,
-/// asked for before the first byte, is an allocation no machine grants: it
-/// ended the process, and one request head was enough.
 #[test]
 fn a_declared_body_that_never_arrives_is_given_no_room_for_its_length() {
     let limits = server::HttpServerLimits { max_body_bytes: usize::MAX, request_timeout_ms: 300, ..server::HTTP_SERVER_DEFAULT_LIMITS };
@@ -765,19 +677,43 @@ fn a_declared_body_that_never_arrives_is_given_no_room_for_its_length() {
         |_, r| panic!("the handler saw {r:?}"),
     );
     assert_eq!(status_line(&stalled), "HTTP/1.1 503 Service Unavailable");
-    // A body past the first room still arrives whole: 200 KiB over a 64 KiB start.
     let big = exchange(BIG_BODY_REQUEST.as_slice(), false, limits, |conn, (_, _, body, _)| {
         server::http_server_write(conn, 200, &[], body.len().to_string()).expect("written")
     });
     assert!(big.ends_with("\r\n\r\n204800"), "{:?}", &big[..big.len().min(200)]);
 }
 
-/// A POST of 200 KiB of `x`.
 static BIG_BODY_REQUEST: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
     let mut raw = b"POST /big HTTP/1.1\r\nHost: a\r\nContent-Length: 204800\r\n\r\n".to_vec();
     raw.extend(std::iter::repeat_n(b'x', 204_800));
     raw
 });
+
+#[test]
+fn a_body_past_the_readers_buffer_keeps_its_order_and_its_refusals() {
+    let limits = server::HttpServerLimits { max_body_bytes: 1 << 20, request_timeout_ms: 300, ..server::HTTP_SERVER_DEFAULT_LIMITS };
+    let sent: Vec<u8> = (0..300_000u32).map(|i| b'a' + (i % 23) as u8).collect();
+    let mut whole = format!("POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: {}\r\n\r\n", sent.len()).into_bytes();
+    whole.extend_from_slice(&sent);
+    let mut chunked = b"POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    for piece in sent.chunks(70_001) {
+        chunked.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
+        chunked.extend_from_slice(piece);
+        chunked.extend_from_slice(b"\r\n");
+    }
+    chunked.extend_from_slice(b"0\r\n\r\n");
+    for raw in [&whole, &chunked] {
+        let resp = exchange(raw.clone().leak(), false, limits, |conn, (_, _, body, _)| {
+            let same = AsRef::<[u8]>::as_ref(&body) == sent;
+            server::http_server_write(conn, 200, &[], if same { "same" } else { "not the same" }).expect("written")
+        });
+        assert!(resp.ends_with("\r\n\r\nsame"), "{resp:?}");
+    }
+    let cut = whole[..250_000].to_vec().leak();
+    let refused = |half_close| exchange(cut, half_close, limits, |_, _| panic!("the handler saw a cut body"));
+    assert_eq!(status_line(&refused(true)), "HTTP/1.1 400 Bad Request");
+    assert_eq!(status_line(&refused(false)), "HTTP/1.1 503 Service Unavailable");
+}
 
 #[test]
 fn a_response_after_the_request_timeout_is_503() {
@@ -796,7 +732,7 @@ fn a_chunked_body_is_decoded_and_bounded() {
         b"POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2;ext=1\r\nhe\r\n3\r\nllo\r\n0\r\nX-Trailer: t\r\n\r\n",
         false,
         server::HTTP_SERVER_DEFAULT_LIMITS,
-        |conn, (method, _, body, _)| server::http_server_write(conn, 200, &[], format!("{method} {body}")).expect("written"),
+        |conn, (method, _, body, _)| server::http_server_write(conn, 200, &[], format!("{method} {}", String::from_utf8_lossy(&body))).expect("written"),
     );
     assert!(resp.ends_with("\r\n\r\nPOST hello"), "{resp:?}");
     let limits = server::HttpServerLimits { max_body_bytes: 4, request_timeout_ms: 30_000, ..server::HTTP_SERVER_DEFAULT_LIMITS };
@@ -823,9 +759,6 @@ fn a_chunked_body_is_decoded_and_bounded() {
     assert_eq!(status_line(&both), "HTTP/1.1 400 Bad Request");
 }
 
-/// RFC 9112 §5.1 / §5.2 (C-405, #4112): whitespace before a header colon, a
-/// line without a colon and an obs-fold line are each 400 before the handler
-/// runs; a well-formed head with optional whitespace around the value is read.
 #[test]
 fn malformed_header_field_lines_are_400() {
     for head in [
@@ -871,9 +804,6 @@ fn a_crlf_header_is_refused_with_500() {
     assert!(!resp.contains("Set-Cookie"), "{resp:?}");
 }
 
-/// Every control character in a value is refused, HTAB alone allowed
-/// (RFC 9110 §5.5); the refusal names the field, and a name that is not a
-/// token is quoted with its control characters escaped.
 #[test]
 fn a_control_character_in_a_value_is_refused_and_a_bad_name_is_quoted() {
     assert_eq!(server::http_server_bad_header("X-A", "a\tb"), None);
@@ -886,8 +816,6 @@ fn a_control_character_in_a_value_is_refused_and_a_bad_name_is_quoted() {
     assert_eq!(server::http_server_bad_header("", "v").as_deref(), Some("response header name \"\" is not a token"));
 }
 
-/// A final status is a 3-digit code in 200..=599 (RFC 9110 §15): anything
-/// else, a 1xx included, is refused.
 #[test]
 fn a_status_outside_200_to_599_is_refused() {
     for s in [200, 204, 299, 304, 418, 599] {
@@ -898,8 +826,6 @@ fn a_status_outside_200_to_599_is_refused() {
     }
 }
 
-/// The server owns the framing: a handler's Content-Length,
-/// Transfer-Encoding and Keep-Alive are dropped, as its Connection is.
 #[test]
 fn the_handlers_framing_fields_are_dropped() {
     let headers = [
@@ -931,18 +857,15 @@ fn the_server_skips_an_unparsable_request_and_answers_the_next() {
     let listener = server::http_server_bind(0).expect("bind");
     let port = port_of(&listener);
     let client = thread::spawn(move || {
-        // First connection: a request line with no target — a 400 the core
-        // answers itself (C-405, RFC 9112 §3).
         let mut bad = connect_send(port, b"GARBAGE\r\n\r\n").expect("the client reaches the server");
         let mut rest = Vec::new();
         let _ = bad.read_to_end(&mut rest);
         assert!(rest.starts_with(b"HTTP/1.1 400 Bad Request\r\n"), "{:?}", String::from_utf8_lossy(&rest));
-        // Second connection: a request with headers and a body.
         fetch(port, b"POST /echo?x=1 HTTP/1.1\r\nHost: t\r\ncontent-length: 4\r\nX-K:  v \r\n\r\nping")
             .expect("the second connection is answered")
     });
     let (stream, (method, target, body, headers)) = server::http_server_next(&listener).expect("no shutdown signal in this test");
-    assert_eq!((method.as_str(), target.as_str(), body.as_str()), ("POST", "/echo?x=1", "ping"));
+    assert_eq!((method.as_str(), target.as_str(), body.as_slice()), ("POST", "/echo?x=1", b"ping".as_slice()));
     assert_eq!(
         headers,
         vec![
@@ -958,7 +881,7 @@ fn the_server_skips_an_unparsable_request_and_answers_the_next() {
 #[test]
 fn a_request_without_a_body_reads_as_empty_and_a_garbled_length_is_400() {
     let resp = exchange(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", false, server::HTTP_SERVER_DEFAULT_LIMITS, |conn, (method, target, body, _)| {
-        assert_eq!((method.as_str(), target.as_str(), body.as_str()), ("GET", "/", ""));
+        assert_eq!((method.as_str(), target.as_str(), body.as_slice()), ("GET", "/", b"".as_slice()));
         server::http_server_write(conn, 200, &[], "").expect("written");
     });
     assert_eq!(resp, "HTTP/1.1 200 OK\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -968,11 +891,6 @@ fn a_request_without_a_body_reads_as_empty_and_a_garbled_length_is_400() {
     assert_eq!(status_line(&nan), "HTTP/1.1 400 Bad Request");
 }
 
-// ── slow clients (#4021) ──
-
-/// Serve `listener` through the pool on a thread of its own, answering each
-/// request with its target. The thread is left running: a test never sends
-/// the shutdown signal, which is process-global.
 fn pool_serving(listener: TcpListener, limits: server::HttpServerLimits) {
     thread::spawn(move || {
         let pool = server::http_server_pool(listener, limits);
@@ -982,20 +900,42 @@ fn pool_serving(listener: TcpListener, limits: server::HttpServerLimits) {
     });
 }
 
-/// A client that sends `head` one byte every `gap`, then waits for the
-/// server's answer: answers it and how long after connecting it arrived.
+fn desk_serving(listener: TcpListener, limits: server::HttpServerLimits, nap: Duration) {
+    fn start(desk: &std::sync::Arc<server::HttpServerDesk>, nap: Duration) -> bool {
+        let Some(seat) = desk.seat() else { return false };
+        let desk = desk.clone();
+        thread::spawn(move || {
+            desk.serve(&seat, &|| start(&desk, nap), &mut |conn, req| {
+                if req.1 == "/nap" {
+                    thread::sleep(nap);
+                }
+                let _ = server::http_server_write(conn, 200, &[], &req.1);
+            });
+        });
+        true
+    }
+    let desk = std::sync::Arc::new(server::HttpServerDesk::new(listener, limits));
+    start(&desk, nap);
+    thread::spawn(move || desk.watch(&|| true));
+}
+
+fn each_serving(limits: server::HttpServerLimits) -> [u16; 2] {
+    let (pool, desk) = (server::http_server_bind(0).expect("bind"), server::http_server_bind(0).expect("bind"));
+    let ports = [port_of(&pool), port_of(&desk)];
+    pool_serving(pool, limits);
+    desk_serving(desk, limits, Duration::ZERO);
+    ports
+}
+
 fn trickle(port: u16, head: &'static [u8], gap: Duration) -> thread::JoinHandle<(String, Duration)> {
     thread::spawn(move || {
         let started = std::time::Instant::now();
         let mut s = TcpStream::connect(("127.0.0.1", port)).expect("the slow client connects");
         for b in head {
-            // The server may close the connection first (the deadline): stop.
             if s.write_all(&[*b]).is_err() {
                 break;
             }
             thread::sleep(gap);
-            // Once the server answered, stop writing: a late byte would turn
-            // its close into a reset that can discard the answer.
             s.set_nonblocking(true).expect("nonblocking");
             let answered = !matches!(s.peek(&mut [0u8; 1]), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock);
             s.set_nonblocking(false).expect("blocking");
@@ -1011,10 +951,12 @@ fn trickle(port: u16, head: &'static [u8], gap: Duration) -> thread::JoinHandle<
 
 #[test]
 fn a_client_trickling_its_head_does_not_hold_up_the_next_client() {
-    let listener = server::http_server_bind(0).expect("bind");
-    let port = port_of(&listener);
-    pool_serving(listener, server::HTTP_SERVER_DEFAULT_LIMITS);
-    // 40 bytes at 50 ms: two seconds of head, well under the 10 s deadline.
+    for port in each_serving(server::HTTP_SERVER_DEFAULT_LIMITS) {
+        a_trickling_client_holds_up_nobody(port);
+    }
+}
+
+fn a_trickling_client_holds_up_nobody(port: u16) {
     let slow = trickle(port, b"GET /slow HTTP/1.1\r\nHost: a\r\nX-A: 1\r\n\r\n", Duration::from_millis(50));
     thread::sleep(Duration::from_millis(200));
     let started = std::time::Instant::now();
@@ -1022,7 +964,6 @@ fn a_client_trickling_its_head_does_not_hold_up_the_next_client() {
     let took = started.elapsed();
     assert!(fast.ends_with("\r\n\r\n/fast"), "{fast:?}");
     assert!(took < Duration::from_secs(1), "the second client waited {took:?} behind the slow one");
-    // The slow client is answered too, once its head is whole.
     let (resp, _) = join(slow);
     assert!(resp.ends_with("\r\n\r\n/slow"), "{resp:?}");
 }
@@ -1030,10 +971,18 @@ fn a_client_trickling_its_head_does_not_hold_up_the_next_client() {
 #[test]
 fn a_head_not_whole_by_the_header_deadline_is_408_and_a_silent_client_is_closed_unanswered() {
     let limits = server::HttpServerLimits { header_timeout_ms: 300, ..server::HTTP_SERVER_DEFAULT_LIMITS };
-    let listener = server::http_server_bind(0).expect("bind");
-    let port = port_of(&listener);
-    pool_serving(listener, limits);
-    // One byte every 50 ms for six seconds: the deadline cuts it at 300 ms.
+    for port in each_serving(limits) {
+        a_late_head_is_408_and_silence_is_not_answered(port);
+    }
+    let limits = server::HttpServerLimits { header_timeout_ms: 200, ..server::HTTP_SERVER_DEFAULT_LIMITS };
+    let resp = exchange(b"GET /x HTTP/1.1\r\nHost: a\r\n", false, limits, |_, r| panic!("the handler saw {r:?}"));
+    assert_eq!(status_line(&resp), "HTTP/1.1 408 Request Timeout");
+    let limits = server::HttpServerLimits { header_timeout_ms: 200, request_timeout_ms: 400, ..server::HTTP_SERVER_DEFAULT_LIMITS };
+    let resp = exchange(b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nabc", false, limits, |_, r| panic!("the handler saw {r:?}"));
+    assert_eq!(status_line(&resp), "HTTP/1.1 503 Service Unavailable");
+}
+
+fn a_late_head_is_408_and_silence_is_not_answered(port: u16) {
     let slow = trickle(port, &[b'G'; 120], Duration::from_millis(50));
     let silent = thread::spawn(move || {
         let mut s = TcpStream::connect(("127.0.0.1", port)).expect("the silent client connects");
@@ -1046,24 +995,17 @@ fn a_head_not_whole_by_the_header_deadline_is_408_and_a_silent_client_is_closed_
     assert!(resp.contains("\r\nConnection: close\r\n"), "{resp:?}");
     assert!(took >= Duration::from_millis(300) && took < Duration::from_secs(3), "the 408 came after {took:?}");
     assert!(join(silent).is_empty(), "a client that sent nothing gets no answer");
-    // The sequential reader applies the same deadline.
-    let limits = server::HttpServerLimits { header_timeout_ms: 200, ..server::HTTP_SERVER_DEFAULT_LIMITS };
-    let resp = exchange(b"GET /x HTTP/1.1\r\nHost: a\r\n", false, limits, |_, r| panic!("the handler saw {r:?}"));
-    assert_eq!(status_line(&resp), "HTTP/1.1 408 Request Timeout");
-    // A stalled body is still the request timeout's 503, not a 408.
-    let limits = server::HttpServerLimits { header_timeout_ms: 200, request_timeout_ms: 400, ..server::HTTP_SERVER_DEFAULT_LIMITS };
-    let resp = exchange(b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nabc", false, limits, |_, r| panic!("the handler saw {r:?}"));
-    assert_eq!(status_line(&resp), "HTTP/1.1 503 Service Unavailable");
 }
 
 #[test]
-fn at_max_in_flight_the_pool_stops_accepting_until_a_connection_closes() {
+fn at_max_in_flight_the_server_stops_accepting_until_a_connection_closes() {
     let limits = server::HttpServerLimits { header_timeout_ms: 500, max_in_flight: 2, ..server::HTTP_SERVER_DEFAULT_LIMITS };
-    let listener = server::http_server_bind(0).expect("bind");
-    let port = port_of(&listener);
-    pool_serving(listener, limits);
-    // Two silent connections take both places until the header deadline
-    // closes them.
+    for port in each_serving(limits) {
+        a_third_connection_waits_for_a_place(port);
+    }
+}
+
+fn a_third_connection_waits_for_a_place(port: u16) {
     let held: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(("127.0.0.1", port)).expect("connect")).collect();
     thread::sleep(Duration::from_millis(100));
     let started = std::time::Instant::now();
@@ -1072,6 +1014,37 @@ fn at_max_in_flight_the_pool_stops_accepting_until_a_connection_closes() {
     assert!(third.ends_with("\r\n\r\n/third"), "{third:?}");
     assert!(took >= Duration::from_millis(300), "the third connection was read at {took:?}, past the bound of 2");
     drop(held);
+}
+
+#[test]
+fn at_the_request_timeout_the_desk_answers_503_while_the_handler_runs_on() {
+    let limits = server::HttpServerLimits { request_timeout_ms: 300, max_in_flight: 1, ..server::HTTP_SERVER_DEFAULT_LIMITS };
+    let listener = server::http_server_bind(0).expect("bind");
+    let port = port_of(&listener);
+    desk_serving(listener, limits, Duration::from_millis(1200));
+    let started = std::time::Instant::now();
+    let late = fetch(port, b"GET /nap HTTP/1.1\r\nHost: a\r\n\r\n").expect("the late request is answered");
+    let took = started.elapsed();
+    assert_eq!(late, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: 19\r\n\r\nService Unavailable");
+    assert!(took >= Duration::from_millis(300) && took < Duration::from_millis(1000), "the 503 came after {took:?}");
+    let next = fetch(port, b"GET /next HTTP/1.1\r\nHost: a\r\n\r\n").expect("the next request is answered");
+    assert!(next.ends_with("\r\n\r\n/next"), "{next:?}");
+    assert!(started.elapsed() >= Duration::from_millis(1150), "the place was given away while its handler ran");
+}
+
+#[test]
+fn workers_stepping_down_at_once_leave_as_many_as_are_wanted() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let desk = server::HttpServerDesk::new(listener, server::HTTP_SERVER_DEFAULT_LIMITS);
+    let seats: Vec<_> = (0..40).map(|_| desk.seat().unwrap()).collect();
+    let start = std::sync::Barrier::new(seats.len());
+    let left: usize = std::thread::scope(|scope| {
+        let asked: Vec<_> = seats.iter().map(|seat| scope.spawn(|| { start.wait(); usize::from(desk.step_down(seat, 7)) })).collect();
+        asked.into_iter().map(|one| one.join().unwrap()).sum()
+    });
+    assert_eq!((left, desk.seated()), (33, 7));
+    let kept: usize = seats.iter().map(|seat| usize::from(desk.step_down(seat, 0))).sum();
+    assert_eq!((kept >= 6, desk.seated()), (true, 1));
 }
 
 fn head_of_request(method: &str) -> String {

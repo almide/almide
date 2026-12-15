@@ -1,9 +1,3 @@
-// E008 (ADR-0020 §3, #2697): the checker side of the concurrent-var-reach
-// rule. The analysis is `crate::concurrent_reach`; this file supplies the
-// program's types and import table, and turns each finding into the §3.4
-// diagnostic. It runs once per program after inference (the entry program and
-// every module alike, through `validate_after_solve`).
-
 impl Checker {
     pub(crate) fn check_concurrent_var_reach(&mut self, program: &ast::Program) {
         use crate::concurrent_reach::{Analyzer, World};
@@ -12,8 +6,6 @@ impl Checker {
             let env = &self.env;
             let aliases = &env.import_table.aliases;
             let direct = &env.import_table.direct;
-            // No site: `run` records nothing — said without building the
-            // analyzer's tables (#3509).
             if !crate::concurrent_reach::may_have_sites(program, aliases, direct, &env.concurrent_summaries) {
                 return;
             }
@@ -88,7 +80,6 @@ impl Checker {
     }
 }
 
-/// The §3.4 text for one finding.
 fn concurrent_reach_diagnostic(
     f: &crate::concurrent_reach::Finding,
     file: Option<String>,
@@ -136,15 +127,12 @@ fn concurrent_reach_diagnostic(
     d
 }
 
-/// E008, #4903: a fn with a concurrent slot named other than as a callee.
 fn escape_diagnostic(f: &crate::concurrent_reach::EscapeFinding, file: Option<String>) -> Diagnostic {
     let name = f.name.as_str();
     let surface = f.surface.as_str();
     let message = format!("{name} runs an argument concurrently ({surface}), so it can only be called directly");
     let why = "A call made through a value cannot be resolved, so a `var` reached from its concurrent \
                argument would escape the check that keeps `var`s out of concurrent bodies.";
-    // The rewrite is the same whatever the value position was: make the call
-    // where the fn argument is known, instead of handing the fn on.
     let (hint, try_snippet) = if name == "this lambda" {
         (
             format!(
@@ -175,7 +163,6 @@ fn escape_diagnostic(f: &crate::concurrent_reach::EscapeFinding, file: Option<St
     d
 }
 
-/// E095 (ADR-0020 §5.2): the app passed to `http.serve` reads a local.
 fn served_app_closure_diagnostic(f: &crate::concurrent_reach::ClosureFinding, file: Option<String>) -> Diagnostic {
     let name = f.name.as_str();
     let (whose, theirs) = match f.owner.map(|o| o.to_string()) {
@@ -202,8 +189,6 @@ fn served_app_closure_diagnostic(f: &crate::concurrent_reach::ClosureFinding, fi
     d
 }
 
-/// " (reached through fn `bump` at line 4)" — empty when the site names a var
-/// of this program itself.
 fn witness_path(w: &crate::concurrent_reach::Witness) -> String {
     if w.path.is_empty() {
         return match w.var_module {

@@ -1,11 +1,3 @@
-//! #2537: closure-holding top-level lets on the NATIVE leg, for the shapes the
-//! incumbent wasm brick refuses (a tuple cell and a record over a public fn
-//! alias read through field access), so they cannot live in spec/wasm_cross
-//! without raising its wall ceilings. The list-of-records and variant-payload
-//! shapes are pinned cross-target by spec/wasm_cross/top_let_closure_*.almd.
-//! Before the fix every one of these failed rustc with E0277 (`Rc<dyn Fn>` is
-//! not `Sync`, and the value sat in a `static LazyLock`).
-
 use std::process::Command;
 
 const SRC: &str = r#"type Handler = (Int) -> Int

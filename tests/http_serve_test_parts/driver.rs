@@ -1,10 +1,3 @@
-// The serve tests' shared driver: where the compiler is, a port no other
-// server of these suites is handed, how a fixture is started on each leg, and
-// one request on a fresh connection. `include!`d by the serve test files
-// (http_serve_cross_test.rs, http_serve_concurrent_test.rs,
-// http_serve_with_limits_test.rs); each is its own crate, so the items live
-// here once.
-
 #[allow(unused_imports)]
 use std::io::{BufRead, BufReader, Read, Write};
 #[allow(unused_imports)]
@@ -29,20 +22,8 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// The ports the servers of this suite are handed: below every ephemeral
-/// range (Linux starts at 32768, macOS at 49152), so no `bind(0)` and no
-/// client connection anywhere in the run is given one of them.
 const SERVER_PORTS: std::ops::Range<u32> = 20000..30000;
 
-/// A port for one server, handed to no other server of this suite (#4605).
-///
-/// It used to be `bind(0)` then drop: the kernel could hand the same
-/// ephemeral port to a second test (each test is its own process under
-/// nextest) or to a fixture's own listener (`held` below), and a request
-/// meant for one server reached the other — `GET /hello` answered by a
-/// socket that closed without a byte. Ports now come from a counter in a
-/// file every test process locks, below the ephemeral range, and a port is
-/// handed out only when nothing is bound to it.
 fn free_port() -> u16 {
     use std::io::Seek;
     let floor = ephemeral_floor();
@@ -74,8 +55,6 @@ fn free_port() -> u16 {
     port
 }
 
-/// The lowest port the kernel hands out for `bind(0)` or a client connection.
-/// Unknown is refused: a floor that cannot be read is not assumed.
 fn ephemeral_floor() -> u32 {
     if cfg!(target_os = "linux") {
         let range = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").expect("read the ephemeral port range");
@@ -86,25 +65,17 @@ fn ephemeral_floor() -> u32 {
     }
 }
 
-/// What a fixture's native build must say about its renderer.
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
 enum NativeRender {
-    /// The certified renderer: every fixture but the ones named below.
     Certified,
-    /// The certified renderer refuses the fixture with this reason and the
-    /// standard codegen builds it. The reason is pinned, so the day the
-    /// refusal goes the fixture has to move back to `Certified`.
     Walled(&'static str),
 }
 
-// Keep compilation diagnostics out of the runtime transcript, and require
-// the native leg to exercise the certified renderer for every fixture.
 fn server_command(fixture: &Path, wasm: bool) -> (Command, Option<tempfile::TempDir>) {
     server_command_as(fixture, wasm, NativeRender::Certified)
 }
 
-/// [`server_command`] for a fixture whose native build is held to `render`.
 fn server_command_as(fixture: &Path, wasm: bool, render: NativeRender) -> (Command, Option<tempfile::TempDir>) {
     if wasm {
         let mut cmd = Command::new(almide_bin());
@@ -129,23 +100,16 @@ fn server_command_as(fixture: &Path, wasm: bool, render: NativeRender) -> (Comma
 }
 
 fn spawn_server(mut c: Command, _build_dir: Option<tempfile::TempDir>) -> Child {
-    // Unix keeps the spawned executable alive after the temp directory drops.
     c.spawn().expect("almide runs")
 }
 
 fn kill_group(child: &mut Child) {
-    // `-9 -- -<pgid>`, the one spelling both kills agree on (measured in
-    // ubuntu:24.04): procps `kill -9 -<pgid>` exits 0 and kills NOTHING, and
-    // `-s KILL -- -<pgid>` is a usage error there — either left the server
-    // running and the wait below hung the CI job until its timeout.
     let group = Command::new("kill").args(["-9", "--", &format!("-{}", child.id())]).status();
     assert!(group.as_ref().is_ok_and(|s| s.success()), "could not kill the server's process group: {group:?}");
     let _ = child.kill();
     let _ = child.wait();
 }
 
-/// A connection to `port`, retried while the server binds (its "ready" line
-/// is printed just before `http.serve`).
 fn connect_when_bound(port: u16) -> TcpStream {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -159,9 +123,6 @@ fn connect_when_bound(port: u16) -> TcpStream {
     }
 }
 
-/// One request on a fresh connection; the answer is everything up to the
-/// server's close. Connection attempts retry while the server binds (its
-/// "ready" line is printed just before `http.serve`).
 fn ask(port: u16, raw: &[u8]) -> Vec<u8> {
     let mut conn = connect_when_bound(port);
     conn.set_read_timeout(Some(Duration::from_secs(60))).expect("timeout");
@@ -171,9 +132,6 @@ fn ask(port: u16, raw: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A server fixture running on one leg, its stdout and stderr in files — a
-/// redirected stdout is the buffered one, so what the file holds after the
-/// stop is what the program flushed.
 #[allow(dead_code)]
 struct Running {
     child: Child,
@@ -183,9 +141,6 @@ struct Running {
     _build: Option<tempfile::TempDir>,
 }
 
-/// Starts `fixture` with `<port> <args…>` and waits for its "ready" line on
-/// stderr. A leg that exits first (a bind failure) is handed back as it is:
-/// [`Running::stop`] answers its exit code and streams.
 #[allow(dead_code)]
 fn run_fixture(fixture: &Path, wasm: bool, args: &[&str]) -> Running {
     let port = free_port();
@@ -212,15 +167,20 @@ fn run_fixture(fixture: &Path, wasm: bool, args: &[&str]) -> Running {
 
 #[allow(dead_code)]
 impl Running {
-    /// One SIGTERM, then the exit: the exit code (`None` for a death by
-    /// signal), stdout and stderr. A leg that does not stop within 60 s is
-    /// killed and fails the test.
     fn stop(mut self) -> (Option<i32>, String, String) {
         let pid = self.child.id().to_string();
         if self.child.try_wait().expect("poll the fixture").is_none() {
             let sent = Command::new("kill").args(["-TERM", &pid]).status();
             assert!(sent.as_ref().is_ok_and(|s| s.success()), "wasm={}: could not signal the server: {sent:?}", self.wasm);
         }
+        self.exit("did not stop within 60 s of SIGTERM")
+    }
+
+    fn ended(mut self) -> (Option<i32>, String, String) {
+        self.exit("did not end by itself within 60 s")
+    }
+
+    fn exit(&mut self, late: &str) -> (Option<i32>, String, String) {
         let deadline = Instant::now() + Duration::from_secs(60);
         let status = loop {
             if let Some(status) = self.child.try_wait().expect("poll the fixture") {
@@ -228,7 +188,7 @@ impl Running {
             }
             if Instant::now() > deadline {
                 kill_group(&mut self.child);
-                panic!("wasm={}: the server did not stop within 60 s of SIGTERM", self.wasm);
+                panic!("wasm={}: the server {late}", self.wasm);
             }
             std::thread::sleep(Duration::from_millis(20));
         };
@@ -238,7 +198,6 @@ impl Running {
 }
 
 impl Drop for Running {
-    /// A test that failed before its stop leaves no server behind.
     fn drop(&mut self) {
         if matches!(self.child.try_wait(), Ok(None)) {
             let _ = Command::new("kill").args(["-9", "--", &format!("-{}", self.child.id())]).status();
@@ -247,8 +206,6 @@ impl Drop for Running {
     }
 }
 
-/// One request to `addr:port` with `body` (a GET when it is `None`), on a
-/// fresh connection: the status code and the body, or the connect error.
 #[allow(dead_code)]
 fn send_text(addr: &str, port: u16, path: &str, body: Option<&str>) -> std::io::Result<(u16, String)> {
     let mut conn = TcpStream::connect_timeout(&format!("{addr}:{port}").parse().expect("an address"), Duration::from_secs(5))?;
@@ -266,8 +223,6 @@ fn send_text(addr: &str, port: u16, path: &str, body: Option<&str>) -> std::io::
     Ok((status, body))
 }
 
-/// [`send_text`] to the loopback address; a request that cannot be sent
-/// fails the test.
 #[allow(dead_code)]
 fn get_text(port: u16, path: &str) -> (u16, String) {
     send_text("127.0.0.1", port, path, None).unwrap_or_else(|e| panic!("GET {path} on {port}: {e}"))

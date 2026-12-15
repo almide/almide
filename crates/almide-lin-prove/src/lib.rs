@@ -113,8 +113,6 @@ fn fjoin(a: &St, b: &St) -> St {
     }
 }
 
-/// A Farkas proof of `t` from `f`, as certificate text.
-/// A linear form's coefficients, summed per variable.
 fn coefs(l: &L) -> BTreeMap<V, i128> {
     let mut m = BTreeMap::new();
     for (v, a) in &l.t {
@@ -148,7 +146,6 @@ fn prove(f: &[L], t: &L) -> Option<String> {
     if let Some(j) = f.iter().position(|g| g == t) {
         return Some(format!("({j}:1)1"));
     }
-    // One fact, scaled: λ·g = μ·t coefficientwise, λ·c_g >= μ·c_t.
     let tc = coefs(t);
     if let Some((v0, a0)) = tc.iter().next() {
         for (j, g) in f.iter().enumerate() {
@@ -157,7 +154,6 @@ fn prove(f: &[L], t: &L) -> Option<String> {
             if (b0 > 0) != (*a0 > 0) || gc.len() != tc.len() {
                 continue;
             }
-            // λ = |a0|, μ = |b0| (so λ·b0 = μ·a0).
             let (lam, mu) = (a0.abs(), b0.abs());
             if gc.iter().all(|(v, b)| tc.get(v).is_some_and(|a| lam * b == mu * a)) && lam * g.c >= mu * t.c {
                 let gg = gcd(lam, mu).max(1);
@@ -193,16 +189,12 @@ fn trivially_wraps_not(l: &L) -> bool {
     matches!(l.t.as_slice(), [(V::S(_), 1)]) && l.c == 0
 }
 
-/// No-wrap proofs (low, high) for `l`, when they exist.
 fn no_wrap(f: &[L], l: &L) -> Option<(String, String)> {
     if trivially_wraps_not(l) {
         return Some(("()1".into(), "()1".into()));
     }
     Some((prove(f, &lsub(&kz(I64MIN), l))?, prove(f, &lsub(l, &kz(I64MAX)))?))
 }
-
-
-// ── Projection (Fourier–Motzkin) ─────────────────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Pv {
@@ -237,8 +229,6 @@ fn norm(mut r: Row) -> Row {
     r
 }
 
-/// The facts over `New` variables that `rows` imply (exact rational
-/// elimination of every `Old` variable), or `None` when they contradict.
 fn project(mut rows: Vec<Row>) -> Option<Vec<Row>> {
     const CAP: usize = 400;
     loop {
@@ -251,7 +241,6 @@ fn project(mut rows: Vec<Row>) -> Option<Vec<Row>> {
             }
         }
         rows.retain(|r| !r.0.is_empty());
-        // The Old variable with the fewest pairings.
         let olds: BTreeSet<Pv> = rows.iter().flat_map(|r| r.0.keys().filter(|k| matches!(k, Pv::Old(_))).cloned()).collect();
         let Some(x) = olds.into_iter().min_by_key(|x| {
             let p = rows.iter().filter(|r| r.0.get(x).is_some_and(|a| *a > 0)).count();
@@ -289,8 +278,6 @@ fn project(mut rows: Vec<Row>) -> Option<Vec<Row>> {
     }
 }
 
-/// Per coefficient direction, only the tightest row (`a·x + c <= 0` with
-/// the largest `c`): the others follow from it.
 fn strongest(rows: Vec<Row>) -> Vec<Row> {
     let mut best: BTreeMap<BTreeMap<Pv, i128>, i128> = BTreeMap::new();
     for (m, c) in rows {
@@ -302,14 +289,12 @@ fn strongest(rows: Vec<Row>) -> Vec<Row> {
     best.into_iter().collect()
 }
 
-/// The candidate precondition one call site gives its callee.
 fn site_candidates(s: &Site) -> Vec<L> {
     let mut rows: Vec<Row> = s.facts.iter().map(|l| row_of(l, |v| Pv::Old(v.clone()))).collect();
     for (p, a, ok) in &s.args {
         if !*ok {
             continue;
         }
-        // New(s_p) - arg = 0.
         let mut r = row_of(a, |v| Pv::Old(v.clone()));
         for v in r.0.values_mut() {
             *v = -*v;
@@ -346,8 +331,6 @@ fn site_candidates(s: &Site) -> Vec<L> {
         .collect()
 }
 
-/// The postcondition every return entails, over the result slot, the
-/// slots the body never writes and its region parameters.
 fn infer_post(sk: &Skel, rets: &[Vec<L>]) -> Vec<L> {
     let Some(first) = rets.first() else { return Vec::new() };
     let (mut w, mut rb) = (BTreeSet::new(), BTreeSet::new());
@@ -380,7 +363,6 @@ fn infer_post(sk: &Skel, rets: &[Vec<L>]) -> Vec<L> {
     post
 }
 
-/// Does the site entail candidate `c` (callee terms)?
 fn site_entails(s: &Site, c: &L) -> bool {
     let reps = region_map(&s.facts, &s.args);
     let tr = |v: &V| -> Option<L> {
@@ -393,7 +375,6 @@ fn site_entails(s: &Site, c: &L) -> bool {
     tr_lin(&tr, c).is_some_and(|c2| entailed(&s.facts, &c2))
 }
 
-/// One procedure proven: its certificate stretch, or why not.
 #[allow(clippy::type_complexity)]
 fn prove_proc(skels: &BTreeMap<usize, Skel>, contracts: &BTreeMap<usize, Contract>, pos: usize) -> (Result<String, String>, Vec<Site>, Vec<Vec<L>>) {
     let sk = &skels[&pos];
@@ -449,7 +430,6 @@ pub fn certify_table(wasm: &[u8], anchors: &str) -> Result<Certified, String> {
         let Some(skels) = translate_table(&input, &mut table, &mut refused) else { continue };
         let entry = entry_points(&m, &exported, &table);
         let results = infer_contracts(&skels, &table, &entry);
-        // Drop what is not proven; prove the rest again without it.
         let failed: Vec<usize> = results.iter().filter(|(_, r)| r.is_err()).map(|(p, _)| *p).collect();
         if failed.is_empty() {
             let cert: Vec<String> = table.iter().map(|p| results[p].clone().unwrap_or_default()).collect();
@@ -462,8 +442,6 @@ pub fn certify_table(wasm: &[u8], anchors: &str) -> Result<Certified, String> {
     }
 }
 
-/// What the translation of a table reads: the module, each function's prim
-/// sites and heap parameters, and the allocator's index.
 struct Input<'a> {
     m: &'a lin::Module<'a>,
     sites: &'a BTreeMap<usize, BTreeSet<usize>>,
@@ -471,8 +449,6 @@ struct Input<'a> {
     alloc: u32,
 }
 
-/// Every table function's translation; `None` when one is refused (it
-/// leaves the table and the round starts again).
 fn translate_table(input: &Input<'_>, table: &mut BTreeSet<usize>, refused: &mut BTreeMap<usize, String>) -> Option<BTreeMap<usize, Skel>> {
     let mut skels = BTreeMap::new();
     let mut changed = false;
@@ -493,7 +469,6 @@ fn translate_table(input: &Input<'_>, table: &mut BTreeSet<usize>, refused: &mut
     (!changed).then_some(skels)
 }
 
-/// Entry points: exported, tabled, or called from outside the table.
 fn entry_points(m: &lin::Module<'_>, exported: &BTreeSet<usize>, table: &BTreeSet<usize>) -> BTreeSet<usize> {
     let mut entry: BTreeSet<usize> = exported.iter().copied().filter(|p| table.contains(p)).collect();
     let outside = m.bodies.iter().enumerate().filter(|(pos, _)| !table.contains(pos));
@@ -507,8 +482,6 @@ fn entry_points(m: &lin::Module<'_>, exported: &BTreeSet<usize>, table: &BTreeSe
     entry
 }
 
-/// A function's next contract: its inferred postcondition, and (unless it
-/// is an entry point or never called) the facts every call site entails.
 fn next_contract(skel: &Skel, rets: &[Vec<L>], sites: &[Site], pos: usize, entry: bool) -> Contract {
     let post = infer_post(skel, rets);
     let mine: Vec<&Site> = sites.iter().filter(|s| s.callee == pos).collect();
@@ -519,7 +492,6 @@ fn next_contract(skel: &Skel, rets: &[Vec<L>], sites: &[Site], pos: usize, entry
     Contract { pre: minimize(pre), post }
 }
 
-/// Drop what the rest implies (a bounded effort).
 fn minimize(mut pre: Vec<L>) -> Vec<L> {
     let mut i = 0;
     while i < pre.len() && pre.len() <= 48 && !past_deadline() {
@@ -535,8 +507,6 @@ fn minimize(mut pre: Vec<L>) -> Vec<L> {
 
 type Results = BTreeMap<usize, Result<String, String>>;
 
-/// Contracts to a fixpoint (at most 8 rounds); each function's result
-/// under the last.
 fn infer_contracts(skels: &BTreeMap<usize, Skel>, table: &BTreeSet<usize>, entry: &BTreeSet<usize>) -> Results {
     let mut contracts: BTreeMap<usize, Contract> = BTreeMap::new();
     let mut results = BTreeMap::new();
@@ -566,7 +536,6 @@ fn infer_contracts(skels: &BTreeMap<usize, Skel>, table: &BTreeSet<usize>, entry
     results
 }
 
-/// ALMIDE_LIN_DEBUG: each round's results, call sites and preconditions.
 fn debug_round(round: usize, results: &Results, sites: &[Site], next: &BTreeMap<usize, Contract>) {
     if !almide_base::env::flag("ALMIDE_LIN_DEBUG") {
         return;
@@ -583,7 +552,6 @@ fn debug_round(round: usize, results: &Results, sites: &[Site], next: &BTreeMap<
     }
 }
 
-/// wasmparser's operator, through anchor-check's re-export.
 mod wasmparser_op {
     pub use almide_anchor_check::lin::WasmOp::*;
 }

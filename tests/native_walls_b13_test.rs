@@ -1,7 +1,3 @@
-//! v1 walls, round 13 (family B): shapes the native render refused, now rendered,
-//! each checked against its expected output. The tuple folds also pin a hang: the
-//! fold counter was redefined in the loop and rendered as a shadowing local.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -151,8 +147,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn an_err_arm_bound_match_stays_in_its_fn_on_wasm() {
-    // The branch lift used to move this match into a helper, where the err
-    // arm returned from the helper: invalid Rust on one leg, a trap on wasm.
     assert_eq!(run(G2, Some("wasm")), "ok 10\nerr empty path\n");
 }
 

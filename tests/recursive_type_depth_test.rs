@@ -1,22 +1,3 @@
-//! #4249 / #4250 / #4251 / #4252 — values of a recursive type, on both legs.
-//!
-//! - #4251: a record that reaches itself through an `Option`, a tuple, a
-//!   generic parameter or another record emitted a Rust struct with no
-//!   indirection (E0072), so native refused programs wasm ran. Every field
-//!   that closes a cycle of the type graph is an `AlmideBox` now.
-//! - #4249: a self tail call whose argument is a field of the matched value
-//!   cloned the whole value every iteration on native — O(n²) and, with a
-//!   recursive clone, a stack overflow at 200 000 levels where wasm answered.
-//! - #4250: `==`, a map key, a set member and the interpolated literal form
-//!   of a 200 000-deep value recursed once per level (native, and wasm for
-//!   the list payload and the generic tree).
-//! - #4252: dropping such a value recursed once per level (wasm through an
-//!   `Option` or a variant's record, both legs through a `List`).
-//!
-//! Each program runs on BOTH legs; they must print the same bytes, and those
-//! bytes are the answer below. The depth is the issues' 200 000 — far past
-//! what one frame per level fits in the 8 MiB stack either leg has.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -45,7 +26,6 @@ fn run_leg(name: &str, src: &str, wasm: bool) -> String {
     String::from_utf8_lossy(&out.stdout).trim_end().to_string()
 }
 
-/// Run on both legs; they must print the same bytes, and that is the answer.
 fn run_both(name: &str, src: &str) -> String {
     let native = run_leg(name, src, false);
     let wasm = run_leg(name, src, true);
@@ -53,10 +33,6 @@ fn run_both(name: &str, src: &str) -> String {
     native
 }
 
-/// #4251: every record shape that closes a cycle builds natively and
-/// prints what wasm prints — through `Option`, through a variant holding a
-/// record, through a tuple inside an `Option`, through a generic parameter,
-/// across two records, and through a `Map` value.
 #[test]
 fn a_record_that_reaches_itself_builds_on_both_legs() {
     let src = r#"type T = { v: Int, left: T?, right: T? }
@@ -111,10 +87,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// #4249: a self tail call on a field of the matched value walks 200 000
-/// levels in a loop on both legs — a variant payload, a record payload
-/// field, and an `Option` field (the sum reads a second field of the same
-/// binder, after the field that moves on).
 #[test]
 fn a_tail_walk_over_a_match_bound_field_is_a_loop() {
     let src = r#"type L = | Cons(Int, L) | Nil
@@ -136,10 +108,6 @@ effect fn main() -> Unit = {
     assert_eq!(run_both("tail_walk", src), "200000 200000 19999900000");
 }
 
-/// #4250: `==` (equal, unequal near the far end, unequal by length), a map
-/// key, a set member and the interpolated form of 200 000-deep values — the
-/// self-recursive variant, a record chain through `Option`, a `List`
-/// payload, and a generic tree that is deep in its FIRST field.
 #[test]
 fn a_deep_value_compares_hashes_and_displays_on_a_bounded_stack() {
     let src = r#"type L = | Cons(Int, L) | Nil
@@ -174,10 +142,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// #4250: a deep value displayed where its text is NOT the last of its
-/// parent's — a left-deep tree, a record whose list holds the next level
-/// beside a sibling, two deep values in one line, inside a list and a
-/// tuple — places every level where a shallow display would, on both legs.
 #[test]
 fn a_deep_value_displays_in_place_wherever_it_sits() {
     let src = r#"type Tree[A] = | Leaf | Node(Tree[A], A, Tree[A])
@@ -197,10 +161,6 @@ effect fn main() -> Unit = {
     assert!(out.starts_with("Node(Node(Node("), "{}", &out[..80]);
 }
 
-/// The native leg built, then run on a main-thread stack of `kib` KiB, so
-/// the verdict is the program's and not the host's default stack limit
-/// (#4676: a machine whose limit was large enough passed what another's
-/// overflowed).
 #[cfg(unix)]
 fn run_native_on_stack(name: &str, src: &str, kib: u32) -> String {
     let dir = std::env::temp_dir().join(format!("almd_rec_depth_{name}_stack_{}", std::process::id()));
@@ -221,11 +181,6 @@ fn run_native_on_stack(name: &str, src: &str, kib: u32) -> String {
     String::from_utf8_lossy(&out.stdout).trim_end().to_string()
 }
 
-/// #4252: a 200 000-deep value is dropped without one frame per level after
-/// its program has printed — through an `Option`, through a variant holding
-/// a record, through a `List`, across two records, and through a generic
-/// parameter. The native leg runs on a 1 MiB stack: a release of one frame
-/// per level needs tens of MiB at this depth.
 #[test]
 fn a_deep_value_drops_on_a_bounded_stack() {
     let src = r#"type O = { v: Int, next: O? }

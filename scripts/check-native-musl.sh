@@ -38,8 +38,15 @@ if [ "$selftest" = 1 ]; then
   expect fail "glibc target $gnu_target (dynamic binary)" 'not a static binary: .*dynamically linked' "NATIVE_MUSL_TARGET=$gnu_target"
   FIXTURE_SAVE="$FIXTURE"; FIXTURE="$forged"
   expect fail "forged expected.txt" 'expected \[forged line\]'
+  forgeries=3
+  if [ -d "$FIXTURE_SAVE/env" ]; then
+    cp "$FIXTURE_SAVE/expected.txt" "$forged/expected.txt"
+    echo "^forged line$" > "$forged/env/FORGED=1.txt"
+    expect fail "forged env/FORGED=1.txt" 'with FORGED=1 exit 0, no line matches \[\^forged line\$\]'
+    forgeries=4
+  fi
   FIXTURE="$FIXTURE_SAVE"; rm -rf "$forged"
-  [ "$fails" = 0 ] && { echo "PASS native-musl selftest: the gate refused 3/3 forged runs and accepted the genuine one"; exit 0; }
+  [ "$fails" = 0 ] && { echo "PASS native-musl selftest: the gate refused $forgeries/$forgeries forged runs and accepted the genuine one"; exit 0; }
   echo "FAIL native-musl selftest: $fails case(s) gave the wrong verdict"; exit 1
 fi
 
@@ -71,4 +78,20 @@ if [ "$rc" != 0 ] || [ "$actual" != "$expected" ]; then
   echo "::error::native-musl: the static $TARGET binary of $FIXTURE printed [$actual] (exit $rc), expected [$expected]"
   exit 1
 fi
+# A fixture may say what the same binary prints under one environment variable:
+# env/<NAME=VALUE>.txt holds one extended regex per line, each of which some
+# line of that run's output must match.
+for case_file in "$FIXTURE"/env/*.txt; do
+  [ -f "$case_file" ] || continue
+  setting="$(basename "$case_file" .txt)"
+  actual="$(env "$setting" "$out" 2>&1)"; rc=$?
+  while IFS= read -r want; do
+    if [ "$rc" != 0 ] || ! printf '%s\n' "$actual" | grep -Eq -- "$want"; then
+      echo "FAIL native-musl $name: with $setting exit $rc, no line matches [$want] in [$actual]"
+      echo "::error::native-musl: the static $TARGET binary of $FIXTURE run with $setting (exit $rc) printed no line matching [$want]"
+      exit 1
+    fi
+  done < "$case_file"
+  echo "ok   $name with $setting"
+done
 echo "PASS native-musl $name: $TARGET static binary built in ${secs}s ($(wc -c <"$out" | tr -d ' ') bytes) and printed the expected line"

@@ -1,5 +1,3 @@
-//! The MIR loop fusion uses the same callback analysis and sequencing rule
-//! as the nanopass emitter. Unknown callees never establish purity.
 use almide_codegen::pass_stream_fusion::Purity;
 use almide_ir::{IrExpr, IrProgram, fusion::{Stage, stages_mergeable}};
 use std::cell::RefCell;

@@ -1,15 +1,3 @@
-//! The http call handle on the WASI 0.3 component (ADR-0023 §4.3, C-366):
-//! the p3 shim over wasi:http's async `send` answers what native's call core
-//! answers. The deterministic probes of spec/embedded_cross/http_call_handle_errs.almd
-//! — malformed limits and a closed local port, no live server — are built
-//! by the default `almide build --target wasm` (an http client op routes
-//! there), run on a stock wasmtime with `-S http`, and compared with the
-//! native run, stdout and exit code; the loopback behaviour (limits firing,
-//! cancel, the streamed read, drop) is tests/http_call_handle_test.rs's p3
-//! leg.
-//!
-//! The runtime floor is the pin policy's (wasmtime 46); below it the test
-//! skips, and under ALMIDE_EXPECT_TOOLS (CI) that is a failure.
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -21,7 +9,6 @@ fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// The installed wasmtime runs p3 components (the pin policy's floor, 46).
 fn wasmtime_runs_p3() -> bool {
     let Ok(o) = Command::new("wasmtime").arg("--version").output() else {
         assert!(std::env::var_os("ALMIDE_EXPECT_TOOLS").is_none(), "ALMIDE_EXPECT_TOOLS: wasmtime is not on PATH");
@@ -37,8 +24,6 @@ fn wasmtime_runs_p3() -> bool {
     true
 }
 
-/// stdout, the exit code and stderr, under a 120 s cap per run (a read that
-/// never returns becomes a named failure, not a cancelled job).
 fn observe(mut cmd: Command, what: &str) -> (String, Option<i32>, String) {
     cmd.stdin(Stdio::null());
     let out = capped_run::output_capped(cmd, Duration::from_secs(120)).unwrap_or_else(|e| panic!("{what}: {e}"));
@@ -84,9 +69,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// C-004: an http-bodied callback in the fan mapper heads follows the
-/// capability, not the mapper — it builds into the same component an
-/// `http.get` alone does, and answers what native answers.
 #[test]
 fn an_http_bodied_fan_mapper_runs_alike_on_native_and_the_p3_component() {
     if !wasmtime_runs_p3() {

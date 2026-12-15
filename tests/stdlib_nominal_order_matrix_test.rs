@@ -1,37 +1,10 @@
-//! Ordering / equality matrix over every stdlib-owned nominal type (#3755).
-//!
-//! `list.min` over an opaque `mod type` String newtype type-checked, the
-//! wasm leg ran it and ordered the values by content, and the native build
-//! died in rustc (`Ord is not satisfied`). The native leg renders an opaque
-//! `mod type X = String` as a newtype that derived only `PartialEq`, and a
-//! runtime-backed type (`http.HttpRequest`, `http.HttpResponse`) has no
-//! declaration, so the checker's orderability walk found nothing to refuse.
-//!
-//! The rule this pins: for each type and each order- or equality-sensitive
-//! operation, either `almide check` refuses the program, or the program
-//! builds and runs on native. A program that also passes
-//! `almide check --target wasm` must run on wasm and print the same as native.
-//! "Check passed, then the build failed" is the one outcome that is not allowed.
-//!
-//! The types are enumerated from their declarations, not from a hand list:
-//! the `STDLIB_OWNED_TYPES` registry (the builtin `Value`, the
-//! `RUNTIME_BACKED_TYPES` rows, and every bundled `type` declaration, which
-//! `runtime_backed_types_matrix` pins exactly), plus every `type` a bundled
-//! module declares, `mod type` newtypes included. Each type is also wrapped
-//! in an entry-file `local type` newtype. That makes sure the native derive
-//! a newtype gets follows its target: a newtype over an unordered type must
-//! not derive `Ord`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 use almide_lang::ast::{Decl, Visibility};
 
-/// `(module, type name, is an opaque newtype)` for every stdlib-owned type.
 fn stdlib_types() -> BTreeMap<(String, String), bool> {
     let mut out: BTreeMap<(String, String), bool> = BTreeMap::new();
-    // A generic declaration has no single element type to probe — whether a
-    // bundled module declares it or the owned-type table names it
-    // (`deque.Deque[A]`, `heap.Heap[A]`).
     let mut generic: std::collections::BTreeSet<(String, String)> = Default::default();
     for module in almide_lang::stdlib_info::BUNDLED_MODULES {
         let Some(source) = almide_lang::stdlib_info::bundled_source(module) else { continue };
@@ -66,7 +39,6 @@ fn stdlib_types() -> BTreeMap<(String, String), bool> {
     out
 }
 
-/// One operation over `xs: List[T]`, as a `Bool`-returning body.
 const OPS: &[(&str, &str)] = &[
     ("min", "option.is_some(list.min(xs))"),
     ("max", "option.is_some(list.max(xs))"),
@@ -75,10 +47,6 @@ const OPS: &[(&str, &str)] = &[
     ("lt", "list.any(list.zip(xs, xs), ((a, b)) => a < b)"),
     ("eq", "list.any(list.zip(xs, xs), ((a, b)) => a == b)"),
     ("set", "list.any(xs, (x) => set.contains(set.from_list(xs), x))"),
-    // The equality-only list ops: no Set or Map type appears, so the
-    // Set-element / Map-key sweeps never see the element (an HttpRoute holds
-    // a handler closure — `list.dedup(routes)` passed check, rustc refused
-    // `HttpRoute: PartialEq`).
     ("contains", "list.any(xs, (x) => list.contains(xs, x))"),
     ("index_of", "list.any(xs, (x) => option.is_some(list.index_of(xs, x)))"),
     ("dedup", "list.len(list.dedup(xs)) > 0"),
@@ -86,17 +54,12 @@ const OPS: &[(&str, &str)] = &[
     ("unique_by", "list.len(list.unique_by(xs, (x) => x)) > 0"),
 ];
 
-/// Entry-file element types probed beside the stdlib ones: the user-written
-/// shape the stdlib's fn-holding types share (a record with a function
-/// field), so a stdlib type is held to exactly what a user type is.
 const LOCAL_TYPES: &[(&str, &str)] = &[("FnRec", "local type FnRec = { f: (Int) -> Int }")];
 
 struct Cell {
     label: String,
     import: String,
-    /// Entry-file declarations the cell needs (the wrapping newtype).
     decls: String,
-    /// The element type as spelled in the probe.
     elem: String,
     body: String,
 }
@@ -137,17 +100,10 @@ fn cells() -> Vec<Cell> {
     cells
 }
 
-/// The compiler under test: CI's release build when `ALMIDE_BIN` names it,
-/// else the test-profile binary. The matrix spawns one `almide check` per
-/// cell per target (1277 processes over 780 cells on 2026-11-03), and the
-/// unoptimized binary checks a cell in 0.68 s (1.54 s for `--target wasm`)
-/// against the release build's 0.15 s (0.36 s): measured on 4 cores, the
-/// check phase was 341 s of the test's 360 s.
 fn almide() -> Command {
     Command::new(std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string()))
 }
 
-/// The program for a set of cells: one probe fn each, all called from `main`.
 fn program(cells: &[&Cell]) -> String {
     let imports: BTreeSet<&str> = cells.iter().map(|c| c.import.as_str()).filter(|i| !i.is_empty()).collect();
     let decls: BTreeSet<&str> = cells.iter().map(|c| c.decls.as_str()).filter(|d| !d.is_empty()).collect();
@@ -177,7 +133,6 @@ fn write(dir: &std::path::Path, name: &str, src: &str) -> std::path::PathBuf {
     file
 }
 
-/// `almide check` on one cell, optionally with `--target wasm`.
 fn checks(dir: &std::path::Path, idx: usize, cell: &Cell, wasm: bool) -> bool {
     let file = write(dir, &format!("c{idx}_{}.almd", if wasm { "w" } else { "n" }), &program(&[cell]));
     let mut c = almide();
@@ -205,7 +160,6 @@ fn run(file: &std::path::Path, wasm: bool) -> (bool, String, String) {
 #[test]
 fn every_stdlib_nominal_type_is_refused_or_builds_on_both_legs() {
     let types = stdlib_types();
-    // The enumeration must reach the shapes this bug lives in.
     assert!(types.values().any(|opaque| *opaque), "no opaque `mod type` newtype enumerated");
     assert!(
         !almide_lang::stdlib_info::RUNTIME_BACKED_TYPES.is_empty(),
@@ -213,14 +167,9 @@ fn every_stdlib_nominal_type_is_refused_or_builds_on_both_legs() {
     );
 
     let dir = tempfile::tempdir().expect("scratch");
-    // Every cell on a full run; the CI slice (ALMIDE_CI_SLICE) of them
-    // otherwise, keyed by the cell's label. The two "the matrix is not
-    // malformed" floors below are over the whole matrix, so a slice (which may
-    // land only on refused cells) judges them only on a full run.
     let cells = almide_corpus::select(cells(), "stdlib_nominal_order_matrix", |c| {
         format!("tests/stdlib_nominal_order_matrix_test.rs#{}", c.label)
     });
-    // Check every cell on both targets, in parallel.
     let verdicts: Vec<(bool, bool)> = std::thread::scope(|s| {
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
         let chunk = cells.len().div_ceil(workers);
@@ -251,9 +200,6 @@ fn every_stdlib_nominal_type_is_refused_or_builds_on_both_legs() {
     assert!(!full || !accepted.is_empty(), "every cell refused — the probe programs are malformed");
     assert!(!full || !wasm_ok.is_empty(), "no cell passes `check --target wasm` — the cross-leg half compares nothing");
 
-    // Every check-accepted cell must build and run on native. Run them all as
-    // one program. On failure, bisect to the cells rustc refused, so the
-    // report names them.
     let all = write(dir.path(), "native_all.almd", &program(&accepted));
     let (ok, _, _) = run(&all, false);
     if !ok {
@@ -273,7 +219,6 @@ fn every_stdlib_nominal_type_is_refused_or_builds_on_both_legs() {
         );
     }
 
-    // The wasm-accepted cells run on wasm and print what native prints.
     let w = write(dir.path(), "wasm_all.almd", &program(&wasm_ok));
     let (nok, nout, nerr) = run(&w, false);
     assert!(nok, "native run of the wasm-accepted cells failed: {nerr}");
@@ -282,8 +227,6 @@ fn every_stdlib_nominal_type_is_refused_or_builds_on_both_legs() {
     assert_eq!(nout, wout, "native and wasm disagree on the wasm-accepted cells");
 }
 
-/// The fuzz repro, and the order the two legs now share: an opaque
-/// String newtype orders by its content (byte order), on both legs.
 #[test]
 fn opaque_string_newtypes_order_by_content_on_both_legs() {
     const SOURCE: &str = r#"import html

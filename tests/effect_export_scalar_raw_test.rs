@@ -1,8 +1,3 @@
-//! #4376 (C-451) on the shipped artifact: `almide build --target wasm`
-//! of spec/wasm_host_js/effect_export_scalar.almd, invoked export by export
-//! with the stock wasmtime CLI. A scalar `effect fn` export prints its value
-//! (it printed a Result block address before), and an `err` traps with its
-//! message on stderr and a failing exit.
 use std::process::Command;
 
 fn almide() -> String {
@@ -11,7 +6,6 @@ fn almide() -> String {
 
 fn have_wasmtime() -> bool {
     let ok = Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success());
-    // In CI a missing tool is a failure, never a silent pass (#985).
     assert!(ok || std::env::var("CI").as_deref() != Ok("true"), "wasmtime is not on PATH in CI");
     ok
 }

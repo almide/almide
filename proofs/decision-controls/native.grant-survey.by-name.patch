@@ -3,11 +3,11 @@
 diff --git a/src/native_grant.rs b/src/native_grant.rs
 --- a/src/native_grant.rs
 +++ b/src/native_grant.rs
-@@ -221,6 +221,7 @@
- /// transitive package that declares that name, is not covered.
+@@ -174,6 +174,7 @@ fn native_fns(file: &Path) -> Option<(Vec<(String, usize)>, Vec<(String, String,
+ 
  fn is_granted(proj: &Project, fd: &FetchedDep) -> bool {
      proj.native_grants.iter().any(|(_, g)| g.covers(&proj.dependencies, &fd.origin))
 +        || proj.native_grants.iter().any(|(entry, _)| *entry == fd.pkg_id.name)
  }
  
- /// `to` written relative to `from` (both absolute), `..` per step up.
+ fn relative_to(from: &Path, to: &Path) -> PathBuf {

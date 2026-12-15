@@ -1,13 +1,3 @@
-//! E016 reaches a call through a generic wrapper (#4796, the program half).
-//!
-//! `fn uniq[A](xs: List[A]) -> List[A] = list.unique(xs)`: the equality
-//! `list.unique` needs is checked where it is called, where `A` is still a
-//! type variable, so `uniq` over a list of functions passed check and then
-//! failed to build. The compare is now a requirement the wrapper carries to
-//! its concrete calls, as the Secret rule (#4239) already carried it. The
-//! stdlib's own wrappers (`deque.unique`) are checked in another pass, so
-//! their requirement needs the stdlib-wide table #4796 tracks.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -62,10 +52,6 @@ effect fn main() -> Unit = {
     );
     assert!(ok, "check refused it:\n{text}");
 }
-
-// The stdlib half (#4796, owner ruling 2026-11-17, option B): the
-// self-hosted wrappers declare `[A: Eq]` and the built-in Eq is admitted by
-// structure, as `[A: Ord]` is (#4758).
 
 #[test]
 fn deque_unique_over_a_function_holding_record_is_e016() {

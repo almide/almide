@@ -1,7 +1,3 @@
-//! #3121 / #3084: shapes the MIR rung used to refuse, which the structural leg
-//! already served — the C-132 err carrier's call sites and raises, a Unit
-//! effect fn's raising `if`, and a nested `mut`-param call after call operands.
-
 fn assert_all_lower(name: &str, src: &str) {
     let dump = almide_mir::pipeline::debug_dump_mir(src)
         .unwrap_or_else(|e| panic!("{name}: did not reach the MIR lowering: {e:?}"));
@@ -10,9 +6,6 @@ fn assert_all_lower(name: &str, src: &str) {
 
 #[test]
 fn err_carrier_raise_and_call_sites_lower() {
-    // `check(v)!` inside a can-err `mut`-param fn raises `err((e, s))!`, a match
-    // over an err literal; `forward` re-raises a carrier call's err; `main`
-    // consumes the carrier through `??` and `match`.
     assert_all_lower(
         "err-carrier",
         "effect fn check(v: Int) -> Int = {\n  guard v >= 0 else err(\"negative\")\n  v\n}\n\
@@ -36,8 +29,6 @@ fn unit_effect_fn_raising_if_lowers() {
 
 #[test]
 fn nested_mut_call_after_call_operands_lowers() {
-    // The inner call's write-back block follows two call operands; they are
-    // bound first, in order, so they still run before it.
     assert_all_lower(
         "hoisted-args",
         "fn arg(s: List[Int], i: Int) -> Int = list.get(s, i) ?? 0\n\
@@ -48,9 +39,6 @@ fn nested_mut_call_after_call_operands_lowers() {
 
 #[test]
 fn unit_main_guard_err_keeps_its_error_exit() {
-    // A Unit `main`'s raise is its error exit, not a value: the known-constructor
-    // reduction must leave it to the abort-line rewrite. Reducing it once let the
-    // native render drop the err arm and exit 0.
     let src = "effect fn main() -> Unit = {\n  let n = string.len(\"\")\n  guard n >= 1 else err(\"guard tripped\")\n  println(\"unreachable\")\n}\n";
     if let Ok(code) = almide_mir::pipeline::try_render_rust_source(src) {
         assert!(code.contains("guard tripped"), "the err exit vanished from the render:\n{code}");

@@ -1,3 +1,5 @@
+// @module(description = "arbitrary-precision integers", effects = "pure")
+//
 // bigint — arbitrary-precision integers (R-L1-03, R-bigint-01), in pure Almide.
 //
 // A BigInt is a sign and a magnitude. The magnitude is a little-endian list of

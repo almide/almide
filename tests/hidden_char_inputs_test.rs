@@ -1,7 +1,3 @@
-//! #4820: two inputs skipped the hidden-character refusals — an AST `.json`
-//! entry ran with a raw U+202E in a string, and a dependency's `almide.toml`
-//! holding one was read (its error swallowed) while the root's is refused.
-
 use std::process::Command;
 
 const RLO: char = '\u{202E}';

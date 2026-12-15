@@ -1,16 +1,4 @@
-//! The `${xs}` repr cells (#4006): `list.__to_string_{int,float,bool,str}` in
-//! stdlib/list.almd, each an `@intrinsic` over runtime/rs/src/list.rs and each
-//! the generic the self-hosted `list.to_string*` body of its element type
-//! specializes, so the certified native render serves an interpolated list
-//! from the declared floor.
-//!
-//! The family's completeness rule: one cell per lane-scalar element type (Int,
-//! Float, Bool) and String — the element types whose list is a flat native
-//! `Vec`. A list of any other element (a nested list, an Option, a tuple)
-//! renders through its own self-hosted body and has no cell, on purpose.
-
 const CELLS: &[(&str, &str, &str)] = &[
-    // (cell, the self-hosted body that specializes it, its call name)
     ("int", "list_to_string", "list.to_string"),
     ("float", "list_to_string_f", "list.to_string_f"),
     ("bool", "list_to_string_b", "list.to_string_b"),
@@ -61,7 +49,6 @@ const PROGRAM: &str = r#"fn main() -> Unit = {
 }
 "#;
 
-/// What v0, the certified native render and wasm print (measured on all three).
 const EXPECTED: &str = "[1, -2, 9223372036854775807] [1, 2.5, -0, 0.1, 100] [true, false] [\"a\", \"q\\\"t\", \"back\\\\slash\", \"nl\\nx\", \"tab\\tx\", \"cr\\rx\", \"ü\"] []\n\
 [1, -2, 9223372036854775807]\n\
 [1, 2.5, -0, 0.1, 100]\n\
@@ -89,7 +76,7 @@ fn both_backends_print_every_cell_identically() {
     assert_eq!(String::from_utf8_lossy(&native.stdout), EXPECTED, "native");
     let wasm = std::process::Command::new(bin).args(["run", "--target", "wasm"]).arg(&src).output().unwrap();
     if String::from_utf8_lossy(&wasm.stderr).contains("wasmtime") && !wasm.status.success() {
-        return; // no wasm runner on this host
+        return;
     }
     assert!(wasm.status.success(), "wasm: {}", String::from_utf8_lossy(&wasm.stderr));
     assert_eq!(String::from_utf8_lossy(&wasm.stdout), EXPECTED, "wasm");

@@ -1,14 +1,3 @@
-//! `list.sort` / `min` / `max` / `sort_by` order Bytes, Result and Unit
-//! elements on wasm the way native's derived `Ord` does, instead of walling
-//! with E082 `list-cmp-elem:<ty>` (found next to #3588):
-//! - Bytes is `Vec<u8>`: unsigned byte-lexicographic, and a strict prefix
-//!   sorts first.
-//! - Result derives `Ok < Err`, then the active side's payload.
-//! - Unit values are all equal, so a stable sort keeps the input order.
-//!
-//! Each program runs on both legs and must print the same lines. The nested
-//! shapes (Result inside Option, Result of Result) reach the compare through
-//! its recursion.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn main() -> Unit = {

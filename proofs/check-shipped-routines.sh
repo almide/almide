@@ -81,7 +81,7 @@ def example(name, m):
     if "free" in r:
         goals.append(f"sdecode_bytes free_naming {zl(r['free'][1])} = Some (free_body 48, no_roles)")
     if "alloc" in r:
-        goals.append(f"alloc_verdict ({ex}) {zl(r['alloc'][1])} = Some (alloc_body 48, [h;h;h;h], true)")
+        goals.append(f"alloc_verdict ({ex}) {zl(r['alloc'][1])} = Some (alloc_body 48, [h;h;h;h;h;h], true)")
         ev.append("h")
     if not goals:
         return None

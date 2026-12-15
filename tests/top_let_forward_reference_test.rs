@@ -1,15 +1,3 @@
-//! #3164: a top-level `let` that names a LATER top-level `let`, read by a
-//! function declared above both. Registration seeds the lets in source order,
-//! so the function used to read `PAIRS`'s seed `List[(String, Unknown)]`; its
-//! loop variable stayed partly Unknown and `run` / `build --release` panicked
-//! in `ConcretizeTypes` behind a green `almide check`.
-//!
-//! The spec fixtures (spec/lang/top_let_forward_reference_test.almd and its
-//! module twin) keep their initializers literal, because the v1 lowering walls
-//! a heap global with a COMPUTED initializer; this net runs the computed chain
-//! — the issue's own shape, `let TEXT = greet(..)` read through a list of
-//! pairs — on every leg, from a scratch directory outside the spec corpus.
-
 use std::path::PathBuf;
 use std::process::Command;
 

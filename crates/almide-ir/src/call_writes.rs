@@ -1,27 +1,3 @@
-//! #4476 — what evaluating an operand may write, the CALLS it makes included.
-//!
-//! An operand sequence is evaluated left to right, by value (ALS-E26, C-258),
-//! and a `mut` argument names a PLACE that the call writes once every operand
-//! has been evaluated (C-132): `list.push(g.xs, reset())` pushes into the
-//! `g.xs` that `reset()` left behind, which is what native runs. Both rules
-//! need to know which variables a later operand can write. Reading the
-//! operand's own statements (`almide_ir::collect_assigned_vars`) misses every
-//! write a CALLED fn makes: `reset()` that reassigns the module-level `g`.
-//! On the wasm leg that write released the block an earlier operand had
-//! already read, so the call then read or wrote freed memory.
-//!
-//! [`CallWrites`] answers the question per variable table (the entry program,
-//! or one module): a fn's writes are the module-level variables its body
-//! assigns or mutates through a `mut` argument, plus those of every fn it
-//! calls or names (`FnRef`), to a fixpoint. A call through a closure value can
-//! run any lambda, or any fn named as a value, so it writes the union of all
-//! of them.
-//!
-//! [`hoist_operands_before_mut_places`] applies the place rule: when another
-//! operand of a call may write the root of a `mut` place argument, every
-//! other operand is bound first, in source order, and the place stays where
-//! it is. The write then lands in the place's current value, on every leg.
-
 use crate::visit::{walk_expr, walk_stmt, IrVisitor};
 use crate::visit_mut::{walk_expr_mut, IrMutVisitor};
 use crate::*;
@@ -77,9 +53,6 @@ pub struct CallWrites<'a> {
     any_call: HashSet<u32>,
 }
 
-/// The direct writes of an expression: assignment targets, and the roots of
-/// the places `mut` arguments name. Lambda bodies are walked too; a caller
-/// that does not run a lambda leaves it out itself.
 struct Direct<'a> {
     module: Option<Sym>,
     user: &'a MutPositions,
@@ -170,8 +143,6 @@ impl<'a> CallWrites<'a> {
                 lambda_writes: HashSet::new(),
             };
             d.visit_expr(&f.body);
-            // A lambda may run after its frame is gone, so its writes to the
-            // frame's own vars (C-319 cells) count for a closure call too.
             any_call.extend(d.lambda_writes.iter().copied());
             let writes: HashSet<u32> = d.writes.intersection(&globals).copied().collect();
             any_call.extend(writes.iter().copied());
@@ -268,8 +239,6 @@ impl<'a> CallWrites<'a> {
     }
 }
 
-/// An operand that may stay where it is when the others are bound: it
-/// evaluates nothing and reads nothing a write could change.
 fn stays(e: &IrExpr) -> bool {
     matches!(
         e.kind,
@@ -289,19 +258,10 @@ struct Hoister<'a, 'b> {
     writes: &'b CallWrites<'a>,
     vars: &'b mut VarTable,
     changed: bool,
-    /// The walked fn's own `mut` params. A raise in such a fn hands every one
-    /// of them back to the caller (`mut_param_err_carry`), so an operand that
-    /// can raise reads them: it is bound before a call writes one in place.
-    /// Left where it was, the place was copied ahead of the operand and the
-    /// write landed in the copy (#4668).
     raise_reads: HashSet<VarId>,
-    /// Bind only the operands of `r.f = v`, `xs[i] = v` and `m[k] = v`
-    /// statements, never a call's ([`hoist_operands_before_own_places`]).
     own_places_only: bool,
 }
 
-/// Can evaluating `e` propagate an err out of the fn — a `!` / `?` outside
-/// any lambda?
 fn can_raise(e: &IrExpr) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
@@ -319,7 +279,6 @@ fn can_raise(e: &IrExpr) -> bool {
     s.0
 }
 
-/// The `mut` params of `f`, as variables.
 fn mut_param_vars(f: &IrFunction) -> HashSet<VarId> {
     f.mutated_params.iter().filter_map(|&i| f.params.get(i).map(|p| p.var)).collect()
 }
@@ -455,7 +414,8 @@ impl IrMutVisitor for Hoister<'_, '_> {
         let IrExprKind::Call { args, .. } = &mut e.kind else { return };
         let mut binds = Vec::new();
         for (j, a) in args.iter_mut().enumerate() {
-            if !is_place(j) && !stays(a) {
+            let unwritten_read = matches!(&a.kind, IrExprKind::Var { id } if !written.contains(&id.0));
+            if !is_place(j) && !stays(a) && !unwritten_read {
                 bind_first(self.vars, "__arg_before_mut_place", a, &mut binds);
             }
         }

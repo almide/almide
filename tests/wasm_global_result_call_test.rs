@@ -1,9 +1,3 @@
-//! #4115: on wasm, a module global passed straight into the call that is a
-//! function's result was planned as a frame-tail move (a once-used local is
-//! dead there) and left empty for every later reader; native was correct and
-//! both legs exited 0. A global outlives the frame, so it never moves there.
-//! The callee forwards the global to a stdlib fn wasm runs from a bundled
-//! Almide body, which is what put the call on the move plan.
 use std::process::Command;
 
 const SOURCE: &str = r#"var arena = bytes.from_list([1, 2, 3])

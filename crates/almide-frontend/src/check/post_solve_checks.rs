@@ -1,26 +1,52 @@
-// The post-solve validation passes on `Checker`. `include!`d by
-// post_solve_validation.rs (the 800-line file budget); it shares that
-// module's scope and imports.
-
 impl Checker {
-    /// Validate that all Map literal key types are hashable (post-solve).
-    /// ALS-C9 / E030: an order-sensitive combinator (`list.sort`/`min`/`max`,
-    /// `sort_by`'s key) needs an ORDERABLE element — the native runtime's
-    /// `T: Ord` bound. A bare Float element is fine (it routes to the `_float`
-    /// twins); a Map/Set/Fn element — or Float NESTED inside a compound — has
-    /// no order, and previously check accepted it while native rustc rejected
-    /// the monomorph ("AlmideMap: Ord is not satisfied" — the check-vs-build
-    /// gap, fuzz seed-20260718 index 629).
+    fn validate_literal_patterns(&mut self) {
+        for site in std::mem::take(&mut self.deferred_literal_patterns) {
+            let matched = resolve_ty(&site.matched, &self.uf);
+            if types::is_inference_var(&matched).is_some() || matches!(matched, Ty::Unknown | Ty::Never | Ty::Union(_)) {
+                continue;
+            }
+            let known = self.env.resolve_named(&matched);
+            let Some((literal, shown)) = literal_pattern_type(&site.literal) else { continue };
+            let fits = match literal {
+                Ty::Int => int_type_range(&known).is_some(),
+                Ty::Float => matches!(known, Ty::Float | Ty::Float32 | Ty::Float64),
+                ref other => known == *other,
+            };
+            if !fits {
+                let mut diag = err(
+                    format!("type mismatch in match pattern: the value is {} but the literal {} is {}", matched.display(), shown, literal.display()),
+                    literal_pattern_hint(&known, &matched, &literal, &shown),
+                    format!("pattern {}", shown),
+                ).with_code("E001");
+                if let Some(s) = site.span {
+                    diag.file = self.source_file.clone();
+                    diag.line = Some(s.line);
+                    diag.col = Some(s.col);
+                    if s.end_col > s.col { diag.end_col = Some(s.end_col); }
+                }
+                self.diagnostics.push(diag);
+                continue;
+            }
+            if let Some((expr_id, raw, negated)) = int_literal_chain(&site.literal) {
+                self.deferred_int_overflow_checks.push(IntOverflowSite {
+                    expr_id, raw, negated, context_ty: Some(known), span: site.span,
+                });
+            } else if let Some((expr_id, value)) = float_literal_chain(&site.literal)
+                && value.is_finite() && (value as f32).is_infinite()
+            {
+                self.deferred_float_overflow_checks.push(FloatOverflowSite {
+                    expr_id, value, context_ty: Some(known), span: site.span,
+                });
+            }
+        }
+    }
+
     fn validate_ord_elem_types(&mut self) {
         use std::collections::HashSet;
         let mut reported: HashSet<String> = HashSet::new();
         let checks = std::mem::take(&mut self.deferred_ord_elem_checks);
         for (subject_ty, span, fn_name) in checks {
-            // The ORDERED type itself: the binding of the runtime's `Ord`-bounded
-            // parameter (`capability_bounds`), not the list holding it.
             let elem = resolve_ty(&subject_ty, &self.uf);
-            // An unresolved slot is E025's business; a BARE Float rides the
-            // `_float` twins.
             if matches!(elem, Ty::Unknown | Ty::TypeVar(_) | Ty::Float) {
                 continue;
             }
@@ -36,19 +62,9 @@ impl Checker {
         }
     }
 
-    /// E030 for `ty_name`, which has no order, at a call to `fn_name`: the
-    /// one diagnostic every ordering requirement reports — the runtime's
-    /// `Ord`-bounded intrinsics (`list.max`) and a declared `[A: Ord]` bound
-    /// (`deque.max`, `heap.new`, a user's own generic) alike (#4758).
     pub(crate) fn unordered_diag(ty_name: &str, fn_name: &str, span: Option<crate::ast::Span>) -> Diagnostic {
         let mut diag = err(
             format!("type '{}' has no ordering — cannot be used with {}", ty_name, fn_name),
-            // Adjacent literals, not one line with the source indentation baked
-            // into it (#2167): the hint used to render with 18-space runs where
-            // its line breaks had been. It must also name the DERIVE — a record
-            // or variant orders, but only when it declares `: Ord` (#1521), and a
-            // reader whose record was rejected for exactly that reason was being
-            // told records are fine.
             concat!(
                 "Ordering needs Int, Bool, String or Float, or a tuple/list/Option of those. ",
                 "A record or variant orders too \u{2014} by field declaration order, by case ",
@@ -67,13 +83,6 @@ impl Checker {
         diag
     }
 
-    /// E029: every `Ty::Named` mentioned in an ANNOTATION must be a declared
-    /// type. An undeclared name flowed through unification unconstrained
-    /// (`let xs: List[Inner] = []`) and compiled to a nonexistent Rust type
-    /// (E0412/E0425) — check accepted, build failed (the acceptance-parity
-    /// gap, differential-fuzz seed 20260718 index 940's mutated-away `type`
-    /// declaration). Generic params are immune: resolve_type_expr turns an
-    /// in-scope generic into `Ty::TypeVar` at annotation time, never `Named`.
     fn validate_unknown_named_types(&mut self) {
         use std::collections::HashSet;
         fn collect_named(ty: &Ty, out: &mut Vec<Sym>) {
@@ -92,13 +101,6 @@ impl Checker {
                 Ty::Record { fields } | Ty::OpenRecord { fields } => {
                     for (_, f) in fields { collect_named(f, out); }
                 }
-                // A VARIANT's payload types are annotations too: an undeclared
-                // name in `type Tree = | Leaf(Payload)` flowed to codegen as a
-                // nonexistent Rust type (E0425) with check silent — the same
-                // acceptance-parity gap E029 closed for let/param/return
-                // positions (reference-port sweep finding, 2026-08-18). The
-                // variant's own name is in env.types by registration, so only
-                // dangling payload references survive the declared-name skip.
                 Ty::Variant { name: _, cases } => {
                     for c in cases {
                         match &c.payload {
@@ -116,8 +118,6 @@ impl Checker {
             }
         }
         let mut reported: HashSet<Sym> = HashSet::new();
-        // Names an E029 was actually emitted for (#2771): their held
-        // consequences are dropped, everything else held is released.
         let mut rooted: HashSet<Sym> = HashSet::new();
         let mut roots: Vec<Diagnostic> = Vec::new();
         let checks = std::mem::take(&mut self.deferred_unknown_type_checks);
@@ -128,26 +128,14 @@ impl Checker {
             let mut names = Vec::new();
             collect_named(&resolved, &mut names);
             for s in names {
-                // `Value` is the BUILT-IN dynamic type (json/codec surface) —
-                // nominal by name but never declared in env.types; so are the
-                // ADR-0001 clock types, which exist only in the checker (#3752).
-                // A builtin applied to the wrong count carries its E093 (#3408).
                 let clock = almide_lang::time_units::TIME_MODULES.iter().any(|(_, t)| *t == s.as_str());
                 if s.as_str() == "Value" || clock || self.env.types.contains_key(&s) || rooted.contains(&s) || !reported.insert(s) {
                     continue;
                 }
-                // Its qualified spelling already carries the root E029 (#3336).
                 if self.qualified_type_misses.contains(&s) {
                     rooted.insert(s);
                     continue;
                 }
-                // A runtime-backed stdlib nominal (`HttpRequest`, bare or
-                // `http.`-qualified) is a valid annotation whenever its owner
-                // module is in scope — the stdlib's own signatures use it, so
-                // the writer must be able to spell it too (#1053). Without the
-                // import, the generic "declare it" hint would be a dead end
-                // (the type can neither be declared nor selectively imported);
-                // name the one action that works instead.
                 if let Some(owner) = almide_lang::stdlib_info::runtime_backed_type_owner(s.as_str()) {
                     if self.env.import_table.is_module(owner) {
                         continue;
@@ -168,9 +156,6 @@ impl Checker {
                     roots.push(diag);
                     continue;
                 }
-                // #1590: the name IS declared — as a PROTOCOL. "unknown
-                // type" reads as a typo to the writer who declared it two
-                // lines up; name the actual boundary instead.
                 rooted.insert(s);
                 let diag = if self.env.protocols.contains_key(&s) {
                     let mut d = err(
@@ -192,37 +177,13 @@ impl Checker {
                 roots.push(diag);
             }
         }
-        // The root causes go ahead of this pass's body diagnostics — the
-        // errors their unknown types caused were emitted during inference,
-        // before this post-solve walk ran (#2771).
         let at = self.body_diag_start.min(self.diagnostics.len());
         self.diagnostics.splice(at..at, roots);
         self.release_type_cascade(&rooted);
     }
 
-    /// Post-solve #1051: warn when an interpolation segment holds a Result the
-    /// lowering will not auto-? — it prints the debug form (`ok(…)`/`err(…)`),
-    /// which is legal for debug output but a silent surprise when the writer
-    /// meant the payload (the classic shape: a can-err call bound inside a
-    /// lambda, then `"${resp}"`). Warning, not error: interpolating the
-    /// Result itself is how you debug one.
-    /// #1123 / ADR-0008 N+1: the switch. Every site the pre-switch
-    /// implementation auto-?'d is now a hard error — the value stays a Result:
-    ///   E041 — implicit propagation (un-annotated let/var, condition,
-    ///          value-pattern match subject, interpolation, assignment)
-    ///   E042 — must-use: a statement-position Result silently discarded
-    /// The checker still strips the Result in the TypeMap as RECOVERY (so one
-    /// error does not cascade into downstream mismatches), but a flagged
-    /// program never compiles. The try-replace appends `!` at the
-    /// expression's end — a zero-width insertion, so the migration stays a
-    /// mechanical apply (`almide check --json` + span apply).
     fn validate_implicit_propagation(&mut self) {
         let checks = std::mem::take(&mut self.deferred_implicit_prop_checks);
-        // One report per span. A leaf several sites reach (#2182: a `match`
-        // arm's value queued by the arm join AND by the statement or `-> Unit`
-        // tail that discards it) keeps its first entry, upgraded to must-use
-        // when any later entry says the value is discarded — E042 outranks
-        // E041, and the discarding position names itself.
         let mut order: Vec<(usize, usize)> = Vec::new();
         let mut by_span: std::collections::HashMap<(usize, usize), (Ty, ast::Span, &'static str, bool, bool)> =
             std::collections::HashMap::new();
@@ -248,12 +209,6 @@ impl Checker {
         for key in order {
             let Some((_, s, what, mechanical, must_use)) = by_span.remove(&key) else { continue };
             let mut d = if must_use {
-                // A TAIL position (the fn's tail, a guard's else) does not drop
-                // the value: the Result IS the fn's value, so its error leaves
-                // through the fn's own error channel — the propagation is real
-                // and merely unspelled (#2277: the old "silently dropped" text
-                // was false for a `-> Unit` effect callee, and read as "no
-                // Result is involved"). Only a statement position drops it.
                 let (discarded, hint) = match what {
                     "of this fn's tail value" => (
                         "the tail of this `-> Unit` effect fn is a Result (an effect call's error channel), and its error propagates implicitly — ADR-0008 spells every propagation",
@@ -282,25 +237,6 @@ impl Checker {
             d.line = Some(s.line);
             d.col = Some(s.col);
             d.end_col = Some(s.end_col);
-            // The insertion is attached only for a PLAIN CALL site — a
-            // compound RHS (pipe chains etc.) has a span that ends inside
-            // the expression, and a blind append corrupts the source
-            // (`x |>! f` — caught by the harness's try-apply gate).
-            // Tagged as a SUGGESTION, not machine-applicable (#1312):
-            // `!` is one of several legal consumptions of a Result
-            // (`??`, `?`, match on ok/err, `let _ =`), and picking
-            // propagation is a semantic decision about how this program
-            // handles failure. The span is exact, so the fix-it is
-            // offered and IDE/model-appliable — `almide fix` just won't
-            // choose for the author.
-            // And only when the span's text really ENDS the expression
-            // (#2250): a `Span` carries no end line, so a call whose `)` sits
-            // on a later line carries the span of its `(` alone, and a `!`
-            // inserted at that end column lands mid-call. A harness applying
-            // `suggestions[]` would corrupt the source, so a span whose text
-            // is not a closed call (or a bare name) — or that the source text
-            // cannot locate at all — gets the fix as display only, never as a
-            // position.
             if mechanical
                 && s.end_col > s.col
                 && self.source_slice(s).is_some_and(|text| Self::fix_anchor_ends_expression(&text))
@@ -311,12 +247,6 @@ impl Checker {
         }
     }
 
-    /// #2250: whether inserting `!` right after `slice` (a span's text on its
-    /// own line) appends to a whole expression. True for a call closed on
-    /// this line — ends in `)` with its parentheses balanced outside string
-    /// literals — and for a bare (possibly dotted) name. False for the lone
-    /// `(` a multi-line call carries as its span, and for any span that stops
-    /// inside the expression it names.
     pub(crate) fn fix_anchor_ends_expression(slice: &str) -> bool {
         let s = slice.trim_end();
         if s.is_empty() {
@@ -369,13 +299,6 @@ impl Checker {
                 self.diagnostics.push(diag);
             }
         }
-        // #598: the deferred queue only catches map LITERALS. Sweep the SOLVED
-        // type map for EVERY Map[K, V] — so the stdlib builder API
-        // (map.new/map.set/from_list/insert) gets the same authoritative
-        // unhashable-key rejection the literal already gets, in the frontend
-        // (identical on both targets). Previously an unhashable Float key built
-        // via map.from_list passed `check`, then on wasm SILENTLY collapsed
-        // distinct keys (len 2 → 1) or produced a [COMPILER BUG] invalid module.
         let map_keys: Vec<crate::types::Ty> = self.type_map.values()
             .filter_map(|t| match t {
                 crate::types::Ty::Applied(almide_lang::types::TypeConstructorId::Map, args) if args.len() == 2 =>
@@ -385,9 +308,6 @@ impl Checker {
             .collect();
         for key_ty in map_keys {
             let resolved = resolve_ty(&key_ty, &self.uf);
-            // Skip inference vars that never pinned down — that is the empty
-            // collection class, reported elsewhere; only fire on a CONCRETE
-            // unhashable key.
             if matches!(resolved, crate::types::Ty::Unknown | crate::types::Ty::TypeVar(_)) {
                 continue;
             }
@@ -401,12 +321,6 @@ impl Checker {
         self.validate_set_elem_types();
     }
 
-    /// The unhashable-Map-key diagnostic, coded by CAUSE (#1518: this error
-    /// used to carry no code at all, so `almide explain` and the coverage
-    /// gate never saw it). A key blocked by a FUNCTION anywhere in its type —
-    /// including a fn-typed field reached through a Named record, which the
-    /// bind-site E016 recursion does not expand — is E016's own class and
-    /// keeps its closure wording; every other blocker (Float, Map) is E058.
     fn unhashable_key_diag(env: &crate::type_env::TypeEnv, resolved: &crate::types::Ty, ty_name: &str, context: &str) -> Diagnostic {
         match env.hash_blocker(resolved) {
             Some("a function") => err(
@@ -423,52 +337,31 @@ impl Checker {
         }
     }
 
-    /// Reject empty-collection producers whose element type the program never
-    /// pins down (post-solve). The Rust/Swift rule: an empty `[]`/`[:]`/set whose
-    /// element type cannot be inferred from any surrounding context is a COMPILE
-    /// ERROR — not a slot codegen may silently default. Firing here, in the
-    /// frontend, makes the error identical on BOTH targets (Rust rustc would
-    /// reject `Vec::<_>::new()` with E0282; wasm carries no element type and used
-    /// to run — that cross-target asymmetry is what this closes). Observability is
-    /// irrelevant, exactly as in Rust/Swift: `for _ in []` is an error even though
-    /// the element is never read. Each `?A` that survived the whole-program solve
-    /// (against `self.uf`) had no inference source; a populated/annotated form
-    /// would have unified it the normal way and resolved clean here.
-    /// Post-solve range check for int literals that overflow `i64` (#626). The
-    /// effective type is the binding's declared type if one was recorded, else
-    /// the literal's resolved type, else a default `Int` (i64). A literal that
-    /// does not fit that type's range — and is not the negated `i64::MIN`
-    /// magnitude — would silently fold to 0 in codegen, so it is rejected (E024).
+    fn literal_number_type(&self, context: &Option<Ty>, literal: almide_lang::ast::ExprId) -> Option<Ty> {
+        let number = |t: Option<&Ty>| {
+            t.map(|t| resolve_ty(t, &self.uf)).filter(crate::check::solving::is_numeric_scalar)
+        };
+        let solved = number(self.type_map.get(&literal));
+        if solved.as_ref().is_some_and(|t| !matches!(t, Ty::Int | Ty::Float)) {
+            return solved;
+        }
+        number(context.as_ref()).or(solved)
+    }
+
     fn validate_int_overflow_literals(&mut self) {
         let checks = std::mem::take(&mut self.deferred_int_overflow_checks);
         for site in checks {
-            // Effective type: explicit binding annotation, else the literal's
-            // own resolved type, else default Int.
-            let eff = site.context_ty.clone()
-                .map(|t| resolve_ty(&t, &self.uf))
-                .or_else(|| self.type_map.get(&site.expr_id).map(|t| resolve_ty(t, &self.uf)))
+            let eff = self.literal_number_type(&site.context_ty, site.expr_id)
+                .filter(|t| int_type_range(t).is_some())
                 .unwrap_or(Ty::Int);
-            // Only a concrete integer context decides this; an unresolved/var or
-            // non-integer effective type is left to the normal checker.
-            let eff = match eff {
-                Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
-                | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64 => eff,
-                _ => Ty::Int, // fall back to the default Int context
-            };
             let hint = match classify_int_literal(&site.raw, &eff, site.negated) {
                 LiteralFit::Fits => continue,
-                // Not a magnitude overflow: no negative value is representable
-                // at all, so "use a smaller literal" is the wrong advice.
                 LiteralFit::Sign => format!(
                     "{} is unsigned — it has no negative values at all; drop the '-', \
                      or use the signed {} if the value can go below zero",
                     eff.display(),
                     signed_counterpart(&eff).unwrap_or("Int"),
                 ),
-                // State the range rather than referring to it. Rust puts it in
-                // a note on the same error, and it is the difference between a
-                // hint that can be acted on and one that sends the reader to go
-                // look up a constant.
                 LiteralFit::Magnitude => format!(
                     "{} would silently fold to 0 here; its range is {}, so use a literal \
                      within it, or model larger magnitudes as Float (lossy) or a parsed string",
@@ -476,9 +369,6 @@ impl Checker {
                     int_type_range(&eff).unwrap_or_else(|| "the type's".to_string()),
                 ),
             };
-            // Show the literal as WRITTEN — a bare `-` is part of what is out of
-            // range, and "literal '5' is out of range for UInt64" reads as a
-            // compiler bug when the source says `-5`.
             let shown = if site.negated { format!("-{}", site.raw) } else { site.raw.clone() };
             let mut diag = err(
                 format!("integer literal '{}' is out of range for {}", shown, eff.display()),
@@ -495,21 +385,10 @@ impl Checker {
         }
     }
 
-    /// Post-solve range check for float literals at a Float32 effective type
-    /// whose magnitude exceeds f32's finite range (Wave 4 L7): check accepted
-    /// `let p: Float32 = 1e300…` while native rustc rejected the emitted
-    /// `1e300f32` ("literal out of range for f32") — a check-green build-red
-    /// split, the float sibling of the E024 integer domain. Only pre-filtered
-    /// literals (finite as f64, infinite as f32) reach here; a Float/Float64
-    /// effective type passes trivially.
     fn validate_float_overflow_literals(&mut self) {
         let checks = std::mem::take(&mut self.deferred_float_overflow_checks);
         for site in checks {
-            let eff = site
-                .context_ty
-                .clone()
-                .map(|t| resolve_ty(&t, &self.uf))
-                .or_else(|| self.type_map.get(&site.expr_id).map(|t| resolve_ty(t, &self.uf)));
+            let eff = self.literal_number_type(&site.context_ty, site.expr_id);
             if !matches!(eff, Some(Ty::Float32)) {
                 continue;
             }
@@ -531,13 +410,6 @@ impl Checker {
         }
     }
 
-    /// Post-solve directional check for annotated bindings (#867): a narrow
-    /// sized numeric VALUE does not flow into an `Int`/`Float` annotation —
-    /// the emitted Rust would be an E0308 (i32 where i64 expected), so the
-    /// checker rejects it and names the explicit `.to_int64()` idiom. The
-    /// solver itself joins numeric widths symmetrically (peer sites must not
-    /// depend on visit order), which is why annotation sites re-check here
-    /// with the direction the source actually states.
     fn validate_numeric_narrowing(&mut self) {
         let checks = std::mem::take(&mut self.deferred_numeric_narrowing_checks);
         for site in checks {
@@ -594,51 +466,21 @@ impl Checker {
         }
     }
 
-    /// Post-solve: reject an un-annotated binding / discarded expression whose
-    /// type still carries an unbound `?`-prefixed inference var anywhere in its
-    /// tree. Such a var had NO inference source for the whole program (a phantom
-    /// slot only reachable through an un-exercised branch — e.g. the error type
-    /// of `result.or_else(r0, (e) => ok(0))`). Firing here, in the frontend,
-    /// makes the error identical on BOTH targets and gives a `type annotation
-    /// needed` diagnostic (cf. Rust E0282 / the sibling empty-collection E018)
-    /// instead of the cryptic ConcretizeTypes COMPILER-BUG gate ICE (#662). A
-    /// fully-decidable program leaves every binding type concrete, so this only
-    /// fires on the genuinely-undecidable case; sites are deduped so a binding
-    /// reused N times yields one error.
     fn validate_unresolved_binding_types(&mut self) {
         let checks = std::mem::take(&mut self.deferred_unresolved_binding_checks);
         let mut reported: std::collections::HashSet<(Option<u32>, Option<u32>)> = std::collections::HashSet::new();
-        // #3505: the slots a failed constraint left open, by their current
-        // root — each already has the diagnostic of the expression it came from.
         let errored: Vec<Ty> = self.errored_slots.iter()
             .map(|v| resolve_ty(v, &self.uf))
             .collect();
         for site in checks {
             let resolved = resolve_ty(&site.ty, &self.uf);
-            // A WHOLLY-Unknown binding type is error-recovery (a prior error was
-            // already reported) or a structure the checker leaves Unknown but
-            // codegen resolves (e.g. a cross-module variant `match` whose arms are
-            // concrete). Neither is a genuinely-undecidable SLOT, so skip it — only
-            // fire when a CONCRETE outer type carries an undecidable inner slot
-            // (`Result[Int, ?]`, never pinned). Without this guard E025 false-fired
-            // on valid cross-module variant matches.
             if matches!(resolved, Ty::Unknown) { continue; }
-            // An unbound `?`-prefixed inference var (`fresh_var` the solver never
-            // bound) anywhere in the tree is undecidable. A BARE `TypeVar` (`T`,
-            // no `?`) is a rigid generic param — concrete in its scope — so it
-            // must NOT trigger this (mirrors `has_unconstrained_element`).
             let undecidable = resolved.any_child_recursive(&|t: &Ty| match t {
                 Ty::Unknown => true,
                 Ty::TypeVar(n) => n.as_str().starts_with('?'),
                 _ => false,
             });
             if !undecidable { continue; }
-            // Recovery residue out (#3505, the #2096 family on a SLOT): when
-            // every undecidable slot is one a rejected expression left open —
-            // a `fan.map` callback that returns a bare value never binds the
-            // `ok` slot — the E025 would point the reader at an annotation,
-            // which is not the fix; the error at the source already says what
-            // is. A slot with any other origin (or an `Unknown` leaf) still fires.
             let genuine = resolved.any_child_recursive(&|t: &Ty| match t {
                 Ty::Unknown => true,
                 Ty::TypeVar(n) => n.as_str().starts_with('?') && !errored.contains(t),
@@ -651,14 +493,6 @@ impl Checker {
         }
     }
 
-    /// Emit the E025 for a binding whose type keeps an undecidable slot.
-    ///
-    /// The wording splits on whether the site has a NAME: a named binding can be
-    /// annotated in place and gets a `try` line naming it, while a bare
-    /// expression has to be bound first before there is anywhere to put the
-    /// annotation. The example annotation is derived from the REPORTED shape
-    /// (`List[Unknown]` → `List[Int]`), never a fixed exemplar — a hint whose
-    /// example cannot be correct for the binding teaches a false move (#1054).
     fn emit_unresolved_binding_diagnostic(&mut self, site: &UnresolvedBindingSite, resolved: &Ty) {
         let what = match &site.name {
             Some(n) => format!("binding '{}'", n),
@@ -696,23 +530,8 @@ impl Checker {
             self.diagnostics.push(diag);
     }
 
-    /// True when `ty` (already resolved against the union-find) is a collection
-    /// whose element/key/value slot is still an unresolved INFERENCE var — i.e.
-    /// the element type was never pinned by context. `List[?A]`, `Set[?A]`,
-    /// `Map[?K, _]`, `Map[_, ?V]` all qualify; a fully-concrete collection does
-    /// not. We look one constructor deep (the producer's own container); a
-    /// concrete element that itself nests an unresolved deeper payload is some
-    /// OTHER expression's empty collection and is reported at its own site.
-    ///
-    /// A `?`-prefixed `TypeVar` is a fresh inference var (`fresh_var`) that the
-    /// solver left unbound — undecidable. A BARE `TypeVar` (`T`, no `?`) is a
-    /// rigid GENERIC PARAMETER, a perfectly good concrete element type in its
-    /// scope: `fn make[T]() -> List[T] = []` is fine (Rust accepts
-    /// `Vec::<T>::new()`), so it must NOT trigger the error.
     fn has_unconstrained_element(ty: &Ty) -> bool {
         use crate::types::TypeConstructorId as TCI;
-        // Only an `Unknown` or a fresh inference var (`?`-prefixed) is
-        // undecidable; a rigid generic param (`T`) is concrete.
         let is_unresolved = |t: &Ty| match t {
             Ty::Unknown => true,
             Ty::TypeVar(n) => n.as_str().starts_with('?'),
@@ -727,7 +546,6 @@ impl Checker {
         }
     }
 
-    /// Human-readable type name for diagnostics.
     fn type_display_name(ty: &Ty) -> String {
         match ty {
             Ty::Int => "Int".into(),
@@ -748,5 +566,28 @@ impl Checker {
             }
             _ => ty.display(),
         }
+    }
+}
+
+fn literal_pattern_type(literal: &crate::ast::Expr) -> Option<(Ty, String)> {
+    match &literal.kind {
+        ast::ExprKind::Int { raw, .. } => Some((Ty::Int, raw.clone())),
+        ast::ExprKind::Float { value, .. } => Some((Ty::Float, format!("{value:?}"))),
+        ast::ExprKind::String { value, .. } => Some((Ty::String, format!("{value:?}"))),
+        ast::ExprKind::Bool { value, .. } => Some((Ty::Bool, value.to_string())),
+        ast::ExprKind::Paren { expr } => literal_pattern_type(expr),
+        ast::ExprKind::Unary { op, operand } if op.as_str() == "-" =>
+            literal_pattern_type(operand).map(|(ty, shown)| (ty, format!("-{shown}"))),
+        _ => None,
+    }
+}
+
+fn literal_pattern_hint(known: &Ty, matched: &Ty, literal: &Ty, shown: &str) -> String {
+    match (known, literal) {
+        (Ty::Float | Ty::Float32 | Ty::Float64, Ty::Int) if shown.trim_start_matches('-').bytes().all(|b| b.is_ascii_digit()) =>
+            format!("Write `{shown}.0`. A pattern literal is compared with the value as it is, and nothing converts between Int and Float implicitly"),
+        (Ty::String, _) => format!("Write `\"{}\"` to match that text", shown.trim_matches('"')),
+        (Ty::Bool, _) => "Write `true` or `false`".to_string(),
+        _ => format!("Write a pattern of type {}: a binder (`x`), `_`, or one of its own values", matched.display()),
     }
 }

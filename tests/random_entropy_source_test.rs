@@ -1,40 +1,16 @@
-// WHERE random.* GETS ITS ENTROPY (#4122)
-// =======================================
-//
-// Both legs once drew from the wall clock. The embedded wasm host answered
-// `prim.random_get` (fs op 32) from a generator seeded with the clock and
-// reseeded on EVERY call, so all draws inside one clock tick were the same
-// value; native seeded each thread's generator from the clock, so `fan` arms
-// that started in the same tick shared one stream. Now op 32 reads the OS
-// CSPRNG (the `getrandom` crate), and native seeds each thread from the keys
-// std's `RandomState` draws from the OS per thread.
-//
-// spec/embedded_cross/random_entropy_streams.almd shows the observable side
-// on both legs. These tests pin the sources themselves, plus the one native
-// property a program cannot pin reliably: threads started at the same instant
-// draw different streams (a fan's arms may run on fewer threads than arms).
-
-// The shipped runtime source, included as text (see
-// tests/runtime_random_float_construction_test.rs for why this file can be).
 #[allow(dead_code, clippy::all, clippy::pedantic)]
 mod runtime_random {
-    // ADR-0037: the list type the runtime ships, not a stand-in.
     use almide_str::AlmideList;
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/runtime/rs/src/random.rs"
     ));
-    // random.bytes reads the OS source through sys.rs's `fill_entropy`
-    // (#4007: the runtime's foreign calls live in that one module).
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/runtime/rs/src/sys.rs"));
 
-    // The emitted prelude's abort, which random.bytes calls on a negative n.
     fn almide_abort(msg: impl std::fmt::Display) -> ! {
         panic!("{msg}")
     }
 
-    // ... and its out-of-memory abort, which random.bytes calls when the
-    // buffer cannot be reserved.
     fn almide_abort_oom() -> ! {
         panic!("out of memory")
     }
@@ -44,17 +20,14 @@ fn source(rel: &str) -> String {
     std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).expect(rel)
 }
 
-/// The code of `text` with `//` comments dropped, so a comment naming the old
-/// source cannot fail the check and a code line cannot hide behind one.
 fn code(text: &str) -> String {
     text.lines()
         .map(|l| l.split("//").next().unwrap_or(""))
         .collect::<Vec<_>>()
         .join("\n")
+        + "\n"
 }
 
-/// The body of `fn name` in `text`: from its signature to the first line that
-/// closes it at column 0.
 fn fn_body<'a>(text: &'a str, name: &str) -> &'a str {
     let start = text
         .find(&format!("fn {name}("))
@@ -96,7 +69,6 @@ fn the_native_generator_is_seeded_from_os_entropy() {
     );
 }
 
-/// Every body of `fn name` in `text` (one per `#[cfg]` variant).
 fn fn_bodies<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
     let sig = format!("fn {name}(");
     let mut out = Vec::new();
@@ -112,9 +84,6 @@ fn fn_bodies<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
     out
 }
 
-/// Every body of `fn name` in `text` whose `fn` sits at one indent level
-/// (inside sys.rs's `mod almide_rt_sys_ffi`): from the signature to the
-/// first line that closes it at that indent.
 fn fn_bodies_in_mod<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
     let sig = format!("fn {name}(");
     let mut out = Vec::new();
@@ -130,18 +99,6 @@ fn fn_bodies_in_mod<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
     out
 }
 
-// Row 12 of the security table: `random.bytes` is the one CSPRNG, and its
-// behavioural tests (lengths, two draws differ) pass a seeded xorshift too.
-// These pin the source on every leg instead. Negative control: make
-// `almide_rt_random_bytes` fill from `next_u64()` (or `almide_os_entropy`
-// return a xorshift draw, or a `random_get` in random_bytes.almd read the
-// clock) and the matching test fails.
-
-/// Native: `random.bytes` fills only through `almide_os_entropy`, which hands
-/// the chunk to sys.rs's `fill_entropy` on every unix and Windows (#4007: the
-/// runtime's foreign calls live in that one module) and refuses (the abort,
-/// never a fallback) anywhere else; `fill_entropy` is getentropy(3) on every
-/// unix and BCryptGenRandom on Windows.
 #[test]
 fn native_random_bytes_reads_only_the_os_csprng() {
     let rt = code(&source("runtime/rs/src/random.rs"));
@@ -156,8 +113,6 @@ fn native_random_bytes_reads_only_the_os_csprng() {
             "random.bytes draws from `{other}`:\n{body}"
         );
     }
-    // Both cfg siblings sit one indent level in, inside the runtime's
-    // `mod almide_random_entropy` (a render carries the pair or neither).
     assert!(
         fn_bodies(&rt, "almide_os_entropy").len() == 1
             && rt.contains("mod almide_random_entropy {\n")
@@ -204,10 +159,6 @@ fn native_random_bytes_reads_only_the_os_csprng() {
     );
 }
 
-/// Wasm: the self-hosted `random_bytes` draws only through
-/// `prim.random_get`, which lowers to fs op 32; the stock artifact serves
-/// op 32 from WASI `random_get` (preview 1) or `wasi:random` (preview 2 / 3),
-/// and the embedded host from `fs_entropy` (the test above).
 #[test]
 fn wasm_random_bytes_draws_only_through_op_32() {
     let almd = code(&source("stdlib/random_bytes.almd"));
@@ -229,8 +180,6 @@ fn wasm_random_bytes_draws_only_through_op_32() {
         code(&source("crates/almide-wasm/src/fs_meta.rs")).contains("OP_RANDOM_GET: i32 = 32;"),
         "OP_RANDOM_GET is no longer op 32"
     );
-    // The stock preview-1 shim: op 32 calls import 2, and import 2 is
-    // wasi_snapshot_preview1 `random_get`.
     let shims = code(&source("crates/almide-wasi/src/wasi_shims.rs"));
     let p1 = &shims[shims.find("if has(32) {").expect("the stock op-32 arm")..];
     let p1 = &p1[..p1.find("\n    }\n").expect("the arm's end")];
@@ -245,7 +194,6 @@ fn wasm_random_bytes_draws_only_through_op_32() {
         Some(&"random_get"),
         "stock import 2 is no longer wasi random_get: {imports:?}"
     );
-    // The preview-2 and preview-3 adapters: op 32 calls wasi:random.
     for rel in [
         "crates/almide-wasm-run/src/wasi_p2.rs",
         "crates/almide-wasm-run/src/wasi_p3_fs.rs",
@@ -257,9 +205,6 @@ fn wasm_random_bytes_draws_only_through_op_32() {
     }
 }
 
-/// 32 threads released together by a barrier each take their first draw:
-/// every thread's stream starts somewhere else. Under the clock seed, threads
-/// released in the same clock tick drew the same first value.
 #[test]
 fn threads_started_together_draw_different_streams() {
     let n = 32;
@@ -269,7 +214,6 @@ fn threads_started_together_draw_different_streams() {
             let b = barrier.clone();
             std::thread::spawn(move || {
                 b.wait();
-                // The full i64 range answers the raw 64-bit draw.
                 runtime_random::almide_rt_random_int(i64::MIN, i64::MAX)
             })
         })

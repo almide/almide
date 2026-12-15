@@ -43,6 +43,7 @@
   (import "wasi_snapshot_preview1" "path_unlink_file" (func $path_unlink_file (param i32 i32 i32) (result i32)))
   (import "wasi_snapshot_preview1" "path_rename" (func $path_rename (param i32 i32 i32 i32 i32 i32) (result i32)))
   (import "wasi_snapshot_preview1" "random_get" (func $random_get (param i32 i32) (result i32)))
+  (import "wasi_snapshot_preview1" "fd_datasync" (func $fd_datasync (param i32) (result i32)))
   (import "env" "memory" (memory 1))
   (import "shim" "plen" (global $plen (mut i32)))
   (import "shim" "ppos" (global $ppos (mut i32)))
@@ -897,12 +898,17 @@
     (if (local.get $e)
       (then (return (call $fail_e (local.get $op) (local.get $a) (local.get $al) (i32.const 0) (i32.const 0)
                                   (i32.const 0) (local.get $e)))))
-    (local.set $o (call $alloc (i32.const 32)))
+    (local.set $o (call $alloc (i32.const 64)))
     (i64.store (local.get $o) (i64.load offset=96 (global.get $fsp)))
     (i64.store offset=8 (local.get $o) (i64.extend_i32_u (i32.eq (call $ftype) (i32.const 3))))
     (i64.store offset=16 (local.get $o) (i64.extend_i32_u (i32.eq (call $ftype) (i32.const 4))))
     (i64.store offset=24 (local.get $o) (call $mtime_secs))
-    (call $ok (local.get $o) (i32.const 32)))
+    ;; #5133: dev@0, ino@8, mtim@48 and ctim@56 of the WASI filestat
+    (i64.store offset=32 (local.get $o) (i64.load offset=64 (global.get $fsp)))
+    (i64.store offset=40 (local.get $o) (i64.load offset=72 (global.get $fsp)))
+    (i64.store offset=48 (local.get $o) (i64.load offset=112 (global.get $fsp)))
+    (i64.store offset=56 (local.get $o) (i64.load offset=120 (global.get $fsp)))
+    (call $ok (local.get $o) (i32.const 64)))
 
   ;; ── writing ────────────────────────────────────────────────────────────
 
@@ -972,6 +978,33 @@
   (func $op_append (param $op i32) (param $a i32) (param $al i32) (param $b i32) (param $bl i32) (result i64)
     (call $write_result (local.get $op) (local.get $a) (local.get $al) (i32.const 0) (i32.const 0) (i32.const 0)
       (call $write_at (local.get $a) (local.get $al) (local.get $b) (local.get $bl) (i32.const 1) (i32.const 1))))
+
+;; fs.append_text_synced (#5132): create + append as $op_append, then
+  ;; fd_datasync before the close, so the text is on disk when it answers.
+  (func $op_append_synced (param $op i32) (param $a i32) (param $al i32) (param $b i32) (param $bl i32) (result i64)
+    (local $fd i32) (local $rp i32) (local $rl i32) (local $e i32) (local $h i32) (local $done i32) (local $n i32)
+    (call $resolve (local.get $a) (local.get $al)) (local.set $rl) (local.set $rp) (local.set $fd)
+    (local.set $e (call $path_open (local.get $fd) (i32.const 1) (local.get $rp) (local.get $rl)
+                                   (i32.const 1) (i64.const 4194372) (i64.const 0) (i32.const 1)
+                                   (global.get $fsp)))
+    (if (i32.eqz (local.get $e))
+      (then
+        (local.set $h (i32.load (global.get $fsp)))
+        (block $out (loop $wr
+          (br_if $out (i32.ge_u (local.get $done) (local.get $bl)))
+          (i32.store offset=16 (global.get $fsp) (i32.add (local.get $b) (local.get $done)))
+          (i32.store offset=20 (global.get $fsp) (call $slice (i32.sub (local.get $bl) (local.get $done))))
+          (local.set $e (call $fd_write (local.get $h) (i32.add (global.get $fsp) (i32.const 16)) (i32.const 1)
+                                        (i32.add (global.get $fsp) (i32.const 8))))
+          (br_if $out (local.get $e))
+          (local.set $n (i32.load offset=8 (global.get $fsp)))
+          (if (i32.eqz (local.get $n)) (then (local.set $e (i32.const -1)) (br $out)))
+          (local.set $done (i32.add (local.get $done) (local.get $n)))
+          (br $wr)))
+        (if (i32.eqz (local.get $e)) (then (local.set $e (call $fd_datasync (local.get $h)))))
+        (drop (call $fd_close (local.get $h)))))
+    (call $write_result (local.get $op) (local.get $a) (local.get $al) (i32.const 0) (i32.const 0) (i32.const 0)
+                        (local.get $e)))
 
   ;; std::fs::copy: the source's bytes into a created/truncated destination;
   ;; the message names both paths.

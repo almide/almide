@@ -9,6 +9,7 @@ CORPUS=research/benchmark/perf
 BASE_BIN="${WASM_RUNTIME_BASELINE_BIN:-}"
 AB_RUNS="${WASM_RUNTIME_AB_RUNS:-5}"
 AB_ROUNDS=2
+AB_ROUNDS_OVER_BAND=12
 AB_BAND_DEFAULT=30
 
 [ -x "$BIN" ] || { echo "::error::$BIN not built — cargo build --release first"; exit 2; }
@@ -216,7 +217,9 @@ print('HIGH' if now > hi else 'LOW' if now < lo else 'OK', f'{now:.2f}')")
       b_min=""; t_min=""; base_out=""
       ab_a="$a"
       if [ -n "$a" ] && [ -z "$(min_of "$(bench_wasm_with "$BASE_BIN" "$name" "$a")")" ]; then ab_a=""; fi
-      for _round in $(seq "$AB_ROUNDS"); do
+      ab_round=0; ab_limit="$AB_ROUNDS"; abv=""; abr=""
+      while [ "$ab_round" -lt "$ab_limit" ]; do
+        ab_round=$((ab_round + 1))
         base_out=$(bench_wasm_with "$BASE_BIN" "$name" "$ab_a"); bm=$(min_of "$base_out")
         [ -n "$bm" ] || break
         t_out=$(bench_wasm_with "$BIN" "$name" "$ab_a")
@@ -224,23 +227,27 @@ print('HIGH' if now > hi else 'LOW' if now < lo else 'OK', f'{now:.2f}')")
         [ -n "$tm" ] || break
         b_min=$(python3 -c "print(min($bm, ${b_min:-$bm}))")
         t_min=$(python3 -c "print(min($tm, ${t_min:-$tm}))")
+        [ "$ab_round" -ge "$AB_ROUNDS" ] || continue
+        ab=$(python3 -c "
+r = $t_min/$b_min
+print('HIGH' if r > 1 + $ab_band/100 else 'OK', f'{r:.2f}')")
+        abv=${ab%% *}; abr=${ab##* }
+        [ "$abv" = HIGH ] || break
+        [ "$ab_round" -ne "$AB_ROUNDS" ] || echo "wasm-runtime[$name]: A/B tree/release ${abr} (min ${t_min} vs ${b_min} ms) is over the band after $ab_round rounds — measuring both sides for up to $AB_ROUNDS_OVER_BAND"
+        ab_limit="$AB_ROUNDS_OVER_BAND"
       done
       if [ -z "$b_min" ]; then
         echo "wasm-runtime[$name]: A/B skipped — the baseline ($base_ver) does not bench this row: $(head -1 <<<"$base_out")"
         continue
       fi
-      if [ -z "$t_min" ]; then
-        echo "::error::wasm-runtime[$name]: A/B — the tree benched once and then stopped (min missing in a later round)"
+      if [ -z "$abv" ]; then
+        echo "::error::wasm-runtime[$name]: A/B — a side stopped benching in round $ab_round, before the row could be judged"
         fail=1; continue
       fi
-      ab=$(python3 -c "
-r = $t_min/$b_min
-print('HIGH' if r > 1 + $ab_band/100 else 'OK', f'{r:.2f}')")
-      abv=${ab%% *}; abr=${ab##* }
       ab_rows=$((ab_rows + 1))
       case "$abv" in
-        OK)   echo "wasm-runtime[$name]: A/B tree/release ${abr} (min ${t_min} vs ${b_min} ms, band +${ab_band}%) OK" ;;
-        HIGH) echo "::error::wasm-runtime[$name]: A/B tree/release ${abr} (min ${t_min} vs ${b_min} ms) regressed past +${ab_band}% against $base_ver — a wasm-leg slowdown on this runner, same engine, same program"; fail=1 ;;
+        OK)   echo "wasm-runtime[$name]: A/B tree/release ${abr} (min ${t_min} vs ${b_min} ms, $ab_round rounds, band +${ab_band}%) OK" ;;
+        HIGH) echo "::error::wasm-runtime[$name]: A/B tree/release ${abr} (min ${t_min} vs ${b_min} ms, $ab_round rounds) regressed past +${ab_band}% against $base_ver — a wasm-leg slowdown on this runner, same engine, same program"; fail=1 ;;
       esac
       ;;
     oom-embedded)

@@ -1,14 +1,3 @@
-//! #3750: building a `value.Path` step by step is linear on the wasm leg.
-//!
-//! The self-hosted path is a `List[String]` of segments and `value.key` /
-//! `value.index` return `path + [seg]`. With the var shared into the call, every
-//! step copied every segment: 100 000 steps ran out of memory on wasm while
-//! native took milliseconds. The rebind now moves the dying var into the call
-//! (selfhost_rebind_move_cli_test.rs), so the append lands in place.
-//!
-//! Measured through the product route (`almide run --target wasm`): 4x the
-//! steps must not take the bytes requested past 6x (linear lands near 4,
-//! the per-step copy near 16), and both legs print the same.
 use std::process::Command;
 
 fn run(src: &str, target: Option<&str>) -> (String, Option<u64>) {

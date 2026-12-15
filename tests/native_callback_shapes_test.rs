@@ -1,30 +1,3 @@
-//! A package's `native/*.rs` calling back into module fns that take a `mut`
-//! parameter, or whose signatures name a generic record or variant or a
-//! structural record (#4640).
-//!
-//! The standard codegen lends a `mut` parameter for writing (`xs: &mut
-//! Vec<i64>`) and the native code reads the callee's writes through that
-//! borrow, on the error arm of a failing call as well. It declares one
-//! generic item for a generic type (`almide_rt_cb_Pair<A>`), and for a
-//! structural record either the declared record type with those fields or
-//! one item per label set (`AlmdRec_x_y<T0, T1>`, labels sorted). `almide
-//! test` builds on the native render alone, which refused all of these by
-//! name, so such a package stopped building its tests where the previous
-//! release ran them.
-//!
-//! The matrix is one row per kind. `mut`: a scalar, a list, a string, a
-//! record; one and several; a Unit return and a value; an effect fn that
-//! cannot fail, one that fails by `err`, one that fails by `guard`, read
-//! after an `Ok` and after an `Err`. Generic: a record at two instances,
-//! taken and returned, in a list, inside a structural record, written
-//! through `mut`; a variant with two parameters. Structural: all-scalar and
-//! mixed, taken and returned, nested; one that is a declared record type
-//! spelled in another label order; one that is an instance of a generic
-//! declared type. `SIGNATURES` and `OUTPUT` are what the previous release
-//! emitted and printed; the native render must present the same signatures
-//! and the same type definitions (both also held against this compiler's own
-//! standard-codegen emission) and print the same lines.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -113,8 +86,6 @@ pub fn back(n: Int) -> { py: Int, px: Int } = { py: n, px: 0 }
 pub fn open_box(b: { item: String, n: Int }) -> String = b.item
 "#;
 
-/// Each fn's parameter list and return type as the previous release emitted
-/// them (`almide_rt_cb_<name>` there, `almide_rt_cb_0v0_<name>` linked).
 const SIGNATURES: &[(&str, &str)] = &[
     ("push_one", "(xs: &mut Vec<i64>, n: i64) -> i64"),
     ("bump", "(n: &mut i64) -> i64"),
@@ -142,13 +113,8 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("open_box", "(b: &almide_rt_cb_Boxed<AlmideString>) -> AlmideString"),
 ];
 
-/// The head of every item the previous release declared for the module's
-/// types and the structural records its signatures name.
 const TYPES: &[&str] = &["AlmdRec_at_zs<T0, T1>", "AlmdRec_n_name<T0, T1>", "AlmdRec_x_y<T0, T1>", "almide_rt_cb_Pair<A>", "almide_rt_cb_Bag<A>", "almide_rt_cb_Either<L, R>", "almide_rt_cb_Pt", "almide_rt_cb_Boxed<T>"];
 
-/// Written against `SIGNATURES` and the standard codegen's definitions:
-/// every row is called, and every result and every written place is read
-/// back into one line.
 const HOST_RS: &str = r#"use crate::*;
 fn s(x: &str) -> AlmideString { AlmideString::from(x) }
 type Pi = almide_rt_cb_Pair<i64>;
@@ -197,7 +163,6 @@ pub fn run_all() -> String {
 }
 "#;
 
-/// What the previous release printed for this package's `main`.
 const OUTPUT: &str = r#"e
 b!?x
 22|3|0|[1, 2, 9, 4]|Ok(6)|Ok(7)|Err("big")|Ok(())|Err("late")|b!?xx[1, 2, 9, 4, 7, 5, 3, 8]|truetrue3|almide_rt_cb_Pair { a: 7, b: 23 }|237true|xy|t4[4, 5]|6|Left(2)Right("neg")|Rr|[almide_rt_cb_Pair { a: 0, b: 2 }, almide_rt_cb_Pair { a: 1, b: 2 }]|3|nm|k5|7|7almide_rt_cb_Pt { px: 0, py: 7 }|it
@@ -217,8 +182,6 @@ fn package(tag: &str, module: &str, host_rs: &str) -> PathBuf {
     root
 }
 
-/// `almide <args>` in `root`, building in the package's own scratch dir:
-/// (success, stdout, stderr).
 fn almide(root: &Path, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(almide_bin())
         .current_dir(root)
@@ -231,7 +194,6 @@ fn almide(root: &Path, args: &[&str]) -> (bool, String, String) {
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The item `text` declares under `head`, derives included.
 fn definition<'a>(text: &'a str, head: &str) -> &'a str {
     let at = ["struct", "enum"].iter()
         .find_map(|kind| text.find(&format!("#[derive(Clone, Debug, PartialEq)]\npub {kind} {head} {{")))
@@ -287,8 +249,6 @@ pub effect fn first_or_fail(mut xs: List[Int], n: Int) -> Int = {
 }
 "#;
 
-/// Written against the previous release's signature:
-/// `first_or_fail(xs: &mut Vec<i64>, n: i64) -> Result<i64, AlmideString>`.
 const UNCARRIED_HOST_RS: &str = r#"use crate::*;
 pub fn run_all() -> String {
     let mut xs = vec![1i64, 2];
@@ -297,28 +257,18 @@ pub fn run_all() -> String {
 }
 "#;
 
-/// The `mut` kind that still has no adapter: a callback that can fail
-/// through an Option-typed `!`. The native render returns a `mut` parameter
-/// by value, and for this failure its error arm does not carry the
-/// parameter, so the adapter would lose the write the previous release shows
-/// after the `Err` (`[1, 2, 9]`). It is refused by name instead: `run` keeps
-/// the standard codegen's build and that output, and since #4956 so do the
-/// package's tests, the wall named under `-v`. This row moves when that error
-/// arm carries its parameters.
 #[test]
-fn a_mut_callback_whose_error_arm_carries_nothing_is_refused_by_name_and_still_runs_on_the_standard_codegen() {
+fn a_mut_callback_that_fails_through_an_option_keeps_its_write() {
     if !available() {
         return;
     }
-    let refusal = "has `mut` parameters, and it can fail without carrying them";
     let root = package("uncarried", UNCARRIED_MODULE, UNCARRIED_HOST_RS);
     let (ok, out, err) = almide(&root, &["run", "src/main.almd"]);
     assert!(ok, "the package did not build and run:\n{err}");
     assert_eq!(out, "Err(\"none\")[1, 2, 9]\nhello main\n");
-    assert!(err.contains("walled") && err.contains(refusal), "the refusal is not named:\n{err}");
+    assert!(!err.contains("without carrying them"), "it is still refused:\n{err}");
     let (ok, out, err) = almide(&root, &["test", "src/cb_test.almd", "--target", "rust"]);
-    assert!(ok, "the package's tests did not build on the standard codegen:\n{out}{err}");
-    assert!(err.contains("walled") && err.contains(refusal), "the refusal is not named:\n{out}{err}");
+    assert!(ok, "the package's tests did not build and pass:\n{out}{err}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -327,8 +277,6 @@ pub fn echo(xs: List[Int]) -> List[Int] = xs + [list.len(xs)]
 pub fn names(xs: List[String]) -> List[String] = xs |> list.map((x) => x + "!")
 "#;
 
-/// A host-built `Vec` lent (`&[i64]`) and handed in by value, and the `Vec`
-/// each fn answers read back (ADR-0037 ruling 1: the host keeps std's vector at this boundary).
 const ROUND_TRIP_HOST_RS: &str = r#"use crate::*;
 pub fn run_all() -> String {
     let xs: Vec<i64> = vec![4, 5];

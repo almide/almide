@@ -3,7 +3,7 @@
 diff --git a/crates/almide-frontend/src/concurrent_reach.rs b/crates/almide-frontend/src/concurrent_reach.rs
 --- a/crates/almide-frontend/src/concurrent_reach.rs
 +++ b/crates/almide-frontend/src/concurrent_reach.rs
-@@ -408,7 +408,7 @@ impl<'a> Analyzer<'a> {
+@@ -342,7 +342,7 @@ impl<'a> Analyzer<'a> {
      fn resolve_ident_callee(&self, name: Sym, scope: &Scope<'a>, depth: u32) -> Callee {
          if let Some(b) = lookup(scope, name) {
              match b {

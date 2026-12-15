@@ -1,0 +1,22 @@
+// @contract: C-491
+// fs.append_text_synced in a program that also reaches net (#5132). Such a
+// program builds as a WASI 0.3 component whose fs service runs over the p3
+// adapter (crates/almide-wasm-run/src/p3_fs_adapter.wat), and that adapter
+// must serve every preview-1 import the service declares — fd_datasync
+// included, or no fs program of that kind builds at all (net.canonical's
+// counted inspection found it, seed 1796869949). Native, the embedded lane
+// and the p3 component print the same lines: the synced appends read back
+// in order, and a malformed address is refused before any network is used.
+import fs
+import net
+
+effect fn main() -> Unit = {
+  let dir = fs.create_temp_dir("almide-fs-net")!
+  let log = dir + "/run.log"
+  fs.append_text_synced(log, "one\n")!
+  fs.append_text_synced(log, "two\n")!
+  println("read back: ${string.replace(fs.read_text(log)!, "\n", "|")}")
+  println("dir is a dir: ${fs.is_dir(dir)}")
+  println("malformed address refused: ${result.is_err(net.tcp_connect("256.0.0.1", 1))}")
+  fs.remove_all(dir)!
+}

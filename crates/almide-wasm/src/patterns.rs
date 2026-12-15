@@ -1,5 +1,3 @@
-//! Match lowering: arm chains, pattern tests, pattern binds.
-
 use almide_ir::{IrExpr, IrMatchArm, IrPattern};
 use wasm_encoder::{BlockType, ValType};
 
@@ -7,14 +5,10 @@ use crate::emitter::Emitter;
 use crate::types_table::NamedDef;
 use crate::*;
 
-/// #3377: a named rest as an arm-scoped frame credit (split for the budget).
 #[path = "arm_rests.rs"]
 pub(crate) mod arm_rests;
 
 impl Emitter<'_> {
-    // ── match lowering ──────────────────────────────────────────────────
-
-    /// `result`: Some(ty) = value position, None = statement position.
     pub(crate) fn lower_match(
         &mut self,
         subject: &IrExpr,
@@ -35,15 +29,6 @@ impl Emitter<'_> {
             return unsup("match:no-arms");
         }
         let subj_ty = self.lower(subject, None)?;
-        // The shared scratch is sound only while nothing else lowers
-        // between two arms' tests of the same subject. A GUARD runs
-        // exactly there, and its operand can be anything — `g()!`
-        // (lower_try_unwrap tees scr_i32), a nested match, `??` — so a
-        // false guard on a guarded chain would hand the next arm a
-        // clobbered subject and it would fall through to `_` (#2464:
-        // C-352's per-alternative retry, on every pointer-typed
-        // subject). A guarded chain parks the subject in a hold, which
-        // is stack-disciplined against whatever the guard acquires.
         let guarded = arms.iter().any(|a| a.guard.is_some());
         let scr = if guarded {
             self.hold_val(subj_ty)?
@@ -55,7 +40,6 @@ impl Emitter<'_> {
             }
         };
         self.f.instructions().local_set(scr);
-        // The witness (#2756): one site, one arm per match arm.
         self.witness_branch_open();
         let mark = self.arm_rests.mark();
         let r = self.lower_arm_chain(arms, subj_ty, scr, result, tail);
@@ -81,8 +65,6 @@ impl Emitter<'_> {
         self.witness_branch_arm();
         let irrefutable = pattern_irrefutable(&arm.pattern);
         if irrefutable && arm.guard.is_none() {
-            // Selected unconditionally; later arms are dead (checker-
-            // verified reachability aside, the oracle picks the first).
             self.emit_pattern_binds(&arm.pattern, subj_ty, scr)?;
             self.witness_pattern_views(&arm.pattern);
             self.hold_arm_rests(&arm.pattern);
@@ -90,11 +72,6 @@ impl Emitter<'_> {
             self.release_arm_rests(&arm.pattern);
             return Ok(());
         }
-        // The arm's verdict: pattern test AND guard. Binds run BEFORE the
-        // guard (it references them); locals are function-scoped, so on a
-        // guarded arm the body needs no re-bind, and a failed guard's
-        // binds are harmlessly overwritten by whichever arm matches next.
-        // A guard that binds a local is recorded as two sites (witness_guard.rs).
         let split = self.witness_guard_splits(arm);
         match &arm.guard {
             None => self.emit_pattern_test(&arm.pattern, subj_ty, scr)?,
@@ -144,16 +121,9 @@ impl Emitter<'_> {
         self.f.instructions().if_(bt);
         let body_at = self.arm_anchor_here();
         self.witness_select_open(split);
-        // #4631: the body's arm is this `if`'s then-arm — the whole recorder
-        // arm when no guard ran before the `if` (a split guard ran in the
-        // verdict site, so the select site's arm is the body alone).
         if arm.guard.is_none() || split {
             self.witness_branch_anchor(body_at);
         }
-        // A statement-position chain keeps the loop context (#2745): the
-        // arm's if_ is one more label between a `break` / `continue` in
-        // the body and its target. (Value position suspends it in
-        // `lower`.)
         self.shift_loop_labels(1);
         let r = (|| {
             if arm.guard.is_none() {
@@ -166,9 +136,6 @@ impl Emitter<'_> {
             self.f.instructions().else_();
             let else_at = self.arm_anchor_here();
             if arms.len() == 2 && arm.guard.is_none() && arms[1].guard.is_none() && result_halves(&arm.pattern, &arms[1].pattern) {
-                // `ok(..) => a, err(..) => b` with irrefutable payloads: a
-                // Result tag is 0 or 1, so the second arm is the else — no
-                // second tag test, no trap after it.
                 let last = &arms[1];
                 self.witness_branch_arm();
                 self.witness_branch_anchor(else_at);
@@ -178,9 +145,6 @@ impl Emitter<'_> {
             } else if arms.len() > 1 {
                 self.lower_arm_chain(&arms[1..], subj_ty, scr, result, tail)
             } else {
-                // The checker promises exhaustiveness — if it's ever wrong
-                // (or every remaining arm was guarded away), trap LOUDLY
-                // instead of silently misbehaving.
                 self.f.instructions().unreachable();
                 Ok(())
             }
@@ -203,9 +167,6 @@ impl Emitter<'_> {
             Some(ty) => {
                 self.in_tail = tail;
                 self.lower(body, Some(ty)).map(|_| {
-                    // Every value arm hands the join one credit. A fresh
-                    // error beside a borrowed success must not receive a
-                    // second credit at the enclosing return (#2046).
                     if self.rc_droppable(ty) && !self.rc_owned_result(body) {
                         self.rc_inc_top();
                     }
@@ -214,14 +175,6 @@ impl Emitter<'_> {
                     }
                 })
             }
-            // #4653: a bare `err(e)` arm of a statement-position match in a
-            // Result-returning frame is the fn's early return — the else of
-            // a `guard let` that is not the fn's tail (inside a branch arm,
-            // or the tail of a Unit effect body). It lowers at the raw Unit
-            // so the constructor takes the raise leaf (`lower_err_raise`),
-            // exactly as a value-position arm does; as a statement the err
-            // was built and dropped and the fn carried on. `main` keeps its
-            // own carrier route (`try_lower_main_err_carrier`).
             None if self.stmt_arm_raises(body) => self.lower(body, Some(SliceTy::Unit)).map(|_| ()),
             None => self.lower_stmt_expr(body),
         };
@@ -229,15 +182,12 @@ impl Emitter<'_> {
         r
     }
 
-    /// Is `body`, the body of a statement-position match arm, an `err(e)`
-    /// that leaves the frame? True in any Result-returning fn but `main`.
     fn stmt_arm_raises(&self, body: &IrExpr) -> bool {
         matches!(body.kind, almide_ir::IrExprKind::ResultErr { .. })
             && !self.in_main
             && matches!(self.fn_ret, Some(SliceTy::Result(..)))
     }
 
-    /// Push an i32 bool: does the subject (in `scr`) match `p`?
     pub(crate) fn emit_pattern_test(
         &mut self,
         p: &IrPattern,
@@ -245,8 +195,6 @@ impl Emitter<'_> {
         scr: u32,
     ) -> Result<(), EmitError> {
         match (p, subj_ty) {
-            // As-pattern (#1461): the test is the INNER pattern's — the
-            // binder is irrefutable decoration handled by the bind pass.
             (IrPattern::As { inner, .. }, _) => self.emit_pattern_test(inner, subj_ty, scr),
             (IrPattern::Literal { expr }, SliceTy::Scalar(s)) => {
                 self.f.instructions().local_get(scr);
@@ -263,9 +211,6 @@ impl Emitter<'_> {
                     self.f.instructions().local_get(scr).i32_const(0).i32_ne();
                     return Ok(());
                 }
-                // some(<refutable>): non-null AND the payload matches —
-                // the inner pattern recurses through a typed hold, so
-                // some(ok(3)), some(Nd(x)), … all compose.
                 let et = self.types.el(h);
                 self.f.instructions().local_get(scr).if_(BlockType::Result(ValType::I32));
                 self.f.instructions().local_get(scr);
@@ -277,8 +222,6 @@ impl Emitter<'_> {
             (IrPattern::Constructor { name, args }, SliceTy::Named(ti)) => {
                 self.test_ctor_pattern(name, args, ti, scr)
             }
-            // Tuple pattern with refutable positions: AND together each
-            // refutable field's test (nested via typed holds).
             (IrPattern::Tuple { elements }, SliceTy::Tuple(id)) => {
                 let fields = self.types.tuple_def(id).fields;
                 if elements.len() != fields.len() {
@@ -299,12 +242,6 @@ impl Emitter<'_> {
                 Ok(())
             }
             (IrPattern::RecordPattern { name, fields, .. }, SliceTy::Named(ti)) => {
-                // Record-shaped case: the tag (a plain record subject is
-                // always its one shape), AND every refutable field pattern
-                // at its named slot — a literal or nested constructor in a
-                // field is a test, exactly like a positional ctor argument
-                // (#2553: the field tests were dropped, so
-                // `Circle { r: 0, .. }` matched every Circle).
                 match &self.types.def(ti) {
                     NamedDef::Variant(v) => {
                         let Some(c) = v.cases.iter().find(|c| c.name == name.as_str()) else {
@@ -357,7 +294,6 @@ impl Emitter<'_> {
                     return Ok(());
                 }
                 let et = self.types.el(o);
-                // tag matches AND the payload matches (recursive).
                 self.f.instructions().if_(BlockType::Result(ValType::I32));
                 self.f.instructions().local_get(scr);
                 self.load_res_slot(et);
@@ -366,12 +302,6 @@ impl Emitter<'_> {
                 Ok(())
             }
             (IrPattern::List { elements, rest }, SliceTy::List(h)) => {
-                // Fixed-arity list pattern (#1584's last lowering wall):
-                // the block's byte LEN equals arity × stride, then each
-                // REFUTABLE element tests at its payload slot. `[]` is the
-                // pure length test. A rest form (#1461) relaxes the
-                // length test to >= — the tail past the prefix is what
-                // the rest sub-pattern binds or ignores.
                 let et = self.types.el(h);
                 let stride = et.slot_size();
                 self.f.instructions().local_get(scr);
@@ -398,8 +328,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// Variant-constructor pattern test: tag equality, then AND in each
-    /// refutable field literal — extracted for complexity budget.
     pub(crate) fn test_ctor_pattern(
         &mut self,
         name: &str,
@@ -407,10 +335,6 @@ impl Emitter<'_> {
         ti: u32,
         scr: u32,
     ) -> Result<(), EmitError> {
-
-                // Resolve the case by NAME within the subject's own
-                // definition — exact for concrete types, and the only
-                // unambiguous route for generic instances.
                 let (tag, fields) = {
                     let NamedDef::Variant(v) = &self.types.def(ti) else {
                         return unsup("pattern:ctor-of-record");
@@ -427,8 +351,6 @@ impl Emitter<'_> {
                 }
                 let subj_ty = SliceTy::Named(ti);
                 let case = self.fw_case(subj_ty, name);
-                // tag test, then AND in each refutable field pattern
-                // (recursive — nested constructors compose).
                 self.f.instructions().local_get(scr).i32_load(slot_memarg(almide_layout::SUM_TAG));
                 self.fw_tag(subj_ty);
                 self.f.instructions().i32_const(tag as i32).i32_eq();
@@ -446,7 +368,6 @@ impl Emitter<'_> {
                 Ok(())
                 }
 
-    /// Bind pattern variables from the subject (in `scr`).
     pub(crate) fn emit_pattern_binds(
         &mut self,
         p: &IrPattern,
@@ -455,8 +376,6 @@ impl Emitter<'_> {
     ) -> Result<(), EmitError> {
         match p {
             IrPattern::Wildcard | IrPattern::Literal { .. } | IrPattern::None => Ok(()),
-            // As-pattern (#1461): bind the WHOLE value at this position,
-            // then the inner pattern's binds against the same scrutinee.
             IrPattern::As { var, inner, .. } => {
                 let Some(&(idx, _)) = self.locals.get(var) else {
                     return unsup("bind:unmapped");
@@ -497,14 +416,6 @@ impl Emitter<'_> {
                 for (i, ep) in elements.iter().enumerate() {
                     self.bind_inner(ep, h, i as u32 * stride, scr, None)?;
                 }
-                // #1461 list-rest: a NAMED tail materializes as a fresh
-                // list block — alloc(len - prefix) + payload copy, the
-                // list.drop lowering's shape with the clamp elided (the
-                // test arm already guaranteed len >= prefix). Like every
-                // pattern bind it is NOT epilogue-owned: registering it
-                // freed a returned tail under the reader (the freelist
-                // link zeroed element 0) — the block leaks instead, the
-                // list.drop result's own leak-not-dangle discipline.
                 if let Some(r) = rest
                     && let IrPattern::Bind { var, .. } = r.as_ref()
                 {
@@ -524,8 +435,6 @@ impl Emitter<'_> {
                         i.local_get(hc);
                         i.call(F_COPY);
                         let _ = i;
-                        // The rest's slots are COPIES of the subject's
-                        // handles: the block holds its own credits.
                         if let SliceTy::List(h) = subj_ty {
                             let elem = self.types.el(h);
                             self.emit_inc_elems(idx, elem);
@@ -554,9 +463,6 @@ impl Emitter<'_> {
                             self.fw_field(subj_ty, None, k);
                             self.f.instructions().local_set(idx);
                         }
-                        // Any other pattern form composes through the
-                        // nested-bind machinery (Ok/Err/Some sub-patterns
-                        // inside tuple positions — the fan.settle shape).
                         other => {
                             self.f.instructions().local_get(scr);
                             self.load_ty_slot(fty, off);
@@ -573,7 +479,6 @@ impl Emitter<'_> {
             IrPattern::Constructor { name, args } => {
                 self.bind_ctor_fields(name, args, subj_ty, scr)
             }
-            // exhaustive: every IrPattern form above has a binds arm
         }
     }
 
@@ -606,9 +511,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// Test a NESTED pattern against the field value on the stack: park
-    /// it in a typed hold (the outer subject's scratch must survive for
-    /// later fields) and recurse — any pattern form composes.
     pub(crate) fn test_nested(&mut self, ap: &IrPattern, fty: SliceTy) -> Result<(), EmitError> {
         let h = self.hold_val(fty)?;
         self.f.instructions().local_set(h);
@@ -617,7 +519,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Bind a NESTED pattern's variables from the field value on the stack.
     pub(crate) fn bind_nested(&mut self, ap: &IrPattern, fty: SliceTy) -> Result<(), EmitError> {
         let h = self.hold_val(fty)?;
         self.f.instructions().local_set(h);
@@ -626,7 +527,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Scalar equality: i64/i32 compare, byte-equality for strings.
     pub(crate) fn emit_scalar_eq(&mut self, s: Scalar) {
         match s {
             Scalar::Int => self.f.instructions().i64_eq(),
@@ -636,8 +536,6 @@ impl Emitter<'_> {
         };
     }
 
-
-    /// Constructor-pattern binds (split from emit_pattern_binds for the complexity budget).
     fn bind_ctor_fields(
         &mut self,
         name: &str,
@@ -684,8 +582,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// Record/variant-case pattern binds — split from `emit_pattern_binds`
-    /// for the complexity budget.
     fn emit_record_pattern_binds(
         &mut self,
         name: &str,
@@ -718,9 +614,6 @@ impl Emitter<'_> {
                             self.fw_field(subj_ty, case, pos);
                             self.f.instructions().local_set(idx);
                         }
-                        // A nested pattern (a constructor, `some(..)`, a
-                        // tuple, …) binds through the nested-bind machinery,
-                        // as a positional ctor argument does.
                         Some(other) => {
                             self.f.instructions().local_get(scr);
                             self.load_ty_slot(fty, off);
@@ -732,9 +625,6 @@ impl Emitter<'_> {
                 Ok(())
     }
 
-    /// `(field name, slot type, offset)` of the record shape a
-    /// `RecordPattern` names: a record-payload variant case of `ti`, or `ti`
-    /// itself when it is a plain record.
     fn record_pattern_layout(&self, name: &str, ti: u32) -> Result<Vec<(String, SliceTy, u32)>, EmitError> {
         match &self.types.def(ti) {
             NamedDef::Variant(v) => {
@@ -749,8 +639,6 @@ impl Emitter<'_> {
     }
 }
 
-/// `ok(p)` then `err(q)` (or the reverse), both payload patterns irrefutable:
-/// the pair covers every Result, so the second is the first's else.
 fn result_halves(a: &IrPattern, b: &IrPattern) -> bool {
     match (a, b) {
         (IrPattern::Ok { inner: x }, IrPattern::Err { inner: y }) | (IrPattern::Err { inner: x }, IrPattern::Ok { inner: y }) => {
@@ -760,8 +648,6 @@ fn result_halves(a: &IrPattern, b: &IrPattern) -> bool {
     }
 }
 
-/// Every NAMED list rest (`..t`) a pattern binds: the fresh blocks
-/// `emit_pattern_binds` materializes and `release_arm_rests` releases.
 pub(crate) fn named_rests(p: &IrPattern, out: &mut Vec<almide_ir::VarId>) {
     match p {
         IrPattern::List { elements, rest } => {

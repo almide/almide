@@ -1,26 +1,6 @@
-//! `var (x, y) = e` / `var { a, b } = r` (#3149, ruling A): `var` takes the
-//! patterns `let` takes, and every name the pattern binds is a `var`.
-//!
-//! The form is a desugar to what the author would write by hand, so nothing
-//! downstream of the checker (lowering, the ownership passes, native, wasm,
-//! interp) sees anything new:
-//!
-//! ```text
-//! var (x, (y, _)) = e     ==>   let __var_destructure_N = e
-//!                               var x = __var_destructure_N.0
-//!                               var y = (__var_destructure_N.1).0
-//! ```
-//!
-//! When the value is already a plain name, the projections read it directly
-//! (`var x = p.0`, `var y = p.1`) — exactly the hand-written spelling, so no
-//! copy of the whole value is introduced. The one exception is a pattern that
-//! rebinds that same name (`var (p, q) = p`): the later projections would read
-//! the new `p`, so the value is named once first.
-
 use crate::ast::{Expr, ExprId, ExprKind, Pattern, Span, Stmt};
 use crate::intern::{sym, Sym};
 
-/// One step from the destructured value to a bound name.
 #[derive(Clone, Copy)]
 enum Access {
     Index(usize),
@@ -105,8 +85,6 @@ fn collect_bindings(pat: &Pattern, path: &mut Vec<Access>, out: &mut Vec<(Sym, V
                 path.pop();
             }
         }
-        // `let` destructuring parses tuples (nested), `_` and record
-        // shorthand only; `_` binds nothing.
         _ => {}
     }
 }

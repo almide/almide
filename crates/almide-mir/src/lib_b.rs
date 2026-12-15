@@ -515,14 +515,12 @@ pub enum IntOp {
     Div,
     /// Signed remainder — traps on divide-by-zero (matching v0's checked `ModInt`).
     Mod,
-    // Comparisons: produce a Bool scalar (i64 0/1) — the `if` condition. Signed.
     Lt,
     Le,
     Gt,
     Ge,
     Eq,
     Ne,
-    // Bitwise i64 ops (the int.band/bor/bxor/bshl/bshr floor). Scalar, no ownership.
     And,
     Or,
     Xor,
@@ -532,10 +530,6 @@ pub enum IntOp {
     /// LOGICAL (zero-filling) shift right (`i64.shr_u`) — for unsigned/bit-width ops like
     /// int.rotate_* which shift the value as a u64. The shift amount is wasm-masked to 0..63.
     ShrU,
-    // UNSIGNED 64-bit lane (#872): a `UInt64` operand's i64 slot carries the u64
-    // BIT PATTERN; these ops interpret it unsigned (`i64.div_u`/`lt_u` on wasm,
-    // `as u64` casts on native/Rust). Selected by the LOWERING from the operand
-    // type — the signed ops above stay the default for every other integer.
     /// Unsigned division — traps/aborts on divide-by-zero like `Div` (no MIN÷-1 case).
     DivU,
     /// Unsigned remainder — traps/aborts on divide-by-zero like `Mod`.
@@ -652,6 +646,13 @@ pub enum Capability {
     /// capability with its own id (13, `cap::KV` in almide-wasm's cert projection; 12 is
     /// that projection's PARAMETRIC). Counted at the `CallFn`, as `Net` is.
     Kv,
+    /// Running a WebAssembly guest — the manifest's `Wasm` (ADR-0043). No host op
+    /// reaches it now. Its id is 14, `cap::WASM` in almide-wasm's cert projection.
+    Wasm,
+    /// Changing the system — the manifest's `System` (ADR-0044): mounts,
+    /// interfaces, power, a first process's signals and orphans. Its id is 15.
+    /// No host op reaches it now, so almide-wasm's cert projection names none.
+    System,
 }
 
 impl Capability {
@@ -660,7 +661,7 @@ impl Capability {
     /// no per-capability enumeration), so it needs no edit to admit a new id — only
     /// this mapping must stay injective + stable (Stdout = 0, Entropy = 1, CliArgs = 2,
     /// FsRead = 3, FsWrite = 4, Clock = 5, Stdin = 6, Net = 7, Foreign = 8,
-    /// Process = 10, ForeignEffect = 11, Kv = 13; 9 is the wasm projection's SENTINEL
+    /// Process = 10, ForeignEffect = 11, Kv = 13, Wasm = 14, System = 15; 9 is the wasm projection's SENTINEL
     /// and 12 its PARAMETRIC).
     pub const fn id(self) -> u32 {
         match self {
@@ -676,6 +677,8 @@ impl Capability {
             Capability::Foreign => 8,
             Capability::ForeignEffect => 11,
             Capability::Kv => 13,
+            Capability::Wasm => 14,
+            Capability::System => 15,
         }
     }
 }

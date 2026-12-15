@@ -1,25 +1,3 @@
-// An `err(..)` arm of a `let`-bound match on the fn-body tail chain (#4640),
-// on the certified native render. include!-spliced from mod_c_tail.rs.
-//
-// The checker joins a match arm written `err(e)` as `Never`: in
-// `let x = match s { some(v) => v, none => err("no x") }` the second arm is an
-// early return of the enclosing fn. On the fn-body tail chain that return is
-// expressible with no new control flow, as `desugar_fn_body_guards` does for
-// `guard`: the rest of the block moves into the one arm that continues.
-//
-// ```text
-// { s1; let x = match s { p => v, q => err(e) }; rest; tail }
-//   ≡  { s1; match s { p => { let x = v; rest; tail }, q => err(e) } }
-// ```
-//
-// Exact because the continuation of a fn-tail bind is the fn tail, and only
-// when exactly one arm continues (the rest is moved, never copied). Nothing
-// is allocated: the earlier `!` form of the same match built an `ok(v)` block
-// per call and ran slower than the standard codegen. The rewrite recurses
-// into the continuation and into tail `if`/`match` arms, never into loops,
-// nested statements or lambdas, whose `err(..)` arm leaves a different scope.
-
-/// Restructure the fn-tail err-arm binds of `body`, a fn declared `ret`.
 pub(crate) fn desugar_err_arm_continuations(body: &IrExpr, ret: &Ty) -> Option<IrExpr> {
     if !crate::lower::owned_tco_slots() || !ret.is_result() {
         return None;
@@ -30,8 +8,6 @@ pub(crate) fn desugar_err_arm_continuations(body: &IrExpr, ret: &Ty) -> Option<I
 }
 
 fn err_arm_tail(e: IrExpr, ret: &Ty, changed: &mut bool) -> IrExpr {
-    // A tail typed other than the declared Result (a lifted effect fn's
-    // payload-typed tail) has no `err(..)` value of its own type.
     if e.ty != *ret {
         return e;
     }
@@ -50,18 +26,93 @@ fn err_arm_tail(e: IrExpr, ret: &Ty, changed: &mut bool) -> IrExpr {
                 .map(|a| almide_ir::IrMatchArm { body: err_arm_tail(a.body, ret, changed), ..a })
                 .collect(),
         },
-        other => other,
+        other => {
+            let mut e = IrExpr { kind: other, ty, span, def_id };
+            let mut binds = Vec::new();
+            bind_err_arm_args(&mut e, &mut binds);
+            if binds.is_empty() {
+                return e;
+            }
+            let shell = IrExpr { kind: IrExprKind::Unit, ..e.clone() };
+            return err_arm_block(binds, Some(Box::new(e)), shell, ret, changed);
+        }
     };
     IrExpr { kind, ty, span, def_id }
 }
 
-/// One fn-tail block (`shell` carries its type, span and def id).
+fn holds_err_arm_match(e: &IrExpr) -> bool {
+    match &e.kind {
+        IrExprKind::Match { .. } => continuing_arm(&e.ty, e).is_some(),
+        IrExprKind::Call { target: CallTarget::Named { .. } | CallTarget::Module { .. }, args, .. } => {
+            args.iter().any(holds_err_arm_match)
+        }
+        IrExprKind::BinOp { op: almide_ir::BinOp::And | almide_ir::BinOp::Or, .. } => false,
+        IrExprKind::BinOp { left, right, .. } => holds_err_arm_match(left) || holds_err_arm_match(right),
+        IrExprKind::ResultOk { expr } => holds_err_arm_match(expr),
+        _ => false,
+    }
+}
+
+fn bind_err_arm_args(e: &mut IrExpr, binds: &mut Vec<IrStmt>) {
+    if !holds_err_arm_match(e) {
+        return;
+    }
+    let mut args: Vec<&mut IrExpr> = match &mut e.kind {
+        IrExprKind::ResultOk { expr } => vec![&mut **expr],
+        IrExprKind::Call { args, .. } => args.iter_mut().collect(),
+        IrExprKind::BinOp { left, right, .. } => vec![&mut **left, &mut **right],
+        _ => return,
+    };
+    let Some(last) = args.iter().rposition(|a| holds_err_arm_match(a)) else { return };
+    if args[..=last].iter().any(|a| !stmts_written_vars(a).is_empty()) {
+        return;
+    }
+    for (i, a) in args[..=last].iter_mut().enumerate() {
+        bind_err_arm_arg(a, binds);
+        let named = matches!(
+            a.kind,
+            IrExprKind::Var { .. } | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
+                | IrExprKind::LitBool { .. } | IrExprKind::LitStr { .. } | IrExprKind::Unit
+                | IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }
+        );
+        if i < last && !named {
+            bind_to_name(a, binds);
+        }
+    }
+}
+
+fn bind_err_arm_arg(a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
+    if continuing_arm(&a.ty, a).is_some() {
+        bind_to_name(a, binds);
+    } else if holds_err_arm_match(a) {
+        bind_err_arm_args(a, binds);
+    }
+}
+
+fn bind_to_name(a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
+    let var = VarId(crate::lower::desugar_var_seed());
+    let name = IrExpr { kind: IrExprKind::Var { id: var }, ty: a.ty.clone(), span: a.span, def_id: None };
+    let value = std::mem::replace(a, name);
+    binds.push(IrStmt {
+        span: value.span,
+        kind: IrStmtKind::Bind { var, mutability: almide_ir::Mutability::Let, ty: value.ty.clone(), value },
+    });
+}
+
 fn err_arm_block(stmts: Vec<IrStmt>, expr: Option<Box<IrExpr>>, shell: IrExpr, ret: &Ty, changed: &mut bool) -> IrExpr {
     let block = |stmts, expr| IrExpr { kind: IrExprKind::Block { stmts, expr }, ..shell.clone() };
     let mut before = Vec::with_capacity(stmts.len());
-    let mut iter = stmts.into_iter();
+    let mut named = Vec::with_capacity(stmts.len());
+    for mut stmt in stmts {
+        if let IrStmtKind::Bind { value, .. } | IrStmtKind::Expr { expr: value } = &mut stmt.kind {
+            bind_err_arm_args(value, &mut named);
+        }
+        named.push(stmt);
+    }
+    let mut iter = named.into_iter();
     while let Some(stmt) = iter.next() {
-        let Some(k) = continuing_arm(&stmt) else {
+        let arm = if let IrStmtKind::Bind { ty, value, .. } = &stmt.kind { continuing_arm(ty, value) } else { None };
+        let Some(k) = arm else {
             before.push(stmt);
             continue;
         };
@@ -81,7 +132,6 @@ fn err_arm_block(stmts: Vec<IrStmt>, expr: Option<Box<IrExpr>>, shell: IrExpr, r
                     let cont = block(std::iter::once(bind).chain(rest.iter().cloned()).collect(), expr.clone());
                     err_arm_tail(cont, ret, changed)
                 } else {
-                    // The `err(..)` arm, now the block's own value.
                     IrExpr { ty: ret.clone(), ..a.body }
                 };
                 almide_ir::IrMatchArm { body, ..a }
@@ -99,10 +149,7 @@ fn err_arm_block(stmts: Vec<IrStmt>, expr: Option<Box<IrExpr>>, shell: IrExpr, r
     block(before, expr)
 }
 
-/// The index of the one arm that continues, when `stmt` is a non-Result `let`
-/// of a guard-free match whose every other arm is a bare `err(..)`.
-fn continuing_arm(stmt: &IrStmt) -> Option<usize> {
-    let IrStmtKind::Bind { ty, value, .. } = &stmt.kind else { return None };
+fn continuing_arm(ty: &Ty, value: &IrExpr) -> Option<usize> {
     let IrExprKind::Match { arms, .. } = &value.kind else { return None };
     if ty.is_result() || arms.iter().any(|a| a.guard.is_some()) {
         return None;

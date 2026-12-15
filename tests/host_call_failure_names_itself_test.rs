@@ -1,20 +1,3 @@
-//! A failed `process.exec` names the command it could not start (#2090).
-//!
-//! The spawn branch reported the `io::Error` and nothing else, so
-//! `process.exec("ghh-not-a-binary")` and a missing FILE rendered byte-identically
-//! as `No such file or directory (os error 2)` — a failure that said what went
-//! wrong and never what it went wrong ON. The command is in scope at the failure
-//! site and was discarded there.
-//!
-//! Note the neighbouring branches were already fine: a process that RAN and
-//! failed reports `process '{cmd}' exited with status {status}`. Only "could not
-//! start it" was anonymous.
-//!
-//! `process` has no wasm host binding (E081), so this leg is the only one — no
-//! cross-target equality to maintain. The `fs` half of the issue is NOT here: its
-//! message is built in generated WAT on the structural leg, which is its own
-//! piece of work.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -49,16 +32,12 @@ fn a_failed_spawn_names_the_command() {
         out.contains("process.exec(\"ghh-not-a-binary\")"),
         "the failure must name the command it could not start:\n{out}"
     );
-    // The platform's own text stays a verbatim suffix — a reader who recognises
-    // `(os error 2)` today keeps recognising it, and anything classifying on the
-    // errno tail keeps working.
     assert!(
         out.contains("No such file or directory (os error 2)"),
         "the errno text must survive verbatim:\n{out}"
     );
 }
 
-/// The point of the issue: two unrelated failures must not render identically.
 #[test]
 fn a_failed_spawn_is_distinguishable_from_a_missing_file() {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -1,19 +1,3 @@
-//! `almide explain --list --json` (#2149) as a drift gate.
-//!
-//! The listing is one row per documented code. This test keeps it honest
-//! against the compiler itself:
-//!
-//! 1. The row set equals the set of codes the compiler EMITS: every
-//!    `with_code("EXXX")` under `crates/`, plus the codes the build path
-//!    prints as a literal `error[EXXX]` header without a `Diagnostic`
-//!    (E081–E083 today). A new code without a doc, or a doc whose code
-//!    nothing emits any more, fails here.
-//! 2. Every row is complete: a title, a severity from the closed set, a
-//!    `since` version, a stated fix-it verdict.
-//! 3. Every severity is what the binary emits: each fixture under
-//!    `tests/diagnostics/` is checked, and a diagnostic whose level the
-//!    registry row does not name fails.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,7 +7,6 @@ fn root() -> PathBuf {
 }
 
 fn list_rows() -> Vec<serde_json::Value> {
-    // From a temp dir: the listing must come from the binary alone.
     let tmp = tempfile::tempdir().expect("tempdir");
     let out = Command::new(env!("CARGO_BIN_EXE_almide"))
         .args(["explain", "--list", "--json"])
@@ -32,11 +15,9 @@ fn list_rows() -> Vec<serde_json::Value> {
         .expect("almide explain --list --json");
     assert!(out.status.success(), "explain --list failed: {}", String::from_utf8_lossy(&out.stderr));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("explain --list --json is JSON");
-    // #4590: the rows sit at `result.codes` of the --json envelope.
     v["result"]["codes"].as_array().expect("a JSON array at result.codes").clone()
 }
 
-/// Codes the compiler emits, read from source.
 fn emitted_codes() -> BTreeSet<String> {
     fn walk(dir: &Path, codes: &mut BTreeSet<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -55,9 +36,6 @@ fn emitted_codes() -> BTreeSet<String> {
                         while let Some(i) = rest.find(open) {
                             rest = &rest[i + open.len()..];
                             let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-                            // Almide codes are three digits; rustc's are four
-                            // (`error[E0428]` in a comment-free string) and
-                            // are not ours.
                             if digits.len() == 3 && rest[digits.len()..].starts_with(close) {
                                 codes.insert(format!("E{digits}"));
                             }
@@ -122,9 +100,6 @@ fn every_severity_matches_what_the_binary_emits() {
     let dir = root().join("tests/diagnostics");
     let mut cases: Vec<PathBuf> = std::fs::read_dir(&dir).expect("tests/diagnostics").flatten().map(|e| e.path()).collect();
     cases.sort();
-    // Every case on a full run; the CI slice (ALMIDE_CI_SLICE) otherwise. The
-    // `seen > 500` non-vacuity floor counts the whole corpus, so it is judged
-    // on a full run only; a slice still has to see one coded diagnostic.
     let cases = almide_corpus::select(cases, "explain_list::every_severity_matches_what_the_binary_emits", |c| {
         format!("tests/diagnostics/{}", c.file_name().unwrap_or_default().to_string_lossy())
     });
@@ -136,7 +111,6 @@ fn every_severity_matches_what_the_binary_emits() {
             .arg(&broken)
             .output()
             .expect("almide check --json");
-        // #4590: one envelope line; the rows are its `diagnostics` array.
         let envelope = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap_or_default();
         for d in envelope["diagnostics"].as_array().into_iter().flatten() {
             let (Some(code), Some(level)) = (d["code"].as_str(), d["level"].as_str()) else { continue };

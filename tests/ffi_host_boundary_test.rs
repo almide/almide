@@ -1,18 +1,3 @@
-//! ADR-0031 amendment A2: an `@export(c)` fn takes Region parameters.
-//!
-//! A Region parameter crosses as the C caller's `(const uint8_t*, size_t)`
-//! and is read-only; one the declaration names with `@region(out = p)`
-//! crosses as `(uint8_t*, size_t)` and is writable. Either is lent for the
-//! one call: every access is checked against the caller's length (an access
-//! past it is `err`, ADR-0031 D5), and a copy still held when the call
-//! returns stops the process. The C caller here is the package's own
-//! `native/host.rs`, which calls the exported symbols through `extern "C"`
-//! declarations, so no C toolchain is needed.
-//!
-//! The pull direction on native (a writable `ffi.alloc` Region lent to an
-//! `@extern(c)` import as `(uint8_t*, size_t)`) is
-//! `extern_rust_abi_test::a_region_crosses_c_as_pointer_and_length_and_is_released_once`.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -129,24 +114,14 @@ pub extern "C" fn cf_fill() -> i64 {
 }
 "#;
 
-/// A read-only lend: summed through the caller's length; a read past it and
-/// a write through it are both `err`, and it reports read-only. A writable
-/// lend (`@region(out = …)`): filled through the caller's length, with a
-/// write at the length an `err` and the byte past it untouched.
 #[test]
 #[cfg(unix)]
 fn an_export_c_fn_reads_and_fills_a_lent_region_within_the_callers_length() {
     let (ok, stdout, stderr) = run_package("lend", ALMD, HOST, &["run"]);
     assert!(ok, "the @export(c) Region program failed\n--- stderr ---\n{stderr}");
-    // fill: n = 3, the write at 3 refused (past = 0) -> 30; bytes 20, 21, 22, 0.
     assert_eq!(stdout, "sum 10\nprobe 5\nfill 32043\nslice 43\n", "--- stderr ---\n{stderr}");
 }
 
-/// A lent Region kept past its call would read the caller's memory after the
-/// caller may have freed it. Kept in the fn's own body it is E119 at check
-/// time (`a_lent_region_escape_is_e119`); kept by a helper the export calls,
-/// which the check does not follow, the wrapper stops the process before the
-/// caller regains control.
 #[test]
 #[cfg(unix)]
 fn a_lent_region_kept_past_its_call_stops_the_process() {
@@ -181,10 +156,6 @@ pub extern "C" fn cf_keep() -> i64 { let v = [1u8, 2, 3]; unsafe { ffb_keep(v.as
     assert!(!stdout.contains("returned"), "{stdout}");
 }
 
-/// The declaration rules (E090): an `@export(c)` fn cannot return a Region;
-/// `@region(out = p)` names a Region parameter; an `@export(c)` clause takes
-/// only `out`; and `@region` on a fn that neither binds nor exports C is
-/// refused rather than ignored.
 #[test]
 fn export_c_region_declarations_are_checked() {
     let almd = r#"import ffi
@@ -228,10 +199,6 @@ effect fn main() -> Unit = println("x")
     assert_eq!(out.matches("error[E090]").count(), 5, "one E090 per bad declaration, none for ok1\n{out}");
 }
 
-/// E119: every way a lent Region leaves an `@export(c)` fn's body is refused
-/// at check time — a top-level `var` (through a `let` alias, a slice and a
-/// container too), a closure, a return type holding one — and reading it,
-/// copying its bytes out, and a local alias are not.
 #[test]
 fn a_lent_region_escape_is_e119() {
     let almd = r#"import ffi
@@ -295,9 +262,6 @@ effect fn main() -> Unit = println("x")
     assert!(!out.contains("'ok1'"), "a read, a copy and local aliases were refused\n{out}");
 }
 
-/// #4354: an `@export(wasm)` fn's Region parameter is lent from the host's
-/// `(base, len)` for the call, so E119 holds it to the same rule — kept in a
-/// top-level `var` or returned is refused, read and copied out is not.
 #[test]
 fn a_region_lent_to_an_export_wasm_fn_escaping_is_e119() {
     let almd = r#"import ffi

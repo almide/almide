@@ -1,13 +1,3 @@
-//! #3281: `@export(wasm, "sym")` on a fn of a NON-ROOT module — a sibling
-//! `import self.x` module or a dependency package — names an export of the
-//! artifact exactly as it does in the root module (#2752). It used to be
-//! dropped silently: the build succeeded and the host found no entry point.
-//!
-//! - the export exists under `sym`, called from main or not (a DCE root);
-//! - a module's un-annotated pub fns stay internal (only the declaration
-//!   exports, unlike the entry file's pub surface);
-//! - one export namespace for the whole artifact: two modules (or a module
-//!   and the root) claiming one name are the duplicate wall, naming both.
 use std::path::Path;
 use std::process::Command;
 
@@ -20,7 +10,6 @@ fn write(path: &Path, content: &str) {
     std::fs::write(path, content).expect("write");
 }
 
-/// Build `<root>/<app>/src/main.almd` to wasm: (ok, bytes, stderr).
 fn build(app: &Path) -> (bool, Vec<u8>, String) {
     let wasm = app.join("out.wasm");
     let out = Command::new(almide())
@@ -63,9 +52,6 @@ fn a_sibling_module_export_is_in_the_artifact() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = dir.path().join("exp");
     write(&app.join("almide.toml"), TOML);
-    // `sub_entry` is called from main; `on_event` is never called — the
-    // host is its only caller, so it must be a DCE root. `helper` is a
-    // plain pub fn and stays internal.
     write(
         &app.join("src/sub.almd"),
         "@export(wasm, \"sub_entry\")\npub fn sub_entry(x: Int) -> Int = x + 1\n\n@export(wasm, \"framework_event\")\npub fn on_event(x: Int) -> Int = helper(x) * 3\n\npub fn helper(x: Int) -> Int = x + 2\n",
@@ -154,9 +140,6 @@ fn a_module_export_that_does_not_lower_refuses_the_module() {
     assert!(err.contains("error[E082]") && err.contains("exported function `sub.grow`"), "{err}");
 }
 
-/// #3285: `@export(wasm, ..)` on a generic fn used to be skipped — the build
-/// shipped without the export. It is E082 in every module, at build time and
-/// at `almide check --target wasm` time.
 #[test]
 fn a_generic_export_is_e082_in_every_module() {
     let dir = tempfile::tempdir().expect("tempdir");

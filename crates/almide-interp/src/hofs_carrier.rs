@@ -1,12 +1,4 @@
-// ── hofs.rs, part 3: the option / result / set HOFs ──
-//
-// include!-spliced into `hofs.rs` at module level (#1856). The closure-taking
-// combinators over the carrier types (`option.map`, `result.map_err`, …) and
-// over sets.
-
 impl<'a> Interpreter<'a> {
-    // ── option HOFs ────────────────────────────────────────────
-
     fn hof_option_map(&mut self, args: &[Value]) -> Flow {
         match args.first() {
             Some(Value::Option(Some(v))) => {
@@ -83,8 +75,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // ── result HOFs ────────────────────────────────────────────
-
     fn hof_result_map(&mut self, args: &[Value], map_err: bool) -> Flow {
         match args.first() {
             Some(Value::Result(res)) => {
@@ -108,9 +98,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // Ok(v) kept iff pred(v), else Err(err_val — args[2]); Err(e) propagated.
-    // pred never runs on the Err arm (result_map.almd result_filter's contract;
-    // the wasm twins _h/base share it).
     fn hof_result_filter(&mut self, args: &[Value]) -> Flow {
         match args.first() {
             Some(Value::Result(Ok(v))) => {
@@ -149,8 +136,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // Ok(v) kept; Err(e) → f(e), the recovery closure's Result returned as-is
-    // (runtime/rs result.rs or_else — flat_map's Err-side twin).
     fn hof_result_or_else(&mut self, args: &[Value]) -> Flow {
         match args.first() {
             Some(Value::Result(Ok(v))) => Flow::val(Value::Result(Ok(v.clone()))),
@@ -178,8 +163,6 @@ impl<'a> Interpreter<'a> {
             _ => Flow::Abort("internal: result.unwrap_or_else on non-Result".into()),
         }
     }
-
-    // ── set HOFs ───────────────────────────────────────────────
 
     fn hof_set_map(&mut self, args: &[Value]) -> Flow {
         let items = match Self::recv_items(args) {

@@ -1,8 +1,3 @@
-//! #4386: a `guard … else continue` inside an `if` arm in a loop body leaves
-//! the loop ITERATION. The MIR guard desugar read that `continue` as `()` in
-//! the nested block, so the verified native render fell through to the
-//! loop-body statements after the `if` and printed `.x2..x4.`.
-
 use std::process::Command;
 
 const PROGRAM: &str = r#"fn under_if(xs: List[Int]) -> String = {

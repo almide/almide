@@ -1,27 +1,3 @@
-//! NATIVE-ONLY scalar-Option carrier rewrite (#4006, family B).
-//!
-//! The Result carrier's twin (`native_result_rewrite`). A scalar Option is a
-//! 0-or-1 block: the materializers emit `Alloc { init: OptSome { payload } }`
-//! and `Alloc { init: OptNone }`, and a consumer reads the block's length word
-//! (`Handle H → Load4(H+4)`, 1 = Some) and its payload slot (`Load8(H+12)`).
-//! This pass maps them onto `PrimKind::Opt*`, which the native renderer
-//! renders as a Rust `Option<i64>` local (`NTy::Opt`).
-//!
-//! Which values are Options comes from TYPES, never names: a minted Alloc, a
-//! call to a fn whose declared return is a scalar Option (`option_fns`), a
-//! param whose declared type is one (`opt_params`), and an if-value join over
-//! one of those. Producers are a total single-op match; consumers are the
-//! stereotyped windows over a tracked value. Anything else touching a tracked
-//! value (another offset, a `LoadHandle`, a heap payload) is left unrewritten
-//! and WALLS at the render, as an unrecognized window always has.
-//!
-//! Ownership accounting follows the Result carrier's: a minted carrier has no
-//! object (the Alloc became a prim, ownership-neutral to the verifier), so its
-//! `Consume` goes, its `Dup` becomes `OptCopy` and its release goes; a call
-//! result keeps its heap birth and its release.
-//!
-//! The wasm leg never sees any of this.
-
 use crate::{Init, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,15 +15,9 @@ pub fn rewrite_option_ops(
     let ops = std::mem::take(&mut f.ops);
     let mut out: Vec<Op> = Vec::with_capacity(ops.len());
     let mut t = OptionTracker { fresh: next_value(f, &ops), filled: filled.clone(), ..OptionTracker::default() };
-    // A generic runtime declaration can serve both scalar and heap payloads.
-    // A typed handle read is positive evidence of the latter: preserve its
-    // entire address window, including the owner edge the checker follows.
     let mut heap_payloads = heap_payload_roots(&ops);
-    // A stored/passed heap Option may never load its payload in this frame.
-    // Its checked carrier type still excludes the scalar Option rewrite.
     heap_payloads.extend(carriers.iter().copied());
     t.opt_vals.extend(opt_params.iter().copied());
-    // A slot reassigned anywhere is no constant, whatever its first value.
     t.reassigned = ops.iter().filter_map(|op| match op { Op::SetLocal { local, .. } => Some(*local), _ => None }).collect();
     t.slot_of = ops.iter().filter_map(|op| match op { Op::SetLocal { local, src } => Some((*src, *local)), _ => None }).collect();
     t.heap_payloads = heap_payloads.clone();
@@ -59,9 +29,6 @@ pub fn rewrite_option_ops(
 }
 
 impl OptionTracker {
-    /// A module slot holding a scalar Option (native_slot_rewrite): its read
-    /// is the Option value itself, owning no object. `true` when `op` is such
-    /// a read and its result was noted as a minted Option (the op stays).
     fn notes_scalar_slot_read(&mut self, op: &Op) -> bool {
         let Op::Prim { kind: PrimKind::LoadHandle, dst: Some(d), args } = op else { return false };
         let slot = args.len() == 1
@@ -73,10 +40,6 @@ impl OptionTracker {
         slot
     }
 
-    /// A 0-or-1 block filled in place (`crate::option_blocks`): None until
-    /// its hit stores the payload, then its length word 1. `true` when `op`
-    /// is one of the block's ops and was rewritten; any other length word is
-    /// left as it is (`false`), and walls.
     fn filled_block_op(&mut self, op: &Op, out: &mut Vec<Op>) -> bool {
         match op {
             Op::Alloc { dst, init: Init::DynList { len }, .. } if self.filled.contains(dst) && self.const_vals.get(len) == Some(&1) => {
@@ -100,8 +63,6 @@ impl OptionTracker {
                         Some(Op::Prim { kind: PrimKind::OptMakeNone, dst: Some(ValueId(self.fresh)), args: vec![] })
                     }
                     Some(1) => self.pending.remove(&o).map(|p| Op::Prim { kind: PrimKind::OptMakeSome, dst: Some(ValueId(self.fresh)), args: vec![p] }),
-                    // A tag computed at run time (a fold's carried tag local):
-                    // the length word is the tag, so a nonzero one is Some.
                     None if self.pending.contains_key(&o) => {
                         let p = self.pending.remove(&o).expect("the guard saw the payload");
                         let (j, s, n) = (ValueId(self.fresh), ValueId(self.fresh + 1), ValueId(self.fresh + 2));
@@ -128,9 +89,6 @@ impl OptionTracker {
         true
     }
 
-    /// The carrier-producing and carrier-reading arms: a const, a minted
-    /// carrier, its ownership ops, and the swallowed `Handle`/address/load
-    /// window. Hands `op` back when none of them applies.
     fn carrier_op(&mut self, op: Op, out: &mut Vec<Op>, carriers: &BTreeSet<ValueId>) -> Option<Op> {
         if self.filled_block_op(&op, out) {
             return None;
@@ -166,8 +124,6 @@ impl OptionTracker {
             Op::Prim { kind: PrimKind::Handle, dst: Some(d), args } if args.len() == 1 && self.opt_vals.contains(&args[0]) => {
                 self.handles.insert(*d, args[0]);
             }
-            // An Option stored into a list's slot: the slot holds the Option
-            // itself (the list's elements are `Option<i64>`), not a handle.
             Op::Prim { kind: PrimKind::Store { width: 8 }, dst: None, args }
                 if args.len() == 2 && self.handles.contains_key(&args[1]) && !self.addrs.contains_key(&args[0]) =>
             {
@@ -186,9 +142,6 @@ impl OptionTracker {
         None
     }
 
-    /// A `Dup` of a value Option is a value copy. So is a copy of a call's
-    /// Option written into a value-only slot: the slot holds no object on any
-    /// path, and the call result keeps its own release.
     fn copies_as_value(&self, dst: ValueId, src: ValueId) -> bool {
         self.minted.contains(&src)
             || (self.opt_vals.contains(&src)
@@ -196,7 +149,6 @@ impl OptionTracker {
                 && self.slot_of.get(&dst).is_some_and(|l| self.minted.contains(l)))
     }
 
-    /// The call, if-join and pass-through arms.
     fn flow_op(&mut self, op: Op, out: &mut Vec<Op>, option_fns: &BTreeSet<String>, heap_payloads: &BTreeSet<ValueId>) {
         match &op {
             Op::CallFn { dst, name, args, result } => {
@@ -206,8 +158,6 @@ impl OptionTracker {
                         self.opt_vals.insert(*d);
                     }
                 }
-                // A minted carrier has no object: as a call arg it is a value
-                // the callee copies, not a heap handle it borrows.
                 let args = args
                     .iter()
                     .map(|a| match a {
@@ -231,9 +181,6 @@ impl OptionTracker {
                     }
                 }
                 if matches!(op, Op::EndIf { .. }) {
-                    // A join of two value-only Options owns no heap object.
-                    // Keep a call-result arm's ownership credit if either arm
-                    // has one; merely knowing the Option type is insufficient.
                     if let Some((Some(d), true)) = self.if_dsts.pop() { self.minted.insert(d); }
                 }
                 out.push(op);
@@ -243,8 +190,6 @@ impl OptionTracker {
     }
 }
 
-/// Roots whose slot windows contain a typed heap load. Unlike the generic
-/// callee's name, that load describes this call's instantiated payload.
 fn heap_payload_roots(ops: &[Op]) -> BTreeSet<ValueId> {
     let mut roots = BTreeMap::new();
     let mut heap = BTreeSet::new();
@@ -267,8 +212,6 @@ fn heap_payload_roots(ops: &[Op]) -> BTreeSet<ValueId> {
     heap
 }
 
-/// The Option read a swallowed `Load` at offset `off` of Option `o` is: the
-/// tag (length word) or the payload slot; `None` for any other window.
 pub(crate) fn load_window(kind: &PrimKind, off: i64, d: ValueId, o: ValueId) -> Option<Op> {
     match (kind, off) {
         (PrimKind::Load { width: 4 }, 4) => Some(Op::Prim { kind: PrimKind::OptTag, dst: Some(d), args: vec![o] }),
@@ -280,32 +223,20 @@ pub(crate) fn load_window(kind: &PrimKind, off: i64, d: ValueId, o: ValueId) -> 
 #[derive(Default)]
 struct OptionTracker {
     const_vals: BTreeMap<ValueId, i64>,
-    /// Slots some `SetLocal` reassigns: never read as their first constant.
     reassigned: BTreeSet<ValueId>,
-    /// A `SetLocal`'s source → the slot it is written into.
     slot_of: BTreeMap<ValueId, ValueId>,
-    /// Options whose payload is a heap value: never a value-only copy.
     heap_payloads: BTreeSet<ValueId>,
-    /// Values known to be scalar Options.
     opt_vals: BTreeSet<ValueId>,
-    /// Carriers this pass minted (no object of their own).
     minted: BTreeSet<ValueId>,
-    /// A swallowed `Handle` over an Option → the Option.
     handles: BTreeMap<ValueId, ValueId>,
-    /// A swallowed `Handle + const` → (the Option, the offset).
     addrs: BTreeMap<ValueId, (ValueId, i64)>,
     if_dsts: Vec<(Option<ValueId>, bool)>,
-    /// The blocks filled in place this function's lowering recorded, the ones
-    /// this pass took over, and the payload each one's slot store holds
-    /// until its length word makes it Some.
     filled: BTreeSet<ValueId>,
     filling: BTreeSet<ValueId>,
     pending: BTreeMap<ValueId, ValueId>,
-    /// The next value id no op of the function uses.
     fresh: u32,
 }
 
-/// One past the highest value id `f`'s params and `ops` mention.
 fn next_value(f: &MirFunction, ops: &[Op]) -> u32 {
     let mut hi = f.params.iter().map(|p| p.value.0 + 1).max().unwrap_or(0);
     for op in ops {
@@ -391,8 +322,6 @@ mod tests {
     }
     #[test]
     fn a_call_option_copied_into_a_value_only_slot_is_a_value_copy() {
-        // `var r = none; if c then r = find()`: the slot holds no object on
-        // either path, so the copy written into it must own none either.
         let v = ValueId;
         let mut f = MirFunction {
             name: "option_slot".into(),

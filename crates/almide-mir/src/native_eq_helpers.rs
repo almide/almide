@@ -1,16 +1,3 @@
-//! Equality over a type that holds a Map, expressed as ordinary typed IR.
-//!
-//! The slot equality engine compares strings, lists, options, results,
-//! records and variants, and a bare Map has its own routes; a Map inside one
-//! of the others, or a Map whose values are heap values, had no comparison and
-//! the function was refused. Such an `==` becomes a call to a helper written
-//! here per compared type: a record or tuple compares field by field, an
-//! Option or Result by case, a variant by constructor, a list by position, a
-//! map by size and by looking each entry of one side up in the other (keys
-//! compare independently of insertion order). A part that holds no Map stays a
-//! plain `==`, so the engine decides it exactly as it does anywhere else.
-//! Helpers are ordinary functions: their reads, calls and releases pass the
-//! same MIR checks as user code.
 use almide_ir::{visit_mut::{walk_expr_mut, IrMutVisitor}, *};
 use almide_lang::{intern::{sym, Sym}, types::{constructor::TypeConstructorId as TC, Ty}};
 use crate::lower::{RecordLayouts, VariantLayouts};
@@ -49,8 +36,6 @@ impl IrMutVisitor for Helpers<'_> {
         walk_expr_mut(self, e);
         let IrExprKind::BinOp { op, left, right } = &e.kind else { return };
         if !matches!(op, BinOp::Eq | BinOp::Neq) || left.ty != right.ty || !self.wants(&left.ty) { return; }
-        // A part with no comparison leaves the original expression intact:
-        // generated helpers and variables are committed together.
         let (vars, keys, helpers, used) = (self.vars.entries.len(), self.keys.len(), self.helpers.len(), self.used.clone());
         let Some(mut result) = self.helper_call((**left).clone(), (**right).clone()) else {
             self.vars.entries.truncate(vars);
@@ -66,8 +51,6 @@ impl IrMutVisitor for Helpers<'_> {
 }
 
 impl Helpers<'_> {
-    /// A bare Map with a comparison of its own keeps it; anything else that
-    /// reaches a Map is compared by a helper.
     fn wants(&self, t: &Ty) -> bool {
         match t {
             Ty::Applied(TC::Map, _) => !routed_map(t),
@@ -98,7 +81,6 @@ impl Helpers<'_> {
         }
     }
 
-    /// `left == right`: a plain comparison where no Map is reached.
     fn compare(&mut self, left: IrExpr, right: IrExpr) -> Option<IrExpr> {
         if self.wants(&left.ty) { self.helper_call(left, right) } else { Some(eq(left, right)) }
     }
@@ -108,8 +90,6 @@ impl Helpers<'_> {
         if let Some((_, name)) = self.keys.iter().find(|(t, _)| *t == ty) {
             return Some(named(*name, left, right));
         }
-        // Stops expanding polymorphic recursion; an ordinary recursive type
-        // reaches its key above and produces a real recursive call.
         if self.keys.len() >= 256 { return None; }
         let name = self.fresh_name();
         self.keys.push((ty.clone(), name));
@@ -190,7 +170,6 @@ impl Helpers<'_> {
         Some(all(parts))
     }
 
-    /// The pattern of constructor `ctor` binding every field, and the binds.
     fn case_pattern(&mut self, n: Sym, ctor: Sym, fields: &[(Sym, Ty)]) -> (IrPattern, Vec<VarId>) {
         let binds: Vec<VarId> = fields.iter()
             .map(|(_, t)| self.vars.alloc_fresh("eq_field", t.clone(), Mutability::Let, None)).collect();
@@ -204,7 +183,6 @@ impl Helpers<'_> {
         (pattern, binds)
     }
 
-    /// Both sides in the same case with equal payloads; `none` equals `none`.
     fn carrier(&mut self, a: IrExpr, b: IrExpr, args: &[Ty], option: bool) -> Option<IrExpr> {
         let wrap = |i: usize, inner: IrPattern| {
             let inner = Box::new(inner);
@@ -234,7 +212,6 @@ impl Helpers<'_> {
         Some(node(IrExprKind::Match { subject: Box::new(a), arms }, Ty::Bool))
     }
 
-    /// Equal lengths, then every position; a mismatch stops comparing.
     fn list(&mut self, a: IrExpr, b: IrExpr, elem: &Ty) -> Option<IrExpr> {
         let equal = self.vars.alloc_fresh("eq_equal", Ty::Bool, Mutability::Var, None);
         let index = self.vars.alloc_fresh("eq_index", Ty::Int, Mutability::Var, None);
@@ -256,7 +233,6 @@ impl Helpers<'_> {
         ], expr: Some(Box::new(var(equal, &Ty::Bool))) }, Ty::Bool))
     }
 
-    /// Equal sizes, then every entry of `a` found in `b` with an equal value.
     fn map(&mut self, a: IrExpr, b: IrExpr, key: &Ty, value: &Ty) -> Option<IrExpr> {
         let pair = Ty::Tuple(vec![key.clone(), value.clone()].into());
         let equal = self.vars.alloc_fresh("eq_equal", Ty::Bool, Mutability::Var, None);
@@ -274,7 +250,6 @@ impl Helpers<'_> {
         ], expr: Some(Box::new(var(equal, &Ty::Bool))) }, Ty::Bool))
     }
 
-    /// `if equal then match lookup { some(found) => same, none => false } else false`
     fn keep(&mut self, equal: VarId, lookup: IrExpr, found: VarId, ty: &Ty, same: IrExpr) -> IrExpr {
         let hit = node(IrExprKind::Match { subject: Box::new(lookup), arms: vec![
             IrMatchArm { pattern: IrPattern::Some { inner: Box::new(IrPattern::Bind { var: found, ty: ty.clone() }) }, guard: None, body: same },
@@ -284,11 +259,6 @@ impl Helpers<'_> {
     }
 }
 
-/// A bare Map that already has a comparison: the dynamic-value expansion
-/// that runs after this pass, or a runtime call the lowering emits. The
-/// runtime call compares a Float value by its bits (`-0.0` differs from `0.0`,
-/// a NaN equals itself), so a Map with a Float in its values is compared here,
-/// entry by entry, by the declared type.
 fn routed_map(t: &Ty) -> bool {
     let Ty::Applied(TC::Map, args) = t else { return false };
     if args.len() != 2 { return false; }
@@ -322,7 +292,6 @@ fn bind(var: VarId, value: IrExpr, mutability: Mutability) -> IrStmt {
 fn eq(left: IrExpr, right: IrExpr) -> IrExpr {
     node(IrExprKind::BinOp { op: BinOp::Eq, left: Box::new(left), right: Box::new(right) }, Ty::Bool)
 }
-/// Every part holds; no parts is `true`.
 fn all(parts: Vec<IrExpr>) -> IrExpr {
     let mut parts = parts.into_iter();
     let Some(first) = parts.next() else { return boolean(true) };

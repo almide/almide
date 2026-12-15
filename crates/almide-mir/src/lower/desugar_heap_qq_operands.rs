@@ -1,23 +1,4 @@
-// The heap-`??` operand ANF hoist. A HEAP-typed `a ?? d` lowers when it is
-// bound by a `let` at statement position (the bind-position `??` machinery),
-// but walls as an OPERAND: an `==`/`!=` side (`assert_eq(map.get(m, k) ?? none,
-// some("z"))` — the cond declines, the assert's call-bearing arm then walls)
-// or a record/tuple FIELD (`Tok { kind: list.get(ps, 0) ?? "", … }` — the
-// ctor's field route has no `??` arm). Hoist exactly those operand lists into
-// fresh `let`s, IN OPERAND ORDER (every non-atom operand of the carrying node
-// is bound, so effects keep their sequence), and leave `Var`s behind.
-//
-// Only UNCONDITIONALLY-evaluated positions are walked: an `if` cond, a `match`
-// subject, the left of `and`/`or`, a `??` operand — never an arm, a fallback,
-// a short-circuit right side, a lambda, a loop body or a nested block (each of
-// those is its own hoist root via the block/loop walk), so a hoisted bind
-// never runs a computation the original would have skipped.
-
-/// `true` for a heap-typed `??` — the shape the operand routes decline.
 fn is_heap_qq(e: &IrExpr) -> bool {
-    // Mutable-call expansion wraps the operand in statements that publish
-    // the updated arguments. Bind that entire operand, preserving its scope
-    // and ordering, before comparing the selected payload.
     if crate::lower::owned_tco_slots() {
         if let IrExprKind::Block { expr: Some(tail), .. } = &e.kind {
             return is_heap_qq(tail);
@@ -26,8 +7,6 @@ fn is_heap_qq(e: &IrExpr) -> bool {
     matches!(e.kind, IrExprKind::UnwrapOr { .. }) && crate::lower::is_heap_ty(&e.ty)
 }
 
-/// The operand ANF of [`is_heap_qq`] in `==`/`!=` operand and record/tuple
-/// field position (see the file header). `None` when nothing qualifies.
 pub(crate) fn desugar_heap_qq_operands(body: &IrExpr) -> Option<IrExpr> {
     use almide_ir::{IrStmt, IrStmtKind, Mutability, VarId};
 
@@ -44,9 +23,6 @@ pub(crate) fn desugar_heap_qq_operands(body: &IrExpr) -> Option<IrExpr> {
     }
 
     fn bind_operand(a: &mut IrExpr, binds: &mut Vec<IrStmt>, next: &mut u32) {
-        // Native operands may publish a mutable argument. An earlier Var
-        // must be read before that publication, even though reading it has
-        // no effects of its own.
         if is_atom(a) && !(crate::lower::owned_tco_slots() && matches!(a.kind, IrExprKind::Var { .. })) {
             return;
         }
@@ -70,9 +46,6 @@ pub(crate) fn desugar_heap_qq_operands(body: &IrExpr) -> Option<IrExpr> {
         });
     }
 
-    /// Descend the unconditionally-evaluated children of `e` (children first,
-    /// so an inner node's binds precede the outer's), then hoist `e`'s own
-    /// operands when it carries a heap `??`.
     fn hoist(e: &mut IrExpr, binds: &mut Vec<IrStmt>, next: &mut u32, changed: &mut bool) {
         match &mut e.kind {
             IrExprKind::If { cond, .. } => hoist(cond, binds, next, changed),
@@ -85,7 +58,6 @@ pub(crate) fn desugar_heap_qq_operands(body: &IrExpr) -> Option<IrExpr> {
                 hoist(left, binds, next, changed);
                 hoist(right, binds, next, changed);
                 let eq = matches!(op, almide_ir::BinOp::Eq | almide_ir::BinOp::Neq);
-                // A String `??` side already lowers through the string eq route.
                 let q = |x: &IrExpr| is_heap_qq(x) && !matches!(x.ty, Ty::String);
                 if eq && (q(left) || q(right)) {
                     *changed = true;
@@ -169,7 +141,6 @@ pub(crate) fn desugar_heap_qq_operands(body: &IrExpr) -> Option<IrExpr> {
     let mut next = crate::lower::desugar_var_seed();
     let mut out = body.clone();
     almide_ir::IrMutVisitor::visit_expr_mut(&mut BlockWalk { next: &mut next, changed: &mut changed }, &mut out);
-    // A non-Block body (`fn f() -> T = Tok { … }`) whose tail needs hoists: wrap it.
     if !matches!(out.kind, IrExprKind::Block { .. }) {
         let mut binds = Vec::new();
         hoist(&mut out, &mut binds, &mut next, &mut changed);

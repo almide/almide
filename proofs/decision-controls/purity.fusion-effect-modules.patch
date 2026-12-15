@@ -3,7 +3,7 @@
 diff --git a/crates/almide-ir/src/fusion.rs b/crates/almide-ir/src/fusion.rs
 --- a/crates/almide-ir/src/fusion.rs
 +++ b/crates/almide-ir/src/fusion.rs
-@@ -42,7 +42,7 @@
+@@ -27,7 +27,7 @@ pub fn module_is_pure_by_declaration(
      is_stdlib: impl Fn(&str) -> bool,
      declares_effect: impl Fn(&str) -> Option<bool>,
  ) -> bool {

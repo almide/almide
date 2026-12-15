@@ -1,26 +1,3 @@
-//! #4382 (C-447): `fs.append_bytes` is a true append on every leg, so
-//! appending k bytes costs k, whatever the file already holds.
-//!
-//! It used to be `fs.read_bytes` + concat + `fs.write_bytes` on native and
-//! wasm alike: each append read and rewrote the whole file (O(file size),
-//! quadratic over a logging loop) and lost a concurrent writer's bytes.
-//!
-//! Two checks, each with its control:
-//!
-//! - **Structure.** The wasm program of one `fs.append_bytes` call reaches
-//!   exactly one host op, 66 (the append under its own call name), and no
-//!   read or exists op. Control: the old read + write composition, written
-//!   out as user code, reaches the read and write ops — so the check can
-//!   tell the two apart.
-//! - **Cost independent of the file size, on every leg.** Sparse files of 0
-//!   bytes, 1 MiB and one byte past the 1 GiB whole-file read limit (C-431)
-//!   each take the same appends — three bytes, then 200 KiB (past the p3
-//!   adapter's 64 KiB stream slice) — and grow by exactly that, on native,
-//!   the embedded wasm host, the stock p1 artifact under wasmtime and the
-//!   WASI 0.3 component. An append that read the file first could not answer
-//!   ok on the largest one: the control line reads it whole and errs
-//!   `File too large` on the same legs. The appended bytes are read back
-//!   from the 1 MiB file and compared.
 #![cfg(unix)]
 
 use std::path::Path;
@@ -54,7 +31,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// One byte past the whole-file read limit (C-431).
 const PAST_READ_LIMIT: u64 = (1 << 30) + 1;
 
 fn almide_bin() -> String {
@@ -90,7 +66,6 @@ fn append_bytes_reaches_only_the_append_op() {
     };
     let append = ops("import fs\neffect fn main() -> Unit = fs.append_bytes(\"a.bin\", bytes.from_list([1, 2]))!\n");
     assert_eq!(append.into_iter().collect::<Vec<_>>(), vec![66], "fs.append_bytes must send the append op alone");
-    // Control: the old composition reads the file and rewrites it.
     let old = ops(
         "import fs\neffect fn main() -> Unit = {\n  let p = \"a.bin\"\n  var all = if fs.exists(p) then fs.read_bytes(p)! else bytes.new()\n  bytes.append_bytes(all, bytes.from_list([1, 2]))\n  fs.write_bytes(p, all)!\n}\n",
     );
@@ -131,7 +106,6 @@ fn appending_does_not_read_the_file_on_every_leg() {
         eprintln!("SKIP stock legs: no wasmtime CLI on PATH");
         return;
     };
-    // The stock p1 artifact: the fs service's fdflags APPEND.
     let p1 = dir.join("probe.wasm");
     checked(
         Command::new(almide_bin()).args(["build", "probe.almd", "--target", "wasm", "-o"]).arg(&p1).current_dir(&dir).output().expect("spawn"),
@@ -144,7 +118,6 @@ fn appending_does_not_read_the_file_on_every_leg() {
     );
     assert_eq!(stock, native, "the stock p1 artifact differs from native");
 
-    // The WASI 0.3 component: the p3 adapter's append-via-stream.
     if major < 46 {
         assert!(std::env::var_os("ALMIDE_EXPECT_TOOLS").is_none(), "ALMIDE_EXPECT_TOOLS: wasmtime {major} is below the p3 floor (46)");
         eprintln!("SKIP p3 leg: wasmtime {major} is below the p3 floor (46)");

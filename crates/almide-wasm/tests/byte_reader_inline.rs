@@ -1,21 +1,6 @@
-//! The typed byte IO readers inline where their Option is taken apart on the
-//! structural leg (#4944, src/inline_calls/readers.rs): `bytes.get_*(b, p)
-//! ?? d` and `match bytes.get_*(b, p) { some(v) => .., none => .. }` read in
-//! place, with no `some` cell.
-//!
-//! FAMILY RULE: every `get_*` the bytes module declares as one checked
-//! position read — `if fits(b, pos, w) then some(bytes.__read_*(b, pos)) else
-//! none` — inlines at both site shapes: all widths, both endiannesses, signed
-//! and unsigned, bool, f16 / f32 / f64. The matrix is read from the stdlib source, so a new reader of
-//! that shape joins it without an edit here.
-//!
-//! Each case runs on the wasm leg and on the interpreter (the definition) and
-//! pins the expected text where it is short, so a bug in both cannot agree.
-
 mod harness;
 use harness::run_wasm;
 
-/// Every `get_*` of stdlib/bytes.almd whose body is one checked read.
 fn get_family() -> Vec<(String, &'static str)> {
     let src = include_str!("../../../stdlib/bytes.almd");
     let lines: Vec<&str> = src.lines().collect();
@@ -26,7 +11,8 @@ fn get_family() -> Vec<(String, &'static str)> {
             let rest = l.strip_prefix("fn get_")?;
             let name = format!("get_{}", &rest[..rest.find('(')?]);
             let body = format!("{} {}", l, lines.get(k + 1).unwrap_or(&""));
-            if name.ends_with("_array") || !body.contains("then some(bytes.__read_") {
+            let checked = body.contains("then some(bytes.__read_") || l.ends_with(" = bytes.get(b, pos)");
+            if name.ends_with("_array") || !checked {
                 return None;
             }
             let kind = if l.contains("-> Bool?") {
@@ -41,8 +27,6 @@ fn get_family() -> Vec<(String, &'static str)> {
         .collect()
 }
 
-/// The `bytes.<fn>` sites the inliner rewrote in `src` (the module's own
-/// `next_*` bodies are reader sites too, spelled without the module).
 fn sites(name: &str, src: &str) -> Vec<String> {
     almide_wasm::reader_sites(&ir_of(name, src)).into_iter().filter(|k| k.starts_with("bytes.")).collect()
 }
@@ -69,14 +53,11 @@ fn fallback(kind: &str) -> &'static str {
     }
 }
 
-/// Every reader answers, at the window's edges and outside it (one past the
-/// last fitting position, negative, past the end, the top of i64 where `pos
-/// + w` would wrap), what the call answered — through `??` and through
-/// `match` — and every one of those sites reads in place.
 #[test]
 fn every_reader_reads_its_window_in_place_at_every_edge() {
     let fam = get_family();
-    assert!(fam.len() >= 16, "the matrix lost cells: {fam:?}");
+    assert!(fam.len() >= 17, "the matrix lost cells: {fam:?}");
+    assert!(fam.iter().any(|(n, _)| n == "get_u8"), "the one-byte read left the matrix: {fam:?}");
     for (name, kind) in fam {
         let d = fallback(kind);
         let mut body = String::new();
@@ -96,9 +77,6 @@ fn every_reader_reads_its_window_in_place_at_every_edge() {
     }
 }
 
-/// The site keeps the call's order: the arguments evaluate once each, left
-/// to right, before the read; the `??` fallback and the none arm only when
-/// nothing fits, the some arm only when it does.
 #[test]
 fn a_rewritten_site_keeps_the_calls_order() {
     let src = r#"effect fn at(p: Int) -> Int = {
@@ -143,10 +121,6 @@ effect fn main() -> Unit = {
     assert_eq!(sites("rd_order", src).len(), 4);
 }
 
-/// Only a module's checked reader is rewritten, and only where its Option is
-/// taken apart on the spot: a main-program fn of the same shape (the
-/// CONTROL), a reader bound to a `let` and a reader whose `match` has a
-/// guard keep their calls — and still answer what they did.
 #[test]
 fn only_a_module_reader_at_a_taking_apart_site_is_rewritten() {
     let src = r#"fn get_mine(b: Bytes, pos: Int) -> Int? = if pos >= 0 and pos < bytes.len(b) then some(pos * 2) else none
@@ -204,4 +178,48 @@ fn a_read_past_the_end_with_a_never_returning_fallback_still_stops() {
     assert_eq!(w.exit, i.exit, "the two legs exit differently");
     assert_eq!(w.stdout, "before\n");
     assert_eq!(w.stdout, i.stdout);
+}
+
+#[test]
+fn a_one_byte_read_allocates_nothing() {
+    let program = |n: usize| {
+        format!(
+            r#"fn sum(b: Bytes, n: Int) -> Int = {{
+  var acc = 0
+  for i in 0..<n {{
+    acc = acc + (bytes.get_u8(b, i) ?? -1)
+    acc = match bytes.get_u8(b, i + 1) {{
+      some(v) => acc + v,
+      none => acc - 1,
+    }}
+  }}
+  acc
+}}
+
+fn bump(mut b: Bytes, n: Int) -> Unit = {{
+  for i in 0..<n {{
+    bytes.put_u8(b, i, (bytes.get_u8(b, i) ?? 0) + 1)
+  }}
+}}
+
+fn main() -> Unit = {{
+  var b = bytes.repeat(bytes.from_list([255]), {n})
+  let before = sum(b, {n})
+  bump(b, {n})
+  println("${{before}} ${{sum(b, {n})}}")
+}}
+"#
+        )
+    };
+    let allocs = |n: usize| {
+        let ir = ir_of("rd_u8_allocs", &program(n));
+        let _armed = almide_wasm::alloc_count::CountGuard::set();
+        let r = run_wasm(&almide_wasm::emit_program(&ir).expect("emits")).expect("runs");
+        assert_eq!(r.stdout, format!("{} -1\n", 2 * 255 * n - 256));
+        let c = r.alloc_count.expect("the armed module exports the counters");
+        assert_eq!(c.live(), 0, "every block is released by exit");
+        c.allocs
+    };
+    agree("rd_u8_allocs", &program(10));
+    assert_eq!(allocs(10), allocs(1000), "a one-byte read allocates");
 }

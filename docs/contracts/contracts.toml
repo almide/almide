@@ -1886,6 +1886,9 @@ evidence  = [
   { path = "spec/wasm_cross/effect_mut_generic_port.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_effect_can_err.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_err_write_visible.almd", class = "fixture" },
+  { path = "spec/lang/mut_param_scalar_module_var_test.almd", class = "fixture" },
+  { path = "spec/lang/mut_param_option_bang_test.almd", class = "fixture" },
+  { path = "spec/lang/callee_runs_kept_closure_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_pure_result_fn_propagates.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_typed_err_propagates.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_move_mode_gaps.almd", class = "fixture" },
@@ -3006,6 +3009,8 @@ evidence  = [
   { path = "spec/wasm_cross/interp_diverging_part.almd", class = "fixture" },
   { path = "spec/wasm_cross/never_fn_value_positions.almd", class = "fixture" },
   { path = "spec/wasm_cross/never_tail_of_result_effect_fn.almd", class = "fixture" },
+  { path = "spec/wasm_cross/nested_abort_arms.almd", class = "fixture" },
+  { path = "tests/nested_abort_certificate_test.rs", name = "an_aborting_match_in_the_ok_arm_of_another", class = "fixture" },
   { path = "tests/diverging_operand_matrix_test.rs", name = "a_diverging_value_aborts_identically_in_every_position_on_every_leg", class = "fixture" },
 ]
 
@@ -3039,6 +3044,7 @@ evidence  = [
   { path = "spec/wasm_cross/effect_fn_value.almd", class = "fixture" },
   { path = "spec/lang/fallible_user_hof_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_fn_value_slot_family.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_closure_from_plain_fn.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_never_err_bang.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_unit_block_tail.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_pure_named_fn.almd", class = "fixture" },
@@ -3567,6 +3573,7 @@ since     = "0.57.1"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/guard_statement.almd", class = "fixture" },
+  { path = "spec/wasm_cross/guard_leaves_the_callback.almd", class = "fixture" },
   { path = "spec/wasm_cross/generic_pattern_binds_instanced.almd", class = "fixture" },
   { path = "spec/wasm_cross/guard_value_exit_in_loop.almd", class = "fixture" },
 ]
@@ -4161,6 +4168,7 @@ evidence  = [
   { path = "spec/wasm_cross/closure_captured_record_field_mutation.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_closure_capture_read.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_closure_capture_write.almd", class = "fixture" },
+  { path = "spec/lang/closure_in_container_sees_write_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_closure_field_path_write.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_cell_tail_capture_read.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_cell_tail_capture_write.almd", class = "fixture" },
@@ -4968,7 +4976,7 @@ evidence  = [
 id        = "C-367"
 spec      = "ALS-R5"
 title     = "http.serve answers every request with the same status, header set and body on native and the embedded wasm lane"
-statement = "`http.serve(port, f)` serves on the EMBEDDED wasm lane (`almide run --target wasm`, almide/almide#2650) with native's answers. On the lane ONE instance serves every request of the run, one at a time, in the order the requests arrive whole (a request still arriving holds up no other, C-389), and the host hands the guest one parsed request at a time; natively the handler runs for up to `max_in_flight` requests at once, each worker thread with its own instance of the app (C-474, almide/almide#2665). The answer to a request is the same either way; the order in which requests in flight together are answered, and timing, are not promised. Main runs once and calls `http.serve` on both, the host binds `0.0.0.0:<port>`, and main's effects before `serve` happen once. The app passed to `serve` is instance-closed (it reads no local of main, almide/almide#2698), so nothing is promised about a value main computed before `serve`, and how many instances evaluate the app is not observable. The request is read by the SAME code on both legs: the request line's method and target, header lines split at the first colon and trimmed, in wire order, and a Content-Length body decoded as UTF-8 with replacement. Every request is answered with the same status code, header set and body on both legs. The header set is the response's header fields as (name, value) pairs, where names compare ASCII-case-insensitively; fields with different names are unordered, and fields with the same name keep their relative order (RFC 9110 §5.3). The fields a host manages are excluded: `date`, `connection`, `keep-alive`, `transfer-encoding` and `content-length` (the framing; the body is compared de-framed). The reason phrase is not part of the contract: HTTP/2 and HTTP/3 carry none (RFC 9113 §8.3.2, RFC 9114 §4.3.2), and a host's HTTP library writes its own (`418 OK` from the native core, `418 I'm a teapot` under hyper, measured by the almide/almide#2659 prototype). `req_method` / `req_path` / `req_body` / `req_header` (first match, ASCII case-insensitive) / `query_params` (since C-404: `url.parse_query` of the target's text after the first `?`, so every pair in arrival order, a bare key with value `\"\"`, `+` a space, `%XX` strict UTF-8, and a bad escape an `http.query_params: <reason>` err) answer the same values; a handler `err(m)` is a `500` whose body is the fixed `Internal Server Error (request <id>)` with `Content-Type: text/plain`, `id` computed from the request (C-409), and `m` goes only to stderr as `http.serve: request <id>: handler error: <m quoted>`; the server owns the framing, so a handler's `connection`, `content-length`, `transfer-encoding` and `keep-alive` fields are dropped from its answer (ASCII case-insensitively); an answer whose header name is not an RFC 9110 token, whose header value holds a control character other than HTAB (RFC 9110 §5.5), or whose status is outside `200..=599` (a 1xx is interim, never a final answer) is refused: the first such reason, in header order and then the status, is answered as a `500` whose body is the fixed `Internal Server Error` (C-409) with `Content-Type: text/plain`, and on a socket host one stderr line `http.serve: refused the response: <reason>`; the reasons read `response header name <quoted name> is not a token`, `response header <name> has a control character in its value` and `response status <status> is not a final status code`, where a quoted name is the name in double quotes with `\\` and `\"` escaped and each control character (U+0000..=U+001F, U+007F..=U+009F) written `\\u{<lowercase hex>}`; on an export host (`wasmtime serve` running the stock `wasi:http/handler@0.3.0` export of a serve-shaped program) a trap or abort in the handler answers the host's own `500` and that instance is discarded; on a socket host (native, the embedded lane) a bind failure ABORTS the run with `Error: bind failed: <os message>` on stderr and exit 1 wherever the call sits — `http.serve` is typed never-err, so a caller's `!` is a no-op, and before this contract the native runtime's returned err surfaced only when the call was a fn's tail (elsewhere the program silently went on without a server). On a socket host the lane keeps native's stream rules while the server runs: stderr is unbuffered, so every stderr line of a run reaches the stream on both legs and the two transcripts hold the same lines, whose order across requests is not promised (a host's log decoration, such as `wasmtime serve`'s `stdout [req_id] :: ` line prefix, is not part of a transcript), and stdout is flushed per write on a terminal and at every line end otherwise (C-162). On a socket host a signal stops the server without losing its output (almide/almide#2692): on the first SIGTERM or SIGINT (on Windows, Ctrl-C or Ctrl-Break) while `http.serve` runs, the host stops accepting (a connection it has not accepted is closed unanswered), lets every request in flight finish and answers it, flushes stdout, and `http.serve` returns, so the statements after it run and the exit code is main's. A second signal, during that drain or after `serve` returned, or a drain still waiting when the request timeout (30 s for `http.serve`, `request_timeout_ms` under `http.serve_with_limits`, C-475) has passed, flushes stdout — one buffer for the process, so the lines every worker printed (C-474) — and exits 1 without answering the requests in flight; no stop exits with 128+signal (C-350's `0..=125`). NOT covered: HTTP framing and connection reuse (the host's); other signals; a stock artifact (`almide build --target wasm`) owns no listening socket: a serve-shaped program builds there as the `wasi:http/handler@0.3.0` export that C-375 states, and any other program that reaches `http.serve` stays refused for stock artifacts at check time and at build time with E081 (almide/almide#2659). Evidence: spec/serve_cross/http_serve_replay.almd, a server fixture that no generic runner executes (it never exits); the implementation's driver starts it on both legs, replays one request script (GET, POST with a UTF-8 body and a header, a percent-encoded query, a status outside the reason table, a redirect, a 404, a handler err, another method) and compares each response's status code, header set and de-framed body and the stderr transcripts as multisets of lines, and starts it on an occupied port to compare the abort; spec/serve_cross/http_serve_shutdown.almd, a server fixture the same driver starts on both legs with stdout redirected to a file: one SIGTERM while a request sleeps in its handler must answer that request, leave every stdout line in the file including the one main prints after `http.serve`, and exit 0; two SIGTERMs while a request stalls must exit 1 with every line printed before the stop."
+statement = "`http.serve(port, f)` serves on the EMBEDDED wasm lane (`almide run --target wasm`, almide/almide#2650) with native's answers. On the lane ONE instance serves every request of the run, one at a time, in the order the requests arrive whole (a request still arriving holds up no other, C-389), and the host hands the guest one parsed request at a time; natively the handler runs for up to `max_in_flight` requests at once, each worker thread with its own instance of the app (C-474, almide/almide#2665). The answer to a request is the same either way; the order in which requests in flight together are answered, and timing, are not promised. Main runs once and calls `http.serve` on both, the host binds `0.0.0.0:<port>`, and main's effects before `serve` happen once. The app passed to `serve` is instance-closed (it reads no local of main, almide/almide#2698), so nothing is promised about a value main computed before `serve`, and how many instances evaluate the app is not observable. The request is read by the SAME code on both legs: the request line's method and target, header lines split at the first colon and trimmed, in wire order, and the body as the bytes that arrived, which `http.body` answers decoded as UTF-8 with replacement and `http.body_bytes` answers unchanged, under the stock serve export too (almide/almide#5230). Every request is answered with the same status code, header set and body on both legs. The header set is the response's header fields as (name, value) pairs, where names compare ASCII-case-insensitively; fields with different names are unordered, and fields with the same name keep their relative order (RFC 9110 §5.3). The fields a host manages are excluded: `date`, `connection`, `keep-alive`, `transfer-encoding` and `content-length` (the framing; the body is compared de-framed). The reason phrase is not part of the contract: HTTP/2 and HTTP/3 carry none (RFC 9113 §8.3.2, RFC 9114 §4.3.2), and a host's HTTP library writes its own (`418 OK` from the native core, `418 I'm a teapot` under hyper, measured by the almide/almide#2659 prototype). `req_method` / `req_path` / `req_body` / `req_header` (first match, ASCII case-insensitive) / `query_params` (since C-404: `url.parse_query` of the target's text after the first `?`, so every pair in arrival order, a bare key with value `\"\"`, `+` a space, `%XX` strict UTF-8, and a bad escape an `http.query_params: <reason>` err) answer the same values; a handler `err(m)` is a `500` whose body is the fixed `Internal Server Error (request <id>)` with `Content-Type: text/plain`, `id` computed from the request (C-409), and `m` goes only to stderr as `http.serve: request <id>: handler error: <m quoted>`; the server owns the framing, so a handler's `connection`, `content-length`, `transfer-encoding` and `keep-alive` fields are dropped from its answer (ASCII case-insensitively); an answer whose header name is not an RFC 9110 token, whose header value holds a control character other than HTAB (RFC 9110 §5.5), or whose status is outside `200..=599` (a 1xx is interim, never a final answer) is refused: the first such reason, in header order and then the status, is answered as a `500` whose body is the fixed `Internal Server Error` (C-409) with `Content-Type: text/plain`, and on a socket host one stderr line `http.serve: refused the response: <reason>`; the reasons read `response header name <quoted name> is not a token`, `response header <name> has a control character in its value` and `response status <status> is not a final status code`, where a quoted name is the name in double quotes with `\\` and `\"` escaped and each control character (U+0000..=U+001F, U+007F..=U+009F) written `\\u{<lowercase hex>}`; on an export host (`wasmtime serve` running the stock `wasi:http/handler@0.3.0` export of a serve-shaped program) a trap or abort in the handler answers the host's own `500` and that instance is discarded; on a socket host (native, the embedded lane) a bind failure ABORTS the run with `Error: bind failed: <os message>` on stderr and exit 1 wherever the call sits — `http.serve` is typed never-err, so a caller's `!` is a no-op, and before this contract the native runtime's returned err surfaced only when the call was a fn's tail (elsewhere the program silently went on without a server). On a socket host the lane keeps native's stream rules while the server runs: stderr is unbuffered, so every stderr line of a run reaches the stream on both legs and the two transcripts hold the same lines, whose order across requests is not promised (a host's log decoration, such as `wasmtime serve`'s `stdout [req_id] :: ` line prefix, is not part of a transcript), and stdout is flushed per write on a terminal and at every line end otherwise (C-162). On a socket host a signal stops the server without losing its output (almide/almide#2692): on the first SIGTERM or SIGINT (on Windows, Ctrl-C or Ctrl-Break) while `http.serve` runs, the host stops accepting (a connection it has not accepted is closed unanswered), lets every request in flight finish and answers it, flushes stdout, and `http.serve` returns, so the statements after it run and the exit code is main's. A second signal, during that drain or after `serve` returned, or a drain still waiting when the request timeout (30 s for `http.serve`, `request_timeout_ms` under `http.serve_with_limits`, C-475) has passed, flushes stdout — one buffer for the process, so the lines every worker printed (C-474) — and exits 1 without answering the requests in flight; no stop exits with 128+signal (C-350's `0..=125`). NOT covered: HTTP framing and connection reuse (the host's); other signals; a stock artifact (`almide build --target wasm`) owns no listening socket: a serve-shaped program builds there as the `wasi:http/handler@0.3.0` export that C-375 states, and any other program that reaches `http.serve` stays refused for stock artifacts at check time and at build time with E081 (almide/almide#2659). Evidence: spec/serve_cross/http_serve_replay.almd, a server fixture that no generic runner executes (it never exits); the implementation's driver starts it on both legs, replays one request script (GET, POST with a UTF-8 body and a header, a percent-encoded query, a status outside the reason table, a redirect, a 404, a handler err, another method) and compares each response's status code, header set and de-framed body and the stderr transcripts as multisets of lines, and starts it on an occupied port to compare the abort; spec/serve_cross/http_serve_shutdown.almd, a server fixture the same driver starts on both legs with stdout redirected to a file: one SIGTERM while a request sleeps in its handler must answer that request, leave every stdout line in the file including the one main prints after `http.serve`, and exit 0; two SIGTERMs while a request stalls must exit 1 with every line printed before the stop."
 since     = "0.64.0"
 status    = "active"
 evidence  = [
@@ -4986,6 +4994,7 @@ evidence  = [
   { path = "tests/http_serve_cross_test.rs", name = "a_response_header_holding_crlf_is_refused_with_500_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_serve_cross_test.rs", name = "a_bad_status_or_field_is_refused_and_the_handlers_framing_fields_are_dropped_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_serve_cross_test.rs", name = "a_router_kept_in_a_top_level_let_answers_the_same_on_native_and_the_embedded_lane", class = "fixture" },
+  { path = "tests/http_serve_export_test.rs", name = "a_request_body_reaches_the_handler_byte_for_byte_on_every_lane", class = "fixture" },
 ]
 [[contract]]
 id        = "C-368"
@@ -5240,7 +5249,7 @@ evidence  = [
 id        = "C-389"
 spec      = "ALS-R5"
 title     = "http.serve reads up to 64 connections at once and answers a request head not whole within 10 s with 408, so a slow client holds only its own connection"
-statement = "ALS-R5 (almide/almide#4021): on a socket host — native, and the embedded wasm lane (`almide run --target wasm`) — `http.serve(port, f)` accepts and reads up to 64 connections at once. A connection whose request is still arriving holds only itself: a request on another connection that arrives whole is handed to the handler without waiting for it. Natively the handler runs for up to that many requests at once (C-474); on the embedded lane it is called for one request at a time, in the order the requests arrive whole (C-367). While 64 connections are accepted and not yet closed, the host accepts no more; the next connections wait in the operating system's listen backlog until one closes. The request head (the request line and the header fields up to the empty line) must arrive whole within 10 s of accept. A client that has sent part of the head but not all of it by then is answered `408` with `Content-Type: text/plain` and `Connection: close`, and the connection closes; the handler is not called. A client that has sent nothing by then is closed unanswered. The 10 s head deadline is separate from the request timeout: the body is read, and the request waits for the handler, under the 30 s request timeout counted from accept, whose answer stays `503`. NOT covered: the exact instant of the `408` within the scheduler's slack; whether a connection past the 64 is accepted later or refused by a full backlog (the operating system's); the answer to a slow reader of the response (bounded by the write timeout, then closed); export hosts (`wasmtime serve` running a stock artifact, C-375), whose admission, concurrency and timeouts are the host's configuration. Evidence: spec/serve_cross/http_serve_limits.almd, the server fixture the implementation's driver starts on both legs at once: one client sends a request head one byte every 100 ms and never finishes it, a second client's request is answered within 2 s, the slow client is answered `408` between 9.9 s and 15 s after it connected, the handler logs only the second request, and the two legs' answers are equal under C-367's comparison."
+statement = "ALS-R5 (almide/almide#4021): on a socket host — native, and the embedded wasm lane (`almide run --target wasm`) — `http.serve(port, f)` accepts and reads up to 64 connections at once. A connection whose request is still arriving holds only itself: a request on another connection that arrives whole is handed to the handler without waiting for it. Natively the handler runs for up to that many requests at once (C-474); on the embedded lane it is called for one request at a time, in the order the requests arrive whole (C-367). While 64 connections are accepted and not yet closed, the host accepts no more; the next connections wait in the operating system's listen backlog until one closes. The request head (the request line and the header fields up to the empty line) must arrive whole within 10 s of accept. A client that has sent part of the head but not all of it by then is answered `408` with `Content-Type: text/plain` and `Connection: close`, and the connection closes; the handler is not called. A client that has sent nothing by then is closed unanswered. The 10 s head deadline is separate from the request timeout: the body is read, and the request waits for the handler, under the 30 s request timeout counted from accept, whose answer stays `503`. On a connection that `http.serve_keep_alive` keeps (C-475), a later request's 10 s count from its first byte: the wait before it is bounded by `keep_alive_ms`, and a client that sends nothing in that time is closed unanswered. NOT covered: the exact instant of the `408` within the scheduler's slack; whether a connection past the 64 is accepted later or refused by a full backlog (the operating system's); the answer to a slow reader of the response (bounded by the write timeout, then closed); export hosts (`wasmtime serve` running a stock artifact, C-375), whose admission, concurrency and timeouts are the host's configuration. Evidence: spec/serve_cross/http_serve_limits.almd, the server fixture the implementation's driver starts on both legs at once: one client sends a request head one byte every 100 ms and never finishes it, a second client's request is answered within 2 s, the slow client is answered `408` between 9.9 s and 15 s after it connected, the handler logs only the second request, and the two legs' answers are equal under C-367's comparison."
 since     = "0.69.0"
 status    = "active"
 evidence  = [
@@ -6351,7 +6360,7 @@ evidence  = [
 id        = "C-475"
 spec      = "ALS-R5"
 title     = "http.serve_with_limits serves under a ServeLimits: a body over max_body_bytes is 413 without the handler, a late answer is 503, and host is the address bound"
-statement = "ALS-R5 (almide/almide#2829, ADR-0020 §5.7): `http.serve_with_limits(port, app, limits)` serves as `http.serve(port, app)` does, under a `ServeLimits` — `max_in_flight`, `request_timeout_ms` and `max_body_bytes` (Ints) and `host` (a String). `http.serve_limits()` is `{ max_in_flight: 64, request_timeout_ms: 30000, max_body_bytes: 1048576, host: \"0.0.0.0\" }`, and `http.serve(port, app)` is `http.serve_with_limits(port, app, http.serve_limits())`: it keeps listening on `0.0.0.0:<port>`. `max_body_bytes`: a request whose body is longer, declared by `Content-Length` or arriving chunked, is answered `413` and the handler is not called. `request_timeout_ms`, counted from accept: a request not read whole by then is answered `503`, and a handler that answers later than that has its answer replaced by `503`; the request head's own deadline is the shorter of 10 s and this (C-389), and a drain after a shutdown signal waits this long (C-367). `max_in_flight`: the connections accepted and not yet closed, at most, and natively the handlers running at once (C-474); further connections wait in the listener's backlog. `host`: the address the listener binds, an IPv4 or IPv6 address literal — `\"127.0.0.1\"` is reached from the same machine only, `\"0.0.0.0\"` on every IPv4 interface. No name is resolved: a `host` that is not an address literal aborts as a bind failure does, before anything is served, with `Error: bind failed: the host is not an IP address: <host quoted>` on stderr and exit 1. A `max_in_flight` or `request_timeout_ms` below 1 is 1, and a negative `max_body_bytes` is 0. The served app is instance-closed and its handler reaches no `var`, as for `http.serve` (E095, E008); `limits` is an ordinary value main computes once. Native and the embedded wasm lane (`almide run --target wasm`) answer alike; on the lane the handler runs for one request at a time. NOT covered: the exact instant of a `503` within the scheduler's slack; a stock wasm build of a program that calls `http.serve_with_limits`, and export hosts, where the address, the admission and the timeout are the host's configuration."
+statement = "ALS-R5 (almide/almide#2829, ADR-0020 §5.7): `http.serve_with_limits(port, app, limits)` serves as `http.serve(port, app)` does, under a `ServeLimits` — `max_in_flight`, `request_timeout_ms` and `max_body_bytes` (Ints) and `host` (a String). `http.serve_limits()` is `{ max_in_flight: 64, request_timeout_ms: 30000, max_body_bytes: 1048576, host: \"0.0.0.0\" }`, and `http.serve(port, app)` is `http.serve_with_limits(port, app, http.serve_limits())`: it keeps listening on `0.0.0.0:<port>`. `max_body_bytes`: a request whose body is longer, declared by `Content-Length` or arriving chunked, is answered `413` and the handler is not called. `request_timeout_ms`, counted from accept: a request not read whole by then is answered `503`, and a handler that answers later than that has its answer replaced by `503`; the request head's own deadline is the shorter of 10 s and this (C-389), and a drain after a shutdown signal waits this long (C-367). `max_in_flight`: the connections accepted and not yet closed, at most, and natively the handlers running at once (C-474); further connections wait in the listener's backlog. `host`: the address the listener binds, an IPv4 or IPv6 address literal — `\"127.0.0.1\"` is reached from the same machine only, `\"0.0.0.0\"` on every IPv4 interface. No name is resolved: a `host` that is not an address literal aborts as a bind failure does, before anything is served, with `Error: bind failed: the host is not an IP address: <host quoted>` on stderr and exit 1. A `max_in_flight` or `request_timeout_ms` below 1 is 1, and a negative `max_body_bytes` is 0. The served app is instance-closed and its handler reaches no `var`, as for `http.serve` (E095, E008); `limits` is an ordinary value main computes once. Native and the embedded wasm lane (`almide run --target wasm`) answer alike; on the lane the handler runs for one request at a time. `http.serve_keep_alive(port, app, limits, keep_alive_ms)` (almide/almide#5139) is `http.serve_with_limits(port, app, limits)` whose connections are kept: after an answer the connection waits up to `keep_alive_ms` for another request and then closes with nothing sent; a `keep_alive_ms` below 1 keeps none. `http.serve` and `http.serve_with_limits` keep none: each of their answers carries `Connection: close` and closes. A kept answer carries no `Connection` field; one that closes carries `Connection: close`. A connection is closed after its answer when the request says `Connection: close` or is HTTP/1.0 (whatever its `Connection` field), when the server itself refused the request or answered it `503`, when bytes of a further request were read together with this one (that request is not run and not answered), when the server is stopping, and when no place is left under `max_in_flight`; a handler's `err`, its abort and a refused response keep it. Requests on one connection run one at a time and are answered in order; one that arrives while another is answered is answered next. The first request's times count from accept, a later one's from its first byte. A kept connection takes a place under `max_in_flight`, and the last place is never kept: when a new connection takes it, the kept connection that has waited longest is closed, so clients that wait hold up no new one, and under `max_in_flight` 1 none is kept. A stop signal closes the waiting connections at once and waits for no idle time. A request that reaches a connection as it closes gets no answer, and its handler has not run. Native and the embedded wasm lane keep connections alike. NOT covered: the exact instant of a `503` within the scheduler's slack; a stock wasm build of a program that calls `http.serve_with_limits` or `http.serve_keep_alive`, and export hosts, where the address, the admission, the timeout and the reuse of connections are the host's configuration."
 since     = "0.71.0"
 status    = "active"
 evidence  = [
@@ -6360,6 +6369,12 @@ evidence  = [
   { path = "tests/http_serve_with_limits_test.rs", name = "a_handler_that_answers_after_request_timeout_ms_is_answered_503_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_serve_with_limits_test.rs", name = "host_is_the_address_bound_and_http_serve_stays_on_every_interface", class = "fixture" },
   { path = "tests/http_serve_with_limits_test.rs", name = "a_host_that_is_not_an_address_aborts_as_a_bind_failure_on_native_and_the_embedded_lane", class = "fixture" },
+  { path = "spec/serve_cross/http_serve_keep_alive.almd", class = "fixture" },
+  { path = "tests/http_serve_with_limits_test.rs", name = "a_kept_connection_answers_the_same_conversation_on_native_and_the_embedded_lane", class = "fixture" },
+  { path = "tests/http_serve_with_limits_test.rs", name = "keep_alive_ms_zero_closes_every_connection_on_native_and_the_embedded_lane", class = "fixture" },
+  { path = "tests/http_serve_with_limits_test.rs", name = "a_sigterm_closes_idle_connections_and_answers_the_one_in_flight_on_native_and_the_embedded_lane", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/http_server_keep_alive.rs", name = "pipelined_requests_are_answered_in_order_or_the_connection_closes_before_them", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/http_server_keep_alive.rs", name = "idle_connections_give_their_place_to_a_new_client", class = "fixture" },
 ]
 
 # ── PERMISSIONS: WHO IS GRANTED, AND WHERE (ADR-0041) ───────────────────────
@@ -6506,4 +6521,159 @@ evidence  = [
   { path = "tests/package_grants_test.rs", name = "what_only_the_tests_reach_is_exact_in_the_list_for_tests", class = "fixture" },
   { path = "tests/permission_table_attack_test.rs", name = "what_the_test_runner_prints_is_not_charged_and_what_a_test_prints_is", class = "fixture" },
   { path = "tests/permission_table_attack_test.rs", name = "a_program_that_only_writes_is_built_for_every_target_and_reads_nothing", class = "fixture" },
+]
+[[contract]]
+id        = "C-486"
+spec      = "ALS-D8"
+title     = "toml.parse reads a TOML 1.0.0 document into the same Value on every leg, and refuses what TOML 1.0.0 does not allow with the line and column"
+statement = "ALS-D8 (almide/almide#5124): `toml.parse(text)` answers the document as a `Value` whose root is an object, with tables as objects in document order, arrays as arrays, the four kinds of string as strings, integers in any base as Int, floats (`inf` and `nan` included) as Float, booleans as Bool, and the four kinds of date and time as strings written as RFC 3339 writes them (`T` between date and time, `Z` in capitals, the rest as written). A document TOML 1.0.0 does not allow is an err `toml: <what> at line L, column C`, the column counted in characters, and never a partial Value; a table is added to only the way it was made (a header defines it once, a header's parent may be defined later, dotted keys do not add to a header's table or to an array of tables, an inline table is complete as written). Native, wasm and the reference evaluator answer the same Value and the same err text. Evidence: spec/wasm_cross/toml_parse_document.almd prints a document with every kind of value and every refusal kind on every leg; spec/stdlib/toml_test.almd pins each rule."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/wasm_cross/toml_parse_document.almd", class = "fixture" },
+  { path = "spec/stdlib/toml_test.almd", class = "fixture" },
+]
+[[contract]]
+id        = "C-487"
+spec      = "ALS-D9"
+title     = "wasm.surface reads what a WebAssembly binary imports, exports and defines as memory, the same on every leg, and refuses a damaged binary at the byte where it is damaged"
+statement = "ALS-D9 (almide/almide#5125): `wasm.surface(b)` answers a `WasmSurface` for a core module (version 1) or a component (version 13, layer 1): `kind` is `module` or `component`, `imports` are a core module's imports as `module.name` and a component's import names, `exports` are the export names of the outermost layer, and `memories` lists every memory the binary defines at every depth with `memory64`, `shared`, `min` and `max` in pages (`max` is `none` when absent), and `customs` lists the custom sections of the outermost layer in the order they come, each its name and its contents, repeated names kept apart. A section id below 128 that the reader does not know is passed over. A missing or unknown header, a section or name that runs past its end, bytes left after a section's last item, a core module's sections out of order or repeated, a section id of 128 or more, a name that is not UTF-8, and the encodings behind optional proposals are an err `wasm: <what> at byte N`, never a partial surface. Nesting is walked with a list of section ends, not recursion. Native, wasm and the reference evaluator answer the same surface and the same err text. Evidence: spec/wasm_cross/wasm_surface_binaries.almd prints a core module, a component holding it and damaged binaries on every leg; spec/stdlib/wasm_test.almd pins each rule."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/wasm_cross/wasm_surface_binaries.almd", class = "fixture" },
+  { path = "spec/stdlib/wasm_test.almd", class = "fixture" },
+]
+[[contract]]
+id        = "C-488"
+spec      = "ALS-D10"
+title     = "jsonschema is not a standard-library module — JSON Schema validation lives in the program that needs it"
+statement = "ALS-D10: `jsonschema` is not a standard-library module, and `import jsonschema` is an unknown-module error on every leg (the module lookup precedes the target split, so native, wasm and the reference evaluator refuse it the same way). JSON Schema validation follows an external, versioned specification whose only user was Nautra's tool-argument check, so it lives in Nautra's own source rather than in the standard library. Evidence: tests/diagnostics/import-jsonschema-module-removed pins the unknown-module error and its hint; the stdlib module list (STDLIB_MODULES) carries no jsonschema."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/import-jsonschema-module-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
+]
+[[contract]]
+id        = "C-489"
+spec      = "ALS-T32"
+title     = "net.parse_range reads an address range and net.range_holds answers whether it holds an address, an IPv4-mapped IPv6 address counting as its IPv4 address, the same on every leg"
+statement = "ALS-T32 (almide/almide#5131): `net.parse_range(s)` reads an address as `net.parse_ip` does, `/`, and a decimal prefix length (0..=32 for IPv4, 0..=128 for IPv6, no leading zero) into `IpRange { addr, bits }`; a bit set after the prefix, a missing prefix length, a text that is not an address, and a length out of range or not decimal are each an err that starts `net.parse_range:` and quotes `s`, never a range rounded down. `net.range_holds(r, ip)` is true exactly when the first `r.bits` bits of `ip` are those of `r.addr`: a zero-bit range holds every address of its family and a full-width range only its address. An IPv4 address and its IPv4-mapped IPv6 form (`::ffff:a.b.c.d`) are the same address both ways (`10.0.0.0/8` holds `::ffff:10.0.0.1`, `::ffff:0:0/96` holds `10.0.0.1`), and no other IPv6 address is in an IPv4 range; a hand-built `bits` below 0 or past the width reads as the nearer end. `net.range_to_string(r)` is `net.ip_to_string(r.addr)`, `/` and `r.bits`, which `net.parse_range` reads back, and `net.canonical(ip)` turns an IPv4-mapped address into its IPv4 address and keeps every other address. All four are pure and answer the same on native and wasm. Evidence: spec/stdlib/net_range_test.almd pins the zero-bit and full-width ranges, IPv4 and IPv6 mixed, the IPv4-mapped cases and every refusal on both legs."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/net_range_test.almd", class = "fixture" },
+]
+[[contract]]
+id        = "C-490"
+spec      = "ALS-R24"
+title     = "process.current_exe exists on the native target only, process.output_bytes and process.spawn_detached on native and the embedded host, and the other wasm legs refuse them at check time"
+statement = "ALS-R24 (almide/almide#5127, #5128, #5129): `process.current_exe` is declared `@targets(native)`, and `--target wasm` (stock, and `almide run --target wasm`) refuses it at check time with E081; `process.output_bytes` and `process.spawn_detached` are declared `@targets(native, embedded)`, so native and `almide run --target wasm` run them and a stock `--target wasm` build refuses each at check time with E081. `process.current_exe()` answers the path of the executable this program runs from. `process.output_bytes(c, stdin, max)` runs `c` to its end with `stdin` as its standard input (`c.stdin` is not read; empty bytes give it none) and answers `ProcessBytes { code, stdout, stderr, cut }`: the exit code (-1 for a signal), at most `max` bytes of each output (0 keeps all), the rest read and dropped while the child runs on, and `cut` true when either stream wrote more than was kept. The input is written while the outputs are read, so a child that fills its output before it reads its input never stops; past `c.timeout_ms` the child is stopped with the err `exec timed out after <ms>ms`, and a negative `max` is the err `process.output_bytes(<quoted cmd>): max is <max>, below 0`. `process.spawn_detached(c, log)` starts `c` in a session of its own, so it has no controlling terminal and is reparented to init, which reaps it (no zombie is left in this program), with an empty stdin and its stdout and stderr appended to `log` (made if missing) and answers its pid; `log` is opened once, as `fs.append_text` opens its file: where `[permissions] fs` is written it is judged and opened beneath the granted directory, a log outside it is that key's refusal, and what the path names afterwards does not move the child's output. `c.dir` is entered as chdir(2) enters it, whatever its name starts with and whatever `CDPATH` holds; the child runs on after this program ends. A non-empty `c.stdin`, a non-zero `c.timeout_ms`, a log that cannot be opened and a failed start are each an err starting `process.spawn_detached(<quoted cmd>`. Evidence: spec/stdlib/process_native_test.almd on the native leg, spec/stdlib/process_bytes_test.almd and tests/spawn_detached_log_test.rs on native and on the embedded host."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/process_native_test.almd", class = "fixture" },
+  { path = "spec/stdlib/process_bytes_test.almd", class = "fixture" },
+]
+[[contract]]
+id        = "C-491"
+spec      = "ALS-R5"
+title     = "fs.append_text_synced appends text as fs.append_text does and answers ok only once the data is on disk, on every leg"
+statement = "ALS-R5 (almide/almide#5132): `fs.append_text_synced(path, content)` opens `path` for appending, creating the file when it is missing (never its parent), writes `content` after whatever the file holds, then waits for a data sync of the file (fdatasync natively, WASI fd_datasync on the stock WASI leg, the host's sync on the embedded wasm lane) before it answers `ok(())`. A failure to open, write or sync is an err that starts `fs.append_text_synced(<quoted path>): `. Evidence: spec/stdlib/fs_append_synced_test.almd on native and on the wasm legs."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/fs_append_synced_test.almd", class = "fixture" },
+  { path = "spec/embedded_cross/fs_with_net_synced_append.almd", class = "fixture" },
+]
+[[contract]]
+id        = "C-492"
+spec      = "ALS-R5"
+title     = "http.start_to is not a standard-library function — a request sent to addresses the program chose lives in a package"
+statement = "ALS-R5: `http.start_to` is not a function of the standard library's `http` module, and a call to it is an undefined-function error (E002) on every leg (the name lookup precedes the target split, so native and wasm refuse it the same way). It sent a request to IP addresses the program chose while the URL's host stayed the TLS server name; its only user was Nautra, so it returns as an ordinary package, held to the same evidence as the standard library, rather than as a standard-library function. Evidence: tests/diagnostics/http-start-to-removed pins the undefined-function error."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/http-start-to-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-493"
+spec      = "ALS-R25"
+title     = "linux is not a standard-library module — a Linux system's first process lives in a package"
+statement = "ALS-R25: `linux` is not a standard-library module, and `import linux` is an unknown-module error on every leg (the module lookup precedes the target split, so native and wasm refuse it the same way). Starting, signalling and waiting for a workload as a Linux system's first process and powering the machine off served one product, Nautra, so they return as an ordinary package, held to the same evidence as the standard library. The `System` capability kind and the `linux` word of `@targets` stay as vocabulary. Evidence: tests/diagnostics/import-linux-module-removed pins the unknown-module error and its hint; the stdlib module list (STDLIB_MODULES) carries no linux."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/import-linux-module-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-494"
+spec      = "ALS-R26"
+title     = "linux.mount, interface_up, add_address and set_default_route are not standard-library functions — setting a Linux system up lives in a package"
+statement = "ALS-R26: the mounts and the network interfaces of a Linux system are not set up by the standard library: `linux` is not a standard-library module, so `linux.mount`, `linux.interface_up`, `linux.add_address` and `linux.set_default_route` do not exist, and `import linux` is an unknown-module error on every leg. They return with the rest of `linux` as an ordinary package (C-493). Evidence: tests/diagnostics/import-linux-module-removed pins the unknown-module error."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/import-linux-module-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-495"
+spec      = "ALS-R27"
+title     = "wasmhost is not a standard-library module — a policy that moves a guest's bind lives in a package"
+statement = "ALS-R27: `wasmhost` is not a standard-library module, and `import wasmhost` is an unknown-module error on every leg (the module lookup precedes the target split, so native and wasm refuse it the same way). Running a WebAssembly guest on an engine linked into the program, and the policy that answered a guest's socket, name lookup and outgoing request, served one product, Nautra, so they return as an ordinary package, held to the same evidence as the standard library. Evidence: tests/diagnostics/import-wasmhost-module-removed pins the unknown-module error and its hint; the stdlib module list (STDLIB_MODULES) carries no wasmhost."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/import-wasmhost-module-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
+]
+[[contract]]
+id        = "C-496"
+spec      = "ALS-R27"
+title     = "GuestForward.replace is not in the standard library — replacing values in a guest's forwarded responses lives in a package"
+statement = "ALS-R27: `GuestForward` and its `replace` field left the standard library with `wasmhost` (C-495), and `import wasmhost` is an unknown-module error on every leg. Evidence: tests/diagnostics/import-wasmhost-module-removed pins the unknown-module error."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/import-wasmhost-module-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
+]
+[[contract]]
+id        = "C-497"
+spec      = "ALS-R28"
+title     = "wasmhost.prepare and wasmhost.invoke are not standard-library functions — a prepared guest lives in a package"
+statement = "ALS-R28: `wasmhost.prepare`, `wasmhost.invoke` and `wasmhost.invoke_with` left the standard library with `wasmhost` (C-495), and `import wasmhost` is an unknown-module error on every leg. Evidence: tests/diagnostics/import-wasmhost-module-removed pins the unknown-module error."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/import-wasmhost-module-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
+]
+[[contract]]
+id        = "C-498"
+spec      = "ALS-R29"
+title     = "wasmhost.listen and wasmhost.serve are not standard-library functions — a served guest component lives in a package"
+statement = "ALS-R29: `wasmhost.listen` and `wasmhost.serve` left the standard library with `wasmhost` (C-495), and `import wasmhost` is an unknown-module error on every leg. Evidence: tests/diagnostics/import-wasmhost-module-removed pins the unknown-module error."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/import-wasmhost-module-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
+]
+[[contract]]
+id        = "C-499"
+spec      = "ALS-R5"
+title     = "fs.append_text_private appends to a file made for its owner alone and never through a symbolic link at its name, on the native target only"
+statement = "ALS-R5 (almide/almide#5200): `fs.append_text_private(path, content)` is declared `@targets(native)`: WASI gives a file no mode, so `--target wasm` (stock, and `almide run --target wasm`) refuses it at check time with E081. On Linux and macOS it opens `path` for appending, creating the file with mode 0600 when it is missing (never its parent), and writes `content` after whatever the file holds. A file already there keeps its mode. A symbolic link at `path` is an err, whatever it points to, and nothing is written or created through it; a link in a directory on the way is followed outside a `[permissions] fs` scope and judged as every scoped path is under one. The mode and the refused link hold under a scope and without one. On a platform where a file cannot be made private as it is created the call is an err and makes no file. A failure to open or write is an err that starts `fs.append_text_private(<quoted path>): `. Evidence: spec/stdlib/fs_append_private_test.almd on native; crates/almide-rt-core/tests/fs_append_private.rs for the mode and the links, with a scope and without."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/fs_append_private_test.almd", class = "fixture" },
 ]

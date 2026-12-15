@@ -3,9 +3,6 @@ use crate::ast::*;
 use crate::intern::{Sym, sym};
 use super::Parser;
 
-/// Parse an integer literal raw spelling (same syntax the lexer
-/// accepts for `TokenType::Int`): decimal, `0x` hex, and `_`
-/// digit separators.
 fn parse_int_literal(raw: &str) -> Result<i64, String> {
     let clean = raw.replace('_', "");
     if let Some(hex) = clean.strip_prefix("0x").or_else(|| clean.strip_prefix("0X")) {
@@ -15,15 +12,10 @@ fn parse_int_literal(raw: &str) -> Result<i64, String> {
     }
 }
 
-/// Convert a generic `Attribute` that the user wrote as `@extern(...)`
-/// into the legacy typed `ExternAttr`. Mirrors the old hand-written
-/// parser so diagnostics stay recognizable.
 fn extract_extern_attr(attr: &Attribute) -> Result<ExternAttr, String> {
     let positional = attr.args.iter().take_while(|a| a.name.is_none()).count();
     let args = &attr.args[..positional];
     if args.len() != 3 {
-        // A 4th positional is most likely the Promise marker written bare
-        // (`async` / `promise`): name the one spelling there is (#3371).
         let hint = if args.len() > 3 {
             let at = attr.span.map(|s| format!(" at line {}:{}", s.line, s.col)).unwrap_or_default();
             format!("{at}\n  Hint: Anything after the 3rd argument is named; the only one is `returns: promise`, for a JS hook that returns a Promise: `@extern(wasm, \"js\", \"name\", returns: promise)`")
@@ -51,9 +43,6 @@ fn extract_extern_attr(attr: &Attribute) -> Result<ExternAttr, String> {
     Ok(ExternAttr { target, module, function, returns_promise })
 }
 
-/// The named arguments after `@extern`'s three positional ones (#3371). The
-/// only one is `returns: promise`, on `@extern(wasm, "js", "name", ...)`:
-/// the JS hook answers with a Promise. Returns whether it is present.
 fn extern_named_args(attr: &Attribute, named: &[AttrArg], target: &str, module: &str, function: &str) -> Result<bool, String> {
     let at = attr.span.map(|s| format!(" at line {}:{}", s.line, s.col)).unwrap_or_default();
     let spelled = format!("@extern(wasm, \"js\", \"{function}\", returns: promise)");
@@ -91,14 +80,10 @@ fn extern_named_args(attr: &Attribute, named: &[AttrArg], target: &str, module: 
     Ok(returns_promise)
 }
 
-/// Convert a generic `Attribute` that the user wrote as `@export(...)`
-/// into the legacy typed `ExportAttr`.
 fn extract_export_attr(attr: &Attribute) -> Result<ExportAttr, String> {
     let positional = attr.args.iter().take_while(|a| a.name.is_none()).count();
     let args = &attr.args[..positional];
     if args.len() != 2 {
-        // A 3rd positional is most likely the address marker written bare:
-        // name the one spelling there is (#4519).
         let hint = if args.len() > 2 {
             let at = attr.span.map(|s| format!(" at line {}:{}", s.line, s.col)).unwrap_or_default();
             format!("{at}\n  Hint: Anything after the 2nd argument is named; the only one is `returns: address`, for a wasm export whose Region result crosses as its address alone: `@export(wasm, \"name\", returns: address)`")
@@ -122,12 +107,6 @@ fn extract_export_attr(attr: &Attribute) -> Result<ExportAttr, String> {
     Ok(ExportAttr { target, symbol, returns_address })
 }
 
-/// The named arguments after `@export`'s two positional ones (#4519). The
-/// only one is `returns: address`, on `@export(wasm, "name", ...)`: the
-/// export's Region result crosses as its data address alone. The same
-/// `returns:` key `@extern` takes for `returns: promise` (#3371), so the one
-/// named argument either boundary attribute has says what the boundary
-/// returns. Returns whether it is present.
 fn export_named_args(attr: &Attribute, named: &[AttrArg], target: &str, symbol: &str) -> Result<bool, String> {
     let at = attr.span.map(|s| format!(" at line {}:{}", s.line, s.col)).unwrap_or_default();
     let spelled = format!("@export(wasm, \"{symbol}\", returns: address)");
@@ -166,8 +145,6 @@ fn export_named_args(attr: &Attribute, named: &[AttrArg], target: &str, symbol: 
 }
 
 impl Parser {
-    // ── Module & Import ───────────────────────────────────────────
-
     pub(crate) fn parse_module_decl(&mut self) -> Result<Decl, String> {
         let span = self.current_span();
         self.expect(TokenType::Module)?;
@@ -175,9 +152,6 @@ impl Parser {
         Ok(Decl::Module { path, span: Some(span) })
     }
 
-    /// `import fan` on a line of its own (no alias, no selector): the no-op
-    /// import of an always-in-scope surface (#2541). Any other shape that
-    /// starts `import fan` still reaches `parse_import_decl`'s diagnostic.
     pub(crate) fn at_bare_import_fan(&self) -> bool {
         self.check(TokenType::Import)
             && self.peek_at(1).map(|t| &t.token_type) == Some(&TokenType::Fan)
@@ -199,11 +173,6 @@ impl Parser {
             ));
         }
 
-        // `fan` is a keyword head, not a module. A bare `import fan` never
-        // reaches here (the caller accepts it as a no-op, #2541); what does is
-        // `import fan as f` / `import fan.{…}` — an alias or selector for a
-        // surface that has no module behind it. Without this the user gets a
-        // raw "Expected identifier (got Fan 'fan')" that hides the actual fix.
         if self.check(TokenType::Fan) {
             let tok = self.current();
             return Err(format!(
@@ -214,7 +183,6 @@ impl Parser {
 
         let path = self.parse_module_path()?;
 
-        // Selective import: import mod.{ A, B }
         if self.check(TokenType::Dot)
             && self.peek_at(1).map(|t| &t.token_type) == Some(&TokenType::LBrace)
         {
@@ -242,15 +210,6 @@ impl Parser {
         Ok(Decl::Import { path, names: None, alias, span: Some(self.span_to_prev_end(span)) })
     }
 
-    /// A module name — an `import` / `module` path segment or an `import … as`
-    /// alias — is ASCII (#1456). It is a qualifier, and a caseless name in
-    /// qualifier position reads as a type (`地理.作る` would be a method of a
-    /// type `地理`); a path segment is also a file name, which a file system
-    /// may store decomposed — the reason Rust refuses a non-ASCII file-backed
-    /// `mod` (E0754). One rule here keeps every later stage's spelling test
-    /// sound: no qualifier a program can write is caseless. The refusal is
-    /// recorded and the name kept, so its uses do not cascade into
-    /// undefined-name errors.
     fn expect_module_name(&mut self) -> Result<Sym, String> {
         let (line, col) = (self.current().line, self.current().col);
         let name = self.expect_ident()?;
@@ -276,7 +235,6 @@ impl Parser {
             self.advance();
             parts.push(self.expect_module_name()?);
         }
-        // Hint: `import self.protocol` → suggest backtick escaping
         if self.check(TokenType::Dot) {
             if let Some(next) = self.peek_at(1) {
                 let v = &next.value;
@@ -293,8 +251,6 @@ impl Parser {
         Ok(parts)
     }
 
-    // ── Top-level Declarations ────────────────────────────────────
-
     pub(crate) fn parse_top_decl(&mut self) -> Result<Decl, String> {
         if let Some(decl) = self.parse_keyword_top_decl() {
             return decl;
@@ -307,16 +263,11 @@ impl Parser {
             return self.parse_qualified_top_decl();
         }
         if self.respell_foreign_decl_keyword() {
-            return self.parse_top_decl();
+            return self.nested(|p| p.parse_top_decl());
         }
         Err(self.top_decl_error())
     }
 
-    /// A function head spelled `def` / `function` / `func` / `fun` / `proc`
-    /// (Python / JS / Go / Kotlin / Nim), or a constant spelled `const` /
-    /// `val`, followed by its name: one error with the top-level hint table's
-    /// suggestion, and the keyword reads as `fn` / `let` so the declaration
-    /// is kept — dropping it failed every use of it as well.
     fn respell_foreign_decl_keyword(&mut self) -> bool {
         let tok = self.current();
         if tok.token_type != TokenType::Ident { return false; }
@@ -339,8 +290,6 @@ impl Parser {
         true
     }
 
-    /// The declarations a SINGLE leading keyword selects outright. `None` means
-    /// the head is not one of them, so the caller tries the qualified forms.
     fn parse_keyword_top_decl(&mut self) -> Option<Result<Decl, String>> {
         if self.check(TokenType::At) {
             return Some(
@@ -366,8 +315,6 @@ impl Parser {
         None
     }
 
-    /// The heads that can introduce more than one declaration form:
-    /// `pub let|var`, `local|mod test|type|let|var`, and otherwise a `fn`.
     fn parse_qualified_top_decl(&mut self) -> Result<Decl, String> {
         if self.check(TokenType::Pub) {
             let after_pub = self.peek_at(1).map(|t| &t.token_type);
@@ -384,7 +331,6 @@ impl Parser {
             }
         }
         if self.check(TokenType::Local) || self.check(TokenType::Mod) {
-            // local test where { ... } / mod test where { ... }
             let peek1 = self.peek_at(1).map(|t| &t.token_type);
             if peek1 == Some(&TokenType::Test) {
                 return self.parse_test_where_def();
@@ -401,15 +347,6 @@ impl Parser {
         self.parse_fn_decl()
     }
 
-    /// E097 (#3505): `pub` before a `type`, `protocol` or `test` — the Rust /
-    /// TypeScript reflex for an exported type. `pub` is only ever an explicit
-    /// spelling of a fn's or top-level let's default visibility; a type and a
-    /// protocol are public without a modifier and a test block has none, so
-    /// the `pub` adds nothing and the parser used to stop at it with "Expected
-    /// Fn (got Type 'type')". Reported with a machine-applicable deletion of
-    /// the keyword, then the declaration parses as if it were absent — the
-    /// program without `pub` is the one the author wrote. `None` when the
-    /// token after `pub` is none of the three.
     fn parse_pub_on_unmodified_decl(&mut self) -> Option<Result<Decl, String>> {
         let kw = match self.peek_at(1).map(|t| &t.token_type) {
             Some(TokenType::Type) => "type",
@@ -428,13 +365,11 @@ impl Parser {
             .diag_error(format!("`pub` does not apply to `{kw}` — remove `pub`"), hint, format!("pub {kw}"))
             .with_code("E097");
         let diag = match self.pub_deletion_span() {
-            // Machine-applicable: the declaration means the same with and
-            // without the keyword, so the deletion decides nothing.
             Some((line, col, end_col)) => diag.with_machine_fix(line, col, end_col, ""),
             None => diag.with_try(format!("{kw} ...")),
         };
         self.errors.push(diag);
-        self.advance(); // `pub`
+        self.advance();
         Some(match kw {
             "type" => self.parse_type_decl(),
             "protocol" => self.parse_protocol_decl(),
@@ -442,9 +377,6 @@ impl Parser {
         })
     }
 
-    /// The range `almide fix` deletes from `pub type …`: the `pub` keyword
-    /// plus the blanks up to the next token on the same line, from the
-    /// lexer's token positions only (the [`Self::letin_deletion_span`] rule).
     fn pub_deletion_span(&self) -> Option<(usize, usize, usize)> {
         let tok = self.current();
         if tok.token_type != TokenType::Pub || tok.line == 0 || tok.col == 0 || tok.end_col <= tok.col {
@@ -456,8 +388,6 @@ impl Parser {
         }
     }
 
-    /// The "not a declaration" diagnostic, with the top-level hint table's
-    /// suggestion when it has one.
     fn top_decl_error(&mut self) -> String {
         let tok = self.current();
         let (line, col, token_type, value) =
@@ -466,11 +396,6 @@ impl Parser {
             return self.unknown_char_error(&value, line, col);
         }
         let typo_hint = self.check_hint(None, super::hints::HintScope::TopLevel);
-        // #3370: an indented line after a braceless `fn … =` body. Pushed as
-        // the rich diagnostic; the entry loop then skips the string twin. A
-        // keyword-typo hint (`return`, `const`, `def`, ...) wins: that line is
-        // wrong inside braces too. The loop-keyword hint does not — "no
-        // top-level loops" misreads a loop the author indented into the body.
         let loop_head = matches!(value.as_str(), "while" | "for" | "loop");
         if (typo_hint.is_none() || loop_head)
             && let Some(diag) = self.braceless_body_overflow()
@@ -509,13 +434,6 @@ impl Parser {
         Ok(Decl::TopLet { name, ty, value, mutable, visibility, span: Some(span) })
     }
 
-    /// Parse `@name(args)?` declarations that precede a fn decl.
-    ///
-    /// Returns three buckets: `@extern` and `@export` are routed to
-    /// their legacy typed structs so existing consumers keep working;
-    /// any other `@name(...)` lands in a generic `Vec<Attribute>` that
-    /// new tooling (stdlib unification, MLIR schedules, rewrite rules)
-    /// can inspect without pattern-matching over the typed structs.
     fn collect_fn_attrs(&mut self) -> Result<(Vec<ExternAttr>, Vec<ExportAttr>, Vec<Attribute>), String> {
         let mut extern_attrs = Vec::new();
         let mut export_attrs = Vec::new();
@@ -532,8 +450,6 @@ impl Parser {
         Ok((extern_attrs, export_attrs, attrs))
     }
 
-    /// Parse a single `@name` or `@name(args...)`. Positioned at the
-    /// leading `@` token.
     pub(crate) fn parse_attribute(&mut self) -> Result<Attribute, String> {
         let span = self.current_span();
         self.expect(TokenType::At)?;
@@ -556,23 +472,17 @@ impl Parser {
             self.expect_closing(TokenType::RParen, open.line, open.col, "attribute argument list")?;
             args
         } else {
-            // `@pure` / `@inline` style — no parens, no args.
             Vec::new()
         };
         Ok(Attribute { name, args, span: Some(span) })
     }
 
-    /// Parse one arg inside `@name(...)`: either `value` (positional)
-    /// or `name=value` (named). The lookahead for `name=` is an ident
-    /// followed by `=` that is NOT `==`.
     fn parse_attr_arg(&mut self) -> Result<AttrArg, String> {
-        // `name: value` is the call-argument spelling, and the one
-        // `@extern(..., returns: promise)` is written in (#3371).
         let is_named = self.check(TokenType::Ident)
             && matches!(self.peek_at(1).map(|t| &t.token_type), Some(&TokenType::Eq) | Some(&TokenType::Colon));
         let name = if is_named {
             let n = self.expect_ident()?;
-            self.advance(); // consume `=` / `:`
+            self.advance();
             Some(n)
         } else {
             None
@@ -581,9 +491,6 @@ impl Parser {
         Ok(AttrArg { name, value })
     }
 
-    /// Attribute values are a narrow subset of expressions: literals
-    /// and bare identifiers. Negative ints are accepted via a `-`
-    /// prefix so callers can write `@foo(-1)`.
     fn parse_attr_value(&mut self) -> Result<AttrValue, String> {
         let tok = self.current().clone();
         match tok.token_type {
@@ -631,13 +538,7 @@ impl Parser {
         }
     }
 
-    /// Accept an identifier or soft-keyword in attribute name position
-    /// (`extern`, `export`, `pure`, `inline_rust`, ...). Uses the same
-    /// acceptance set as `expect_any_name` but without forcing a fn
-    /// name context.
     fn expect_ident_like_name(&mut self) -> Result<Sym, String> {
-        // `extern` / `export` / `effect` / other soft keywords might
-        // be tokenized as keywords; fall back to their raw spelling.
         let tok = self.current().clone();
         match tok.token_type {
             TokenType::Ident => {
@@ -646,10 +547,6 @@ impl Parser {
                 Ok(name)
             }
             _ => {
-                // Accept keyword-ish tokens by raw spelling so that
-                // @extern / @effect etc. still reach the generic path
-                // should a caller need them. Error only if the value
-                // is empty (not a word-like token).
                 if tok.value.chars().next().map_or(false, |c| c.is_alphabetic() || c == '_') {
                     let name = sym(&tok.value);
                     self.advance();
@@ -685,10 +582,6 @@ impl Parser {
         self.expect(TokenType::Type)?;
         let name = self.expect_type_name()?;
         let generics = self.try_parse_generic_params()?;
-        // Conventions: type Name: Eq, Show = ...
-        // Each entry is a protocol reference (#1589): `ports.Repository[K, V]`
-        // keeps its bare name in `deriving` and its qualifier / type
-        // arguments in `deriving_refs`.
         let mut refs = Vec::new();
         let mut deriving_spans = Vec::new();
         let deriving = if self.check(TokenType::Colon) {
@@ -711,8 +604,6 @@ impl Parser {
         let type_start = self.pos;
         self.skip_newlines();
         let ty = self.parse_type_expr()?;
-        // In type declarations, Union of all-uppercase Simple names is a Variant (enum)
-        // e.g., `type Color = Red | Green | Blue` → Variant, not Union
         let ty = match ty {
             TypeExpr::Union { ref members } if members.iter().all(|m| matches!(m, TypeExpr::Simple { name } if name.starts_with(char::is_uppercase))) => {
                 TypeExpr::Variant {
@@ -727,10 +618,6 @@ impl Parser {
         };
         let mut ty = ty;
         if let TypeExpr::Variant { comments, multiline, .. } = &mut ty {
-            // A comment ending the LAST case's line sits after the type's
-            // tokens; left in the stream, the top level filed it under the
-            // next declaration and fmt moved it there (#3393). It belongs to
-            // that case, like any earlier case's same-line comment.
             let last_line = self.pos.checked_sub(1).and_then(|i| self.tokens.get(i)).map(|t| t.line);
             let mut end = self.pos;
             while self.tokens.get(end).is_some_and(|t| t.token_type == TokenType::Comment && Some(t.line) == last_line) {
@@ -769,11 +656,6 @@ impl Parser {
         self.expect(TokenType::LParen)?;
         let params = self.parse_param_list()?;
         self.expect_closing(TokenType::RParen, open_tm.line, open_tm.col, "protocol method parameters")?;
-        // The SAME return-type parse as a free fn (#1569): a protocol method
-        // is a fn declaration, so `-> R!` / `-> R!E` carry the fallibility
-        // marker exactly as they do outside a protocol (the checker already
-        // accepts a declaration/impl spelling mismatch, so only the parse was
-        // missing).
         let return_type = self.parse_fn_return_type()?;
         Ok(ProtocolMethod { name, params, return_type, effect })
     }
@@ -782,9 +664,8 @@ impl Parser {
         use crate::ast::TestWhereScope;
         let span = self.current_span();
         let scope = if self.check(TokenType::Local) { self.advance(); TestWhereScope::Local }
-            else { self.advance(); TestWhereScope::Module }; // Mod
+            else { self.advance(); TestWhereScope::Module };
         self.expect(TokenType::Test)?;
-        // consume contextual 'where'
         if self.current().token_type == TokenType::Ident && self.current().value == "where" {
             self.advance();
         }
@@ -818,9 +699,8 @@ impl Parser {
         loop {
             self.skip_newlines();
             if self.current().token_type == TokenType::Ident && self.current().value == "where" {
-                self.advance(); // consume 'where'
+                self.advance();
                 self.skip_newlines();
-                // Table syntax: where [ "case" [...], "case" [...] ]
                 if self.current().token_type == TokenType::LBracket {
                     self.advance();
                     self.skip_newlines();
@@ -844,8 +724,6 @@ impl Parser {
     }
 
     fn parse_single_test_where(&mut self) -> Result<crate::ast::TestWhere, String> {
-        // Table-driven [...] is handled in parse_test_where_clauses directly
-        // where "case name" [...] — standalone case (outside table)
         if self.current().token_type == TokenType::String {
             let next_tt = self.peek_at(1).map(|t| t.token_type);
             if matches!(next_tt, Some(TokenType::LBracket)) {
@@ -876,7 +754,6 @@ impl Parser {
     fn parse_test_where_binding(&mut self) -> Result<crate::ast::TestWhere, String> {
         use crate::ast::TestWhere;
         use almide_base::intern::sym;
-        // Collect path segments: name or name.name.name
         let first = self.expect_ident()?;
         let mut path = vec![sym(&first)];
         while self.current().token_type == TokenType::Dot {
@@ -884,7 +761,6 @@ impl Parser {
             let seg = self.expect_ident()?;
             path.push(sym(&seg));
         }
-        // Call response: path(args) => expr
         if self.current().token_type == TokenType::LParen {
             self.advance();
             let mut params = Vec::new();
@@ -898,7 +774,6 @@ impl Parser {
             let response = self.parse_expr()?;
             return Ok(TestWhere::CallResponse { target: path, params, response });
         }
-        // Value binding or override: path = expr
         self.expect(TokenType::Eq)?;
         let value = self.parse_expr()?;
         if path.len() == 1 {
@@ -934,13 +809,6 @@ impl Parser {
         Ok(params)
     }
 
-    /// The implicit `self` receiver, if the list opens with one. It carries the
-    /// `Self` type and no attributes; a following comma is consumed too.
-    ///
-    /// `mut self` is the same receiver with the mutable-borrow mode (#1589):
-    /// exactly the param `mut self: Self` spells, so the shorthand parses
-    /// everywhere the typed form does. A `mut self:` with an explicit type is
-    /// left to the ordinary param parse.
     fn take_self_param(&mut self, params: &mut Vec<Param>) {
         let is_mut = self.check(TokenType::Mut)
             && self.peek_at(1).is_some_and(|t| t.value == "self")
@@ -964,12 +832,7 @@ impl Parser {
         }
     }
 
-    /// One `[@attr…] [mut] name: Ty [= default]`.
-    ///
-    /// `has_default` latches once a default is seen: every later parameter must
-    /// carry one too, so a call site can always omit a suffix of the list.
     fn parse_one_param(&mut self, has_default: &mut bool) -> Result<Param, String> {
-        // Param-level attributes (e.g. @builtin(vertex_index), @location(0)).
         let mut attrs = Vec::new();
         while self.check(TokenType::At) {
             attrs.push(self.parse_attribute()?);

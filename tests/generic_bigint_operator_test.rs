@@ -1,10 +1,3 @@
-//! #4099: an operator written on a type parameter (`fn f[T: Numeric](a: T,
-//! b: T) -> T = a + b`) lowered to a `BinOp`, and instantiating it at `T =
-//! BigInt` kept the `BinOp` — monomorphization only re-dispatched primitive
-//! widths. The operator on a bound conforming type must be that type's
-//! requirement, exactly as the same operator on a concrete `BigInt` is
-//! (R-bigint-04), and both targets must print the same values.
-
 use std::process::Command;
 
 fn almide_bin() -> String {

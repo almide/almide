@@ -1,6 +1,3 @@
-//! Dev probe (not a gate): `ALMIDE_PROBE_SRC=<file> cargo test --release -p almide-wasm --test heap_probe -- --nocapture`
-//! prints the heap high-water mark of a program on the structural leg, so a
-//! leak can be bisected by editing the program.
 mod harness;
 use harness::run_wasm;
 

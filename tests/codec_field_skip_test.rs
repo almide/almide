@@ -1,22 +1,3 @@
-//! #4108 — the Codec field-skip family and its matrix fixture.
-//!
-//! `@skip` (neither decoded nor encoded) and `@skip_decode` (never decoded,
-//! still encoded) are two cells of one declared family, {decode, encode} ×
-//! {kept, skipped}: `CODEC_FIELD_SKIPS` in crates/almide-frontend/src/
-//! attr_vocab.rs. That table is the ONE declaration — both derive halves read
-//! it through `codec_field_use`, and this gate drives a program per row from
-//! the same table, on the native AND the wasm leg, so a row the derive does
-//! not honour in either direction on either leg fails here.
-//!
-//! The matrix fixture `spec/wasm_cross/codec_field_skip_matrix.almd` is
-//! pinned on its mass-assignment cell, and the negative control
-//! (`ALMIDE_CONTROL_IGNORE_SKIP_DECODE=1`, the derive reading a
-//! `@skip_decode` field again) must flip that cell to `admin=true` — proving
-//! the pin reads the derive's output, not a constant.
-//!
-//! Skips cleanly when the `almide` binary is unavailable; the wasm leg also
-//! needs wasmtime (PATH=/opt/homebrew/bin locally).
-
 use almide_frontend::attr_vocab::{CodecFieldUse, CODEC_FIELD_SKIPS, KNOWN_FIELD_ATTRS};
 use std::path::Path;
 use std::process::Command;
@@ -40,7 +21,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// `almide run` on `src` (a path), optional `--target wasm`, optional env.
 fn run(src: &Path, wasm: bool, env: Option<(&str, &str)>) -> (bool, String, String) {
     let mut cmd = Command::new(almide_bin());
     cmd.arg("run").arg(src);
@@ -58,16 +38,10 @@ fn run(src: &Path, wasm: bool, env: Option<(&str, &str)>) -> (bool, String, Stri
     )
 }
 
-/// The intentional omissions of the family — shrink-only. The output-only
-/// cell (`@skip_encode`: decoded, never encoded) is hiding a value from
-/// output, which is the `Secret[A]` type's job or a separate output type's.
 const INTENTIONAL_OMISSIONS: &[CodecFieldUse] = &[CodecFieldUse { decoded: true, encoded: false }];
 
 #[test]
 fn the_codec_skip_family_is_complete() {
-    // Every cell of {decode, encode} × {kept, skipped} is either a row (the
-    // plain field is the kept/kept row) or a named omission — never neither,
-    // never both.
     let plain = CodecFieldUse { decoded: true, encoded: true };
     for decoded in [true, false] {
         for encoded in [true, false] {
@@ -77,7 +51,6 @@ fn the_codec_skip_family_is_complete() {
             assert!(rows + usize::from(omitted) == 1, "cell {cell:?}: {rows} row(s), omitted={omitted} — exactly one must hold");
         }
     }
-    // Every family attribute is in the field vocabulary, or E053 refuses it.
     for (name, _) in CODEC_FIELD_SKIPS {
         assert!(KNOWN_FIELD_ATTRS.contains(name), "@{name} is a family row but not in KNOWN_FIELD_ATTRS");
     }
@@ -122,9 +95,6 @@ fn every_family_row_is_honoured_by_the_derive_on_both_legs() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The same family on a VARIANT case's record payload — the second lowering
-/// (`derive_codec_variant.rs`) reads `codec_field_use` too, or a
-/// `@skip_decode` payload field would be set from input again.
 #[test]
 fn every_family_row_is_honoured_by_the_variant_payload_derive_on_both_legs() {
     if !tool_available() {
@@ -163,8 +133,6 @@ fn every_family_row_is_honoured_by_the_variant_payload_derive_on_both_legs() {
 }
 
 const MATRIX: &str = "spec/wasm_cross/codec_field_skip_matrix.almd";
-/// The cell #4108 exists for: a request body carrying `"is_admin": true`
-/// must not make a `@skip_decode` field true.
 const MASS_ASSIGNMENT_CELL: &str = "skip_decode present decode        ok name=m admin=false";
 
 #[test]
@@ -179,9 +147,6 @@ fn the_matrix_pins_the_mass_assignment_cell() {
     assert!(out.lines().any(|l| l == MASS_ASSIGNMENT_CELL), "missing `{MASS_ASSIGNMENT_CELL}`:\n{out}");
 }
 
-/// Negative control: with the derive told to ignore `@skip_decode`, the same
-/// pin must FAIL — the cell reads `admin=true`. If it still passes, the pin is
-/// not reading the derive and the gate above proves nothing.
 #[test]
 fn ignoring_skip_decode_breaks_the_pin() {
     if !tool_available() {

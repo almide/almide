@@ -1,9 +1,3 @@
-//! `try:` snippet regression tests.
-//!
-//! Diagnostics that emit copy-pasteable fix snippets are part of Almide's
-//! LLM-retry contract. These tests pin each snippet so a refactor can't
-//! silently strip them.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -15,7 +9,6 @@ fn check(file: &str) -> (bool, String) {
         .args(["check", file])
         .output()
         .expect("run almide check");
-    // check prints to stderr
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -32,10 +25,6 @@ fn write_tmp(name: &str, body: &str) -> String {
 
 #[test]
 fn e002_stdlib_alias_emits_try_snippet() {
-    // Phase 3 migration: the alias `try` is now a bare replacement
-    // token (`string.to_upper`) instead of a multi-line comment
-    // snippet — this is the form `Diagnostic::apply_try_to` can
-    // mechanically rewrite using `try_replace_span`.
     let p = write_tmp("try_e002_alias.almd", r#"
 fn main() -> String = {
     string.to_uppercase("hi")
@@ -50,7 +39,6 @@ fn main() -> String = {
 
 #[test]
 fn e002_fuzzy_match_emits_try_snippet() {
-    // Phase 3 migration: clean name replacement, no comment header.
     let p = write_tmp("try_e002_fuzzy.almd", r#"
 fn main() -> List[Int] = {
     let xs = [1, 2, 3]
@@ -95,12 +83,6 @@ fn main() -> String = {
 
 #[test]
 fn let_in_across_newline_triggers_letin_diagnostic() {
-    // dojo data: 70b writes OCaml-style `let x = expr\n  in <body>` and
-    // pre-fix the parser fell through to a generic "Expected expression
-    // (got In 'in')" parse error. Ensure the let-in detection fires across
-    // an intervening newline AND emits the machine-applicable deletion
-    // fix-it (#1312 — the illustrative snippet became a span-anchored
-    // fix on E047 that `almide fix` applies unattended).
     let p = write_tmp("try_letin_newline.almd", r#"
 fn sum_digits(n: Int) -> Int =
   let abs_n = int.abs(n)
@@ -113,8 +95,6 @@ fn sum_digits(n: Int) -> Int =
         "let-in detection didn't fire across newline:\n{}", out);
     assert!(out.contains("try: delete the highlighted text (machine-applicable"),
         "missing machine-applicable deletion fix-it:\n{}", out);
-    // After parser recovery, the partial Stmt::Let should survive so the
-    // E001 fn-body Unit-leak snippet can name the actual binding.
     assert!(out.contains("let abs_n = ...") || out.contains("let abs_n ="),
         "specialized E001 snippet didn't pick up `abs_n`:\n{}", out);
 }
@@ -137,9 +117,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn e001_fn_body_trailing_let_emits_specialized_snippet() {
-    // Top dojo E001 pattern, specialized: when the fn body's last stmt is
-    // `let <name> = ...`, the try: snippet should name the binding so the
-    // model has copy-pasteable code, not a `<placeholder>` template.
     let p = write_tmp("try_e001_fn_trailing_let.almd", r#"
 fn sum_digits(n: Int) -> Int = {
     let abs_n = int.abs(n)
@@ -150,8 +127,6 @@ fn sum_digits(n: Int) -> Int = {
     assert!(out.contains("error[E001]"), "out:\n{}", out);
     assert!(out.contains("type mismatch in fn 'sum_digits'"), "out:\n{}", out);
     assert!(out.contains("try:"), "missing try:\n{}", out);
-    // Key payoff: the binding name appears in the snippet, as a standalone
-    // trailing expression the model can copy.
     assert!(out.contains("let abs_n = ..."), "not specialized:\n{}", out);
     assert!(out.contains("abs_n                         // <-- add this line"),
         "missing concrete tail:\n{}", out);
@@ -160,10 +135,6 @@ fn sum_digits(n: Int) -> Int = {
 
 #[test]
 fn e001_if_arm_assign_specializes_with_var_name() {
-    // dojo binary-search / matrix-ops pattern: an `if` arm is a bare
-    // assignment `x = ...` → Unit, causing an if-branch mismatch. The
-    // specialized snippet should cite the real variable and show the
-    // rebinding rewrite.
     let p = write_tmp("try_e001_if_arm.almd", r#"
 fn clamp(x: Int, lo: Int, hi: Int) -> Int = {
     var val = x
@@ -174,8 +145,6 @@ fn clamp(x: Int, lo: Int, hi: Int) -> Int = {
     assert!(!ok);
     assert!(out.contains("error[E001]"), "out:\n{}", out);
     assert!(out.contains("in if branches"), "if-branches context missing:\n{}", out);
-    // Specialized snippet must name the real variable (`val`) and show the
-    // rebinding rewrite, not a generic `<new-x>` placeholder.
     assert!(out.contains("the then-arm is `val = ...`"),
         "then-arm attribution missing:\n{}", out);
     assert!(out.contains("let new_val = if cond then <new-value-for-val> else val"),
@@ -184,9 +153,6 @@ fn clamp(x: Int, lo: Int, hi: Int) -> Int = {
 
 #[test]
 fn e001_fn_body_non_let_uses_generic_fallback() {
-    // When the body tail is NOT a `let` (e.g. an effectful call), we fall
-    // back to the generic template since there's no single binding name
-    // to splice in.
     let p = write_tmp("try_e001_fn_generic.almd", r#"
 fn returns_int() -> Int = {
     println("side effect")
@@ -196,15 +162,12 @@ fn returns_int() -> Int = {
     assert!(!ok);
     assert!(out.contains("error[E001]"), "out:\n{}", out);
     assert!(out.contains("try:"), "missing try:\n{}", out);
-    // Generic template (no specific binding name available)
     assert!(out.contains("fn body ends with a statement"), "generic body missing:\n{}", out);
     assert!(out.contains("evaluates to Int"), "type missing:\n{}", out);
 }
 
 #[test]
 fn e004_arg_count_emits_sig_placeholder() {
-    // dojo data: `list.join(xs)` forgets the separator. The try: snippet
-    // should show the full signature with named placeholders.
     let p = write_tmp("try_e004.almd", r#"
 fn greet(xs: List[String]) -> String = {
     list.join(xs)
@@ -214,15 +177,12 @@ fn greet(xs: List[String]) -> String = {
     assert!(!ok);
     assert!(out.contains("error[E004]"), "out:\n{}", out);
     assert!(out.contains("try:"), "missing try:\n{}", out);
-    // placeholder must name both params with types
     assert!(out.contains("<xs: List["), "first placeholder missing\n{}", out);
     assert!(out.contains("<sep: "), "second placeholder missing\n{}", out);
 }
 
 #[test]
 fn int_sqrt_hallucination_emits_conversion_snippet() {
-    // dojo is-prime fail mode: LLM writes int.sqrt(n). Almide only has
-    // math.sqrt on Float, so we need to show the convert→sqrt→convert-back form.
     let p = write_tmp("try_int_sqrt.almd", r#"
 fn is_prime(n: Int) -> Bool = {
     let limit = int.sqrt(n)
@@ -238,8 +198,6 @@ fn is_prime(n: Int) -> Bool = {
 
 #[test]
 fn int_comparison_fn_hallucination_emits_operator_snippet() {
-    // dojo result-pipeline fail mode: LLM writes int.gt(n, 0) expecting
-    // a function-style comparison. Show the operator form.
     let p = write_tmp("try_int_gt.almd", r#"
 fn positive(n: Int) -> Bool =
     int.gt(n, 0)
@@ -253,9 +211,6 @@ fn positive(n: Int) -> Bool =
 
 #[test]
 fn e002_freetext_alias_suppresses_try_snippet() {
-    // `string.all` aliases to "string.to_list + list.all" — a free-text
-    // composition, not a bare fn name. try: must be suppressed rather
-    // than splice the free-text blob into `X(...)`.
     let p = write_tmp("try_e002_freetext.almd", r#"
 fn main() -> Bool = {
     string.all("hello", (c) => c == "l")
@@ -270,10 +225,6 @@ fn main() -> Bool = {
 
 #[test]
 fn list_rest_pattern_hints_at_two_dot_spelling() {
-    // Rust/JS writers spell the rest with THREE dots (`[head, ...tail]`).
-    // Almide's rest form (#1461) is TWO dots — the diagnostic must teach
-    // the supported spelling so the retry lands on `[h, ..t]`, and the
-    // two-dot form itself must now PARSE (the mirror probe below).
     let p = write_tmp("try_rest_pattern_dotdotdot.almd", r#"
 fn sum(xs: List[Int]) -> Int =
     match xs {
@@ -316,11 +267,6 @@ fn sum(xs: List[Int]) -> Int =
 
 #[test]
 fn while_do_done_emits_recursion_and_while_alternatives() {
-    // dojo binary-search / matrix-ops fail pattern: LLM writes
-    // `while cond do ... done` (Pascal / Ruby / OCaml loop form).
-    // The hint should offer BOTH recursion (pure-fn preferred) AND
-    // Almide's `while cond { }` (for `var` accumulators). Dojo data
-    // suggests recursion is the better default for these tasks.
     let p = write_tmp("try_whiledo.almd", r#"
 fn run(n: Int) -> Int =
   while n > 0 do
@@ -330,7 +276,6 @@ fn run(n: Int) -> Int =
     let (_, out) = check(&p);
     assert!(out.contains("Pascal/Ruby syntax"),
         "while-do detection missing:\n{}", out);
-    // Must mention BOTH paths so LLM retry can pick.
     assert!(out.contains("var i = 0"), "while-var form missing:\n{}", out);
     assert!(out.contains("recursion"), "recursion form missing:\n{}", out);
     assert!(out.contains("fn loop"), "recursion scaffold missing:\n{}", out);
@@ -338,10 +283,6 @@ fn run(n: Int) -> Int =
 
 #[test]
 fn misplaced_test_keyword_emits_harness_hint() {
-    // dojo custom-linked-list fail mode: LLM writes its own `test "..." {}`
-    // block, and either (a) it's in a context that doesn't accept one, or
-    // (b) a prior decl is unclosed, so the parser hits `test` mid-parse.
-    // The hint must mention both causes so the LLM retry can diagnose.
     let p = write_tmp("try_test_cascade.almd", r#"
 type MyList = {
     head: Int,

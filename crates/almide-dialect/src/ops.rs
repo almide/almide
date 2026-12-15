@@ -1,8 +1,3 @@
-//! Almide dialect operations.
-//!
-//! Each variant of `OpKind` corresponds to an MLIR operation
-//! in the `almide` dialect namespace.
-
 use almide_base::intern::Sym;
 use super::{ValueId, BlockId, Block};
 use super::types::DialectType;
@@ -21,14 +16,12 @@ pub struct Operation {
 /// Operation kinds in the Almide dialect.
 #[derive(Debug, Clone)]
 pub enum OpKind {
-    // ── Constants ──
     ConstInt(i64),
     ConstFloat(f64),
     ConstBool(bool),
     ConstString(String),
     ConstUnit,
 
-    // ── Arithmetic (type-dispatched at IR level, preserved here) ──
     BinOp {
         op: almide_ir::BinOp,
         lhs: ValueId,
@@ -39,7 +32,6 @@ pub enum OpKind {
         operand: ValueId,
     },
 
-    // ── Control flow (structured, using regions) ──
     /// if-then-else with two single-block regions
     IfOp {
         cond: ValueId,
@@ -52,7 +44,6 @@ pub enum OpKind {
         arms: Vec<MatchArm>,
     },
 
-    // ── Calls ──
     /// Direct function call
     CallOp {
         callee: Sym,
@@ -69,7 +60,6 @@ pub enum OpKind {
         args: Vec<ValueId>,
     },
 
-    // ── Collections ──
     ListOp { elements: Vec<ValueId> },
     MapOp { entries: Vec<(ValueId, ValueId)> },
     EmptyMapOp,
@@ -79,13 +69,11 @@ pub enum OpKind {
     },
     TupleOp { elements: Vec<ValueId> },
 
-    // ── Access ──
     MemberOp { object: ValueId, field: Sym },
     TupleIndexOp { object: ValueId, index: usize },
     IndexOp { object: ValueId, index: ValueId },
     MapAccessOp { object: ValueId, key: ValueId },
 
-    // ── Result / Option ──
     ResultOkOp { value: ValueId },
     ResultErrOp { value: ValueId },
     OptionSomeOp { value: ValueId },
@@ -94,17 +82,14 @@ pub enum OpKind {
     UnwrapOp { value: ValueId },
     UnwrapOrOp { value: ValueId, fallback: ValueId },
 
-    // ── Lambda ──
     LambdaOp {
         params: Vec<(ValueId, DialectType)>,
         body: Vec<Block>,
     },
 
-    // ── Effect ──
     /// Fan (structured concurrency)
     FanOp { regions: Vec<Vec<Block>> },
 
-    // ── Mutable variables (for while loops) ──
     /// Allocate a mutable slot. Result is a "pointer" ValueId.
     AllocVar { init: ValueId, ty: DialectType },
     /// Load from a mutable slot.
@@ -112,7 +97,6 @@ pub enum OpKind {
     /// Store to a mutable slot. No result value.
     StoreVar { slot: ValueId, value: ValueId },
 
-    // ── Loops ──
     ForOp {
         var: ValueId,
         iterable: ValueId,

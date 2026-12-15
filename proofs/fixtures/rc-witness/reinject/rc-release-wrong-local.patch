@@ -1,29 +1,25 @@
 diff --git a/crates/almide-wasm/src/exit_plan.rs b/crates/almide-wasm/src/exit_plan.rs
-index ca892dcf51..8c8395d945 100644
+index f38a73d..a5cd6bd 100644
 --- a/crates/almide-wasm/src/exit_plan.rs
 +++ b/crates/almide-wasm/src/exit_plan.rs
-@@ -249,7 +249,10 @@ impl Emitter<'_> {
+@@ -132,7 +132,9 @@ impl Emitter<'_> {
                  continue;
              }
              let dec = self.dec_fn_of_local(idx);
 -            self.f.instructions().local_get(idx).call(dec);
-+            // RE-INJECTED (#4277 drill): every release is of the first released local.
 +            let first = *plan.released.iter().next().expect("a released local");
 +            let _ = idx;
 +            self.f.instructions().local_get(first).call(dec);
          }
          match plan.continuation {
              Continuation::ReturnSuccess => {
-@@ -734,6 +737,12 @@ pub(crate) fn validate_exits(
+@@ -530,6 +532,9 @@ pub(crate) fn validate_exits(
      drop_fns: &[u32],
      name_of: impl Fn(u32) -> String,
  ) -> Result<(), EmitError> {
-+    // RE-INJECTED (#4277 drill): the producer's own exit validator is part of
-+    // the producer the byte check does not trust — off, as a producer bug would
-+    // leave it.
 +    if true {
 +        return Ok(());
 +    }
      let d = Defects { function };
      let ops = read_ops(f, &d)?;
-     // Windows may nest (an early exit lowered inside a later-started
+     let mut order: Vec<usize> = (0..ledger.len()).collect();

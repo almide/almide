@@ -109,7 +109,7 @@ almide run app.almd -- arg1 arg2        # ファイル指定 + プログラム�
 |---|---|
 | `--target rust\|wasm` | 実行ターゲット。`rust`（既定、ネイティブバイナリ）または `wasm`（構造的エミッタが WASM を生成し、埋め込み wasmtime ホストで実行。外部の `wasmtime` CLI・rustc のインストールは不要）。未対応のプログラムは診断付き wall になり、別レンダラへフォールバックしない。クロスターゲット等価性の範囲と制約は [WASM-OUTPUT](../wasm/WASM-OUTPUT.md) を参照 |
 | `--no-check` | 型チェックをスキップ |
-| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。CI 向け |
+| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。`[native-deps]` を宣言するビルドでは、`almide-native.lock` が無いことと、`[native-deps]` の解決がそれと食い違うことも拒否する([package-system.md §6.2](package-system.md#62-native-rust-dependencies-native-deps))。CI 向け |
 | `--release` | 最適化ビルド。opt-level=3、fat LTO、codegen-units=1。ターゲットが x86_64 なら **`x86-64-v3`（AVX2・FMA。Intel は 2013 年の Haswell 以降、AMD は 2017 年の Zen 以降）に合わせて調整する**（#3604）。実測（spectralnorm、実行時の `n`）では汎用 → v3 が AMD Zen3 で 87.8 → 67.2 ms、Intel Xeon 8581C で 57.1 → 45.4 ms。`native` は Zen3 で 109.8 ms と逆に遅く、一度既定にして取り消した（#3727 → #3734）。AVX2 を持たない CPU では `SIGILL` で落ちるので、そこに配るなら `--target-cpu portable`。aarch64 などほかのターゲットは汎用のまま。x86_64 Linux で rustup の `llvm-tools` が入っていれば、std のバックトレース表示部（gimli・addr2line・デマングラ。パニック時の `RUST_BACKTRACE` 表示にだけ使われる）をツールチェーンごとに一度だけ前もってコンパイルし、fat LTO の対象から外す（#4459）。fib のビルドが 2.2 秒から 0.8 秒になる。パニック時の表示は同じで、同じことを確かめたうえで使う。`ALMIDE_RELEASE_STD_UNSPLIT=1` で外さない従来の形に戻る |
 
 `almide` 自身のフラグ（`--target` / `--no-check` / `--release`）は `--` の前で解釈され、`--` 以降はそのままプログラムに渡る（`cargo run` と同じ規約）。プログラム内で `env.args()` を呼ぶと `--` 以降の引数が `List[String]` で返る。
@@ -129,6 +129,10 @@ native バイナリに時間制限が無いのと同じく、`--target wasm` の
 `target/<profile>/almide-<hash>` にバイナリを置く。同じ生成コードは `almide run` / `almide build`
 のどちらから来てもこの 1 本を再利用し、cargo を呼ばない。dir 内の書き込み（ビルド・退避・掃除）は
 すべて `.almide-build.lock` の下で直列化され、キャッシュヒットだけがロック無しで走る。
+別のビルドが lock を持っていて 1 秒以上待つときは、stderr が端末なら
+`Waiting for another almide build to finish in <dir> (it holds <dir>/.almide-build.lock)` を 1 回だけ出す。
+stderr を取り込む呼び出し（テストやパイプ）には出さないので、取り込んだ stderr の中身は待ったかどうかで変わらない
+（#5251、`tests/build_wait_notice_test.rs`）。
 
 - **置き場所**（#4180）: native のビルドキャッシュ（`run`、`build-cdylib`、ランタイムの rlib
   `almide-rtlib-<key>`、`almide test` のワーカー `test/native`）は、すべて利用者ごとの非公開の土台
@@ -245,7 +249,7 @@ almide build --release --target-cpu portable -o app  # AVX2 の無い CPU にも
 | `--fast` | `--release` と同じ（互換のために残す） |
 | `--unchecked-index` | 配列の境界チェックを無効化（unsafe） |
 | `--no-check` | 型チェックをスキップ |
-| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。CI 向け |
+| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。`[native-deps]` を宣言するビルドでは、`almide-native.lock` が無いことと、`[native-deps]` の解決がそれと食い違うことも拒否する([package-system.md §6.2](package-system.md#62-native-rust-dependencies-native-deps))。CI 向け |
 | `--repr-c` | struct/enum に `#[repr(C)]` を付与（C ABI 互換） |
 | `--cdylib` | 共有ライブラリ（`.so` / `.dylib` / `.dll`）を生成。`-o` 省略時はカレントディレクトリの `lib<名前>.<拡張子>`（Windows は `<名前>.dll`）。Cargo の crate 名は `-o` ではなくパッケージ名（`almide.toml` の `[package].name`、無ければエントリファイル名）から作る（#3349） |
 
@@ -293,7 +297,7 @@ almide test --update-snapshots x_test.almd  # スナップショットの受理(
 |---|---|
 | `-r, --run <pattern>` | テスト名のパターンフィルタ(下記) |
 | `--no-check` | 型チェックをスキップ |
-| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。CI 向け |
+| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。`[native-deps]` を宣言するビルドでは、`almide-native.lock` が無いことと、`[native-deps]` の解決がそれと食い違うことも拒否する([package-system.md §6.2](package-system.md#62-native-rust-dependencies-native-deps))。CI 向け |
 | `--json` | The [`--json` envelope](#the---json-envelope); `result` is `{"files":[…]}`, one object per test file |
 | `--target wasm` | wasm レグだけで実行（native fallback なし） |
 | `--update-snapshots` | `testing.assert_snapshot` の不一致を受理し、呼び出し側の期待値リテラルをソース内で書き換える(`ALMIDE_UPDATE_SNAPSHOTS=1` でも同じ) |
@@ -402,9 +406,16 @@ FAILED: e.almd
 最後まで到達したときに `ALMIDE_TEST_LEDGER` の指すファイルへ自分の名前を追記し
 （`test_module` テンプレート。プログラムの stdout ではないハーネス自身の記録）、選んだ
 全テストの完了記録があるときだけ通し、wasm は組み込みホストがランナーの `main` が最後まで戻ったことを確かめる。
+stock ランタイム(`ALMIDE_TEST_WASM_RUNNER=wasmtime`)は終了コードしか返さないので、ランナーが最後に出す完了の記録で確かめる。
 足りなければそのファイルは失敗し、最初に終わらなかったテストの名前を出す。
 
-テスト: `tests/wasm_test_filter_parity_test.rs`
+wasm のランナーは、開始と完了の記録をテストと同じ stdout に出す。記録にはモジュールごとに乱数で作る
+128 ビットの印が付き、ハーネスは印のある行だけを記録として読み、表示からは取り除く(#5290)。
+プログラムは自分のモジュールを読めないので、テストが `test: x ... ok` のような行を出しても、
+判定も、止まったテストの名前も、終わらなかった数も変わらない。stock ランタイムにはモジュールを
+ファイルではなく stdin で渡す(wasmtime CLI が stdin から読めるのは unix だけで、Windows ではスクラッチのファイルを渡す)。
+
+テスト: `tests/wasm_test_filter_parity_test.rs`、`tests/wasm_test_progress_report_test.rs`
 
 wasm レグは `almide` バイナリに組み込まれた wasmtime ホスト（`almide run --target wasm` と同じもの）で動くので、PATH に `wasmtime` は要らない（#3046）。`ALMIDE_TEST_WASM_RUNNER=wasmtime` のときだけ、`almide build --target wasm` が出す stock 成果物（`to_wasi` 済み）を `wasmtime` CLI で動かす（比較用の経路）。どちらの経路でも、wasm レグが起動できなかったファイルがあれば、原因ごとに一度 `note: the wasm leg could not start for N file(s) (<原因>); they run on the native fallback` を出す。件数だけが痕跡になることはない。
 
@@ -557,7 +568,7 @@ almide check app.almd --profile critical --allow IO  # critical profile (#567)
 <!-- almide budgets --md: begin -->
 | Budget | Default | Counts | Exceeding it |
 |---|---|---|---|
-| `nesting` | 500 levels | syntactic nesting of one expression or pattern, counted by the parser as it descends | parse error `expression nesting too deep (max N)` |
+| `nesting` | 500 levels | depth of the tree one expression, pattern or type parses into, counted by the parser as it builds it: a level per bracket, block or branch, and per link in a run of operators, calls, field accesses or pipes | parse error `expression nesting too deep (max N)` |
 | `type_size` | 256 nodes | nodes of one inferred type, counted as the checker builds an expression's type and as it resolves an inference variable — `let t1 = (t0, t0)` doubled 22 times was 3.7 GB (#4114) | E111 |
 | `generic_instances` | 1000 instances | specialized instances of protocol-bounded generic fns one program monomorphizes, each instance's type arguments also held to `type_size`; polymorphic recursion would add a larger one per round without end | E112 |
 | `manifest_bytes` | 1048576 bytes | size of one `almide.toml` or `almide.lock` read, the project's own or a dependency's, checked before and while it is read (#4194) | error `<file> is larger than N bytes` |
@@ -1078,13 +1089,15 @@ CLAUDE.md                 AI 向けプロジェクト説明
 
 ```bash
 almide update almai      # 指定の依存だけ
-almide update            # tag 固定でない全依存
+almide update            # tag 固定でない全依存(依存の先も含む)
 ```
 
 - `almide.lock` は意図的に sticky(`fetch_all_deps` が pin を再利用して再現性を守り、
   既存依存への `almide add` も同じ pin を書き戻す)。前進の唯一の正規手段が本コマンド。
 - **tag 固定の依存は動かさない**(マニフェストの要求そのものが変わるため。skip を報告)。
-- 変更した entry だけを書き換え、他の pin はバイト単位で不変。
+- 名前は `almide.toml` の依存名か、`almide.lock` の entry 名(他のパッケージを通じて入る依存。`"<name>@<ref>"` の形も可)。
+  名前を省くと、直接の依存に続けて、依存の先で tag 固定でないものも前進させる(#5203)。
+- 選ばれなかった pin は動かさない。前進した結果、新しく要るようになったパッケージは entry を足し、要らなくなった entry は落とす。
 - 前進先のコミットを取得し、その tree の `sum` も lock に書く(ADR-0035。[package-system.md §6.5](./package-system.md))。
 - ref の解決はプロセス内 git クライアントの ref 一覧 1 回(`git` プロセスは起動しない)。
 - ネットワークに触れる前に所有者を `[trust] owners` と照合する(#4093)。
@@ -1254,6 +1267,10 @@ Tests: `scripts/check-installer-attestation.sh` (the installers' twin of the rul
 `@extern(rust|c)` fn)と、それが `[permissions].native` で許可されているかを表示する(#4093)。
 許可の無いネイティブコードを持つ依存は `build` / `run` / `test` / `bench` が拒否する
 (`docs/specs/package-system.md` §6.4)。
+別のパッケージを通じて入る依存のうち、求めたパッケージの `almide.lock` に中身の記録が無いものには
+`unchecked:` の行が付く(ADR-0045、同 §7)。
+直接の依存のうち、コンパイラに同梱した台帳に無いもの(枝、台帳より新しい版、`subdir` のパッケージ、
+`github.com/almide` の外)には `outside the ledger:` の行が付く(ADR-0047)。
 
 ```bash
 almide deps

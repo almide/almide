@@ -1,22 +1,9 @@
-//! The constraint graph the category sets are solved on (ADR-0026 D1).
-//!
-//! A node holds an [`ESet`]: concrete categories plus the parameters of ONE
-//! function (its scope) whose callers decide the rest. A node scoped to a
-//! function may carry that function's parameters; a global node (a record
-//! field, the untracked pool, what a parameter receives, a fn taken as a
-//! value) is always concrete. Every edge only adds, the lattice is finite, so
-//! the round-robin solve reaches the least fixpoint with no iteration cap.
-
 use std::collections::BTreeSet;
 use almide_ir::effect::Effect;
 
 pub(super) type NodeId = usize;
 pub(super) type FnIx = usize;
 
-/// A category set: concrete categories (a bit per [`Effect::ALL`] entry) and
-/// the parameter positions of the node's scope function — "whatever arg i
-/// does". Never printed as a variable: a reader sees the concrete set, or the
-/// parameter by name and position (ADR-0026 D1, D4).
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub(super) struct ESet {
     pub cats: u64,
@@ -24,7 +11,6 @@ pub(super) struct ESet {
 }
 
 impl ESet {
-    /// Adds `other`; true when something new arrived.
     fn absorb(&mut self, other: &ESet) -> bool {
         let before = (self.cats, self.syms.len());
         self.cats |= other.cats;
@@ -37,8 +23,8 @@ pub(super) fn bit(e: Effect) -> u64 {
     1 << (e as u32)
 }
 
-const NATIVE_BASE: usize = 16;
-pub(super) const NATIVE_SLOTS: usize = 47;
+const NATIVE_BASE: usize = Effect::ALL.len();
+pub(super) const NATIVE_SLOTS: usize = 63 - NATIVE_BASE;
 
 pub(super) fn native_bit(slot: usize) -> u64 {
     1 << (NATIVE_BASE + slot.min(NATIVE_SLOTS - 1))
@@ -50,15 +36,8 @@ pub(super) fn natives_of(mask: u64) -> impl Iterator<Item = usize> {
     (0..NATIVE_SLOTS).filter(move |s| mask & native_bit(*s) != 0)
 }
 
-/// The effect BIT (ADR-0009 D2), carried in the same mask as the categories
-/// but on a bit no [`Effect`] uses, so it rides fn values, fields, pools and
-/// call sites exactly as a category does (#4151). It is set where an
-/// `effect fn` runs: an `effect fn`'s own node, and a call of a stdlib
-/// `effect fn` the program does not scan. [`cats_of`] never yields it, so it
-/// is invisible to `--effects` and `[permissions]`.
 pub(super) const EFFECT_FN: u64 = 1 << 63;
 
-/// The categories of a mask, in declaration order.
 pub(super) fn cats_of(mask: u64) -> impl Iterator<Item = Effect> {
     Effect::ALL.into_iter().filter(move |e| mask & bit(*e) != 0)
 }
@@ -73,16 +52,9 @@ pub(super) struct Node {
 }
 
 pub(super) enum Edge {
-    /// `to ⊇ cats`, an operation named by `label`; or `to ⊇ {arg sym}`.
     Const { to: NodeId, cats: u64, sym: Option<usize>, label: Option<String> },
-    /// `to ⊇ from`. `from` is global or shares `to`'s scope.
     Copy { to: NodeId, from: NodeId },
-    /// A call of `callee`: `to ⊇ src` with each of `src`'s parameter syms
-    /// replaced by the set of the value passed in that position.
     Inst { to: NodeId, src: NodeId, callee: FnIx, args: Vec<Option<NodeId>> },
-    /// `to ⊇ from` made concrete: each sym of `scope` is replaced by
-    /// everything any call site passes in that position. Used where a value
-    /// leaves its function's frame (a field, the pool, a fn taken as a value).
     Concretize { to: NodeId, from: NodeId, scope: FnIx },
 }
 
@@ -203,8 +175,6 @@ impl Graph {
 mod tests {
     use super::*;
 
-    /// A chain far deeper than any round budget still carries the leaf's
-    /// category to the root (the #3238 property, on the new solver).
     #[test]
     fn a_long_call_chain_reaches_the_root() {
         let mut g = Graph::default();
@@ -219,8 +189,6 @@ mod tests {
         assert!(own.iter().all(|&o| g.nodes[o].value.cats == bit(Effect::FsRead)));
     }
 
-    /// A parameter sym is replaced by the argument at each call site: the
-    /// pure argument adds nothing, the effectful one adds its category.
     #[test]
     fn a_parameter_sym_takes_the_argument_of_each_call_site() {
         let mut g = Graph::default();

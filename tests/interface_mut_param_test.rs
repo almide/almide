@@ -1,14 +1,3 @@
-//! The module interface carries the `mut` parameter modifier. Before it did,
-//! `almide query interface <module> --json` dropped it, so every surface rendered from
-//! that JSON — the docs/stdlib signature indexes, the stdlib README, the
-//! release interface diff — showed `bytes.push(b: Bytes, …)` for a
-//! function whose caller must pass a `var` (E032 otherwise), and a reader of
-//! the docs could not tell an in-place writer from a copying one.
-//!
-//! Derived from the declarations, never from a list of names: for every public
-//! function of every stdlib module, the parameters the interface marks `mut`
-//! are exactly the ones its `.almd` declaration spells `mut`.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
@@ -26,9 +15,6 @@ fn interface_json(module: &str) -> serde_json::Value {
     serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("interface JSON parses")["result"].clone()
 }
 
-/// The `mut` parameter names of `fn <name>` as declared in the module's
-/// sources (`stdlib/<module>.almd` and its `<module>_*.almd` parts); `None`
-/// when no declaration line is found.
 fn declared_mut(module: &str, name: &str) -> Option<BTreeSet<String>> {
     let head = format!("fn {name}");
     for entry in std::fs::read_dir(root().join("stdlib")).unwrap().flatten() {
@@ -63,8 +49,6 @@ fn every_stdlib_mut_parameter_is_marked_in_the_interface() {
         .flatten()
         .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".md").map(str::to_string))
         .filter(|m| m != "README")
-        // A page with no `.almd` source (the clock constructors, which the
-        // checker resolves from time_units.rs) has no declaration to compare.
         .filter(|m| root().join(format!("stdlib/{m}.almd")).exists())
         .collect();
     modules.sort();

@@ -1,15 +1,3 @@
-//! `process.output` with stdin text to a child that exits without reading its input
-//! answers on native, as on the embedded host, instead of killing the
-//! program.
-//!
-//! A native `main` puts SIGPIPE back to its default disposition (#1950, so
-//! `prog | head` stops quietly). The shared process core then wrote the
-//! input into the pipe of a child that had already exited, and the signal
-//! ended the whole program with no output. The embedded host, a Rust
-//! process that ignores SIGPIPE, answered err: C-ALS-R5's "answers what the
-//! native leg answers" did not hold. Found by the stdlib inspection's
-//! parity campaign (`xtarget-fuzz run --focus process.exec_with_stdin`, the
-//! predecessor of `process.output`'s `stdin` field).
 #![cfg(unix)]
 use std::process::Command;
 

@@ -1,43 +1,3 @@
-//! InstanceFactoryPass: ADR-0020 §5.5's app factory, spelled in the IR.
-//!
-//! Target: Rust only. Runs on the final IR, after `ThreadShareMarks`.
-//!
-//! A native server runs its handler for the requests in flight at once, each
-//! worker thread with an app instance of its own (C-474): an app is an `Rc`
-//! and crosses no thread, so a worker EVALUATES THE SERVED EXPRESSION AGAIN.
-//! That expression is instance-closed (E095): it reads top-level items only,
-//! so a closure that evaluates it captures nothing and is `Send`. This pass
-//! writes that closure where the expression stands and hands it to the
-//! runtime through the hooks the stdlib declares on the serving parameter,
-//! `@instance_factory(<param>, "<stem>")`:
-//!
-//! - **the expression at a serve call** (`http.serve(p, app!)`) becomes
-//!   `<stem>_here(<app>, || Ok(<app again>))`: the factory of that call;
-//! - **the expression handed to another fn** (`serve_on(8080, app!)`, whose
-//!   parameter reaches a serve call, E095's wrapper rule) becomes
-//!   `<stem>_offered(<app>, || Ok(<app again>))`: the factory waits under the
-//!   app itself, an `Rc` the callee passes on unchanged;
-//! - **a serve call whose app is a variable** (the wrapper's own parameter)
-//!   becomes `<stem>_selected(&<app>)`: the factory offered with that very
-//!   app, found by `Rc::ptr_eq`, is that call's.
-//!
-//! The call around any of them becomes `{ let _scope = <stem>_factory_mark();
-//! <call> }`, so what its arguments registered is forgotten when it returns.
-//!
-//! Nothing here decides WHICH parameters reach a serve call — the frontend's
-//! slot inference does, and a program that passes it hands every serve call
-//! either a closed expression or a parameter that came from one. An offer is
-//! made for every closed argument whose type is a serving parameter's type
-//! and is taken only by a serve call handed that same `Rc`, so an offer for
-//! an argument that is never served costs one allocation and decides nothing;
-//! a serve call that finds no factory runs its one app, one request at a
-//! time. A program with no serve call is left as it is.
-//!
-//! After `ThreadShareMarks` and every pass that reads or respells a variable
-//! occurrence: `<app again>` is a second copy of an expression those passes
-//! settled once, and it must stay the same spelling. It adds no read of a
-//! local (the expression has none), so the ownership spelling is untouched.
-
 use std::collections::HashSet;
 use almide_base::intern::{sym, Sym};
 use almide_ir::*;
@@ -52,9 +12,6 @@ pub(crate) struct InstanceFactoryPass;
 impl NanoPass for InstanceFactoryPass {
     fn name(&self) -> &str { "InstanceFactory" }
     fn targets(&self) -> Option<Vec<Target>> { Some(vec![Target::Rust]) }
-    /// The passes that settle a variable occurrence's spelling and the runtime
-    /// call's form, and the one that wraps a thread-crossing node (a wrapped
-    /// node is found inside its block, never re-wrapped).
     fn depends_on(&self) -> Vec<&'static str> {
         vec![
             "NormalizeRuntimeCalls", "SharedCellBorrow", "VarStorage", "RangeCountingVars", "TopLetStorage",
@@ -62,9 +19,6 @@ impl NanoPass for InstanceFactoryPass {
         ]
     }
 
-    /// The passes keyed on a node of the final IR (a loop head's address, a
-    /// match arm, a boxed read): each must see both copies of a served
-    /// expression, so each runs after they exist.
     fn run_before(&self) -> Vec<&'static str> {
         vec!["BoxTakeLowering", "StrViewRebind", "LoopAppenders"]
     }
@@ -75,7 +29,6 @@ impl NanoPass for InstanceFactoryPass {
         for body in bodies(&program) {
             found.visit_expr(body);
         }
-        // No serve call: nothing in the program is a served expression.
         if found.apps.is_empty() {
             return PassResult { program, changed: false };
         }
@@ -107,20 +60,15 @@ fn bodies(program: &IrProgram) -> impl Iterator<Item = &IrExpr> {
         .chain(program.modules.iter().flat_map(|m| m.functions.iter().map(|f| &f.body).chain(m.top_lets.iter().map(|t| &t.value))))
 }
 
-/// One `@instance_factory(<param>, "<stem>")` of the bundled stdlib.
 #[derive(Debug)]
 struct Slot {
     module: String,
     func: String,
-    /// The runtime symbol its `@intrinsic` names: the `RuntimeCall` spelling.
     symbol: String,
-    /// The serving parameter's position.
     param: usize,
-    /// The stem of the runtime's hooks.
     stem: String,
 }
 
-/// Every declared slot, read from the bundled stdlib's own declarations.
 fn declared_slots() -> &'static [Slot] {
     static SLOTS: std::sync::OnceLock<Vec<Slot>> = std::sync::OnceLock::new();
     SLOTS.get_or_init(|| {
@@ -144,8 +92,6 @@ fn declared_slots() -> &'static [Slot] {
                     Some(AttrValue::String { value }) => Some(value.clone()),
                     _ => None,
                 });
-                // A slot that names no parameter, no hooks or no runtime fn is
-                // a stdlib bug: the gate test below fails on it.
                 let (Some(param), Some(stem), Some(symbol)) = (param, stem, symbol) else { continue };
                 out.push(Slot { module: module.to_string(), func: name.to_string(), symbol, param, stem });
             }
@@ -154,8 +100,6 @@ fn declared_slots() -> &'static [Slot] {
     })
 }
 
-/// The slot `e` calls, when `e` is a serve call: both spellings a runtime
-/// call reaches the walker in (`RuntimeCall`, `Call { Module }`).
 fn serve_slot<'s>(e: &IrExpr, slots: &'s [Slot]) -> Option<&'s Slot> {
     match &e.kind {
         IrExprKind::RuntimeCall { symbol, .. } => slots.iter().find(|s| s.symbol == symbol.as_str()),
@@ -180,8 +124,6 @@ fn call_args_mut(e: &mut IrExpr) -> Option<&mut Vec<IrExpr>> {
     }
 }
 
-/// The serve calls of a program: each serving argument's type, with the
-/// hooks of the slot it stands in.
 struct Served<'s> {
     slots: &'s [Slot],
     apps: Vec<(Ty, &'s str)>,
@@ -208,15 +150,10 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    /// Instance-closed, as the IR spells it: every variable `e` reads from
-    /// outside itself is a top-level `let`.
     fn closed(&self, e: &IrExpr) -> bool {
         almide_ir::free_vars::free_vars(e, &HashSet::new()).iter().all(|id| self.top_lets.contains(id))
     }
 
-    /// A call of a fn that may serve its parameter: the program's own fns and
-    /// a computed callee (a local lambda). A bundled module's fn serves only
-    /// through a declared slot, which `serve_slot` answers first.
     fn may_forward(&self, e: &IrExpr) -> bool {
         match &e.kind {
             IrExprKind::Call { target: CallTarget::Named { name }, .. } => self.fns.contains(name),
@@ -229,7 +166,6 @@ impl Writer<'_> {
     }
 }
 
-/// A variable occurrence, as a by-value argument spells it.
 fn is_variable(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::Var { .. } => true,
@@ -238,7 +174,6 @@ fn is_variable(e: &IrExpr) -> bool {
     }
 }
 
-/// `<stem>_<hook>(<app>, || Ok(<app again>))`.
 fn with_factory(app: IrExpr, stem: &str, hook: &str) -> IrExpr {
     let ty = app.ty.clone();
     let again = app.clone();
@@ -247,18 +182,17 @@ fn with_factory(app: IrExpr, stem: &str, hook: &str) -> IrExpr {
     IrExpr { kind: IrExprKind::InlineRust { template, args }, ty, ..Default::default() }
 }
 
-/// `<stem>_selected(&<app>)`.
 fn selected(app: IrExpr, stem: &str) -> IrExpr {
     let ty = app.ty.clone();
     let template = format!("{stem}_selected(&{{__almide_app}})");
     IrExpr { kind: IrExprKind::InlineRust { template, args: vec![(sym("__almide_app"), app)] }, ty, ..Default::default() }
 }
 
-/// `{ let _scope = <stem>_factory_mark(); <call> }`.
 fn scoped(call: IrExpr, stem: &str) -> IrExpr {
     let ty = call.ty.clone();
     let span = call.span;
-    let template = format!("{{ let __almide_app_scope = {stem}_factory_mark(); {{__almide_serving}} }}");
+    let block = format!("{{ let __almide_app_scope = {stem}_factory_mark(); {{__almide_serving}} }}");
+    let template = if ty.is_result() { format!("({block})") } else { block };
     IrExpr { kind: IrExprKind::InlineRust { template, args: vec![(sym("__almide_serving"), call)] }, ty, span, ..Default::default() }
 }
 
@@ -306,10 +240,6 @@ impl IrMutVisitor for Writer<'_> {
 mod tests {
     use super::*;
 
-    /// A slot the pass cannot read is a server that silently runs one request
-    /// at a time: every `@instance_factory` names a parameter, the hooks'
-    /// stem and (through `@intrinsic`) the runtime fn, and the runtime defines
-    /// each hook the pass spells.
     #[test]
     fn every_instance_factory_declaration_names_a_parameter_its_hooks_and_a_runtime_fn() {
         use almide_lang::ast::Decl;
@@ -329,8 +259,8 @@ mod tests {
         }
         assert_eq!(declared, declared_slots().len());
         assert!(declared >= 2, "http.serve and http.__serve_with declare the slot");
-        let runtime = crate::generated::rust_runtime::RUST_RUNTIME_MODULES.iter().find(|(name, _)| *name == "http").map(|(_, src)| *src).unwrap_or_default();
         for slot in declared_slots() {
+            let runtime = crate::generated::rust_runtime::RUST_RUNTIME_MODULES.iter().find(|(name, _)| *name == slot.module).map(|(_, src)| *src).unwrap_or_default();
             for hook in ["here", "offered", "selected", "factory_mark", "factory_scope"] {
                 let name = format!("fn {}_{hook}(", slot.stem);
                 assert!(runtime.contains(&name), "{}.{}: the runtime defines no `{name}`", slot.module, slot.func);

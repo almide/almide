@@ -1,0 +1,6 @@
+import json
+
+effect fn main() -> Unit = {
+  let args = json.parse("{\"path\": \"a.txt\"}")!
+  println(json.stringify(args))
+}

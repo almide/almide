@@ -1,15 +1,5 @@
-//! The emitted-helper bodies, the extras resolution and the static-helper
-//! reachability, and the serve loop's exported restore state (split from
-//! assembly.rs).
-
 use super::*;
 
-/// One emitted-helper BODY (split from resolve_extras for the
-/// complexity budget).
-/// #4203: a module running the contained serve loop (op 75) exports its
-/// table and every global, so the embedded host can call the loop's
-/// closure and put the instance back to its state at the call after a
-/// handler abort. A module without the op keeps its bytes.
 pub(crate) fn export_serve_restore_state(exports: &mut ExportSection, work: &FnWork, global_count: u32) {
     if !work.host_ops.borrow().contains(&crate::fs_meta::OP_HTTP_SERVE_RUN) {
         return;
@@ -20,7 +10,6 @@ pub(crate) fn export_serve_restore_state(exports: &mut ExportSection, work: &FnW
     }
 }
 
-/// A per-program helper's body and its declared RC signature (#4278 B1).
 pub(crate) fn helper_body(h: &Helper, work: &FnWork, helper_snapshot: &[Helper], hpos: usize) -> (Function, Option<HelperSig>) {
     match crate::helper_sig::per_program(h) {
         Some((f, sig)) => (f, Some(sig)),
@@ -78,8 +67,6 @@ pub(crate) fn helper_body_unsigned(h: &Helper, work: &FnWork, helper_snapshot: &
     }
 }
 
-/// Emitted helpers + table-entry extras (shims, adapters, lifted
-/// lambdas) — split from emit_program for the complexity budget.
 pub(crate) fn resolve_extras(
     table: &FnTable,
     work: &FnWork,
@@ -87,8 +74,6 @@ pub(crate) fn resolve_extras(
 ) -> (Vec<(u32, Function)>, Vec<u32>) {
     let extra_base = F_FN_BASE + table.infos.len() as u32 + 1;
     let mut extra_fns: Vec<(u32, Function)> = Vec::new();
-    // Emitted helpers assemble FIRST — their indices were promised during
-    // lowering; the table-entry extras follow.
     let helper_snapshot: Vec<Helper> = work.helpers.borrow().clone();
     for (hpos, h) in helper_snapshot.iter().enumerate() {
         let params = match map_index::helper_params(h)
@@ -132,8 +117,6 @@ pub(crate) fn resolve_extras(
     for e in work.entries.borrow().clone() {
         match e {
             TableEntry::Fn(i) => {
-                // Uniform closure convention: env leads — a plain fn's
-                // table slot holds a forwarding shim.
                 let info = &table.infos[i];
                 let mut ps: Vec<ValType> = vec![ValType::I32];
                 ps.extend(info.params.iter().map(|t| t.val_type()));
@@ -141,7 +124,7 @@ pub(crate) fn resolve_extras(
                 let idx = extra_base + extra_fns.len() as u32;
                 extra_fns.push((
                     ti,
-                    emit_env_shim(F_FN_BASE + i as u32, &info.params, info.ret, false),
+                    emit_env_shim(F_FN_BASE + i as u32, &info.params, info.ret, false, info.import.is_some()),
                 ));
                 entry_fn_indices.push(idx);
             }
@@ -154,7 +137,7 @@ pub(crate) fn resolve_extras(
                 let _ = raw;
                 extra_fns.push((
                     ti,
-                    emit_env_shim(F_FN_BASE + target as u32, &info.params, info.ret, true),
+                    emit_env_shim(F_FN_BASE + target as u32, &info.params, info.ret, true, info.import.is_some()),
                 ));
                 entry_fn_indices.push(idx);
             }
@@ -170,15 +153,11 @@ pub(crate) fn resolve_extras(
     }
     (extra_fns, entry_fn_indices)
 }
-/// The named-type / json-path half of the helper table —
-/// split from `helper_body` for the complexity budget.
 pub(crate) fn helper_body_b(h: &Helper, work: &FnWork) -> Function {
     match h {
     Helper::DisplayNamed { ti, irk } => {
         match work.display_bodies.borrow_mut().remove(&(*ti, *irk)) {
             Some(work::DisplayBuild::Built(f)) => f,
-            // Failed (all callers refused) — keep the promised
-            // index aligned with a loud stub.
             _ => {
                 let mut f = Function::new([]);
                 f.instructions().unreachable().end();
@@ -214,24 +193,6 @@ pub(crate) fn helper_body_b(h: &Helper, work: &FnWork) -> Function {
     }
 }
 
-/// #1699 — which of the 34 fixed-slot helpers this module actually reaches.
-/// Roots are every body that ships after the helper block (the reachable
-/// lowered fns, `main`, the program-driven extras); edges INSIDE the helper
-/// set come from scanning each helper's own encoded body, folded to a
-/// fixpoint.
-///
-/// #1962: the proven runtime core (`$alloc` / `$free` / `$inc` / `$dec_flat`
-/// / `$cow`) is NOT seeded any more — it is reached like every other
-/// helper, through a call from a shipped body. A program that never
-/// allocates (hello, world: one data-segment string through `$println`)
-/// ships the five as 2-byte `unreachable` stubs, index-stable, and drops
-/// ~2 KB from every such artifact. The byte-grounding gate
-/// (`proofs/check-structural-bytes.sh`) dumps the core bodies through
-/// `dump_runtime_bytes` at unit level, independent of any module, so the
-/// `StructuralDecode.v` theorems keep their subject either way. Nothing
-/// outside a body reaches the core: the exports are `memory` / `main` /
-/// `__heap` / the `@export` fns, and the WASI transforms park their
-/// buffers on their own page rather than calling `$alloc`.
 pub(crate) fn used_static_helpers<'a>(
     helpers: &[(u32, Function, Option<HelperSig>)],
     roots: impl Iterator<Item = &'a Function>,
@@ -245,8 +206,6 @@ pub(crate) fn used_static_helpers<'a>(
             pending.push(idx);
         }
     }
-    // Helpers the HOST calls (#2265: the JS host's allocator and release)
-    // are roots no body reaches; they and their callees ship.
     for &idx in seeds {
         note(&mut used, &mut pending, idx);
     }
@@ -269,11 +228,6 @@ pub(crate) fn used_static_helpers<'a>(
     used
 }
 
-/// Every `call` / `return_call` target in an encoded function body — parsed
-/// with wasmparser over the same bytes `wasm_encoder` wrote, never
-/// pattern-matched (a raw 0x10 inside an immediate is not a call). A body
-/// that fails to parse claims every helper: over-keeping is bytes,
-/// under-keeping is a trap.
 pub(crate) fn called_function_indices(f: &Function) -> Vec<u32> {
     use wasm_encoder::Encode;
     let mut buf = Vec::new();

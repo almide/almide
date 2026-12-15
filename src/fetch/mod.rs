@@ -1,12 +1,16 @@
 //! The dependency fetch (ADR-0035 D2): an in-process git client.
 //!
-//! Two operations, both taking a typed [`GitSource`]:
+//! Three operations, each taking a typed [`GitSource`]:
 //! - [`list_refs`]: the remote's branches and tags (git's `ls-refs`);
 //! - [`fetch_commit`]: one commit, shallow, read into a [`PackageTree`]. The
 //!   pack's objects are re-hashed ([`pack::read`]), so the tree is bound to
 //!   the commit id, and the tree is built from git's own entry modes
 //!   ([`objects::tree_of_commit`]), so a link or a submodule is refused
-//!   before anything is written.
+//!   before anything is written;
+//! - [`history_contains`]: whether a commit is in a branch's own history,
+//!   read from the branch head's re-hashed commits. A host that shares one
+//!   object store between a repository and its forks serves a fork's commit
+//!   under the repository's URL, so being served is not being in it.
 //!
 //! An https source is fetched over [`http`] in this process. An ssh source
 //! starts exactly one program, through [`ssh::launch`]. Nothing else on the
@@ -127,7 +131,6 @@ impl Refs {
     }
 }
 
-/// An open conversation with one repository.
 struct Session<'a> {
     src: &'a GitSource,
     dot_git: bool,
@@ -135,8 +138,6 @@ struct Session<'a> {
     v2: bool,
     caps: Vec<String>,
     format: ObjectFormat,
-    /// v0: the refs the advertisement listed, `(name, oid)`, `^{}` lines
-    /// included.
     v0_refs: Vec<(String, String)>,
 }
 
@@ -166,8 +167,6 @@ fn hex_ok(s: &str, format: ObjectFormat) -> bool {
 
 impl<'a> Session<'a> {
     fn open(src: &'a GitSource) -> Result<Session<'a>, FetchError> {
-        // The spelling as written first; without a written `.git`, the
-        // `.git` spelling when the plain one is not found.
         let spellings: &[bool] = if src.dot_git { &[true] } else { &[false, true] };
         let mut last = None;
         for &dot_git in spellings {
@@ -187,7 +186,6 @@ impl<'a> Session<'a> {
                 let body = http::request(src, dot_git, "/info/refs?service=git-upload-pack", None, true).map_err(from_http)?;
                 let mut r = PktReader::new(&body[..]);
                 let mut first = r.lines_to_flush().map_err(remote)?;
-                // A smart server starts with `# service=…` and a flush.
                 if first.first().is_some_and(|l| l.starts_with(b"# service=")) {
                     first = r.lines_to_flush().map_err(remote)?;
                 }
@@ -246,7 +244,6 @@ impl<'a> Session<'a> {
         self.caps.iter().find_map(|c| if c == name { Some("") } else { c.strip_prefix(name).and_then(|r| r.strip_prefix('=')) })
     }
 
-    /// Send one request and return the response stream.
     fn call(&mut self, req: &[u8]) -> Result<Box<dyn Read + '_>, FetchError> {
         match &mut self.ssh {
             Some(pipe) => {
@@ -314,8 +311,6 @@ impl<'a> Session<'a> {
         let mut refs = Refs::default();
         for (name, oid, peeled, _) in raw {
             let commit = peeled.unwrap_or(oid);
-            // A ref is listed only when its name prints as written and its
-            // id is a hash of this repository's format.
             let printable = name.chars().all(|c| !c.is_control() && !c.is_whitespace() && !crate::git_source::is_bidi_control(c));
             let wanted = name == "HEAD" || name.starts_with("refs/heads/") || name.starts_with("refs/tags/");
             if printable && wanted && hex_ok(&commit, self.format) {
@@ -366,12 +361,35 @@ impl<'a> Session<'a> {
             pktline::flush(&mut req);
             pktline::line(&mut req, "done\n");
         }
+        let objs = self.read_pack(&req, commit)?;
+        objects::tree_of_commit(&objs, commit.as_str()).map_err(|e| match e {
+            objects::TreeError::Remote(s) => remote(format!("{src}: {s}")),
+            objects::TreeError::Format(f) => FetchError::Format(f),
+        })
+    }
+
+    fn history_contains(&mut self, head: &CommitId, commit: &CommitId) -> Result<bool, FetchError> {
+        let filters = self.v2 && self.cap("fetch").is_some_and(|f| f.split(' ').any(|x| x == "filter"));
+        if !filters || head.as_str().len() != 2 * self.format.len() {
+            return Err(remote(format!("{}: the server does not send a history without its files", self.src)));
+        }
+        let mut req = self.v2_command("fetch");
+        for l in ["ofs-delta\n", "no-progress\n", "filter tree:0\n"] {
+            pktline::line(&mut req, l);
+        }
+        pktline::line(&mut req, &format!("want {head}\n"));
+        pktline::line(&mut req, "done\n");
+        pktline::flush(&mut req);
+        let objs = self.read_pack(&req, head)?;
+        Ok(objects::reaches(&objs, head.as_str(), commit.as_str()))
+    }
+
+    fn read_pack(&mut self, req: &[u8], commit: &CommitId) -> Result<pack::Objects, FetchError> {
+        let src = self.src.to_string();
         let v2 = self.v2;
         let format = self.format;
-        let mut r = PktReader::new(self.call(&req)?);
+        let mut r = PktReader::new(self.call(req)?);
         let err_line = |d: &[u8]| d.strip_prefix(b"ERR ").map(|m| FetchError::NotFound(format!("{src}: the remote refused commit {commit}: {}", pktline::shown(m))));
-        // Up to the pack: v2 sections before `packfile`, or v0 shallow
-        // lines and the NAK.
         loop {
             match r.expect().map_err(remote)? {
                 Pkt::Data(d) => {
@@ -408,12 +426,12 @@ impl<'a> Session<'a> {
                 },
             }
         }
-        let objs = pack::read(&pack_bytes, format).map_err(|e| remote(format!("{src}: {e}")))?;
-        objects::tree_of_commit(&objs, commit.as_str()).map_err(|e| match e {
-            objects::TreeError::Remote(s) => remote(format!("{src}: {s}")),
-            objects::TreeError::Format(f) => FetchError::Format(f),
-        })
+        pack::read(&pack_bytes, format).map_err(|e| remote(format!("{src}: {e}")))
     }
+}
+
+pub fn history_contains(src: &GitSource, head: &CommitId, commit: &CommitId) -> Result<bool, FetchError> {
+    Session::open(src)?.history_contains(head, commit)
 }
 
 /// The branches and tags of `src` (and its default branch as `HEAD`).

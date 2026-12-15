@@ -1,14 +1,3 @@
-//! A type alias declared in a dependency package keeps its own meaning when the
-//! depending package declares a type of the same name (#3472).
-//!
-//! On 0.66.0 the dependency's `type Rgba = Color` resolved to the app's
-//! `tint.Rgba`, so the dependency's own body failed to type-check with
-//! `Solid() argument 1 expects dep.Color but got tint.Rgba`. Develop resolves
-//! names where they are declared (dialect epoch 10, #3439), which fixes it; this
-//! pins the cross-package, alias-shaped case that #3439's in-package fixture
-//! does not cover. The app's same-named type is declared both in a submodule
-//! (the reported shape) and in the entry file itself.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -51,7 +40,6 @@ const APP_BODY: &str = "effect fn main() -> Unit = {\n\
                         \x20 println(float.to_string(tint.zero().g))\n\
                         }\n";
 
-/// `local_rgba`: also declare `type Rgba` in the entry file itself.
 fn scratch(tag: &str, local_rgba: bool) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue3472-{tag}"));
     let _ = std::fs::remove_dir_all(&root);

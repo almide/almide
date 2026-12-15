@@ -1,38 +1,3 @@
-// `include!`d part of wasi_p3.rs (ADR-0023 §4.3, the call handle on the
-// stock WASI 0.3 component): `http.start` / `poll` / `read_new` / `wait` /
-// `cancel` and the drop glue — host ops 53..=59 but the retired streaming
-// step 58 — over `wasi:http/client@0.3.0`'s async `send`, guest-enforced.
-//
-// The embedded lane runs native's call core (http_call_core.rs: a worker
-// thread per call). A component has no thread: here a call is a per-call
-// BLOCK holding the exchange's handles (the send subtask, the request's
-// trailers future and body stream, then the response body stream), its own
-// waitable set, the body received so far and the outcome. Every op on the
-// call DRIVES it — `$hc_drive` waits on the call's set raced against an
-// async `wait-for`:
-//   - `wait` drives until the call ends, the timer at the nearer of the
-//     `total_ms` deadline and the `idle_ms` gap since the last arrival;
-//   - `poll` and `read_new` take one bounded TURN (HC_TURN_NS), so the
-//     host makes progress on the exchange without the op blocking;
-//   - `total_ms` is a wall clock from `start`, checked on every op as
-//     native's `check_deadline` is; `idle_ms` fires only after a whole timer
-//     window in which no byte arrived;
-//   - `cancel` (and the drop glue) cancels the send subtask or the pending
-//     body read and drops the body stream and the transmit future, so the
-//     host closes the connection.
-// Op 53 is `shim_http`'s: the request is built by the same code the framed
-// family runs (URL, headers, userinfo, body framing), then `start` stores
-// the in-flight exchange in a fresh block instead of draining it. The block
-// owns copies of the URL (the error texts quote it) and of the request body
-// (the pump feeds it after the op returns).
-//
-// The texts are native's (http_call_core.rs `http_call_total_msg`,
-// `http_call_idle_msg`, `HTTP_CALL_CANCELLED`, `http_call_spawn`'s limits
-// refusal); tests/p3_http_call_test.rs pins them against the core's answers.
-// The waited response's body is the bytes as sent (#4746); `read_new` decodes
-// as `String::from_utf8_lossy` does and holds an incomplete UTF-8 tail back
-// as `http_call_take_new` does.
-
 const OP_HC_OPEN: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::HTTP_CALL, 0);
 const OP_HC_STATE: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::HTTP_CALL, 1);
 const OP_HC_WAIT: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::HTTP_CALL, 2);
@@ -40,82 +5,67 @@ const OP_HC_READ: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::HTTP_C
 const OP_HC_CANCEL: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::HTTP_CALL, 4);
 const OP_HC_STEP: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::HTTP_CALL, 5);
 const OP_HC_DROP: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::HTTP_CALL, 6);
-// The shim's last branch is `wait`: every other op of the range is matched
-// before it, so the range must hold exactly these seven.
 const _: () = assert!(
     OP_HC_STATE == OP_HC_OPEN + 1 && OP_HC_WAIT == OP_HC_OPEN + 2 && OP_HC_READ == OP_HC_OPEN + 3
         && OP_HC_CANCEL == OP_HC_OPEN + 4 && OP_HC_STEP == OP_HC_OPEN + 5 && OP_HC_DROP == OP_HC_OPEN + 6
         && *almide_wasm::host_ops::HTTP_CALL.end() == OP_HC_DROP
 );
 
-/// The call-handle ops this shim serves: the family but the streaming step
-/// (op 58), which no stdlib surface emits since the streaming clients left.
 pub(crate) fn http_call_served(op: i32) -> bool {
     almide_wasm::host_ops::HTTP_CALL.contains(&op) && op != OP_HC_STEP
 }
 
-/// One non-blocking turn: how long `poll` / `read_new` let the host run
-/// the exchange (1 ms). A zero wait returns inline and gives the host no
-/// turn at all.
 const HC_TURN_NS: i64 = 1_000_000;
-/// The body buffer's first size; it doubles when a read would find it full.
 const HC_BODY_CHUNK: i32 = 65536;
 
-// The per-call block (all offsets from its base).
-const HC_STATE: u64 = 0; // 0 sending, 1 reading the body, 2 ended
-const HC_ERR: u64 = 4; // 1 = ended with the err text below
+const HC_STATE: u64 = 0;
+const HC_ERR: u64 = 4;
 const HC_ERR_PTR: u64 = 8;
 const HC_ERR_LEN: u64 = 12;
-const HC_WS: u64 = 16; // the call's waitable set
-const HC_TRL_TX: u64 = 20; // the request trailers future's writable
+const HC_WS: u64 = 16;
+const HC_TRL_TX: u64 = 20;
 const HC_TRL_PEND: u64 = 24;
-const HC_STR_TX: u64 = 28; // the request body stream's writable (-1: none)
+const HC_STR_TX: u64 = 28;
 const HC_STR_PEND: u64 = 32;
-const HC_B_PTR: u64 = 36; // the request body still to feed
+const HC_B_PTR: u64 = 36;
 const HC_B_LEN: u64 = 40;
-const HC_SUB: u64 = 44; // the send subtask while it runs
-const HC_SNDDONE: u64 = 48; // send returned: its result is at HC_SENDRET
-const HC_SENTFUT: u64 = 52; // the transmit-result future's readable
+const HC_SUB: u64 = 44;
+const HC_SNDDONE: u64 = 48;
+const HC_SENTFUT: u64 = 52;
 const HC_STATUS: u64 = 56;
-const HC_HDR_PTR: u64 = 60; // the response fields as frames (name, value)*
+const HC_HDR_PTR: u64 = 60;
 const HC_HDR_LEN: u64 = 64;
 const HC_BODY_RX: u64 = 68;
 const HC_TRLFUT: u64 = 72;
 const HC_CB_TX: u64 = 76;
-const HC_BUF: u64 = 80; // the body received so far
+const HC_BUF: u64 = 80;
 const HC_CAP: u64 = 84;
 const HC_TOTAL: u64 = 88;
-const HC_DELIV: u64 = 92; // what read_new has handed out
-const HC_RPEND: u64 = 96; // a body read is in flight
+const HC_DELIV: u64 = 92;
+const HC_RPEND: u64 = 96;
 const HC_URL_PTR: u64 = 100;
 const HC_URL_LEN: u64 = 104;
-const HC_DEADLINE: u64 = 112; // i64 monotonic ns, 0 = no total_ms
-const HC_TOTAL_MS: u64 = 120; // i64, as the program gave it
-const HC_IDLE_MS: u64 = 128; // i64
-const HC_LAST: u64 = 136; // i64 monotonic ns of the last arrival (or start)
-const HC_SENDRET: u64 = 144; // send's result<response, error-code>, 112 bytes
-const HC_TRLBUF: u64 = 256; // the trailers future's ok(none), 16 bytes
-const HC_EV: u64 = 272; // the call set's event record (waitable, payload)
+const HC_DEADLINE: u64 = 112;
+const HC_TOTAL_MS: u64 = 120;
+const HC_IDLE_MS: u64 = 128;
+const HC_LAST: u64 = 136;
+const HC_SENDRET: u64 = 144;
+const HC_TRLBUF: u64 = 256;
+const HC_EV: u64 = 272;
 const HC_BLOCK: i32 = 288;
 const _: () = assert!(HC_SENDRET + 112 <= HC_TRLBUF && HC_EV + 8 <= HC_BLOCK as u64);
 
-// Waitable-set event codes (the component model's `EventCode`).
 const EV_SUBTASK: i32 = 1;
 const EV_STREAM_READ: i32 = 2;
 const EV_STREAM_WRITE: i32 = 3;
 const EV_FUTURE_WRITE: i32 = 5;
 
-/// The call shim's own imports (present when the op set names the call
-/// handle): the sync cancels of the body read and of the request's two
-/// writes, and the async `wait-for` the timer races — shared with the net
-/// block when that ships (a core module may not import one name twice).
 #[derive(Clone, Copy)]
 struct HcImports {
     body_cancel: u32,
     trl_cancel: u32,
     str_cancel: u32,
     wait: u32,
-    /// Whether this block carries the `wait-for` import itself.
     own_wait: bool,
     base: u32,
 }
@@ -150,7 +100,6 @@ impl HcImports {
     }
 }
 
-/// The call table's globals: the block pointers (base, count, capacity).
 #[derive(Clone, Copy)]
 struct HcGlobals {
     tab: u32,
@@ -173,7 +122,6 @@ impl HcGlobals {
     }
 }
 
-/// The call shim's functions: the op shim (fs_call ABI) and its helpers.
 #[derive(Clone, Copy)]
 struct HcFns {
     shim: u32,
@@ -200,24 +148,21 @@ impl HcFns {
         }
     }
 
-    /// The helpers' core types (registered before the type section is
-    /// written), in `HcFns` order past the shim.
     fn types(types: &mut Vec<(Vec<ValType>, Vec<ValType>)>) -> Vec<u32> {
         use ValType::{I32, I64};
         [
-            (&[I32, I32][..], &[I32][..]), // drive (blk, mode) -> ended
-            (&[I32], &[I64]),              // send_err (blk) -> pack(1, len)
-            (&[I32], &[]),                 // teardown (blk)
-            (&[I32, I32, I32], &[I32]),    // lossy (dst, src, len) -> dst_end
-            (&[I32, I64], &[I32]),         // dec (dst, v) -> dst_end
-            (&[I32], &[I32]),              // slot_new (blk) -> id
+            (&[I32, I32][..], &[I32][..]),
+            (&[I32], &[I64]),
+            (&[I32], &[]),
+            (&[I32, I32, I32], &[I32]),
+            (&[I32, I64], &[I32]),
+            (&[I32], &[I32]),
         ]
         .into_iter()
         .map(|(p, r)| type_index(types, p, r))
         .collect()
     }
 
-    /// The function-section entries, in index order.
     fn declare(functions: &mut FunctionSection, t_fs: u32, helper_types: &[u32]) {
         assert_eq!(helper_types.len() as u32 + 1, Self::COUNT);
         functions.function(t_fs);
@@ -227,21 +172,17 @@ impl HcFns {
     }
 }
 
-/// The call texts (laid out with the http texts).
 #[derive(Clone, Copy, Default)]
 struct HcTexts {
     cancelled: Piece,
     total: [Piece; 2],
     idle: [Piece; 2],
-    /// `invalid limits: … got total_ms ` and ` idle_ms ` around the numbers.
     invalid: [Piece; 2],
     unknown: Piece,
     one: Piece,
     zero: Piece,
 }
 
-/// native's call-core texts (http_call_core.rs), pinned against the core's
-/// own answers by tests/p3_http_call_test.rs.
 const HC_TEXT_CANCELLED: &str = "request cancelled";
 const HC_TEXT_TOTAL: [&str; 2] = ["request timeout: total_ms ", " exceeded"];
 const HC_TEXT_IDLE: [&str; 2] = ["request timeout: idle_ms ", " exceeded"];
@@ -263,7 +204,6 @@ impl HcTexts {
     }
 }
 
-/// What every call-shim function needs.
 #[derive(Clone, Copy)]
 struct HcCx<'a> {
     g: P3Globals,
@@ -289,8 +229,6 @@ fn hc_st_const(i: &mut Sink<'_>, blk: u32, off: u64, v: i32) {
     i.local_get(blk).i32_const(v).i32_store(mem(off));
 }
 
-/// `(blk) -> id`: the lowest free slot of the call table holds `blk`; the
-/// id is the slot + 1 (0 never names a call).
 fn hc_fn_slot_new(cx: HcCx<'_>) -> Function {
     let HcGlobals { tab, n, cap } = cx.hg;
     let (blk, k, nt) = (0u32, 1u32, 2u32);
@@ -317,7 +255,6 @@ fn hc_fn_slot_new(cx: HcCx<'_>) -> Function {
     f
 }
 
-/// The block of call `id`, or 0 for an id the table never issued.
 fn hc_slot_get(i: &mut Sink<'_>, hg: HcGlobals, id: u32, out: u32) {
     i.i32_const(0).local_set(out);
     i.local_get(id).i32_const(1).i32_ge_s().local_get(id).global_get(hg.n).i32_le_u().i32_and().if_(BlockType::Empty);
@@ -325,7 +262,6 @@ fn hc_slot_get(i: &mut Sink<'_>, hg: HcGlobals, id: u32, out: u32) {
     i.end();
 }
 
-/// `(dst, v) -> dst_end`: `v` in decimal, a `-` first when negative.
 fn hc_fn_dec() -> Function {
     let (dst, v) = (0u32, 1u32);
     let (u, d, k) = (2u32, 3u32, 4u32);
@@ -337,8 +273,6 @@ fn hc_fn_dec() -> Function {
     i.local_get(dst).i32_const(1).i32_add().local_set(dst);
     i.i64_const(0).local_get(v).i64_sub().local_set(u);
     i.end();
-    // The digit count, then the digits back to front (unsigned: i64::MIN's
-    // magnitude survives the negation as a u64).
     i.i32_const(1).local_set(d);
     i.local_get(u).local_set(v);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -359,10 +293,6 @@ fn hc_fn_dec() -> Function {
     f
 }
 
-/// `(dst, src, len) -> dst_end`: `src[..len]` as `String::from_utf8_lossy`
-/// decodes it — each maximal invalid subpart (the Unicode substitution of
-/// maximal subparts, Rust's `Utf8Chunks`) becomes U+FFFD. `dst` holds at
-/// least `3 * len` bytes.
 fn hc_fn_lossy() -> Function {
     let (dst, src, len) = (0u32, 1u32, 2u32);
     let (p, b, need, lo, hi, j, k) = (3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32);
@@ -378,16 +308,12 @@ fn hc_fn_lossy() -> Function {
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(p).local_get(len).i32_ge_u().br_if(1);
     i.local_get(src).local_get(p).i32_add().i32_load8_u(mem8(0)).local_set(b);
-    // ASCII: copied.
     i.local_get(b).i32_const(0x80).i32_lt_u().if_(BlockType::Empty);
     i.local_get(dst).local_get(b).i32_store8(mem8(0));
     i.local_get(dst).i32_const(1).i32_add().local_set(dst);
     i.local_get(p).i32_const(1).i32_add().local_set(p);
     i.br(1);
     i.end();
-    // The lead byte decides how many continuation bytes follow and the
-    // range the FIRST of them must fall in (overlongs, surrogates and
-    // past-U+10FFFF leads are refused at the second byte).
     i.i32_const(0).local_set(need);
     i.i32_const(0x80).local_set(lo);
     i.i32_const(0xBF).local_set(hi);
@@ -407,7 +333,6 @@ fn hc_fn_lossy() -> Function {
     lead(&mut i, 0xF0, 0xF0, 3, 0x90, 0xBF);
     lead(&mut i, 0xF1, 0xF3, 3, 0x80, 0xBF);
     lead(&mut i, 0xF4, 0xF4, 3, 0x80, 0x8F);
-    // No lead, or a second byte out of range: one byte becomes U+FFFD.
     i.local_get(p).i32_const(1).i32_add().local_set(j);
     i.local_get(need).i32_eqz();
     i.local_get(j).local_get(len).i32_ge_u().i32_or();
@@ -422,8 +347,6 @@ fn hc_fn_lossy() -> Function {
     i.local_get(p).i32_const(1).i32_add().local_set(p);
     i.br(1);
     i.end();
-    // The rest must be continuation bytes; a sequence cut short is ONE
-    // U+FFFD covering the bytes it had.
     i.local_get(j).i32_const(1).i32_add().local_set(j);
     i.i32_const(1).local_set(k);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -447,9 +370,6 @@ fn hc_fn_lossy() -> Function {
     f
 }
 
-/// `(blk) -> i64`: send's err as C-328's classified text quoting the URL —
-/// the framed family's renderer (`http_send_err`), over the block's copy of
-/// the result and the URL (its locals 1 and 2 are the URL, as in shim_http).
 fn hc_fn_send_err(cx: HcCx<'_>) -> Function {
     let park = cx.g.park;
     let blk = 0u32;
@@ -470,30 +390,22 @@ fn hc_fn_send_err(cx: HcCx<'_>) -> Function {
     f
 }
 
-/// `(blk)`: release what the call still holds of the exchange — the send
-/// subtask (cancelled), the request's pending writes (cancelled), the body
-/// read (cancelled: the bytes it already landed are kept), the body stream
-/// and the transmit future — so the host closes the connection. The
-/// state is left to the caller.
 fn hc_fn_teardown(cx: HcCx<'_>) -> Function {
     let park = cx.g.park;
     let blk = 0u32;
     let (n, resp) = (1u32, 2u32);
     let mut f = Function::new([(2, ValType::I32)]);
     let mut i = f.instructions();
-    // ── sending ──
     hc_ld(&mut i, blk, HC_STATE);
     i.i32_eqz().if_(BlockType::Empty);
     hc_ld(&mut i, blk, HC_SNDDONE);
     i.i32_eqz().if_(BlockType::Empty);
-    // A sync cancel traps on a waitable still in a set: each leaves first.
     hc_ld(&mut i, blk, HC_SUB);
     i.i32_const(0).call(I_WS_JOIN);
     hc_ld(&mut i, blk, HC_SUB);
     i.call(I_SUBTASK_CANCEL).local_set(n);
     hc_ld(&mut i, blk, HC_SUB);
     i.call(I_SUBTASK_DROP);
-    // Returned before the cancel took: its result is in the block.
     i.local_get(n).i32_const(2).i32_eq().if_(BlockType::Empty);
     hc_st_const(&mut i, blk, HC_SNDDONE, 1);
     i.end();
@@ -526,7 +438,6 @@ fn hc_fn_teardown(cx: HcCx<'_>) -> Function {
     hc_ld(&mut i, blk, HC_SENTFUT);
     i.call(I_HTTP_REQ_SENTDROP);
     i.end();
-    // ── reading the body ──
     hc_ld(&mut i, blk, HC_STATE);
     i.i32_const(1).i32_eq().if_(BlockType::Empty);
     hc_ld(&mut i, blk, HC_RPEND);
@@ -554,8 +465,6 @@ fn hc_fn_teardown(cx: HcCx<'_>) -> Function {
     f
 }
 
-/// Write the body's handling result `ok` into the kept writable and drop it
-/// (consume-body's `res` future, as `http_body_retire` does).
 fn hc_body_handled(i: &mut Sink<'_>, park: u64, blk: u32, f_await: u32) {
     i.i32_const((park + RET) as i32).i64_const(0).i64_store(mem64(16));
     hc_ld(i, blk, HC_CB_TX);
@@ -566,7 +475,6 @@ fn hc_body_handled(i: &mut Sink<'_>, park: u64, blk: u32, f_await: u32) {
     i.call(I_HTTP_CB_FDROPW);
 }
 
-/// The drive's locals.
 #[derive(Clone, Copy)]
 struct HcDl {
     blk: u32,
@@ -587,9 +495,6 @@ struct HcDl {
     dst: u32,
 }
 
-/// Feed the request body: async writes until one blocks (the writable
-/// joins the call's set, pending) or the body is fully accepted, when the
-/// writable drops — the EOF the server waits for.
 fn hc_pump(i: &mut Sink<'_>, l: HcDl) {
     let blk = l.blk;
     hc_ld(i, blk, HC_STR_TX);
@@ -610,7 +515,6 @@ fn hc_pump(i: &mut Sink<'_>, l: HcDl) {
     i.end();
     hc_advance_body(i, l);
     i.br(0).end().end();
-    // Fully accepted (or the reader dropped): EOF.
     hc_ld(i, blk, HC_STR_PEND);
     i.i32_eqz().if_(BlockType::Empty);
     hc_ld(i, blk, HC_STR_TX);
@@ -620,8 +524,6 @@ fn hc_pump(i: &mut Sink<'_>, l: HcDl) {
     i.end();
 }
 
-/// A write's `count << 4 | status` in `l.n`: the body advances past what
-/// was taken, and a DROPPED reader takes nothing more.
 fn hc_advance_body(i: &mut Sink<'_>, l: HcDl) {
     let blk = l.blk;
     i.local_get(l.n).i32_const(4).i32_shr_u().local_set(l.k);
@@ -636,9 +538,6 @@ fn hc_advance_body(i: &mut Sink<'_>, l: HcDl) {
     i.end();
 }
 
-/// Issue body reads until one blocks (the readable joins the set) or the
-/// body ends; a read never lands in a full buffer (it doubles first). On
-/// the end the call is answered and `$hc_drive` returns 1.
 fn hc_read_more(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     let blk = l.blk;
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -668,9 +567,6 @@ fn hc_read_more(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     i.br(0).end().end();
 }
 
-/// A body read's `count << 4 | status` in `l.n`: the bytes count as an
-/// arrival; a nonzero status (the stream DROPPED — the body is whole) ends
-/// the call `ok` and returns 1 from `$hc_drive`.
 fn hc_landed(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     let blk = l.blk;
     hc_st(i, blk, HC_TOTAL, |i| {
@@ -693,8 +589,6 @@ fn hc_landed(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     i.end();
 }
 
-/// End the call (state 2) with what HC_ERR says, dropping the timer and the
-/// set (`teardown` drops the set when it ran instead), and return 1.
 fn hc_end(i: &mut Sink<'_>, l: HcDl, torn: bool) {
     let blk = l.blk;
     i.local_get(l.timer).i32_const(0).i32_gt_s().if_(BlockType::Empty);
@@ -711,8 +605,6 @@ fn hc_end(i: &mut Sink<'_>, l: HcDl, torn: bool) {
     i.i32_const(1).return_();
 }
 
-/// End the call with an err whose text the call just parked (`g_ppos` /
-/// `g_plen`), the exchange torn down first.
 fn hc_fail(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     let blk = l.blk;
     hc_st_const(i, blk, HC_ERR, 1);
@@ -722,7 +614,6 @@ fn hc_fail(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     hc_st(i, blk, HC_ERR_LEN, |i| {
         i.global_get(cx.g.g_plen);
     });
-    // The timer leaves the set before the teardown drops it.
     i.local_get(l.timer).i32_const(0).i32_gt_s().if_(BlockType::Empty);
     i.local_get(l.timer).i32_const(0).call(I_WS_JOIN);
     i.local_get(l.timer).call(I_SUBTASK_CANCEL).drop();
@@ -733,15 +624,12 @@ fn hc_fail(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     hc_end(i, l, true);
 }
 
-/// A limit's text `<p0><n><p1>` parked, the n from the block's i64 at `off`.
 fn hc_limit_text(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl, pieces: [Piece; 2], off: u64) {
     let scratch = (cx.g.park + CLEN_BUF) as i32;
     i.i32_const(scratch).local_get(l.blk).i64_load(mem64(off)).call(cx.fns.dec).local_set(l.dst);
     hc_err_text(i, cx.efns, pieces[0], Some((scratch, l.dst)), pieces[1]);
 }
 
-/// `p0 ++ [raw] ++ p1` parked as an err answer (`$http_err` with nothing
-/// quoted); the raw span is `(start, end)` with `end` a local.
 fn hc_err_text(i: &mut Sink<'_>, efns: HttpErrFns, p0: Piece, raw: Option<(i32, u32)>, p1: Piece) {
     i.i32_const(p0.at).i32_const(p0.len);
     i.i32_const(0).i32_const(-1);
@@ -759,8 +647,6 @@ fn hc_err_text(i: &mut Sink<'_>, efns: HttpErrFns, p0: Piece, raw: Option<(i32, 
     i.call(efns.err).drop();
 }
 
-/// `send` returned: an err ends the call with C-328's text; a response is
-/// read — its status, its fields as frames, then its body.
 fn hc_on_response(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     let blk = l.blk;
     let park = cx.g.park;
@@ -781,15 +667,11 @@ fn hc_on_response(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     hc_st(i, blk, HC_STATUS, |i| {
         i.local_get(l.k).call(I_HTTP_STATUS).i32_const(0xFFFF).i32_and();
     });
-    // The fields, before consume-body takes the response: frames of
-    // (name, value), the names the client manages left out (C-370), each
-    // value decoded lossily as native's head parse does.
     i.local_get(l.k).call(I_HTTP_RESP_HEADERS).local_set(l.p);
     i.local_get(l.p).i32_const((park + RET) as i32).call(I_HTTP_COPY_ALL);
     i.i32_const((park + RET) as i32).i32_load(mem(0)).local_set(l.list);
     i.i32_const((park + RET) as i32).i32_load(mem(4)).local_set(l.cnt);
     i.local_get(l.p).call(I_HTTP_FIELDS_DROP);
-    // Room: 8 + name + 3 * value per entry.
     i.i32_const(0).local_set(l.n);
     i.i32_const(0).local_set(l.w);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -808,7 +690,6 @@ fn hc_on_response(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(l.w).local_get(l.cnt).i32_ge_u().br_if(1);
     i.local_get(l.list).local_get(l.w).i32_const(16).i32_mul().i32_add().local_set(l.ent);
-    // A managed name (the header check answers 3) is left out.
     i.local_get(l.ent).i32_load(mem(0)).local_get(l.ent).i32_load(mem(4));
     i.local_get(l.ent).i32_load(mem(0)).i32_const(0).call(cx.efns.check);
     i.i32_const(3).i32_ne().if_(BlockType::Empty);
@@ -827,8 +708,6 @@ fn hc_on_response(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     hc_st(i, blk, HC_HDR_LEN, |i| {
         i.local_get(l.dst).local_get(blk).i32_load(mem(HC_HDR_PTR)).i32_sub();
     });
-    // consume-body: the body stream, the trailers future, the kept writable
-    // of the handling result.
     i.call(I_HTTP_CB_FNEW).local_set(l.t);
     hc_st(i, blk, HC_CB_TX, |i| {
         i.local_get(l.t).i64_const(32).i64_shr_u().i32_wrap_i64();
@@ -850,8 +729,6 @@ fn hc_on_response(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     hc_read_more(i, cx, l);
 }
 
-/// `(blk, mode) -> ended`: run the call. Mode 0 is one turn (`poll`,
-/// `read_new`); mode 1 runs until the call ends (`wait`).
 fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     let l = HcDl {
         blk: 0,
@@ -879,7 +756,6 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     i.i32_const(2).i32_eq().if_(BlockType::Empty);
     i.i32_const(1).return_();
     i.end();
-    // total_ms is a wall clock: past it, the call ends whatever arrived.
     let total_check = |i: &mut Sink<'_>| {
         i.call(I_MONO_NOW).local_set(l.now);
         i.local_get(blk).i64_load(mem64(HC_DEADLINE)).i64_const(0).i64_ne();
@@ -892,9 +768,6 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     total_check(&mut i);
     i.loop_(BlockType::Empty);
     i.i32_const(0).local_set(l.got);
-    // The timer: one turn, or the nearer limit (at least a turn, so a stale
-    // arrival clock never fires idle_ms before the set was looked at);
-    // i64::MAX = no limit, no timer.
     i.i64_const(i64::MAX).local_set(l.t);
     i.local_get(l.mode).i32_eqz().if_(BlockType::Empty);
     i.i64_const(HC_TURN_NS).local_set(l.t);
@@ -917,7 +790,7 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     i.local_get(l.t).i64_const(i64::MAX).i64_ne().if_(BlockType::Empty);
     i.local_get(l.t).call(cx.imp.wait).local_set(l.n);
     i.local_get(l.n).i32_const(15).i32_and().i32_const(2).i32_eq().if_(BlockType::Empty);
-    i.i32_const(0).local_set(l.timer); // fired inline: no subtask
+    i.i32_const(0).local_set(l.timer);
     i.else_();
     i.local_get(l.n).i32_const(4).i32_shr_u().local_set(l.timer);
     i.local_get(l.timer);
@@ -925,7 +798,6 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     i.call(I_WS_JOIN);
     i.end();
     i.end();
-    // ── events until the timer returns ──
     i.block(BlockType::Empty);
     i.local_get(l.timer).i32_eqz().br_if(0);
     i.loop_(BlockType::Empty);
@@ -933,7 +805,6 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     i.local_get(blk).i32_const(HC_EV as i32).i32_add().call(I_WS_WAIT).local_set(l.code);
     i.local_get(blk).i32_load(mem(HC_EV)).local_set(l.w);
     i.local_get(blk).i32_load(mem(HC_EV + 4)).local_set(l.p);
-    // The timer returned.
     i.local_get(l.code).i32_const(EV_SUBTASK).i32_eq();
     i.local_get(l.w).local_get(l.timer).i32_eq().i32_and();
     i.local_get(l.p).i32_const(2).i32_eq().i32_and().if_(BlockType::Empty);
@@ -942,20 +813,17 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     i.i32_const(-1).local_set(l.timer);
     i.br(2);
     i.end();
-    // The trailers future was taken.
     i.local_get(l.code).i32_const(EV_FUTURE_WRITE).i32_eq().if_(BlockType::Empty);
     hc_ld(&mut i, blk, HC_TRL_TX);
     i.call(I_HTTP_REQ_FDROPW);
     hc_st_const(&mut i, blk, HC_TRL_PEND, 0);
     i.end();
-    // A body write completed: feed the rest.
     i.local_get(l.code).i32_const(EV_STREAM_WRITE).i32_eq().if_(BlockType::Empty);
     hc_st_const(&mut i, blk, HC_STR_PEND, 0);
     i.local_get(l.p).local_set(l.n);
     hc_advance_body(&mut i, l);
     hc_pump(&mut i, l);
     i.end();
-    // send returned.
     i.local_get(l.code).i32_const(EV_SUBTASK).i32_eq();
     i.local_get(l.w).local_get(blk).i32_load(mem(HC_SUB)).i32_eq().i32_and();
     i.local_get(l.p).i32_const(2).i32_eq().i32_and().if_(BlockType::Empty);
@@ -963,14 +831,12 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     i.call(I_SUBTASK_DROP);
     hc_st_const(&mut i, blk, HC_SNDDONE, 1);
     i.end();
-    // Body bytes landed.
     i.local_get(l.code).i32_const(EV_STREAM_READ).i32_eq().if_(BlockType::Empty);
     hc_st_const(&mut i, blk, HC_RPEND, 0);
     i.local_get(l.p).local_set(l.n);
     hc_landed(&mut i, cx, l);
     hc_read_more(&mut i, cx, l);
     i.end();
-    // The request is out and send answered: the response.
     hc_ld(&mut i, blk, HC_STATE);
     i.i32_eqz();
     hc_ld(&mut i, blk, HC_SNDDONE);
@@ -984,7 +850,6 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     i.br(0);
     i.end();
     i.end();
-    // ── the timer returned: the limits ──
     total_check(&mut i);
     i.local_get(blk).i64_load(mem64(HC_IDLE_MS)).i64_const(0).i64_gt_s();
     i.local_get(l.got).i32_eqz().i32_and();
@@ -1004,8 +869,6 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     f
 }
 
-/// Push the block's i64 milliseconds at `off` as nanoseconds (clamped so
-/// the product stays an i64).
 fn hc_ms_ns(i: &mut Sink<'_>, blk: u32, off: u64) {
     const MAX_MS: i64 = 9_223_372_036_854;
     i.local_get(blk).i64_load(mem64(off)).i64_const(MAX_MS);
@@ -1013,7 +876,6 @@ fn hc_ms_ns(i: &mut Sink<'_>, blk: u32, off: u64) {
     i.i64_const(1_000_000).i64_mul();
 }
 
-/// The call shim: ops 54..=59 on the call whose id rides `a_len`.
 fn shim_http_call(cx: HcCx<'_>) -> Function {
     let park = cx.g.park;
     let (op, id) = (0u32, 2u32);
@@ -1030,14 +892,12 @@ fn shim_http_call(cx: HcCx<'_>) -> Function {
         i.local_get(end).local_get(start).i32_sub().global_set(cx.g.g_plen);
         i.global_get(cx.g.g_plen).i64_extend_i32_u().return_();
     };
-    // Op 58 (the retired streaming step) and anything else: refused.
     i.local_get(op).i32_const(OP_HC_STATE).i32_lt_s();
     i.local_get(op).i32_const(OP_HC_DROP).i32_gt_s().i32_or();
     i.local_get(op).i32_const(OP_HC_STEP).i32_eq().i32_or().if_(BlockType::Empty);
     fs_err(&mut i, cx.g.g_ppos, cx.g.g_plen, park, MSG, UNSUPPORTED_MSG.len());
     i.end();
     hc_slot_get(&mut i, cx.hg, id, blk);
-    // The drop glue's op on a call already forgotten: nothing to do.
     i.local_get(op).i32_const(OP_HC_DROP).i32_eq().local_get(blk).i32_eqz().i32_and().if_(BlockType::Empty);
     i.i64_const(0).return_();
     i.end();
@@ -1046,8 +906,6 @@ fn shim_http_call(cx: HcCx<'_>) -> Function {
     hc_err_text(&mut i, cx.efns, cx.t.hc.unknown, Some(((park + CLEN_BUF) as i32, dst)), Piece::default());
     i.i64_const(1).i64_const(32).i64_shl().global_get(cx.g.g_plen).i64_extend_i32_u().i64_or().return_();
     i.end();
-    // ── cancel / drop: a running call ends `request cancelled`, its unread
-    // bytes dropped; an ended one is left as it is ──
     i.local_get(op).i32_const(OP_HC_CANCEL).i32_eq().local_get(op).i32_const(OP_HC_DROP).i32_eq().i32_or();
     i.if_(BlockType::Empty);
     hc_ld(&mut i, blk, HC_STATE);
@@ -1068,15 +926,12 @@ fn shim_http_call(cx: HcCx<'_>) -> Function {
     i.i32_const(0).global_set(cx.g.g_plen);
     i.i64_const(0).return_();
     i.end();
-    // ── poll: one turn, then "1" once the call ended ──
     i.local_get(op).i32_const(OP_HC_STATE).i32_eq().if_(BlockType::Empty);
     i.local_get(blk).i32_const(0).call(cx.fns.drive).if_(BlockType::Empty);
     ok_piece(&mut i, cx.t.hc.one);
     i.end();
     ok_piece(&mut i, cx.t.hc.zero);
     i.end();
-    // ── read_new: one turn, then the body since the last read, an
-    // incomplete UTF-8 tail held back while the call runs ──
     i.local_get(op).i32_const(OP_HC_READ).i32_eq().if_(BlockType::Empty);
     i.local_get(blk).i32_const(0).call(cx.fns.drive).drop();
     i.local_get(blk).i32_load(mem(HC_BUF)).local_get(blk).i32_load(mem(HC_DELIV)).i32_add().local_set(buf);
@@ -1095,8 +950,6 @@ fn shim_http_call(cx: HcCx<'_>) -> Function {
     });
     ok_len(&mut i, dst, k);
     i.end();
-    // ── wait: until the call ends; the response as frames
-    // `[status, body, k1, v1, …]`, or the call's err ──
     i.local_get(blk).i32_const(1).call(cx.fns.drive).drop();
     hc_ld(&mut i, blk, HC_ERR);
     i.if_(BlockType::Empty);
@@ -1110,17 +963,13 @@ fn shim_http_call(cx: HcCx<'_>) -> Function {
     i.i32_const(32).local_get(blk).i32_load(mem(HC_TOTAL)).i32_const(3).i32_mul().i32_add();
     i.local_get(blk).i32_load(mem(HC_HDR_LEN)).i32_add();
     i.call(cx.g.f_alloc).local_set(buf);
-    // status
     i.local_get(buf).i32_const(4).i32_add().local_get(blk).i32_load(mem(HC_STATUS)).i64_extend_i32_u().call(cx.fns.dec).local_set(k);
     i.local_get(buf).local_get(k).local_get(buf).i32_sub().i32_const(4).i32_sub().i32_store(mem(0));
-    // body: the bytes as the server sent them (#4746) — the guest's
-    // `body_bytes` copies the cell, `body` decodes it
     i.local_get(k).i32_const(4).i32_add();
     i.local_get(blk).i32_load(mem(HC_BUF)).local_get(blk).i32_load(mem(HC_TOTAL));
     i.memory_copy(0, 0);
     i.local_get(k).i32_const(4).i32_add().local_get(blk).i32_load(mem(HC_TOTAL)).i32_add().local_set(dst);
     i.local_get(k).local_get(dst).local_get(k).i32_sub().i32_const(4).i32_sub().i32_store(mem(0));
-    // the fields
     i.local_get(dst).local_get(blk).i32_load(mem(HC_HDR_PTR)).local_get(blk).i32_load(mem(HC_HDR_LEN)).memory_copy(0, 0);
     i.local_get(dst).local_get(blk).i32_load(mem(HC_HDR_LEN)).i32_add().local_set(dst);
     ok_len(&mut i, buf, dst);
@@ -1128,9 +977,6 @@ fn shim_http_call(cx: HcCx<'_>) -> Function {
     f
 }
 
-/// `keep` = the length of an incomplete UTF-8 sequence at the end of
-/// `[buf, buf + n)` (0..=3) — `http_stream_incomplete_utf8_tail`: the bytes
-/// from the last lead byte on, when it announces more than follow it.
 fn hc_utf8_tail(i: &mut Sink<'_>, (buf, n): (u32, u32), (keep, k, b): (u32, u32, u32)) {
     i.i32_const(0).local_set(keep);
     i.i32_const(1).local_set(k);
@@ -1142,8 +988,6 @@ fn hc_utf8_tail(i: &mut Sink<'_>, (buf, n): (u32, u32), (keep, k, b): (u32, u32,
     i.local_get(k).i32_const(1).i32_add().local_set(k);
     i.br(1);
     i.end();
-    // want: 4 for F0..F7, 3 for E0..EF, 2 for C0..DF, else 1 — kept when
-    // it is more than the bytes from the lead on.
     let in_range = |i: &mut Sink<'_>, lo: i32, hi: i32| {
         i.local_get(b).i32_const(lo).i32_ge_u().local_get(b).i32_const(hi).i32_le_u().i32_and();
     };
@@ -1152,11 +996,11 @@ fn hc_utf8_tail(i: &mut Sink<'_>, (buf, n): (u32, u32), (keep, k, b): (u32, u32,
     i.i32_const(2);
     i.i32_const(1);
     in_range(i, 0xC0, 0xDF);
-    i.select(); // C0..DF ? 2 : 1
+    i.select();
     in_range(i, 0xE0, 0xEF);
-    i.select(); // E0..EF ? 3 : that
+    i.select();
     in_range(i, 0xF0, 0xF7);
-    i.select(); // F0..F7 ? 4 : that
+    i.select();
     i.local_get(k).i32_gt_u().if_(BlockType::Empty);
     i.local_get(k).local_set(keep);
     i.end();
@@ -1164,12 +1008,6 @@ fn hc_utf8_tail(i: &mut Sink<'_>, (buf, n): (u32, u32), (keep, k, b): (u32, u32,
     i.end().end();
 }
 
-// ── op 53 inside shim_http (its locals; `op` is local 0) ──
-
-/// Past the method and body cells of `http.start`'s frame: the `total_ms`
-/// and `idle_ms` cells (decimal, maybe negative) into two i64 locals, and
-/// the limits refusal native's `http_call_spawn` gives before any request
-/// exists.
 fn hc_open_frame(
     i: &mut Sink<'_>,
     (g, t, efns, hf): (P3Globals, &HttpErrTexts, HttpErrFns, HcFns),
@@ -1179,7 +1017,6 @@ fn hc_open_frame(
     i.local_get(0).i32_const(OP_HC_OPEN).i32_eq().if_(BlockType::Empty);
     for lim in [lim_total, lim_idle] {
         http_frame_cell(i, cur, cell_len, frame_end, tmp, digit);
-        // cell_len = the sign, digit = the byte cursor.
         i.i64_const(0).local_set(lim);
         i.i32_const(0).local_set(cell_len);
         i.local_get(tmp).local_set(digit);
@@ -1212,9 +1049,6 @@ fn hc_open_frame(
     i.end();
 }
 
-/// The call's block, zeroed, and the copies it owns: the URL (its error
-/// texts quote it) and the request body (fed after this op returns); the
-/// trailers value and send's result land in the block.
 fn hc_open_block(
     i: &mut Sink<'_>,
     g: P3Globals,
@@ -1240,7 +1074,6 @@ fn hc_open_block(
     i.end();
 }
 
-/// shim_http's exchange locals at the moment `send` was called.
 #[derive(Clone, Copy)]
 struct HcOpen {
     trl_tx: u32,
@@ -1251,12 +1084,9 @@ struct HcOpen {
     b_len: u32,
     sentfut: u32,
     hws: u32,
-    /// send's async-lower answer `(subtask << 4) | state`.
     n: u32,
 }
 
-/// `start` returns at once: the in-flight exchange moves into the block,
-/// the clocks start, and the call's id is the answer.
 fn hc_open_tail(i: &mut Sink<'_>, (g, hf): (P3Globals, HcFns), ex: HcOpen, (blk, (lim_total, lim_idle, now)): (u32, (u32, u32, u32))) {
     i.local_get(ex.hws).i32_const(0).i32_lt_s().if_(BlockType::Empty);
     i.call(I_WS_NEW).local_set(ex.hws);
@@ -1306,7 +1136,6 @@ fn hc_open_tail(i: &mut Sink<'_>, (g, hf): (P3Globals, HcFns), ex: HcOpen, (blk,
     i.local_get(blk).call(hf.slot_new).i64_extend_i32_u().return_();
 }
 
-/// The call shim and its helpers, in `HcFns` order.
 fn push_http_call_shims(code: &mut CodeSection, cx: HcCx<'_>) {
     code.function(&shim_http_call(cx));
     code.function(&hc_fn_drive(cx));

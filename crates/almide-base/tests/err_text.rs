@@ -1,15 +1,3 @@
-//! C-418 (#4126, #4265): the escaper every leg's error text runs. The escape
-//! set is one table, `ALMIDE_RT_ERRTEXT_ESCAPED`: C0, DEL, C1, General
-//! Category Cf / Zl / Zp of Unicode 16.0, and the Tags block. Every other
-//! character, quote and backslash included, is kept.
-//!
-//! Two legs cannot call the Rust escaper and carry the ranges themselves: the
-//! stock artifact's fs service (`crates/almide-wasi/src/fs_service.wat`,
-//! `$esc_cp`) and the self-hosted `string.__err_text`
-//! (`stdlib/string_err_text.almd`, `__et_escaped`). This test reads both
-//! copies back out of their source and fails on any range that differs from
-//! the table, so the set has one declaration. The wasm emitter and the p3
-//! shim read the table itself at emit time.
 use almide_base::err_text::{
     almide_rt_errtext_escape as esc, almide_rt_errtext_is_escaped, almide_rt_errtext_quote,
     ALMIDE_RT_ERRTEXT_ESCAPED,
@@ -37,7 +25,6 @@ fn escapes_the_named_set_in_rust_debug_form() {
     assert_eq!(almide_rt_errtext_quote("x\ny"), "\"x\\ny\"");
 }
 
-/// #4265's probe: all seven reached an fs error text raw on both legs.
 #[test]
 fn line_separators_invisible_characters_and_tags_are_escaped() {
     assert_eq!(
@@ -68,8 +55,6 @@ fn the_table_is_sorted_disjoint_and_is_the_predicate() {
     }
 }
 
-/// `(lo, hi)` pairs from the WAT's `$esc_cp`: each line
-/// `(i32.sub (local.get $cp) (i32.const LO)) (i32.const HI - LO)`.
 fn wat_ranges(src: &str) -> Vec<(u32, u32)> {
     let start = src.find("(func $esc_cp").expect("fs_service.wat has no $esc_cp");
     let end = start + src[start..].find("(i32.const 1))").expect("$esc_cp has no end");
@@ -85,8 +70,6 @@ fn wat_ranges(src: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// `(lo, hi)` pairs from the self-hosted `__et_escaped`: each
-/// `__et_in(n, LO, HI)`, however the formatter wraps it.
 fn almd_ranges(src: &str) -> Vec<(u32, u32)> {
     let start = src.find("fn __et_escaped").expect("string_err_text.almd has no __et_escaped");
     let end = start + src[start..].find("\n\n").expect("__et_escaped has no end");
@@ -94,8 +77,6 @@ fn almd_ranges(src: &str) -> Vec<(u32, u32)> {
         .split("__et_in(")
         .skip(1)
         .map(|t| {
-            // `n, LO, HI` — on one line or, as `almide fmt` wraps a long
-            // chain, one argument per line with a trailing comma.
             let args: Vec<&str> = t.split(')').next().unwrap().split(',').map(str::trim).filter(|x| !x.is_empty()).collect();
             assert_eq!(args.first(), Some(&"n"), "__et_in's first argument is the codepoint: {args:?}");
             (args[1].parse().expect("decimal"), args[2].parse().expect("decimal"))
@@ -117,8 +98,6 @@ fn the_legs_that_carry_the_set_carry_exactly_the_table() {
     same_as_table("string_err_text.almd __et_escaped", &almd_ranges(&repo("stdlib/string_err_text.almd"))).unwrap();
 }
 
-/// The control: a copy missing a row, or with one row's end moved, is caught;
-/// the readers parse what they are given, not a constant.
 #[test]
 fn control_a_copy_that_drifts_is_caught() {
     let wat = repo("crates/almide-wasi/src/fs_service.wat");

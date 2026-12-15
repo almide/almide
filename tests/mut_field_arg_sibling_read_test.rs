@@ -1,37 +1,12 @@
-//! Every stdlib in-place mutator, called with a record FIELD as its `mut`
-//! receiver while each other argument reads the same record through a call,
-//! builds and runs natively and answers exactly what the let-bound spelling
-//! answers (#3050, #3049).
-//!
-//! The native call site takes `&mut r.buf`; a sibling `pos(&r)` evaluated
-//! after it is rustc E0502, so the borrow-conflict hoist moves each such
-//! sibling into a temporary first (`bytes.put_u8(s.buf, pos(s), 7)` was
-//! E0502 on 0.64.0). With two or more hoisted siblings every temporary also
-//! needs its own name — a shared `__hoist` handed every argument the last
-//! one's value (#3049), which the ORACLE here catches: the same statements
-//! with each argument bound by a `let` first must print the same bytes.
-//!
-//! The family is read from the stdlib source, not listed by hand: every
-//! `fn NAME(mut recv: T, …)` in bytes/string/list/map whose receiver is
-//! followed by at least one argument (the receiver-only `clear`/`pop` have
-//! no sibling to hoist). A mutator added later joins the matrix by existing.
-//! Two receiver places are driven: a local `var` record, and a `mut` record
-//! parameter (the #3049 caller shape). Native only: the wasm leg walls a
-//! Bytes-writer on a `mut` parameter's field (`bytes-set-nonvar`), and the
-//! cells it serves are pinned cross-target by
-//! spec/wasm_cross/mut_call_hoisted_args_distinct.almd.
-
 use std::path::Path;
 use std::process::Command;
 
 struct Mutator {
     module: &'static str,
     name: String,
-    /// Parameter types after the receiver, in order.
     params: Vec<String>,
 }
 
-/// The receiver field each module's mutators write.
 fn field_of(module: &str) -> &'static str {
     match module {
         "bytes" => "buf",
@@ -42,7 +17,6 @@ fn field_of(module: &str) -> &'static str {
     }
 }
 
-/// Split a parameter list at top-level commas (`Map[K, V]` stays whole).
 fn split_params(list: &str) -> Vec<String> {
     let (mut out, mut depth, mut cur) = (Vec::new(), 0i32, String::new());
     for c in list.chars() {
@@ -82,8 +56,6 @@ fn mutators() -> Vec<Mutator> {
     out
 }
 
-/// An argument of type `ty` that READS the record `r` through a call — the
-/// shape that conflicts with the `&mut r.<field>` receiver.
 fn arg_for(module: &str, ty: &str) -> String {
     match (module, ty) {
         (_, "Int") | ("list", "A") | ("map", "V") => "pos(r)".into(),
@@ -95,9 +67,6 @@ fn arg_for(module: &str, ty: &str) -> String {
     }
 }
 
-/// One statement per mutator. `hoisted`: the arguments inline, as a user
-/// writes them. Otherwise each argument is `let`-bound first, in order — the
-/// spelling that never needed the hoist, and the oracle.
 fn statements(ms: &[Mutator], hoisted: bool, indent: &str) -> String {
     let mut out = String::new();
     for (i, m) in ms.iter().enumerate() {
@@ -112,7 +81,6 @@ fn statements(ms: &[Mutator], hoisted: bool, indent: &str) -> String {
             }
             out.push_str(&format!("{indent}{}.{}({recv}, {})\n", m.module, m.name, names.join(", ")));
         }
-        // Advance the read so consecutive calls see different argument values.
         out.push_str(&format!("{indent}r.n = (r.n + 1) % 5\n"));
     }
     out
@@ -164,10 +132,6 @@ fn run_native(src: &str, dir: &Path, label: &str) -> String {
 #[test]
 fn every_in_place_mutator_with_a_field_receiver_evaluates_sibling_reads_before_the_borrow() {
     let ms = mutators();
-    // The matrix is only as good as its row count: the byte writers alone are
-    // ~50 fns, and push anchors the list/string rows. Map has no in-place
-    // mutator with a sibling argument any more (`map.insert` became the
-    // `m[key] = value` index write, R-map-01); its rows join by existing.
     assert!(ms.len() >= 50, "found only {} mutators — the signature scan broke", ms.len());
     for (m, f) in [("bytes", "put_u8"), ("bytes", "copy_within"), ("string", "push"), ("list", "push")] {
         assert!(ms.iter().any(|x| x.module == m && x.name == f), "{m}.{f} missing from the matrix");

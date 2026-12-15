@@ -1,0 +1,18 @@
+[package]
+name = "httpserve-hyper-ref"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+tokio = { version = "1.54.1", features = ["net", "rt-multi-thread"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[workspace]

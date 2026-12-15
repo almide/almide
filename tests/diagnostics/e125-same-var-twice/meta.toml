@@ -1,0 +1,4 @@
+expects_code = "E125"
+expects_error = "'xs' is passed to two `mut` parameters of fill()"
+expects_line_col = "8:12"
+hint_substring = "Pass a separate `var` for one of them"

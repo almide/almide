@@ -1,12 +1,3 @@
-//! The embedded stdlib copy vs the file on disk (#878 / #2436).
-//!
-//! `build.rs` blanks every whole-line `//` comment and KEEPS every whole-line
-//! `///` doc comment, preserving the line count. This pins all three
-//! properties against the real stdlib rather than a sample string, so a
-//! regression in `blank_comment_lines` (or a copy that drifts from its awk
-//! mirror in `scripts/check-embedded-size.sh`) fails here and not in a docs
-//! page three steps downstream.
-
 use std::path::PathBuf;
 
 fn stdlib_dir() -> PathBuf {
@@ -57,7 +48,5 @@ fn embedded_copy_keeps_doc_lines_blanks_notes_and_preserves_line_count() {
         checked += 1;
     }
     assert!(checked >= 250, "only {checked} stdlib sources checked — the scan went blind");
-    // The channel has at least one carrier (string.split_once) so the
-    // by-name interface route is exercised end-to-end, not only by shape.
     assert!(doc_lines_seen >= 1, "no `///` line in the stdlib: the doc channel has no carrier");
 }

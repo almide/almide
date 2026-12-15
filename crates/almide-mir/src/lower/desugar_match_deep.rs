@@ -1,7 +1,3 @@
-// The N-ARM tuple-of-variants column specializer (Maranget-style) — the
-// deep sibling of desugar_match_b's 2-arm refinement. include!-spliced from
-// desugar_match_b.rs, sharing the lower module's imports.
-
 /// N-ARM tuple-of-variants match — the Maranget-style column specialization the 2-arm
 /// [`desugar_tuple_variant_match`] (which runs FIRST in both chains) declines: 3+ arms, a
 /// binder-carrying fall-through arm (`(Leaf(a), Leaf(b)) => …, (l, r) => …` — the #610
@@ -29,8 +25,6 @@ pub fn desugar_tuple_variant_match_deep(
     use almide_lang::types::constructor::TypeConstructorId;
     use almide_lang::types::Ty;
 
-    /// A dispatchable constructor head in a tuple column. (Guards/Literals/records never
-    /// reach here — `comp_ok` gates them out before compilation.)
     #[derive(Clone, PartialEq, Eq)]
     enum HKey {
         User(String),
@@ -58,8 +52,6 @@ pub fn desugar_tuple_variant_match_deep(
         trivial(p)
             || head_of(p).is_some_and(|(_, args)| args.iter().all(comp_ok))
     }
-    /// The declared payload types of `key` when the component has type `cty` — `None`
-    /// declines (unknown ctor, arity drift, a still-generic layout).
     fn head_field_tys(
         key: &HKey,
         arity: usize,
@@ -81,17 +73,12 @@ pub fn desugar_tuple_variant_match_deep(
             HKey::None_ => Some(vec![]),
         }
     }
-    /// The payload slot `idx` of `cty` when it is `ctor` applied at `arity`
-    /// — the Some/Ok/Err rows of [`head_field_tys`].
     fn applied_payload(cty: &Ty, ctor: TypeConstructorId, arity: usize, idx: usize) -> Option<Vec<Ty>> {
         match cty {
             Ty::Applied(c, a) if *c == ctor && a.len() == arity => Some(vec![a[idx].clone()]),
             _ => None,
         }
     }
-    /// Do `keys` cover the component's type EXHAUSTIVELY (so the emitted match needs no
-    /// `_` arm)? Conservative: an unresolvable/generic layout answers `false` (the caller
-    /// then requires a real default or declines).
     fn heads_cover(keys: &[HKey], cty: &Ty, layouts: &crate::lower::VariantLayouts) -> bool {
         if keys.iter().all(|k| matches!(k, HKey::Some_ | HKey::None_)) {
             return keys.contains(&HKey::Some_) && keys.contains(&HKey::None_);
@@ -116,9 +103,6 @@ pub fn desugar_tuple_variant_match_deep(
         idx: usize,
     }
 
-    /// Normalize arms to pattern ROWS: a Tuple pattern of matching width, or
-    /// a trailing top-level `_` (an all-wildcard row). `None` = a row is out
-    /// of shape, or no row has a conditional column (nothing to specialize).
     fn normalize_pattern_rows(arms: &[almide_ir::IrMatchArm], n: usize) -> Option<Vec<Row>> {
         let mut rows: Vec<Row> = Vec::with_capacity(arms.len());
         let mut any_cond = false;
@@ -138,9 +122,6 @@ pub fn desugar_tuple_variant_match_deep(
         }
         any_cond.then_some(rows)
     }
-    /// The recursive column compiler. `refs[i]` is the (Var) expression re-reading column
-    /// `i`; `tmpl` supplies the result ty/span/def_id; `emitted[idx]` counts how many
-    /// branches cloned original arm `idx`'s body (the duplication gate reads it after).
     fn compile(
         refs: &[IrExpr],
         mut rows: Vec<Row>,
@@ -149,7 +130,6 @@ pub fn desugar_tuple_variant_match_deep(
         layouts: &crate::lower::VariantLayouts,
         emitted: &mut Vec<usize>,
     ) -> Option<IrExpr> {
-        // First-match pruning: rows after the first all-trivial (always-matching) row are dead.
         if let Some(k) = rows.iter().position(|r| r.pats.iter().all(trivial)) {
             rows.truncate(k + 1);
         }
@@ -184,8 +164,6 @@ pub fn desugar_tuple_variant_match_deep(
         if !heads_cover(&head_keys, &refs[j].ty, layouts) {
             let drows = rows_without_dispatch_column(&rows, j);
             if drows.is_empty() {
-                // Frontend exhaustiveness says this path is unreachable, but emitting a
-                // non-exhaustive inner match would wall — decline instead.
                 return None;
             }
             let mut nrefs = refs.to_vec();
@@ -201,10 +179,6 @@ pub fn desugar_tuple_variant_match_deep(
         })
     }
 
-    /// The LEAF of [`compile`]: an all-trivial row matches unconditionally, so its body IS
-    /// the branch — with each `Bind` pattern's var substituted by the column ref it names,
-    /// and the row's duplication count bumped (the gate reads it after). Extracted verbatim
-    /// (codopsy round-3 sweep, #852).
     fn trivial_row_body(r: &Row, refs: &[IrExpr], emitted: &mut [usize]) -> IrExpr {
         let mut b = r.body.clone();
         for (i, p) in r.pats.iter().enumerate() {
@@ -216,9 +190,6 @@ pub fn desugar_tuple_variant_match_deep(
         b
     }
 
-    /// A `Bind` in the DISPATCH column names the WHOLE component: substitute the component
-    /// ref now (once, before the row joins multiple branches) and dispatch on `_`. Extracted
-    /// verbatim from [`compile`] (codopsy round-3 sweep, #852).
     fn substitute_dispatch_column_binds(rows: Vec<Row>, refs: &[IrExpr], j: usize) -> Vec<Row> {
         rows.into_iter()
             .map(|mut r| {
@@ -231,9 +202,6 @@ pub fn desugar_tuple_variant_match_deep(
             .collect()
     }
 
-    /// The dispatch column's ctor heads in FIRST-OCCURRENCE order, with each head's arity.
-    /// `None` declines the whole compile: a same-head arity drift cannot be dispatched.
-    /// Extracted verbatim from [`compile`] (codopsy round-3 sweep, #852).
     fn ordered_ctor_heads(rows: &[Row], j: usize) -> Option<Vec<(HKey, usize)>> {
         let mut keys: Vec<(HKey, usize)> = Vec::new();
         for r in rows {
@@ -248,9 +216,6 @@ pub fn desugar_tuple_variant_match_deep(
         Some(keys)
     }
 
-    /// The column refs ONE head's branch sees: the dispatch column replaced in place by the
-    /// head's freshly-bound field refs. Extracted verbatim from [`compile`] (codopsy round-3
-    /// sweep, #852).
     fn refs_with_head_fields(
         refs: &[IrExpr],
         j: usize,
@@ -271,10 +236,6 @@ pub fn desugar_tuple_variant_match_deep(
         nrefs
     }
 
-    /// The rows ONE head's branch sees: a row whose head IS this key contributes its head
-    /// args in the dispatch column's place; a HEADLESS (trivial) row contributes wildcards
-    /// there (it still matches); a row with a DIFFERENT head is dropped. Extracted verbatim
-    /// from [`compile`] (codopsy round-3 sweep, #852).
     fn specialize_rows_for_head(
         rows: &[Row],
         j: usize,
@@ -305,8 +266,6 @@ pub fn desugar_tuple_variant_match_deep(
         nrows
     }
 
-    /// One head key as the arm PATTERN binding its fresh field vars. Extracted verbatim
-    /// from [`compile`] (codopsy round-3 sweep, #852).
     fn head_pattern(key: &HKey, mut pat_args: Vec<IrPattern>) -> IrPattern {
         match key {
             HKey::User(name) => IrPattern::Constructor { name: name.clone(), args: pat_args },
@@ -317,9 +276,6 @@ pub fn desugar_tuple_variant_match_deep(
         }
     }
 
-    /// The DEFAULT arm's rows: the headless rows only, with the dispatch column removed
-    /// (nothing tested it). Extracted verbatim from [`compile`] (codopsy round-3 sweep,
-    /// #852).
     fn rows_without_dispatch_column(rows: &[Row], j: usize) -> Vec<Row> {
         let mut drows: Vec<Row> = Vec::new();
         for r in rows {
@@ -332,10 +288,6 @@ pub fn desugar_tuple_variant_match_deep(
         drows
     }
 
-
-    /// The column refs of a tuple subject: a tuple LITERAL hoists each non-Var
-    /// component ONCE into a temp (a Var component reads direct); a tuple-typed `Var`
-    /// re-reads column `i` as the side-effect-free `t.<i>`. Anything else declines.
     fn tuple_subject_columns(
         subject: &IrExpr,
         next: &mut u32,
@@ -383,8 +335,6 @@ pub fn desugar_tuple_variant_match_deep(
             else {
                 return;
             };
-            // Duplication gates: a body cloned into >1 branch must be binder-free, and the
-            // whole tree must stay small (the same blow-up discipline as heap-branches).
             for (idx, count) in emitted.iter().enumerate() {
                 if *count > 1 && introduces_binder(&arms[idx].body) {
                     return;

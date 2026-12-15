@@ -1,36 +1,3 @@
-//! #4006 C1 class D: a module-level binding that holds a heap value.
-//!
-//! The shared lowering keeps such a binding in a storage slot of linear
-//! memory: it reads it as `LoadHandle(mg_slot_addr(i))` (a borrow, `Dup`ed by
-//! the reader that keeps it), assigns it as `__mg_take(addr)` (the old value,
-//! owned) followed by `Store(addr, Handle(new))` and the move-out of `new`,
-//! and `__mg_init` stores its first value the same way, without the take.
-//!
-//! The native render has no linear memory. A slot whose declared type has a
-//! native kind (`native_slot_rewrite::heap_slot`) is a thread-local
-//! `RefCell` holding the value: the borrow reads a copy of it, the take moves
-//! it out (its type's default left behind, which nothing reads: the store
-//! follows), and the store moves the new value in.
-//! Types without Default instead use Option storage: None marks the interval
-//! before initialization (such a slot is never taken out: its take only drops
-//! the old value, which the store's assignment drops in the cell). A read
-//! must find the initialized value; no Result or closure value is fabricated.
-//!
-//! A slot that some read only borrows (#4562, `native_slot_takes::
-//! snapshot_slot`) holds its value in an `Rc` instead: such a read is a
-//! snapshot of the `Rc`, read through a reference, one reference count where
-//! the copy cloned the whole map or list at every read-only call. Its take
-//! moves the value out of the `Rc` while no snapshot shares it, and copies it
-//! while one does (the copy the read no longer made); its store writes into
-//! the `Rc` while none does, and replaces it while one does, so a snapshot
-//! keeps the value it had at its read, as the copy did.
-//!
-//! The MIR and its certificates are the ones the wasm leg runs; only their
-//! storage is spelled differently. A `fan` that can reach a program slot
-//! keeps the wall: its arms run on threads of their own, and a thread-local
-//! cell is per thread. Unrelated fan arms may coexist with these slots;
-//! `fan_native::reaches_global_slots` checks their transitive reach first.
-
 use super::{AddrState, NTy};
 use crate::lower::LowerError;
 use crate::render_native::{var, wall};
@@ -38,7 +5,6 @@ use crate::{CallArg, Op, PrimKind, ValueId};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-/// The value moved out of the cell `s` of a slot, `snap` = held in an `Rc`.
 pub(crate) fn take_text(snap: bool) -> &'static str {
     if snap {
         "{ let mut c = s.borrow_mut(); match std::rc::Rc::get_mut(&mut c) { Some(v) => std::mem::take(v), None => (**c).clone() } }"
@@ -47,7 +13,6 @@ pub(crate) fn take_text(snap: bool) -> &'static str {
     }
 }
 
-/// The write of `rhs` into the cell `s` of a slot, `snap` = held in an `Rc`.
 pub(crate) fn store_text(snap: bool, rhs: &str) -> String {
     if snap {
         format!("{{ let mut c = s.borrow_mut(); match std::rc::Rc::get_mut(&mut c) {{ Some(v) => *v = {rhs}, None => *c = std::rc::Rc::new({rhs}) }} }}")
@@ -56,11 +21,6 @@ pub(crate) fn store_text(snap: bool, rhs: &str) -> String {
     }
 }
 
-/// The take `d` of slot `slot` (type `t`). One whose old value the store
-/// that follows drops (`native_slot_takes::dropped_by_store`) renders nothing.
-/// A take whose value is read is an element write's (`g[i] = v`, a list, so
-/// a kind with a `Default`); the lowering takes a slot without one only to
-/// drop it before its store, so any other take walls.
 fn render_slot_take(dropped: bool, d: ValueId, slot: u32, t: NTy, out: &mut String, pad: &str) -> Result<(), LowerError> {
     if dropped {
         let _ = writeln!(out, "{pad}// {}: the old value, dropped by the store that follows", var(d));
@@ -80,10 +40,6 @@ fn render_slot_take(dropped: bool, d: ValueId, slot: u32, t: NTy, out: &mut Stri
     Ok(())
 }
 
-/// The right-hand side of a heap slot's store of `src`: a scalar Option slot
-/// stores the Option value itself (the option rewrite replaced its handle
-/// with it), a copy with no block; any other slot takes a block's handle of
-/// its own type, or an empty list literal.
 fn slot_store_rhs(st: &AddrState, tys: &BTreeMap<ValueId, NTy>, t: NTy, src: ValueId) -> Result<String, LowerError> {
     if t == NTy::Opt && tys.get(&src) == Some(&NTy::Opt) {
         return Ok(var(src).to_string());
@@ -95,14 +51,12 @@ fn slot_store_rhs(st: &AddrState, tys: &BTreeMap<ValueId, NTy>, t: NTy, src: Val
     if got == Some(t) {
         Ok(crate::render_native_move::take_expr(&var(base)))
     } else if got.is_some() && st.still_empty_list(&base) {
-        // An empty list literal is every list type's empty list.
         Ok(format!("<{}>::default()", crate::render_native_rec::owned_ty(t)))
     } else {
         Err(wall(format!("native: a {got:?} value stored into a {t:?} heap slot")))
     }
 }
 
-/// Render `op` when it reads, takes or stores a heap slot. `None` = not one.
 pub(super) fn render_heap_slot_op(
     op: &Op,
     st: &mut AddrState,
@@ -119,8 +73,6 @@ pub(super) fn render_heap_slot_op(
             let vacant = !crate::render_native_rec::has_default(t);
             let take = st.slot_reads.takes.contains(d) && crate::render_native_rec::has_default(t);
             if snap && !take && st.slot_reads.borrows.contains(d) {
-                // A slot held for snapshots: every read of it that its own
-                // take does not follow is one (native_slot_takes::slot_reads).
                 let Some((rt, spelled, whole)) = super::borrowed_kind(t) else {
                     return Some(Err(wall("native: a snapshot slot without a borrowed representation")));
                 };
@@ -135,9 +87,6 @@ pub(super) fn render_heap_slot_op(
                 return Some(Ok(true));
             }
             tys.insert(*d, t);
-            // The slot's own take follows, and nothing in between sees it.
-            // An owned read of an Rc-backed slot copies the contained value,
-            // not the Rc. Its later mutations cannot change an older snapshot.
             let read = if vacant {
                 if snap { "(**s.borrow().as_ref().expect(\"initialized global slot\")).clone()" }
                 else { "s.borrow().as_ref().expect(\"initialized global slot\").clone()" }
@@ -175,9 +124,6 @@ pub(super) fn render_heap_slot_op(
     }
 }
 
-/// A block stored into a heap slot holds the slot's declared type (a record
-/// rebuilt with one field changed, `g.n = g.n + 1`): a type-bearing op, like
-/// a typed return or argument.
 pub(super) fn note_heap_slot_recs(func: &crate::MirFunction, alloc_rec: &mut BTreeMap<ValueId, u16>) {
     let base = i64::from(crate::mg_slot_addr(0));
     let mut consts: BTreeMap<ValueId, i64> = BTreeMap::new();

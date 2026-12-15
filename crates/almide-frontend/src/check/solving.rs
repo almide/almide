@@ -1,5 +1,3 @@
-/// Constraint solving: unification via Union-Find.
-
 use crate::types::Ty;
 use super::Checker;
 use super::err;
@@ -8,31 +6,18 @@ use super::types::{is_inference_var, resolve_ty, resolve_ty_keeping_literals, Fi
 impl Checker {
     pub(super) fn solve_constraints(&mut self) {
         let constraints = std::mem::take(&mut self.constraints);
-        // Union-Find makes constraint solving order-independent, and a
-        // successful unification is stable — re-running it is a no-op and a
-        // failed one cannot become a success (partial component unions stay
-        // either way). So ONE pass both unifies and reports; the former
-        // second full pass re-unified every constraint just to find the
-        // failures again (#1232's double-pass row, measured equivalent).
         self.errored_slots.clear();
         for c in &constraints {
             if !self.unify_infer(&c.expected, &c.actual) {
                 self.note_errored_slots(c);
                 self.report_constraint_mismatch(c);
             }
-            // ADR-0030: a resolution this unification ran stopped at the
-            // type-size budget — E111 at the constraint's site.
             if super::types::take_type_budget_hit() {
                 self.report_type_budget_at(c.span, None);
             }
         }
-        // ADR-0021: a lambda channel nothing constrained takes the join of its
-        // `!` operands — before the slot defaults, which only fill what is
-        // still open after the program and the callbacks have spoken.
+        self.join_operands_found_late();
         self.apply_lambda_channel_defaults();
-        // An `ok`/`err` slot nothing constrained takes the enclosing fn's
-        // declared type (#2599). Applied after every program constraint, so a
-        // default can only fill a hole, never contradict what the code says.
         for (slot, declared) in std::mem::take(&mut self.result_slot_defaults) {
             if is_inference_var(&resolve_ty(&slot, &self.uf)).is_some() {
                 self.unify_infer(&slot, &declared);
@@ -41,17 +26,11 @@ impl Checker {
         self.judge_lambda_channels();
     }
 
-    /// `t` with every still-open `ok`/`err` slot shown as the type its
-    /// default gives it (#2599). A diagnostic raised before the defaults are
-    /// applied would otherwise print the slot as `?N` where the program means
-    /// the enclosing fn's declared type.
     pub(super) fn with_slot_defaults(&self, t: &Ty) -> Ty {
         let lambda_defaults = self.lambda_channel_defaults();
         if self.result_slot_defaults.is_empty() && lambda_defaults.is_empty() {
             return t.clone();
         }
-        // ADR-0021: an open lambda channel shows as the join it will take (the
-        // lambda defaults are applied first, so they win a shared variable).
         let bindings: std::collections::HashMap<_, _> = self.result_slot_defaults.iter().chain(lambda_defaults.iter())
             .filter_map(|(slot, declared)| match resolve_ty(slot, &self.uf) {
                 Ty::TypeVar(v) if is_inference_var(&Ty::TypeVar(v)).is_some() => Some((v, declared.clone())),
@@ -61,36 +40,24 @@ impl Checker {
         if bindings.is_empty() { t.clone() } else { crate::types::substitute(t, &bindings) }
     }
 
-    /// #3505: record the inference vars still open on either side of a
-    /// constraint that failed — the slots whose only source is an expression
-    /// the solve just rejected (`Checker::errored_slots`).
     fn note_errored_slots(&mut self, c: &super::types::Constraint) {
         for side in [&c.expected, &c.actual] {
             collect_inference_vars(&resolve_ty(side, &self.uf), &mut self.errored_slots);
         }
     }
 
-    /// Emit the E001 for one constraint that could not be satisfied.
-    ///
-    /// A side that resolves to `Unknown` is suppressed: `Unknown` is the
-    /// checker's own error-recovery type, so the real diagnostic was already
-    /// emitted where inference failed and reporting the derived mismatch would
-    /// be a cascade.
     fn report_constraint_mismatch(&mut self, c: &super::types::Constraint) {
         let exp = self.with_slot_defaults(&resolve_ty(&c.expected, &self.uf));
         let act = self.with_slot_defaults(&resolve_ty(&c.actual, &self.uf));
         if exp == Ty::Unknown || act == Ty::Unknown {
             return;
         }
-        // #3515: the `Result` an E006-flagged fallible call produced, met
-        // where its `ok` type was wanted — that E006's hint already says `!`.
         if self.is_isolation_cascade(c.span, &exp, &act) {
             return;
         }
         if self.report_erased_err_arm(c, &exp) {
             return;
         }
-        // #4107: a foreign opaque record met another record shape.
         if let Some((opaque, reading)) = self.opaque_crossing(&exp, &act) {
             let saved_span = self.current_span;
             if c.span.is_some() {
@@ -100,17 +67,6 @@ impl Checker {
             self.current_span = saved_span;
             return;
         }
-        // #1108 Phase 2b-iii: a fallible callback handed to a container HOF the
-        // name-keyed normalization does not cover. `list.map(xs, (x) => f(x)!)`
-        // is rewritten to the `__fallible_*` twin before inference (so are the
-        // map / set / option cells since #3163); a user HOF has no twin, so the
-        // callback's Result rides through the container and the mismatch
-        // surfaces here as `List[Result[..]]` vs `Result[List[..]]` — under the
-        // generic "fix the expression type", which names neither the cause nor
-        // a way out. Detect the SHAPE (a Result nested one level inside the
-        // actual where the expected has it outside) and say what happened.
-        // #2653: `let x: T = f()` where `f()` yields `Result[T, _]` — the
-        // missing `!`, said the way E005 says it for `g(f())`.
         let unwrap = let_call_unwrap(c.fix_hint.as_ref(), &exp, &act);
         let clash = builtin_named_decl_clash(&exp, &act);
         let hint = match unwrap.map(|_| unwrap_first_hint(&act))
@@ -122,22 +78,11 @@ impl Checker {
             Some(h) => h,
             None => Self::hint_with_conversion(mismatch_hint(&c.context), &exp, &act),
         };
-        // Context-specific try: snippet for the "Unit leak" failure mode — a
-        // statement (assignment / lone `let`) slips into a position expected to
-        // produce a value. dojo data shows this is the top E001 pattern for both
-        // 70b and 8b.
-        // Not when the two sides only share a name: the body is no leak, the
-        // declared type is the file's own.
         let try_snippet = unit_leak_snippet(&c.context, &exp, &act, c.fix_hint.as_ref()).filter(|_| clash.is_none());
-        // Temporarily swap in the constraint's own span so the error is reported
-        // at the call site where the constraint was introduced, not at wherever
-        // checking happened to end up.
         let saved_span = self.current_span;
         if c.span.is_some() {
             self.current_span = c.span;
         }
-        // #2927: a peer reported against the peer that fixed the join's type
-        // says which one that was, and names a missing `!` it wraps.
         let blame = self.arm_blame_report(c, &exp, &act);
         let (message, hint, bang) = match blame {
             Some((headline, bang_hint, bang)) => (headline, bang_hint.unwrap_or(hint), bang),
@@ -158,10 +103,6 @@ impl Checker {
         self.current_span = saved_span;
     }
 
-    /// #2722: an `err(..)` arm re-wraps a `String` into a typed error `E`, and a
-    /// callback in the same fn erased an `E` into its `String` channel with a
-    /// `!`. "Expected `E`, got `String`" is true and points away from the
-    /// cause, so name the callback's `!` the way #2601's `)!` form does.
     fn report_erased_err_arm(&mut self, c: &super::types::Constraint, exp: &Ty) -> bool {
         let Some(FixHint::ErrArmErased { erased, at }) = &c.fix_hint else { return false };
         let erased = resolve_ty(erased, &self.uf);
@@ -192,19 +133,6 @@ impl Checker {
         true
     }
 
-    /// The `!` insertion at the end of an annotated `let`'s call value
-    /// (#2653), in an effect fn body outside any lambda (`let_call_unwrap`
-    /// already required both).
-    ///
-    /// MACHINE-APPLICABLE when the callee is an `effect fn` declared with a
-    /// non-Result `-> T`: ADR-0002 §D6 reads `effect fn f() -> T` as `T!`,
-    /// and ADR-0008 spells every propagation, so `f()!` is the one spelling
-    /// of the type the author declared on both ends — the callee's `-> T`
-    /// and the binding's `: T`. A callee DECLARED `-> Result[T, E]` (pure,
-    /// or an effect fn like `fs.read_text`) returned a Result on purpose;
-    /// how to consume it (`!`, `??`, match) is the author's decision, so the
-    /// same edit is only a suggestion. Either way the span must really end
-    /// the expression (#2250: a multi-line call's span is its `(` alone).
     fn attach_bang_repair(&self, diag: almide_base::diagnostic::Diagnostic, s: crate::ast::Span) -> almide_base::diagnostic::Diagnostic {
         let anchored = s.end_col > s.col
             && self.source_slice(s).is_some_and(|text| Self::fix_anchor_ends_expression(&text));
@@ -218,14 +146,97 @@ impl Checker {
         }
     }
 
+    pub(crate) fn number_literal(&mut self, ty: Ty) -> Ty {
+        Ty::TypeVar(almide_base::intern::sym(&format!("?{}", self.uf.fresh_number_literal(ty))))
+    }
+
+    pub(crate) fn is_number_literal(&self, ty: &Ty) -> bool {
+        is_inference_var(ty).is_some_and(|v| self.uf.is_number_literal(v.0))
+    }
+
+    pub(crate) fn unannotated_binding_ty(&self, value: &Ty) -> Ty {
+        let written = resolve_ty_keeping_literals(value, &self.uf);
+        if matches!(written, Ty::Fn { .. }) { written } else { resolve_ty(value, &self.uf) }
+    }
+
+    pub(crate) fn literal_beside_open(&self, a: &Ty, b: &Ty) -> Option<Ty> {
+        let open = |t: &Ty| matches!(resolve_ty(t, &self.uf), Ty::TypeVar(_));
+        match (self.is_number_literal(a), self.is_number_literal(b)) {
+            (true, false) if open(b) => Some(b.clone()),
+            (false, true) if open(a) => Some(a.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn join_number_literals(&mut self, a: &Ty, b: &Ty) {
+        let open = |t: &Ty| matches!(resolve_ty(t, &self.uf), Ty::TypeVar(_) | Ty::Unknown);
+        if open(a) || open(b) {
+            self.open_operands.push((a.clone(), b.clone()));
+        } else if self.is_number_literal(a) || self.is_number_literal(b) {
+            self.unify_infer(a, b);
+        }
+    }
+
+    fn keep_if_apart(&mut self, id: u32, existing: Ty, (found, found_is_expected): (&Ty, bool)) -> bool {
+        let agree = if found_is_expected { self.unify_infer(found, &existing) } else { self.unify_infer(&existing, found) };
+        if !agree {
+            self.uf.bind(id, existing);
+        }
+        agree
+    }
+
+    fn unify_number_literal(&mut self, id: u32, literal: &Ty, other: &Ty) -> bool {
+        if let Some(peer) = is_inference_var(other) {
+            match self.uf.resolve(peer.0).cloned() {
+                None => {
+                    self.uf.union(id, peer.0);
+                    return true;
+                }
+                Some(bound) if self.uf.is_number_literal(peer.0) => {
+                    if bound == *literal {
+                        self.uf.union(id, peer.0);
+                        return true;
+                    }
+                    return false;
+                }
+                Some(bound) => return self.unify_number_literal(id, literal, &bound),
+            }
+        }
+        let resolved = resolve_ty_keeping_literals(other, &self.uf);
+        if resolved != *other && is_inference_var(&resolved).is_some() {
+            return self.unify_number_literal(id, literal, &resolved);
+        }
+        if adopts_width(literal, &resolved) {
+            self.uf.settle_number_literal(id, resolved);
+            return true;
+        }
+        self.unify_infer(literal, &resolved)
+    }
+
     pub(crate) fn unify_infer(&mut self, a: &Ty, b: &Ty) -> bool {
-        // Inference vars: union/bind immediately, always succeeds.
-        // Conflicting concrete bindings are unified structurally when possible,
-        // but the inference var case never returns false — matching HashMap semantics.
+        for (side, other) in [(a, b), (b, a)] {
+            if let Some(v) = is_inference_var(side)
+                && self.uf.is_number_literal(v.0)
+                && let Some(literal) = self.uf.resolve(v.0).cloned()
+            {
+                if let Some(peer) = is_inference_var(other)
+                    && self.uf.find(peer.0) == self.uf.find(v.0)
+                {
+                    return true;
+                }
+                return self.unify_number_literal(v.0, &literal, other);
+            }
+        }
         match (is_inference_var(a), is_inference_var(b)) {
             (Some(ia), Some(ib)) => {
                 if self.uf.is_record_literal(ia.0) || self.uf.is_record_literal(ib.0) {
                     return self.union_record_literal(ia.0, ib.0);
+                }
+                if self.uf.find(ia.0) != self.uf.find(ib.0)
+                    && let (Some(x), Some(y)) = (self.uf.resolve(ia.0).cloned(), self.uf.resolve(ib.0).cloned())
+                    && !self.unify_infer(&x, &y)
+                {
+                    return false;
                 }
                 self.uf.union(ia.0, ib.0);
                 true
@@ -242,8 +253,7 @@ impl Checker {
                 let b_resolved = resolve_ty_keeping_literals(b, &self.uf);
                 if !self.uf.occurs(ia.0, &b_resolved) {
                     if let Some(existing) = self.uf.bind(ia.0, b_resolved.clone()) {
-                        // Existing binding — try structural unify but don't fail
-                        self.unify_infer(&existing, &b_resolved);
+                        return self.keep_if_apart(ia.0, existing, (&b_resolved, false));
                     }
                 }
                 true
@@ -252,7 +262,7 @@ impl Checker {
                 let a_resolved = resolve_ty_keeping_literals(a, &self.uf);
                 if !self.uf.occurs(ib.0, &a_resolved) {
                     if let Some(existing) = self.uf.bind(ib.0, a_resolved.clone()) {
-                        self.unify_infer(&a_resolved, &existing);
+                        return self.keep_if_apart(ib.0, existing, (&a_resolved, true));
                     }
                 }
                 true
@@ -260,10 +270,6 @@ impl Checker {
             (None, None) => {
                 let a_resolved = resolve_ty_keeping_literals(a, &self.uf);
                 let b_resolved = resolve_ty_keeping_literals(b, &self.uf);
-                // Equal types unify. With shared, hash-consed types this is a
-                // pointer comparison, and it keeps a type that references one
-                // subtree many times from being unified once per reference
-                // (ADR-0030 D5).
                 if a_resolved == b_resolved {
                     return true;
                 }
@@ -272,18 +278,7 @@ impl Checker {
         }
     }
 
-    /// An anonymous record literal's deferred type (#3290) against a concrete
-    /// type: the two must unify exactly as the literal's structural record
-    /// would, and a nominal record the literal unifies with becomes its type —
-    /// so the binding of `let e = { .. }` and every use of it carry `b.Extent`
-    /// once `e` reaches a slot of that type. A structural record never
-    /// replaces a nominal binding; the first nominal type wins.
-    /// `literal_is_actual`: the literal stands on the constraint's ACTUAL
-    /// side, so the pair keeps its orientation (an open-row slot `{ name, .. }`
-    /// is only satisfied as expected-vs-actual).
     fn unify_record_literal(&mut self, id: u32, other: Ty, literal_is_actual: bool) -> bool {
-        // A literal standing for an opaque record outside its module (#4107),
-        // reported where the literal first meets the nominal type.
         let literal_shape = self.uf.resolve(id).is_none_or(super::types::is_structural_record);
         if literal_shape {
             self.reject_foreign_opaque_record(&other, "build a literal of");
@@ -292,8 +287,6 @@ impl Checker {
             self.uf.bind(id, other);
             return true;
         };
-        // Already reported as the literal it is; unifying the literal's
-        // record with the opaque type would report it a second time.
         if literal_shape && self.foreign_opaque_record(&other).is_some() {
             return true;
         }
@@ -312,9 +305,6 @@ impl Checker {
         ok
     }
 
-    /// `ty` when it is a record literal's deferred type still bound to its
-    /// structural record (#3290) — the binding must keep the variable, not the
-    /// shape it resolves to today.
     pub(crate) fn deferred_record_literal(&self, ty: &Ty) -> Option<Ty> {
         let id = is_inference_var(ty)?;
         (self.uf.is_record_literal(id.0)
@@ -322,9 +312,6 @@ impl Checker {
             .then(|| ty.clone())
     }
 
-    /// Two classes, at least one a record literal's (#3290): merged, and
-    /// their bindings unified the way the two concrete types they stand for
-    /// were before the literal's type was deferred.
     fn union_record_literal(&mut self, a: u32, b: u32) -> bool {
         let (ba, bb) = (self.uf.resolve(a).cloned(), self.uf.resolve(b).cloned());
         self.uf.union(a, b);
@@ -334,35 +321,18 @@ impl Checker {
         }
     }
 
-    /// Unify two types that are both already resolved to concrete shapes.
-    ///
-    /// The four groups are tried in the order the single table used, so
-    /// dispatch is unchanged. Each returns `None` for "this pair is not mine",
-    /// which is distinct from `Some(false)` — "mine, and they do not unify".
-    /// Collapsing those two would make the first group that recognised a shape
-    /// swallow the pair and report a spurious mismatch.
     fn unify_structural(&mut self, a: &Ty, b: &Ty) -> bool {
-        // `Unknown` is the checker's error-recovery type. It unifies with
-        // everything so one upstream failure does not cascade.
         if *a == Ty::Unknown || *b == Ty::Unknown { return true; }
         if let Some(out) = self.unify_composite(a, b) { return out; }
         if let Some(out) = self.unify_record_like(a, b) { return out; }
         if let Some(out) = self.unify_nominal(a, b) { return out; }
         if let Some(out) = self.unify_const_carrier(a, b) { return out; }
-        // `compatible` is DIRECTIONAL for the numeric widths (#867: a sized
-        // value does not flow into an `Int` slot). Constraints reaching here
-        // are PEER joins as often as expected/actual pairs — list elements,
-        // if branches, `assert_eq` args — where which side got picked as
-        // "expected" is an accident of visit order (`[1, u8v]` must join the
-        // same as `[u8v, 1]`). So numeric scalar pairs unify if EITHER
-        // direction coerces; the one-way discipline is enforced where the
-        // direction is real — `types_mismatch` (call args, annotations).
+        if is_numeric_scalar(a) && is_numeric_scalar(b) {
+            return same_number_type(a, b);
+        }
         a.compatible(b)
-            || (is_numeric_scalar(a) && is_numeric_scalar(b) && b.compatible(a))
     }
 
-    /// Applied constructors, tuples and function types: same shape, same arity,
-    /// unify positionally.
     fn unify_composite(&mut self, a: &Ty, b: &Ty) -> Option<bool> {
         Some(match (a, b) {
             (Ty::Applied(id1, args1), Ty::Applied(id2, args2)) if id1 == id2 && args1.len() == args2.len() => {
@@ -374,12 +344,6 @@ impl Checker {
                 if !ap.iter().zip(bp.iter()).all(|(x, y)| self.unify_infer(x, y)) {
                     return Some(false);
                 }
-                // #1055 carrier acceptance, tried BEFORE the plain ret unify so
-                // a failed attempt cannot contaminate the bindings (#547): an
-                // `effect (A) -> B` slot's return B matches a fallible
-                // counterpart's `Result[B, String]` — the effect carrier IS
-                // Result[_, String]. Fires only when exactly one side carries
-                // the effect bit, so peer joins of ordinary fns are untouched.
                 let carrier_ok = |me: &mut Self, slot_ret: &Ty, other_ret: &Ty| -> bool {
                     match resolve_ty(other_ret, &me.uf) {
                         Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Result, args)
@@ -402,8 +366,6 @@ impl Checker {
         })
     }
 
-    /// Records and open records. A closed pair must agree on every field; an
-    /// open row only requires its own fields to be present and to unify.
     fn unify_record_like(&mut self, a: &Ty, b: &Ty) -> Option<bool> {
         Some(match (a, b) {
             (Ty::Record { fields: fa }, Ty::Record { fields: fb }) => {
@@ -417,7 +379,6 @@ impl Checker {
         })
     }
 
-    /// Nominal types, on either or both sides.
     fn unify_nominal(&mut self, a: &Ty, b: &Ty) -> Option<bool> {
         Some(match (a, b) {
             (Ty::Named(na, args_a), Ty::Named(nb, args_b)) if na == nb => {
@@ -425,10 +386,6 @@ impl Checker {
                     && args_a.iter().zip(args_b.iter()).all(|(ta, tb)| self.unify_infer(ta, tb))
                     || (args_a.is_empty() || args_b.is_empty())
             }
-            // A foreign opaque record (#4107) never unifies with another
-            // record shape: its fields would become readable through the
-            // other type, or a forged value would pass as it. Reported as
-            // E033 by `report_constraint_mismatch`.
             (Ty::Named(..), _) | (_, Ty::Named(..)) if self.opaque_crossing(a, b).is_some() => false,
             (Ty::Named(na, _), Ty::Named(nb, _)) => self.unify_distinct_nominals(a, b, *na, *nb),
             (Ty::Named(_, _), _) => {
@@ -447,9 +404,6 @@ impl Checker {
         })
     }
 
-    /// `x.encode()` is what turns the actual type into the expected one: a
-    /// `: Codec` record where its encoded `Value` is expected (#4272). Read
-    /// off the type's own `encode`, whatever it returns.
     fn encode_into_hint(&self, exp: &Ty, act: &Ty) -> Option<String> {
         let Ty::Named(n, _) = act else { return None };
         let key = crate::canonicalize::registration::convention_fn_key(&self.env, n.as_str(), "encode")?;
@@ -460,13 +414,6 @@ impl Checker {
         })
     }
 
-    /// Is `named` a stdlib-owned nominal with no structural form (`Value`,
-    /// a runtime-backed handle — `resolve_named` leaves it as it is) and
-    /// `other` a record shape? `compatible` lets an unexpanded name meet any
-    /// record (the "one side not yet resolved" leniency), so a record reached
-    /// `json.stringify(v: Value)` as a `Value`: check green, rustc E0308 on
-    /// `&P` where `&AlmideValue` was expected (#4272). A type with no fields
-    /// is never a record's expansion.
     fn opaque_against_record(&self, named: &Ty, other: &Ty) -> bool {
         let Ty::Named(n, _) = named else { return false };
         matches!(other, Ty::Record { .. } | Ty::OpenRecord { .. })
@@ -474,16 +421,6 @@ impl Checker {
             && almide_lang::stdlib_info::stdlib_owned_type_owner(n.as_str()).is_some()
     }
 
-    /// Unify two nominal types with DIFFERENT names by expanding both to their
-    /// structural forms.
-    ///
-    /// Expanding and recursing into the fields loops forever on a RECURSIVE type
-    /// — `El = { children: List[El] }` against its module twin `lib.El`
-    /// re-reaches the `El` × `lib.El` pair inside `children`, which is the svg
-    /// cross-module `render(group(..))` stack overflow. So the unification is
-    /// equi-recursive: the pair is marked in progress and a re-encounter counts
-    /// as success. That is sound because the pair unifies iff every OTHER field
-    /// path unifies, and the outer frames still check those.
     fn unify_distinct_nominals(
         &mut self,
         a: &Ty,
@@ -491,10 +428,6 @@ impl Checker {
         na: almide_base::intern::Sym,
         nb: almide_base::intern::Sym,
     ) -> bool {
-        // A stdlib type and a user's same-named shadow of it (`Value` vs
-        // `self.Value`) are two types that spell alike — decided by NAME,
-        // before either resolves to a shape the other might structurally
-        // accept (#1828: `let v: Value = json.parse(..)!` unified).
         if almide_lang::stdlib_info::stdlib_type_vs_user_shadow(na.as_str(), nb.as_str()) {
             return false;
         }
@@ -504,7 +437,9 @@ impl Checker {
         }
         let ra = self.env.resolve_named(a);
         let rb = self.env.resolve_named(b);
-        let out = if ra != *a || rb != *b {
+        let out = if distinct_declared_records((na, &ra), (nb, &rb)) {
+            false
+        } else if ra != *a || rb != *b {
             self.unify_infer(&ra, &rb)
         } else {
             a.compatible(b)
@@ -513,8 +448,6 @@ impl Checker {
         out
     }
 
-    /// `ConstParam` / `ConstValue` unify with their underlying type on either
-    /// side.
     fn unify_const_carrier(&mut self, a: &Ty, b: &Ty) -> Option<bool> {
         Some(match (a, b) {
             (Ty::ConstParam { ty, .. }, other) | (other, Ty::ConstParam { ty, .. }) => {
@@ -528,9 +461,12 @@ impl Checker {
     }
 }
 
-/// Push every open inference var (`?N`) in `t` onto `out`.
+pub(crate) fn distinct_declared_records(a: (almide_base::intern::Sym, &Ty), b: (almide_base::intern::Sym, &Ty)) -> bool {
+    let bare = |n: almide_base::intern::Sym| n.as_str().rsplit('.').next().unwrap_or_default().to_string();
+    matches!((a.1, b.1), (Ty::Record { .. }, Ty::Record { .. })) && bare(a.0) != bare(b.0)
+}
+
 pub(crate) fn collect_inference_vars(t: &Ty, out: &mut Vec<Ty>) {
-    // A subtree with no variable is skipped from its cache (ADR-0030 D5).
     if !t.has_infer_var() {
         return;
     }
@@ -542,10 +478,25 @@ pub(crate) fn collect_inference_vars(t: &Ty, out: &mut Vec<Ty>) {
     }
 }
 
-/// The numeric scalar widths whose `compatible` rules are directional
-/// (#867) — the set the symmetric peer-join fallback in `unify_structural`
-/// applies to, and no other types. Also used by
-/// `validate_numeric_narrowing` (post_solve_validation.rs) to scope the annotation-site check.
+fn same_number_type(a: &Ty, b: &Ty) -> bool {
+    a == b
+        || matches!(
+            (a, b),
+            (Ty::Int, Ty::Int64) | (Ty::Int64, Ty::Int) | (Ty::Float, Ty::Float64) | (Ty::Float64, Ty::Float)
+        )
+}
+
+fn adopts_width(literal: &Ty, slot: &Ty) -> bool {
+    match literal {
+        Ty::Int => matches!(
+            slot,
+            Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
+        ),
+        Ty::Float => matches!(slot, Ty::Float | Ty::Float32 | Ty::Float64),
+        _ => false,
+    }
+}
+
 pub(crate) fn is_numeric_scalar(t: &Ty) -> bool {
     matches!(
         t,
@@ -556,23 +507,10 @@ pub(crate) fn is_numeric_scalar(t: &Ty) -> bool {
     )
 }
 
-/// `Some(hint)` when the mismatch is the Phase 2b-iii shape: the expected type
-/// is `Result[C[T], E]` while the actual is `C[Result[T, E]]` — i.e. a fallible
-/// callback's Result stayed INSIDE the container instead of the whole traversal
-/// becoming fallible.
-///
-/// The stdlib HOFs of `almide_lang::fallible_hofs` get the fallible form (a
-/// pre-inference rewrite to the hand-written `__fallible_*` twins). Anything
-/// else that maps a callback into a container — a user-defined HOF — leaves
-/// the bit where the callback put it, which is correct for the types and
-/// useless as a message. Naming the spellings that DO work is the difference
-/// between a dead end and a five-second fix.
 fn fallible_callback_shape_hint(expected: &Ty, actual: &Ty) -> Option<String> {
     use crate::types::TypeConstructorId as C;
-    // expected: Result[Container[T], E]
     let Ty::Applied(C::Result, exp_args) = expected else { return None };
     let exp_ok = exp_args.first()?;
-    // actual: Container[Result[T, E]] — the SAME container, Result one level in.
     let (act_ctor, act_args) = match actual {
         Ty::Applied(c, args) if matches!(c, C::List | C::Set | C::Option) => (c, args),
         _ => return None,
@@ -580,12 +518,10 @@ fn fallible_callback_shape_hint(expected: &Ty, actual: &Ty) -> Option<String> {
     if !act_args.first()?.is_result() {
         return None;
     }
-    // Same container kind on both sides, or this is an unrelated mismatch.
     match exp_ok {
         Ty::Applied(c, _) if c == act_ctor => {}
         _ => return None,
     }
-    // #3163: the accepted cells come from the matrix the rewrite reads.
     Some(format!(
         "The callback is FALLIBLE, so its Result stayed INSIDE the container \
          instead of the traversal itself becoming fallible. These HOFs accept \
@@ -598,21 +534,6 @@ fn fallible_callback_shape_hint(expected: &Ty, actual: &Ty) -> Option<String> {
     ))
 }
 
-/// `Some(hint)` when the actual type is a FUNCTION whose result is what the
-/// position expects (#2134) — the arity mistake, which no name-distance
-/// suggestion can reach because nothing is misspelled.
-///
-/// Two directions, and the types alone tell them apart:
-///
-/// | actual | expected | what happened |
-/// |---|---|---|
-/// | `fn(A) -> T` | `T` | the arguments were never supplied (`some` for `some(x)`) |
-/// | `fn() -> T` | `T` | the call was never made |
-///
-/// The head of the function's result must match the expected head, or this is
-/// an unrelated mismatch that happens to involve a function value and the hint
-/// would be a guess. An inference var on either side matches: it is exactly
-/// the case where the position is waiting for this expression to pin it.
 fn arity_shape_hint(expected: &Ty, actual: &Ty) -> Option<String> {
     let Ty::Fn { params, ret, .. } = actual else { return None };
     if matches!(expected, Ty::Fn { .. }) {
@@ -636,9 +557,6 @@ fn arity_shape_hint(expected: &Ty, actual: &Ty) -> Option<String> {
     })
 }
 
-/// Do two types share a head constructor? An inference var or `Unknown` on
-/// either side counts as a match — that is the position still waiting to be
-/// pinned, not a disagreement.
 fn same_head(a: &Ty, b: &Ty) -> bool {
     if matches!(a, Ty::Unknown | Ty::TypeVar(_)) || matches!(b, Ty::Unknown | Ty::TypeVar(_)) {
         return true;
@@ -651,10 +569,6 @@ fn same_head(a: &Ty, b: &Ty) -> bool {
     }
 }
 
-/// #2653: `Some((call span, can_propagate))` when an annotated `let`'s call
-/// value is `Result[T, _]` and the annotation is exactly its `T` — the shape
-/// where the whole fix is a `!`. A different ok type is an unrelated mismatch
-/// that merely involves a Result, and keeps the generic hint.
 fn let_call_unwrap(fix_hint: Option<&FixHint>, exp: &Ty, act: &Ty) -> Option<(crate::ast::Span, bool)> {
     let Some(FixHint::LetCallValue { span, can_propagate }) = fix_hint else { return None };
     if exp.is_result() || exp.is_unresolved() {
@@ -665,8 +579,6 @@ fn let_call_unwrap(fix_hint: Option<&FixHint>, exp: &Ty, act: &Ty) -> Option<(cr
     (ok == exp).then_some((*span, *can_propagate))
 }
 
-/// The E005 wording for a Result where a plain value is expected
-/// (`wrapped_into_plain_hint`), said of a binding's value.
 fn unwrap_first_hint(act: &Ty) -> String {
     format!(
         "the value is a {} — unwrap it first: `!` propagates the error \
@@ -676,7 +588,6 @@ fn unwrap_first_hint(act: &Ty) -> String {
     )
 }
 
-/// The actionable half of an E001 hint, chosen by the constraint's context.
 fn mismatch_hint(context: &str) -> &'static str {
     match context {
         "fan.map callback" => "Return ok(value) / err(reason) from the mapper",
@@ -686,13 +597,6 @@ fn mismatch_hint(context: &str) -> &'static str {
     }
 }
 
-/// The E001 headline.
-///
-/// #547: post-unify rendering is CONTAMINATED for rule-bearing constraints
-/// (pass 1 partially binds vars even on failure, so both sides print with each
-/// other's pieces — the `fan.map` case showed `expected fn(Result[..]) -> ..`
-/// where the param is Int). A constraint that ENCODES a language rule states
-/// the rule instead of the resolved pair.
 fn mismatch_message(context: &str, exp: &Ty, act: &Ty) -> String {
     if context == "fan.map callback" {
         return "fan.map callback must return Result[T, String] — \
@@ -710,8 +614,6 @@ fn mismatch_message(context: &str, exp: &Ty, act: &Ty) -> String {
     format!("type mismatch in {}: expected {} but got {}", context, exp.display(), act.display())
 }
 
-/// The name of a type declared under a builtin's bare name (`type Unit = { .. }`
-/// is `Ty::Named("Unit")`, a module's `m.Unit`), or `None`.
 pub(super) fn declared_builtin_named(t: &Ty) -> Option<String> {
     use crate::canonicalize::resolve::{builtin_type_head, TypeSpelling};
     let Ty::Named(n, args) = t else { return None };
@@ -719,9 +621,6 @@ pub(super) fn declared_builtin_named(t: &Ty) -> Option<String> {
     (args.is_empty() && builtin_type_head(base, TypeSpelling::Bare).is_some()).then(|| base.to_string())
 }
 
-/// #2880: the two sides of a mismatch print alike because one is a type the
-/// file declares under a builtin's bare name and the other is that builtin
-/// (`expected Unit but got Unit`). `Some(name)` for that shape.
 fn builtin_named_decl_clash(exp: &Ty, act: &Ty) -> Option<String> {
     match (declared_builtin_named(exp), declared_builtin_named(act)) {
         (Some(n), None) if act.display() == n => Some(n),
@@ -730,7 +629,6 @@ fn builtin_named_decl_clash(exp: &Ty, act: &Ty) -> Option<String> {
     }
 }
 
-/// The hint for [`builtin_named_decl_clash`]: where the builtin went.
 pub(super) fn builtin_named_decl_hint(name: &str) -> String {
     format!(
         "`{name}` here is a type declared under the builtin's name, not the builtin `{name}`. \
@@ -740,16 +638,7 @@ pub(super) fn builtin_named_decl_hint(name: &str) -> String {
     )
 }
 
-/// Produce a `try:` snippet for the "Unit leak" E001 pattern — the top
-/// failure mode in dojo data: a statement (`let` binding without a tail,
-/// or an assignment inside an if/match arm) ends up where a value was
-/// expected. Only fires when `act == Unit` and `exp != Unit`, and the
-/// context pins the leak to a specific syntactic hole.
 fn unit_leak_snippet(context: &str, exp: &Ty, act: &Ty, fix_hint: Option<&FixHint>) -> Option<String> {
-    // For fn-body context the constraint direction is fixed: expected is the
-    // declared ret type, actual is the body type. But for if/match arm
-    // contexts the sides are arbitrary (arm[i] vs arm[j]), so accept either
-    // direction — the "real" type is whichever isn't Unit.
     let is_arm_ctx = context == "if branches" || context == "if arm" || context == "match arm";
     let real_ty = match (*exp == Ty::Unit, *act == Ty::Unit) {
         (false, true) => exp,
@@ -769,14 +658,7 @@ fn unit_leak_snippet(context: &str, exp: &Ty, act: &Ty, fix_hint: Option<&FixHin
     None
 }
 
-/// The fn-body form: the body's last statement produced no value.
-///
-/// When the AST gave us the name of that last `let`, the snippet names it, so
-/// the fix is copy-pasteable rather than a template to fill in.
 fn fn_body_unit_leak(exp_str: &str, fix_hint: Option<&FixHint>) -> Option<String> {
-    // Try to specialize using the real binding name from the fn body
-    // AST — turns a generic "add a final expression" template into
-    // copy-pasteable code like `result` on its own line.
     if let Some(FixHint::LastLetName(name)) = fix_hint {
         return Some(format!(
             "// fn body ends with `let {n} = ...` (a statement, returns Unit).\n\
@@ -800,15 +682,7 @@ fn fn_body_unit_leak(exp_str: &str, fix_hint: Option<&FixHint>) -> Option<String
     ))
 }
 
-/// The if-branch form: one branch assigns instead of yielding.
-///
-/// Two specialisations, by how much the AST captured: one arm's assigned
-/// variable, or both arms'. Naming the real variable turns a generic template
-/// into the actual rewrite.
 fn if_arm_unit_leak(exp_str: &str, fix_hint: Option<&FixHint>) -> Option<String> {
-    // Specialize when we captured the actual variable being assigned in
-    // the Unit arm — turns the generic template into a rewrite that
-    // names the real variable so the LLM can copy-paste the structure.
     if let Some(FixHint::IfArmAssign { arm, var_name }) = fix_hint {
         let (unit_arm, _good_arm) = match arm {
             IfArm::Then => ("then", "else"),
@@ -845,7 +719,6 @@ fn if_arm_unit_leak(exp_str: &str, fix_hint: Option<&FixHint>) -> Option<String>
     ))
 }
 
-/// The match-arm form.
 fn match_arm_unit_leak(exp_str: &str) -> Option<String> {
     Some(format!(
         "// a match arm is a statement (returns Unit). \

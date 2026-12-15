@@ -1,5 +1,3 @@
-//! #2328, #2780: the checker rejects literal exit codes outside the exit-status
-//! domain 0..=255 (C-351).
 use std::process::Command;
 
 #[test]
@@ -144,7 +142,6 @@ fn the_diagnostic_points_to_the_argument_without_choosing_a_replacement() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    // #4590: one envelope line; the rows are its `diagnostics` array.
     let envelope = serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap_or_default();
     let diagnostic = envelope["diagnostics"]
         .as_array()
@@ -159,14 +156,6 @@ fn the_diagnostic_points_to_the_argument_without_choosing_a_replacement() {
     assert!(diagnostic["try_replace"].is_null());
 }
 
-/// A local binding of the module's own name is not judged by E084.
-///
-/// Without the import the record call below checks clean, which is what makes
-/// the shape legitimate rather than nonsense. With the import, the checker's
-/// member resolution still reaches past the local and reports E006 (#2345);
-/// E084 declines the shape instead of stacking a second, wrong error on top.
-/// Declining costs a literal its check-time judgement and leaves C-350's
-/// runtime check; firing would reject a program that is fine.
 #[test]
 fn a_local_binding_shadowing_the_module_is_not_judged() {
     let bin =

@@ -1,0 +1,11 @@
+// Each parameter is only read, so native borrows it.
+fn size(src: Bytes) -> Int = bytes.len(src)
+
+fn sum(src: Bytes, extra: Int) -> Result[Int, String] = {
+  guard bytes.len(src) > 0 else err("empty")
+  ok((bytes.get(src, 0) ?? 0) + extra)
+}
+
+fn rows(m: Matrix) -> Int = matrix.rows(m)
+
+fn total(parts: List[Bytes]) -> Int = list.fold(parts, 0, (n, p) => n + bytes.len(p))

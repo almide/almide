@@ -1,14 +1,3 @@
-// `testing.assert_aborts` (ADR-0029 D3): lift each call's closure to a site
-// fn and rewrite the call to the shared verdict. `include!`d by calls.rs (the
-// 800-line file budget); it shares that module's scope and imports.
-
-/// `testing.assert_aborts(expected, () => body)` called directly in a test
-/// block. `body` is lowered as a PROGRAM body (`ctx.in_test` off), so its
-/// asserts take the T18 block form and `panic` the C-219 abort, and becomes
-/// the site fn `__almd_abort_site_<k>`; the call becomes
-/// `testing.__assert_aborts_check(expected, testing.__abort_site_run(k), <line>)`.
-/// The checker refuses every other shape (E098 / E099), so a shape this does
-/// not recognise is left to the ordinary call path.
 fn lower_assert_aborts(ctx: &mut LowerCtx, callee: &ast::Expr, args: &[ast::Expr], span: Option<ast::Span>) -> Option<IrExpr> {
     if !ctx.in_test || args.len() != 2 {
         return None;
@@ -25,12 +14,6 @@ fn lower_assert_aborts(ctx: &mut LowerCtx, callee: &ast::Expr, args: &[ast::Expr
     if !params.is_empty() {
         return None;
     }
-    // Every site fn is an effect fn: the body is lowered inside the test (an
-    // effect fn), so a `!` in it is a Try that propagates out of the site
-    // fn, whatever the lambda's type said — an effect closure's slot type can
-    // read `is_effect: false` where the body still propagates an err. The
-    // dispatcher propagates it, and a leg's child entry ends with it as an
-    // effect `main` does: `Error: <msg>`, exit 1.
     let is_effect = true;
     let expected = lower_expr(ctx, &args[0]);
     ctx.in_test = false;
@@ -40,10 +23,6 @@ fn lower_assert_aborts(ctx: &mut LowerCtx, callee: &ast::Expr, args: &[ast::Expr
     ctx.in_test = true;
     let site = ctx.abort_sites.len();
     ctx.abort_sites.push(is_effect);
-    // The closure's value is discarded: the site fn is `-> Unit` and its body
-    // a block that runs the closure body as a statement — bound to `_` when
-    // it has a value, as `let _ = …` would: a block-shaped body with a
-    // non-Unit tail as a bare Rust statement is E0308.
     let kind = match site_body.ty {
         Ty::Unit => IrStmtKind::Expr { expr: site_body },
         ref ty => {
@@ -64,16 +43,12 @@ fn lower_assert_aborts(ctx: &mut LowerCtx, callee: &ast::Expr, args: &[ast::Expr
     Some(testing_call(ctx, "__assert_aborts_check", vec![expected, run, line], Ty::Unit, span))
 }
 
-/// A call of the bundled `testing` module's fn `func`.
 fn testing_call(ctx: &mut LowerCtx, func: &str, args: Vec<IrExpr>, ty: Ty, span: Option<ast::Span>) -> IrExpr {
     let def_id = ctx.def_map.get(&sym(&format!("testing.{func}"))).copied();
     let target = CallTarget::Module { module: sym("testing"), func: sym(func), def_id };
     ctx.mk(IrExprKind::Call { target, args, type_args: vec![] }, ty, span)
 }
 
-/// A synthesized zero-or-one-param Unit fn of the abort-site protocol. Public:
-/// nothing in the program calls the dispatcher but a leg's child entry, so it
-/// is a root of every reachability prune.
 fn abort_site_fn(name: Sym, params: Vec<IrParam>, body: IrExpr, is_effect: bool) -> IrFunction {
     IrFunction {
         name,
@@ -95,9 +70,6 @@ fn abort_site_fn(name: Sym, params: Vec<IrParam>, body: IrExpr, is_effect: bool)
     }
 }
 
-/// `effect fn __almd_abort_dispatch(site: Int) -> Unit` over the program's
-/// lifted sites: `if site == 0 then site_0() else if site == 1 then … else ()`.
-/// None when the program has no `assert_aborts` call.
 pub(super) fn abort_site_dispatcher(ctx: &mut LowerCtx) -> Option<IrFunction> {
     if ctx.abort_sites.is_empty() {
         return None;

@@ -3,7 +3,7 @@
 diff --git a/src/git_source.rs b/src/git_source.rs
 --- a/src/git_source.rs
 +++ b/src/git_source.rs
-@@ -301,12 +301,7 @@
+@@ -273,12 +273,7 @@ impl GitSource {
              let transport = match scheme.to_ascii_lowercase().as_str() {
                  "https" => Transport::Https,
                  "ssh" => Transport::Ssh,

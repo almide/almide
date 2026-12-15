@@ -1,6 +1,6 @@
 name = "almide-edit-belt"
 version = "0.1.0"
-defaultTargets = ["AlmideEditBelt", "conformancegen"]
+defaultTargets = ["AlmideEditBelt", "conformancegen", "operatortable", "flowtable"]
 
 [[lean_lib]]
 name = "AlmideEditBelt"
@@ -8,3 +8,11 @@ name = "AlmideEditBelt"
 [[lean_exe]]
 name = "conformancegen"
 root = "Main"
+
+[[lean_exe]]
+name = "operatortable"
+root = "OperatorTableMain"
+
+[[lean_exe]]
+name = "flowtable"
+root = "FlowTableMain"

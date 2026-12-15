@@ -1,12 +1,3 @@
-//! net's Unix-domain sockets and shared-memory files, natively.
-//!
-//! One program plays both ends: it listens, connects to itself, and passes a
-//! shared-memory file across the socket. What must hold is what a Wayland
-//! client leans on — the descriptors arrive in order beside the bytes, as new
-//! descriptors of the SAME open files (a write through one is read through
-//! the other), taken once; poll sees data, emptiness and the peer's close;
-//! and misuse is an `err`, not a crash.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -89,8 +80,6 @@ effect fn main() -> Unit = {
 #[cfg(unix)]
 #[test]
 fn misuse_is_an_err() {
-    // A descriptor that was never issued (`-3`, `-1`) is no longer a probe:
-    // `unix.Fd` is opaque, so the program cannot name one.
     let src = r#"
 import unix
 

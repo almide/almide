@@ -16,10 +16,11 @@
         `dec_unique_files_take_class` consumes — the reuse CYCLE closes:
         take at class c → release → refile at class c → next take pops it.
 
-     `alloc_bumps_fresh` — when the class list is empty, `$alloc` returns
-        the bump frontier, advances it by the class-rounded want, and
-        writes the same header shape. `FreeList.alloc`'s frontier branch,
-        concrete.
+     `alloc_class_hit` / `alloc_class_bump` (#5062) — when the class list
+        is empty, `$alloc` runs the large-list take for the class-rounded
+        want: a hit is returned as is; otherwise the bump proceeds from the
+        (possibly lowered) frontier by the class-rounded want, with the
+        same header shape.
 
      `alloc_large_hit` / `alloc_large_bump` (#3348) — above the class
         table (totals over 64 KiB) `$alloc` first runs the large-list take
@@ -39,14 +40,14 @@
      language) and the OOM exit is the fixture-gated C-197 contract, so
      the grow BODY is modeled as one abstract step (`SGrow`) whose
      instruction-level transcription joins the byte-binding half. Under
-     the no-grow hypothesis it is unreached, which `bump_skips_grow`
+     the no-grow hypothesis it is unreached, which `alloc_class_bump`
      states.
    - The WRAP guard (#1908): `next <u base` after the bump computation is
      the i32 frontier having wrapped past 4 GiB; the tree dies in the
      C-197 form there. Its body is the abstract `SOom` (an abort outcome,
      `AAbort`), transcribed instruction-for-instruction by the
      byte-binding half. Over Z the frontier never wraps, so on the proven
-     paths the guard is a skipped `if` — `bump_skips_grow` also states
+     paths the guard is a skipped `if` — `alloc_class_bump` also states
      the outcome is a return, never the abort.
    - The LENGTH-WRAP guard (#4396): `want <u len` right after the want
      computation is `len + 15` having wrapped past 2^32 (a request within
@@ -261,7 +262,8 @@ Definition alloc_body : list astmt :=
             ARetV AHead ];
         (* freelist miss: class-round the bump request *)
         ASetNext (ASub (AC 28) (AClz (ASub AWant (AC 1))));
-        ASetWant (AShl (AC 16) ANext) ]
+        ASetWant (AShl (AC 16) ANext);
+        SLTake LargeTree.ltake_tree ]
       [ (* above the class table: the exact-size large list (#3348) *)
         SLTake LargeTree.ltake_tree ];
     (* bump *)
@@ -356,97 +358,100 @@ Qed.
 
 (* ══ THE BUMP PATH ═════════════════════════════════════════════════════ *)
 
-(* Class list empty: the fresh frontier is returned, advanced by the
-   class-rounded want, with the same header shape — `FreeList.alloc`'s
-   frontier branch. Stated for the classed range under the no-grow
-   hypothesis; `$free` refiling this block lands at the same class by
-   slice 1's `free_refiles_takes_class`. *)
-Theorem alloc_bumps_fresh_classed : forall c w cl,
+Lemma class_prefix_args : forall w cl,
+  16 <= w -> cl = class_of w ->
+  28 - clz32 (w - 1) = cl /\ Z.shiftl 16 cl = 16 * 2 ^ cl /\ 0 <= cl.
+Proof.
+  intros w cl H16 Hcl.
+  assert (Hnn : 0 <= cl) by (rewrite Hcl; apply class_nonneg; exact H16).
+  split; [ rewrite Hcl, class_of_log2; unfold clz32; lia | ].
+  split; [ rewrite Z.shiftl_mul_pow2 by exact Hnn; reflexivity | exact Hnn ].
+Qed.
+
+Theorem alloc_class_hit : forall c w cl q s',
   w = Z.land (len + 15) (-4) ->
   16 <= w ->
   cl = class_of w ->
   cl < 13 ->
   am c (fbase + 4 * cl) = 0 ->
-  0 <= len ->
-  let rounded := 16 * 2 ^ cl in
-  agh c + rounded <= Z.shiftl (apages c) 16 ->
+  LargeTree.ltake_run len (abase c) cl (16 * 2 ^ cl) 0 (am c) (agh c)
+    = LargeTree.RRet q s' ->
   run_alloc c
-  = ARet (agh c)
-      (mkA (agh c) (agh c + rounded) rounded 0
-           (agh c + rounded) (apages c)
-           (upd (upd (upd (am c)
-                          (agh c) 1)
-                     (agh c + 4) len)
-                (agh c + 8) (rounded - 12))).
+  = ARet q (mkA (LargeTree.loc s' 1) (LargeTree.loc s' 2) (LargeTree.loc s' 3)
+                (LargeTree.loc s' 4) (LargeTree.gh s') (apages c) (LargeTree.mem s')).
 Proof.
-  intros c w cl Hw H16 Hcl Hcl16 Hempty Hlen rounded Hfit.
+  intros c w cl q s' Hw H16 Hcl Hcl16 Hempty Hrun.
+  unfold LargeTree.ltake_run in Hrun.
+  destruct (class_prefix_args w cl H16 Hcl) as [Hn [Hrw Hnn]].
   unfold run_alloc, alloc_body.
   acbn.
   rewrite <- Hw.
   rewrite (want_covers_len len w Hw H16). lit.
   replace (w <? 16) with false by (symmetry; apply Z.ltb_ge; exact H16).
   lit.
-  replace (28 - clz32 (w - 1) <? 13) with true.
-  2:{ symmetry. apply Z.ltb_lt.
-      rewrite Hcl, class_of_log2 in Hcl16. unfold clz32. lia. }
+  rewrite Hn.
+  replace (cl <? 13) with true by (symmetry; apply Z.ltb_lt; exact Hcl16).
   lit.
-  assert (Hsl : Z.shiftl (28 - clz32 (w - 1)) 2 + fbase = fbase + 4 * cl).
-  { rewrite Hcl, class_of_log2.
-    rewrite Z.shiftl_mul_pow2 by lia.
-    unfold class_of, clz32. lia. }
-  rewrite Hsl. rewrite Hempty.
+  replace (Z.shiftl cl 2 + fbase) with (fbase + 4 * cl)
+    by (rewrite Z.shiftl_mul_pow2 by lia; lia).
+  rewrite Hempty.
   lit.
-  (* the class-rounded want *)
-  assert (Hnn : 0 <= cl) by (rewrite Hcl; apply class_nonneg; exact H16).
-  assert (Hrw : Z.shiftl 16 (28 - clz32 (w - 1)) = rounded).
-  { replace (28 - clz32 (w - 1)) with cl
-      by (rewrite Hcl, class_of_log2; unfold clz32; lia).
-    rewrite Z.shiftl_mul_pow2 by exact Hnn.
-    reflexivity. }
-  rewrite Hrw.
-  (* collapse the classed if FIRST — the inner guards sit under its
-     binder until it folds *)
-  lit.
-  (* rounded <= 16 << 12: cl < 13 so 16*2^cl <= 16*2^12 = 65536 *)
-  replace (rounded <=? 65536) with true.
-  2:{ symmetry. apply Z.leb_le. unfold rounded.
-      assert (2 ^ cl <= 2 ^ 12).
-      { apply Z.pow_le_mono_r; [lia | lia]. }
-      lia. }
-  lit.
-  (* the wrap guard: over Z the frontier never falls below its base *)
-  replace (agh c + rounded <? agh c) with false.
-  2:{ symmetry. apply Z.ltb_ge. unfold rounded.
-      assert (0 < 2 ^ cl) by (apply Z.pow_pos_nonneg; lia).
-      lia. }
-  lit.
-  (* the no-grow guard: next = base + rounded fits *)
-  replace (Z.shiftl (apages c) 16 <? agh c + rounded) with false.
-  2:{ symmetry. apply Z.ltb_ge. exact Hfit. }
-  lit.
+  rewrite Hn, Hrw.
+  rewrite Hrun.
   reflexivity.
 Qed.
 
-(* Under the no-grow hypothesis the grow arm is UNREACHED — the abstract
-   `SGrow` never executes on the proven paths (its concrete transcription
-   is the byte-binding half's business), and neither does the wrap
-   guard's `SOom`: the outcome is a RETURN (not `AAbort`) carrying
-   `apages c` unchanged. Corollary of the theorem above. *)
-Remark bump_skips_grow : forall c w cl,
+Theorem alloc_class_bump : forall c w cl s',
   w = Z.land (len + 15) (-4) ->
   16 <= w ->
   cl = class_of w ->
   cl < 13 ->
   am c (fbase + 4 * cl) = 0 ->
-  0 <= len ->
-  agh c + 16 * 2 ^ cl <= Z.shiftl (apages c) 16 ->
-  exists v c', run_alloc c = ARet v c' /\ apages c' = apages c.
+  LargeTree.ltake_run len (abase c) cl (16 * 2 ^ cl) 0 (am c) (agh c)
+    = LargeTree.RNorm s' ->
+  LargeTree.loc s' 3 = 16 * 2 ^ cl ->
+  LargeTree.gh s' + 16 * 2 ^ cl <= Z.shiftl (apages c) 16 ->
+  run_alloc c
+  = ARet (LargeTree.gh s')
+      (mkA (LargeTree.gh s') (LargeTree.gh s' + 16 * 2 ^ cl) (16 * 2 ^ cl)
+           (LargeTree.loc s' 4) (LargeTree.gh s' + 16 * 2 ^ cl) (apages c)
+           (upd (upd (upd (LargeTree.mem s') (LargeTree.gh s') 1)
+                     (LargeTree.gh s' + 4) len)
+                (LargeTree.gh s' + 8) (16 * 2 ^ cl - 12))).
 Proof.
-  intros c w cl Hw H16 Hcl Hcl16 Hempty Hlen Hfit.
-  eexists. eexists.
-  split.
-  - apply (alloc_bumps_fresh_classed c w cl); assumption.
-  - reflexivity.
+  intros c w cl s' Hw H16 Hcl Hcl16 Hempty Hrun Hw' Hfit.
+  unfold LargeTree.ltake_run in Hrun.
+  destruct (class_prefix_args w cl H16 Hcl) as [Hn [Hrw Hnn]].
+  assert (Hpos : 0 < 2 ^ cl) by (apply Z.pow_pos_nonneg; lia).
+  unfold run_alloc, alloc_body.
+  acbn.
+  rewrite <- Hw.
+  rewrite (want_covers_len len w Hw H16). lit.
+  replace (w <? 16) with false by (symmetry; apply Z.ltb_ge; exact H16).
+  lit.
+  rewrite Hn.
+  replace (cl <? 13) with true by (symmetry; apply Z.ltb_lt; exact Hcl16).
+  lit.
+  replace (Z.shiftl cl 2 + fbase) with (fbase + 4 * cl)
+    by (rewrite Z.shiftl_mul_pow2 by lia; lia).
+  rewrite Hempty.
+  lit.
+  rewrite Hn, Hrw.
+  rewrite Hrun.
+  acbn.
+  rewrite Hw'.
+  replace (16 * 2 ^ cl <=? 65536) with true.
+  2:{ symmetry. apply Z.leb_le.
+      assert (2 ^ cl <= 2 ^ 12) by (apply Z.pow_le_mono_r; lia).
+      lia. }
+  lit.
+  replace (LargeTree.gh s' + 16 * 2 ^ cl <? LargeTree.gh s') with false
+    by (symmetry; apply Z.ltb_ge; lia).
+  lit.
+  replace (Z.shiftl (apages c) 16 <? LargeTree.gh s' + 16 * 2 ^ cl) with false
+    by (symmetry; apply Z.ltb_ge; exact Hfit).
+  lit.
+  reflexivity.
 Qed.
 
 (* ══ THE LARGE PATH (#3348) ════════════════════════════════════════════

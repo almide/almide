@@ -1,24 +1,3 @@
-//! The wasm ROUTING decision as a library entry (#2554): ONE implementation
-//! that both the CLI (`almide run/build/check --target wasm`,
-//! src/cli/build.rs) and a library consumer (the playground) call, so the
-//! rules never live in two places (the #2397 bug class).
-//!
-//! Since #2752 there is one leg: the structural emitter (`crates/almide-wasm`).
-//! A program it declines is a WALL — a hard, named error ([`RouteError::Wall`],
-//! E082 at the CLI) — never a silent hand-over to another renderer. The
-//! incumbent WAT renderer this module used to fall back to is no longer
-//! reachable from any route (#2739, #1696 step 5).
-//!
-//! The env probe switches (`ALMIDE_WASM_SKIP_STOCK_AUDIT` / `ALMIDE_COMPONENT_P3`
-//! / `ALMIDE_VERIFIED_DEBUG`) are read by the CLI and arrive here as
-//! [`RouteOptions`] fields; this module reads no environment, prints
-//! nothing, and exits nowhere. Every refusal is a [`RouteError`] the caller
-//! renders; the debug narration goes through the `trace` callback.
-//!
-//! Builds for `wasm32-unknown-unknown`: nothing here touches the embedded
-//! host (`almide-wasm-run`, wasmtime). The stock-WASI form a browser runner
-//! needs comes from [`RoutedWasm::stock_wasi`] (`almide_wasi::to_wasi`).
-
 use crate::ir::IrProgram;
 
 /// The stock-p1 audit (decision row `verify.wasm-e081-availability`): the
@@ -89,9 +68,6 @@ impl RouteInputs {
         RouteInputs { has_main: ir.functions.iter().any(|f| f.name.as_str() == "main") }
     }
 
-    /// The fallback when the structural front could not lower the program
-    /// (a parse, resolve or type failure): `main` is read off the
-    /// declarations.
     fn of_ast(program: &crate::ast::Program) -> Self {
         let has_main = program
             .decls
@@ -154,21 +130,18 @@ pub fn route_wasm(
         crate::serve_export::rewrite_main_for_export(&mut program).map_err(|why| RouteError::Wall { why })?;
     }
     let resolved = crate::wasm_leg::resolve_modules(file, &program, modules).map_err(RouteError::Front)?;
-    // #1315: a debug build's line table names each module's own file.
     for (name, (path, _)) in &resolved.sources {
         almide_wasm::debug_lines::note_unit_file(name, path);
     }
     let ast_inputs = RouteInputs::of_ast(&program);
     let generic_export = generic_wasm_export(&program, &resolved);
-    let lowered = crate::wasm_leg::lower_resolved(file, source_text, program, resolved, None);
+    let lowered = crate::wasm_leg::lower_resolved(file, source_text, program, resolved, crate::wasm_leg::Tests::None);
     let RouteInputs { has_main } = match (inputs, &lowered) {
         (Some(i), _) => i,
         (None, Ok(ir)) => RouteInputs::of_ir(ir),
         (None, Err(_)) => ast_inputs,
     };
     let library = opts.library;
-    // `almide run --target wasm` on a main-less file: nothing to run, and
-    // no leg is needed to say so (#2752).
     if !has_main && !library {
         return Err(RouteError::NoMain);
     }
@@ -195,23 +168,9 @@ pub fn route_wasm(
         Err(almide_wasm::EmitError::Unsupported(reason)) => return Err(wall(reason, trace)),
         Err(almide_wasm::EmitError::OwnershipLowering(d)) => return Err(RouteError::OwnershipLowering(d)),
     };
-    // Emit-time validation: never ship bytes wasmtime would refuse at load.
     if let Err(e) = wasmparser::validate(&bytes) {
         return Err(wall(format!("validation: {}", e.message()), trace));
     }
-    // BUILD artifacts run on stock runtimes through to_wasi: an emitted host
-    // op the p1 shim cannot serve would be a RUNTIME refusal there (the
-    // env.set lesson) — refuse at build time. Not under skip_stock_audit (the
-    // switch probes the emitter frontier, not stock service), and not under
-    // component_p3 (the p3 transform's shim carries the fs surface the p1 set
-    // does not; an op it cannot map still fails loudly there).
-    // Nor under serve_export: the artifact is the p3 service component, and
-    // the CLI audits its op set against that shim (`check_service`). Nor for
-    // an op set that names a socket or http client op: it ships as the WASI
-    // 0.3 component (preview 1 has neither; the net/tcp design step 4,
-    // ADR-0023 §4.3): its op set is
-    // audited against that shim instead, so `check --target wasm` refuses
-    // what the build refuses.
     let sockets = almide_wasm::host_ops::names_component_op(&host_ops);
     if library
         && !opts.skip_stock_audit
@@ -246,12 +205,6 @@ pub fn route_wasm(
     Ok(RoutedWasm { bytes, host_ops: host_ops.iter().copied().collect() })
 }
 
-/// #3285: `@export(wasm, "sym")` on a generic fn, in the entry file or any
-/// linked module. A wasm export is one function with one signature; a
-/// generic fn has none until it is instantiated, and its instances are not
-/// the declaration the host was promised. The emitter used to skip it, so
-/// the artifact shipped without the export — refused here instead (E082),
-/// read off the source so monomorphization cannot hide the generic.
 fn generic_wasm_export(program: &crate::ast::Program, resolved: &crate::resolve::ResolvedModules) -> Option<String> {
     let entry = std::iter::once((None, program));
     let modules = resolved.modules.iter().map(|(name, prog, _, _)| (Some(name.as_str()), prog));
@@ -290,18 +243,21 @@ pub fn render_wasm_routed(
 /// CLI's `[permissions]` refusal). `almide test --target wasm` renders
 /// through here, and so does the stdlib-test leg of proofs/structural-wall.sh
 /// (crates/almide-wasm/examples/emit_structural_bundle.rs `--tests`): the
-/// module the wall judges is the module the test lane runs. A refusal names
-/// its stage (`lower`, `permissions`, `emit`, `validate`).
+/// module the wall judges is the module the test lane runs, up to the `mark`
+/// the lane draws per run for the runner's own lines (#5290; the wall passes
+/// none, and the calls are the same). A refusal names its stage (`lower`,
+/// `permissions`, `emit`, `validate`).
 pub fn route_wasm_tests(
     file: &str,
     source_text: &str,
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
     run_filter: Option<&str>,
+    mark: Option<&almide_driver::test_progress::ProgressMark>,
     gate: &dyn Fn(&IrProgram) -> Result<(), String>,
 ) -> Result<RoutedWasm, (&'static str, String)> {
     let refused = std::cell::Cell::new(false);
     let judged = |ir: &IrProgram| gate(ir).inspect_err(|_| refused.set(true));
-    let lowered = crate::wasm_leg::lower_to_ir_tests_with_deps(file, source_text, dep_paths, run_filter, &judged);
+    let lowered = crate::wasm_leg::lower_to_ir_tests_with_deps(file, source_text, dep_paths, run_filter, mark, &judged);
     let ir = lowered.map_err(|e| (if refused.get() { "permissions" } else { "lower" }, e))?;
     let (bytes, host_ops) = almide_wasm::emit_program_with_ops(&ir).map_err(|e| ("emit", format!("{e:?}")))?;
     wasmparser::validate(&bytes).map_err(|e| ("validate", e.to_string()))?;

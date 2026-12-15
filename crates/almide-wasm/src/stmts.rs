@@ -1,27 +1,17 @@
-//! Statement-position lowering (binds, assigns, index COW stores, loops,
-//! statement markers) — split from emitter.rs for the complexity budget.
-
 use almide_ir::{IrExpr, IrExprKind, IrStmt, IrStmtKind, VarId};
 use wasm_encoder::BlockType;
 
 use crate::emitter::Emitter;
 use crate::*;
 
-// Loop statements and break/continue (#2745), split for the file budget.
 #[path = "stmts_loop.rs"]
 mod stmts_loop;
 
-// Does an Assign's rhs spend the var's own credit (#2616, #3127), split for
-// the file budget.
 #[path = "stmts_spend.rs"]
 mod stmts_spend;
 
 impl Emitter<'_> {
-    /// Statement position: Unit-typed shapes only (blocks, calls, control).
     pub(crate) fn lower_stmt_expr(&mut self, e: &IrExpr) -> Result<(), EmitError> {
-        // main's Result-typed statement/tail is the effect carrier —
-        // err aborts with the native contract instead of discarding
-        // (#1734; see try_lower_main_err_carrier).
         if !matches!(&e.kind, IrExprKind::Block { .. } | IrExprKind::If { .. } | IrExprKind::Match { .. })
             && self.try_lower_main_err_carrier(e)?
         {
@@ -40,8 +30,6 @@ impl Emitter<'_> {
                 Ok(())
             }
             IrExprKind::Call { target, args, .. } => {
-                // Unit-position call: a value-returning callee's result is
-                // discarded (a bare non-Unit call statement is legal IR).
                 if let Some(ty) = self.lower_call(target, args)? {
                     self.discard_result(e, ty);
                 }
@@ -49,43 +37,19 @@ impl Emitter<'_> {
             }
             IrExprKind::If { cond, then, else_ } => self.lower_stmt_if(cond, then, else_),
             IrExprKind::While { cond, body } => self.lower_while(cond, body),
-            // A statement-position match: the arm chain counts its own
-            // if_ labels into the loop context (#2745), so a `break` /
-            // `continue` in an arm reaches the right depth.
             IrExprKind::Match { subject, arms } => self.lower_match(subject, arms, None).map(|_| ()),
             IrExprKind::Continue => self.lower_loop_jump(false),
             IrExprKind::Break => self.lower_loop_jump(true),
-            // for x in <list> / for i in a..b — extracted for complexity.
             IrExprKind::ForIn { var, var_tuple, iterable, body } => {
                 self.lower_forin(*var, var_tuple.as_deref(), iterable, body)
             }
             IrExprKind::Unit => Ok(()),
-            // A Unit var read in statement position does nothing. Its local
-            // holds an i32 placeholder that `lower` pushes and types Unit, so
-            // the catch-all below would leave it on the stack (#2945: the tail
-            // of C-132's `{ let (__mp_res, __mp_buf) = f(r)!; r = __mp_buf;
-            // __mp_res }` for a `-> Result[Unit, String]` callee).
             IrExprKind::Var { id } if matches!(self.locals.get(id), Some(&(_, SliceTy::Unit))) => Ok(()),
-            // Statement-position `f()!` / `f()?`: the marker machinery
-            // runs (propagation/abort), the ok payload is discarded — and
-            // RELEASED when the extraction handed this frame its credit
-            // (#2509: an owned carrier's payload moves out, so a bare
-            // `drop` here would leak exactly what the carrier stopped
-            // holding). A borrowed extraction drops as before.
             IrExprKind::Try { .. } | IrExprKind::Unwrap { .. } => {
                 let ty = self.lower(e, None)?;
                 self.discard_result(e, ty);
                 Ok(())
             }
-            // Any other value expression in statement position: evaluate
-            // and discard (a bare `ok(x)` statement is legal IR) — an OWNED
-            // droppable value released, as a discarded call result is.
-            // A Unit VALUE is on the stack too: `lower` materializes Unit
-            // as an i32 placeholder (a `()` literal, a void call under a
-            // Unit want, a `r ?? ()` join over a `Result[Unit, _]`), so it
-            // is dropped like any scalar — skipping it left the i32 on the
-            // stack and failed validation (#3105: `fs.remove(p) ?? ()` as
-            // the tail of a Unit arm).
             _ => {
                 let ty = self.lower(e, None)?;
                 self.discard_result(e, ty);
@@ -94,16 +58,10 @@ impl Emitter<'_> {
         }
     }
 
-    /// A value-returning call's result in statement position. An OWNED
-    /// droppable result arrived with its one credit (the callee-owned
-    /// convention, #1986; a native arm's declared `Owned`, #2004) — the
-    /// route releases it here, never leaks it (the witness records the
-    /// pair, `id`). A View or a scalar carries no credit: plain drop.
     pub(crate) fn discard_result(&mut self, e: &IrExpr, ty: SliceTy) {
         if self.rc_droppable(ty) && self.rc_owned_result(e) {
             let dec = self.dec_fn_of(ty);
             self.f.instructions().call(dec);
-            // A Var's own block released here is not a temporary's (#2755).
             if matches!(crate::rc_ownership::rc_tail(e).kind, IrExprKind::Var { .. }) {
                 self.witness_decline("stmt:Expr:Var-owned");
             } else {
@@ -114,8 +72,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// Unit-position `if`: both arms are statement bodies. The if_
-    /// label shifts break/continue targets one deeper.
     fn lower_stmt_if(
         &mut self,
         cond: &IrExpr,
@@ -175,10 +131,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `guard cond else raise`: cond false → the else value IS the
-    /// function's return (the interp's Flow::Return). Region arms
-    /// would skip their exit bookkeeping on this early return, and
-    /// main's raise-abort frame is a different shape — both wall.
     fn lower_stmt_guard(&mut self, cond: &IrExpr, else_: &IrExpr) -> Result<(), EmitError> {
         if self.try_lower_guard_loop_ctl(cond, else_)? {
             return Ok(());
@@ -202,20 +154,11 @@ impl Emitter<'_> {
         self.lower(cond, Some(BOOL))?;
         self.f.instructions().i32_eqz().if_(BlockType::Empty);
         let then_at = self.arm_anchor_here();
-        // #2755: a one-arm site whose arm leaves the frame (`emit_exit`).
         self.witness_branch_open();
         self.witness_branch_arm();
         self.witness_branch_anchor(then_at);
         match self.fn_ret {
             Some(want) => {
-                // `guard c else err(m)!` in an effect fn: the `!` over a
-                // Result whose type IS this fn's Result is propagation —
-                // the else-arm's value is the fn's return, not its unwrapped
-                // payload. Lowering the Unwrap as an unwrap produced the
-                // payload type and walled with `ty-mismatch:Scalar(Int)-vs-
-                // Result` (#1968), routing a correct program to the
-                // incumbent (#1967). The native walker strips the same
-                // wrapper (#1926).
                 let bare = crate::data::err_channel::through_empty_blocks(else_);
                 let ret_direct = match &bare.kind {
                     IrExprKind::Unwrap { expr } | IrExprKind::Try { expr }
@@ -228,23 +171,15 @@ impl Emitter<'_> {
                 };
                 let ret_e = ret_direct.unwrap_or(else_);
                 match self.raw_effect_else(want, ret_direct, else_) {
-                    // #3042: an effect fn's plain-value else (`guard c else
-                    // ()` / `else n`) is the fn's RAW return — ok-wrapped
-                    // exactly like a raw tail (func.rs), not lowered as the
-                    // Result it is not.
                     Some(raw) => {
                         self.lower_raw_effect_exit(else_, raw, want)?;
                         if raw != SliceTy::Unit {
                             self.witness_exit_value(else_, raw);
                         }
-                        // The ok carrier is born here and moves out.
                         self.witness_tail_owned();
                     }
                     None => {
                         self.lower(ret_e, Some(want))?;
-                        // The guard's early return is an exit like the tail: a
-                        // droppable value that may BORROW a local takes +1 before
-                        // the frame's owners are released (#2001).
                         if self.rc_droppable(want) && !self.rc_owned_result(ret_e) {
                             self.rc_inc_top();
                         }
@@ -255,12 +190,6 @@ impl Emitter<'_> {
                 self.emit_exit(&plan);
                 self.f.instructions().return_();
             }
-            // main / Unit fn: the else IS the return — evaluate it in
-            // statement position (a `process.exit` else never returns).
-            // A RESULT else in main is the err channel, not a discard:
-            // `guard c else err(…)` must print `Error: {msg}` and exit 1
-            // (#1734 — the discard silently swallowed the err). The
-            // early return releases the frame like the epilogue (#2001).
             None => {
                 if !self.try_lower_main_err_carrier(else_)? {
                     self.lower_stmt_expr(else_)?;
@@ -278,11 +207,7 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// let/var bind: deferred ranges write their pair locals; container
-    /// values deep-copy (bind-owns-its-block); C-319 cells allocate.
     fn lower_stmt_bind(&mut self, var: &VarId, value: &IrExpr) -> Result<(), EmitError> {
-        // Deferred head-only range (C-238): evaluate the bounds
-        // ONCE, in source order, into the pair locals — no block.
         if let Some(&(sl, el, _)) = self.deferred_ranges.get(var) {
             let IrExprKind::Range { start, end, .. } = &value.kind else {
                 return unsup("bind:deferred-non-range");
@@ -296,37 +221,21 @@ impl Emitter<'_> {
         let Some(&(idx, declared)) = self.locals.get(var) else {
             return unsup("bind:unmapped");
         };
-        // #3661: a source that dies here hands its credit over (rebind_move.rs).
-        let moved = if self.cells.contains(var) { None } else { self.take_rebind_move(value, declared) };
+        let moved = self.take_rebind_move(value, declared);
         self.lower(value, Some(declared))?;
-        // RC-5: Lists and Bytes SHARE at bind — the COW judge at every
-        // in-place mutation entry moved the value-semantics copy from
-        // bind time to mutation time (rc counts the holders it judges
-        // by, so a borrowed rhs takes +1 — cells included).
-        // Every DROPPABLE shape shares on a borrowed rhs — the flat
-        // Option / Result / tuple blocks included (`let n1: Int? = n ?? none`
-        // read the nested option's payload as a view and, owning it
-        // without the +1, double-freed it beside `n2`). Maps and Sets
-        // included (#2010 Map stage b): their rc is a live count, the
-        // in-place `map.set` window judges `rc == 1` exactly, and every
-        // other mutation is a functional rebind — the bind-time copy
-        // (which left a fresh rhs at rc 1 forever) is gone.
         if self.rc_droppable(declared) && !self.rc_owned_result(value) && moved.is_none() {
             self.rc_inc_top();
         }
         if self.cells.contains(var) {
-            // C-319: the bind allocates the shared cell; the
-            // local holds its ADDRESS from here on.
             let hv = self.hold_val(declared)?;
             self.f.instructions().local_set(hv);
-            // #2010: the cell is refcounted — the frame holds one credit
-            // (released at its exits, and here at a loop rebind: the
-            // previous pass's cell lives on only in the envs that captured
-            // it), each capturing env one more.
             let dec_cell = self.dec_cell_fn(declared);
             self.f.instructions().local_get(idx).call(dec_cell);
             self.rc_own(idx, declared);
-            self.witness_cell_bind(idx, declared, value);
+            match moved {
+                Some((_, src)) => self.empty_rebound_into_cell(idx, src),
+                None => self.witness_cell_bind(idx, declared, value),
+            }
             self.f
                 .instructions()
                 .i32_const(declared.slot_size() as i32)
@@ -336,11 +245,6 @@ impl Emitter<'_> {
             self.store_ty_slot(declared, 0);
             self.release_val(declared);
         } else {
-            // RC-3 ownership: a Str bind takes no copy, so a borrowed
-            // rhs (var/element/field read, call into a native arm) gets
-            // +1; copied containers arrive fresh. The previous occupant
-            // (loop rebinds; zero on the first pass) is released, and
-            // the local joins the epilogue's owner set.
             if self.rc_droppable(declared) {
                 let dec = self.dec_fn_of(declared);
                 self.f.instructions().local_get(idx).call(dec);
@@ -357,15 +261,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `m[k] = v` outside the in-place window — the in-place insert form
-    /// (collections.rs `insert`), whose write-back releases the var's
-    /// occupant and stores the functional `set`'s fresh block back, the
-    /// rebind witnessed (`emit_rebind_mut_var_fresh`). On a C-319 cell
-    /// (#3339) it reads the occupant through the cell: that walled before,
-    /// a captured-and-written var is such a cell (a module `var` written
-    /// from a callback too), so `seen[k] = v` in a closure was E082. On a
-    /// `mut` parameter (#2758) a bare `set` + store recorded no rebind, so
-    /// the frame declined (`map-insert:functional`).
     fn lower_map_insert_writeback(&mut self, target: &VarId, key: &IrExpr, value: &IrExpr) -> Result<(), EmitError> {
         let var_expr = IrExpr { kind: IrExprKind::Var { id: *target }, ty: Ty::Unit, span: None, def_id: None };
         let args = self.owned_call_marks.pin_args(vec![var_expr, key.clone(), value.clone()]);
@@ -378,29 +273,16 @@ impl Emitter<'_> {
         self.owned_ty.insert(idx, ty);
     }
 
-    /// A statement's lowering; `lower_stmt` (debug_lines.rs) brackets it.
     pub(crate) fn lower_stmt_kind(&mut self, s: &IrStmt) -> Result<(), EmitError> {
         match &s.kind {
             IrStmtKind::Bind { var, value, .. } => self.lower_stmt_bind(var, value),
-            // `p.field = v` on a record var: copy-on-write write-back —
-            // fresh block, one slot replaced, rebound. In-place mutation
-            // stays unobservable (the alias_cow fixtures pin exactly
-            // this: an alias captured before the assign keeps the old
-            // value).
             IrStmtKind::FieldAssign { target, field, value } => {
                 self.lower_field_assign(target, std::slice::from_ref(field), value)
             }
-            // `m[k] = v` on a map var — the in-place window when the var
-            // owns its block (#1219), else the in-place insert form's
-            // write-back (functional `set`, the old occupant released, the
-            // var rebound and the rebind witnessed): a C-319 cell, a `mut`
-            // parameter, a metered frame's var.
             IrStmtKind::MapInsert { target, key, value } => {
                 if self.routine(|r: &bool| *r, |em| em.try_map_set_in_place(target, key, value))? {
                     return Ok(());
                 }
-                // The write-back is a compound routine too: the key's credit
-                // moves into the set, which releases it when the key exists.
                 self.routine(|_: &()| true, |em| em.lower_map_insert_writeback(target, key, value))
             }
             IrStmtKind::Assign { var, value } => self.lower_assign(var, value),
@@ -408,7 +290,6 @@ impl Emitter<'_> {
                 self.lower_index_assign(target, index, value)
             }
             IrStmtKind::Expr { expr } => self.lower_stmt_expr(expr),
-            // let (a, b) = e — evaluate once, load each bound position.
             IrStmtKind::BindDestructure { pattern, value } => {
                 let ty = self.lower(value, None)?;
                 let scr = self.scr_i32_local;
@@ -423,11 +304,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// Push an i32 "leave the counting loop" for a Range head: `var >= stop`
-    /// (exclusive) / `var > stop` (inclusive). The inclusive test also leaves
-    /// when `var < floor` (the range's start): a range ending at i64::MAX
-    /// steps its index past the last element to i64::MIN, which `var > stop`
-    /// alone never catches (#2679). An exclusive loop cannot wrap.
     fn range_exit_test(&mut self, var_idx: u32, floor: u32, stop: u32, inclusive: bool) {
         let mut i = self.f.instructions();
         i.local_get(var_idx).local_get(stop);
@@ -440,10 +316,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// A call in any position. Returns the callee's slice return type
-    /// (None = Unit). `println`/`eprintln` are the special forms.
-    /// `for` loops: a Range iterates Int directly; a List walks its
-    /// element array. The loop variable is a pre-collected local.
     pub(crate) fn lower_forin(
         &mut self,
         var: VarId,
@@ -456,7 +328,6 @@ impl Emitter<'_> {
         };
 
                 if let IrExprKind::Range { start, end, inclusive } = &iterable.kind {
-                    // Range: var runs start..end directly, no list at all.
                     if var_ty != INT {
                         return unsup("forin-range-nonint");
                     }
@@ -468,7 +339,6 @@ impl Emitter<'_> {
                     self.lower(end, Some(INT))?;
                     let stop = self.hold_i64()?;
                     self.f.instructions().local_set(stop);
-                    // The inclusive loop's no-wrap floor (#2679): `start`.
                     let floor = self.hold_i64()?;
                     self.f.instructions().local_get(var_idx).local_set(floor);
                     let flags = self.hoist_cow_flags(None, body)?;
@@ -478,7 +348,7 @@ impl Emitter<'_> {
                         e.f.instructions().i32_eqz();
                         Ok(())
                     })?;
-                    let ptrs = self.hoist_payload_ptrs(None, body, &pre)?; // #3345
+                    let ptrs = self.hoist_payload_ptrs(None, body, &pre)?;
                     let limits = self.hoist_room_limits(None, body)?;
                     self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                     self.emit_det_charge_const(1);
@@ -504,8 +374,6 @@ impl Emitter<'_> {
                     self.release_i64();
                     return Ok(());
                 }
-                // A deferred range var: the same counting loop, bounds
-                // from the bind-time pair locals.
                 if let IrExprKind::Var { id } = &iterable.kind
                     && let Some(&(sl, el, inclusive)) = self.deferred_ranges.get(id)
                 {
@@ -523,7 +391,7 @@ impl Emitter<'_> {
                             e.f.instructions().i32_eqz();
                             Ok(())
                         })?;
-                        let ptrs = self.hoist_payload_ptrs(None, body, &pre)?; // #3345
+                        let ptrs = self.hoist_payload_ptrs(None, body, &pre)?;
                         let limits = self.hoist_room_limits(None, body)?;
                         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                         self.emit_det_charge_const(1);
@@ -551,8 +419,6 @@ impl Emitter<'_> {
                 let iter_ty = self.lower(iterable, None)?;
                 let elem = match iter_ty {
                     SliceTy::List(h) => self.types.el(h),
-                    // `for (k, v) in map` — walk the insertion-ordered
-                    // entry blocks (the same layout map.fold walks).
                     SliceTy::Map(kh, vh) => {
                         let (k, v) = (self.types.el(kh), self.types.el(vh));
                         let Some(&[tk, tv]) = var_tuple else {
@@ -564,12 +430,6 @@ impl Emitter<'_> {
                             return unsup("bind:unmapped");
                         };
                         let (koff, voff, esz) = crate::collections::entry_layout(k, v);
-                        // #1219: the cursor below holds the block across
-                        // the body — an `m[k] = v` there must not
-                        // grow it in place under us, so the subject
-                        // witnesses a second holder (a borrowed subject
-                        // takes +1; an owned one is the cursor's own), and
-                        // the cursor releases its credit after the loop.
                         let owned = self.rc_owned_result(iterable);
                         let drop_map = self.dec_fn_of(SliceTy::Map(kh, vh));
                         let bh = self.hold_i32()?;
@@ -582,12 +442,6 @@ impl Emitter<'_> {
                         if let Some(w) = self.witness.as_mut() {
                             w.cursor_take(owned, bh);
                         }
-                        // #3374: for the body's duration the cursor's credit
-                        // is a FRAME credit, so every exit edge out of the
-                        // body (a `!`, a guard return) releases it through
-                        // its exit plan, as the loop end below does. A
-                        // `break` / `continue` stays in the frame and reaches
-                        // that release itself.
                         self.rc_owned.insert(bh);
                         self.owned_ty.insert(bh, SliceTy::Map(kh, vh));
                         {
@@ -607,8 +461,6 @@ impl Emitter<'_> {
                             i.local_get(cur).local_get(end).i32_ge_u().br_if(1);
                             i.local_get(cur).i32_const(koff as i32).i32_add();
                         }
-                        // One activation per entry; the key and the value are
-                        // VIEWS of the entry's slots.
                         self.witness_loop_open();
                         self.load_ty_slot_at(k);
                         self.f.instructions().local_set(ki);
@@ -645,22 +497,12 @@ impl Emitter<'_> {
                     return unsup("forin-var-ty");
                 }
                 let stride = elem.slot_size();
-                // #4351 / #4280: the loop holds the list across the body, as
-                // the map loop does (#1219). A borrowed subject takes +1, so
-                // a write or resize of it in the body (`xs[i] = v`,
-                // `xs = xs + [x]`) finds the block shared and copies: the
-                // loop reads the value it started on, as the native leg
-                // does, and the block's count cannot change under the exit
-                // test. An owned subject is the cursor's own credit. The +1
-                // is recorded as a HOLD for almide-anchor-check.
                 let owned = self.rc_owned_result(iterable);
                 let drop_list = self.dec_fn_of(iter_ty);
                 let base = self.hold_i32()?;
                 let count = self.hold_i32()?;
                 let cur = self.hold_i32()?;
                 self.f.instructions().local_set(base);
-                // The +1 is taken through the cursor local itself, so the RC
-                // byte check holds the cursor's `a` to this call (#4278 B1).
                 if !owned {
                     self.f.instructions().local_get(base).call(crate::F_INC);
                     crate::witness::bounds::hold(self.f);
@@ -668,8 +510,6 @@ impl Emitter<'_> {
                 if let Some(w) = self.witness.as_mut() {
                     w.cursor_take(owned, base);
                 }
-                // #3374: a frame credit for the body's duration, so every exit
-                // edge out of the body releases it through its exit plan.
                 self.rc_owned.insert(base);
                 self.owned_ty.insert(base, iter_ty);
                 self.f
@@ -684,8 +524,6 @@ impl Emitter<'_> {
                 let limits = self.hoist_room_limits(None, body)?;
                 self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                 self.emit_det_charge_const(1);
-                // #4280: the exit test guards the element read below; the
-                // bounds witness records the pair as a stretch of its own.
                 let site = crate::witness::bounds::loop_header();
                 self.f.instructions().local_get(cur).local_get(count).i32_ge_u().br_if(1);
                 crate::witness::bounds::exit(site, self.f);
@@ -704,8 +542,6 @@ impl Emitter<'_> {
                 }
                 self.f.instructions().local_set(var_idx);
                 self.witness_view_local(var_idx, elem);
-                // for (a, b) in pairs — the loop var holds the tuple base;
-                // load each position into its destructured local.
                 if let Some(tvars) = var_tuple {
                     let SliceTy::Tuple(ti) = elem else {
                         return unsup("forin-tuple-nontuple");

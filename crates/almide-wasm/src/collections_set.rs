@@ -1,6 +1,3 @@
-//! Set lowering — split from collections.rs for the file budget;
-//! the insertion-order doctrine and entry machinery live there.
-
 use almide_ir::IrExpr;
 use wasm_encoder::BlockType;
 
@@ -18,34 +15,20 @@ impl Emitter<'_> {
             ("union" | "intersection" | "difference", [a, b]) => {
                 self.lower_set_algebra(func, a, b)
             }
-            // filter: order-preserving subset — the list machinery applies
-            // verbatim (hof_loop_open accepts Set), only the tag differs.
             ("filter", [s, cb]) => match self.lower_list_filter(s, cb)? {
                 Some(Lowered { ty: SliceTy::List(h), .. }) => Ok(Some(Lowered::owned(SliceTy::Set(h)))),
                 other => Ok(other),
             },
-            // is_subset: every member of a found in b; is_disjoint: none.
             ("is_subset" | "is_disjoint", [a, b]) => self.lower_set_relation(func, a, b),
-            // remove: the set minus one member (a plain copy when absent).
             ("remove", [s, x]) => self.lower_set_remove(s, x),
-            // (a − b) ++ (b − a): the two filters are DISJOINT, so the
-            // concatenation is already deduped.
             ("symmetric_difference", [a, b]) => self.lower_set_symdiff(a, b),
-            // Transform + first-seen dedup (a set stays a set).
             ("map", [s, cb]) => self.lower_set_hof_map(s, cb),
-            // #1423 stage 4: all/any — the list machinery applies
-            // verbatim (hof_loop_open accepts Set; Bool result).
             ("all", [s, cb]) => self.lower_list_all(s, cb),
             ("any", [s, cb]) => self.lower_list_any(s, cb),
             _ => self.lower_set_call_b(func, args, ret_hint),
         }
     }
 
-    /// Evaluate set + needle, run the scan. Returns ALL holds explicitly
-    /// — (set, needle, entry, elem ty). Release: entry, needle, set.
-    /// union: a's order + b's new members appended (in b order);
-    /// intersection/difference: a's members (dis)qualified by b, in a's
-    /// order — the native filter/insert walks, verbatim.
     fn lower_set_algebra(
         &mut self,
         func: &str,
@@ -64,7 +47,6 @@ impl Emitter<'_> {
         }
         let bh = self.hold_i32()?;
         self.f.instructions().local_set(bh);
-        // both operands are stable across the walks: the index lane
         let scan = self.keyed_find(e)?;
         let stride = e.slot_size() as i32;
         let union = func == "union";
@@ -77,7 +59,6 @@ impl Emitter<'_> {
         {
             let mut i = self.f.instructions();
             if union {
-                // count b's NEW members (bytes) into hw
                 i.i32_const(0).local_set(hw);
                 i.local_get(bh).i32_const(almide_layout::PAYLOAD as i32).i32_add().local_set(hcur);
                 i.local_get(hcur).local_get(bh).i32_load(len_memarg()).i32_add().local_set(hend);
@@ -96,7 +77,6 @@ impl Emitter<'_> {
             i.end();
             i.local_get(hcur).i32_const(stride).i32_add().local_set(hcur);
             i.br(0).end().end();
-            // out = a wholesale + the new members appended
             i.local_get(ah).i32_load(len_memarg()).local_get(hw).i32_add();
             i.call(F_ALLOC).local_set(ho);
             i.local_get(ho).i32_const(almide_layout::PAYLOAD as i32).i32_add();
@@ -127,8 +107,6 @@ impl Emitter<'_> {
             i.local_get(hcur).i32_const(stride).i32_add().local_set(hcur);
             i.br(0).end().end();
         } else {
-            // intersection/difference: over-allocate a's len, keep the
-            // (dis)qualified members, patch the len header down.
             let mut i = self.f.instructions();
             i.local_get(ah).i32_load(len_memarg()).call(F_ALLOC).local_set(ho);
             i.local_get(ho).i32_const(almide_layout::PAYLOAD as i32).i32_add().local_set(hw);
@@ -157,7 +135,6 @@ impl Emitter<'_> {
             i.local_get(hw).local_get(ho).i32_const(almide_layout::PAYLOAD as i32).i32_add().i32_sub();
             i.i32_store(len_memarg());
         }
-        // every member of the result is a copy: the set takes its credits
         let st = SliceTy::Set(self.types.intern(e));
         self.emit_inc_entries(ho, st, None);
         self.f.instructions().local_get(ho);
@@ -168,7 +145,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(st)))
     }
 
-    /// is_subset: every member of a found in b; is_disjoint: none.
     fn lower_set_relation(&mut self, func: &str, a: &IrExpr, b: &IrExpr) -> ArmResult {
         let want_found = i32::from(func == "is_subset");
         let e = match self.lower_arg(a, None, ArgMode::Borrow)? {
@@ -220,23 +196,18 @@ impl Emitter<'_> {
         Ok(Some(Lowered::scalar(BOOL)))
     }
 
-    /// remove: the set minus one member (a plain copy when absent).
     fn lower_set_remove(&mut self, s: &IrExpr, x: &IrExpr) -> ArmResult {
         if let Some(owned) = self.try_set_remove_owned(s, x)? {
             return Ok(Some(owned));
         }
         let (sh, _xh, eh, e) = self.set_scan(s, x, ArgMode::Borrow)?;
         self.emit_set_remove_copy(sh, eh, e)?;
-        self.release_i32(); // eh
+        self.release_i32();
         self.release_for(e);
-        self.release_i32(); // sh
+        self.release_i32();
         Ok(Some(Lowered::owned(SliceTy::Set(self.types.intern(e)))))
     }
 
-    /// The functional remove's result, left on the stack: a copy of set
-    /// `sh` without the member at `eh` (a whole copy when `eh` is 0),
-    /// holding its own member credits — the removed member's stays with
-    /// the input.
     pub(crate) fn emit_set_remove_copy(&mut self, sh: u32, eh: u32, e: SliceTy) -> Result<(), EmitError> {
         let stride = e.slot_size() as i32;
         let ho = self.hold_i32()?;
@@ -272,8 +243,6 @@ impl Emitter<'_> {
         i.memory_copy(0, 0);
         i.end();
         let _ = i;
-        // the copy holds its own member credits (the removed member's
-        // stays with the input)
         let st = SliceTy::Set(self.types.intern(e));
         self.emit_inc_entries(ho, st, None);
         self.f.instructions().local_get(ho);
@@ -282,8 +251,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// (a - b) ++ (b - a): the two filters are DISJOINT, so the
-    /// concatenation is already deduped.
     fn lower_set_symdiff(&mut self, a: &IrExpr, b: &IrExpr) -> ArmResult {
         let e = match self.lower_arg(a, None, ArgMode::Borrow)? {
             SliceTy::Set(h) => self.types.el(h),
@@ -358,7 +325,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(st)))
     }
 
-    /// Transform + first-seen dedup (a set stays a set).
     fn lower_set_hof_map(&mut self, s: &IrExpr, cb: &IrExpr) -> ArmResult {
         let (params, body) = self.hof_lambda(cb, 1)?;
         let e = match self.lower_arg(s, None, ArgMode::Borrow)? {
@@ -367,9 +333,6 @@ impl Emitter<'_> {
         };
         let b_ty = self.infer(body)?;
         let SliceTy::Scalar(_) = b_ty else { return unsup("set-map-elem-nonscalar") };
-        // An Int / String member probes the result through the key index
-        // and grows it in place (#3704 family: the scan made set.map O(n²));
-        // the result is a Set, so its own drop retires the index.
         let indexed = crate::map_index::index_key(b_ty).is_some();
         let scan = if indexed { self.keyed_find(b_ty)? } else { self.scan_helper(b_ty)? };
         let append = if indexed { self.keyed_append(b_ty) } else { None };
@@ -399,8 +362,6 @@ impl Emitter<'_> {
         self.f.instructions().local_set(params[0]);
         self.witness_callback_open(cb, None);
         self.lower(body, Some(b_ty))?;
-        // the callback's member: stored when absent (a borrowed one takes
-        // +1), dropped when present (an owned one is released)
         let owned = self.rc_owned_result(body);
         self.witness_member_step(body, b_ty, owned);
         {
@@ -444,14 +405,10 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::Set(self.types.intern(b_ty)))))
     }
 
-    /// The shared probe: `x_mode` is what the CALLER does with the
-    /// element afterwards — `insert` stores it (Retain), `contains` and
-    /// `remove` only compare (Borrow).
     fn set_scan(&mut self, s: &IrExpr, x: &IrExpr, x_mode: ArgMode) -> Result<(u32, u32, u32, SliceTy), EmitError> {
         self.set_scan_raw(s, x, x_mode, false)
     }
 
-    /// [`Self::set_scan`]; `raw` reads a tombstone var without settling it.
     fn set_scan_raw(&mut self, s: &IrExpr, x: &IrExpr, x_mode: ArgMode, raw: bool) -> Result<(u32, u32, u32, SliceTy), EmitError> {
         let e = match self.lower_map_receiver(s, raw)? {
             SliceTy::Set(h) => self.types.el(h),
@@ -477,8 +434,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// The second half of the `set.*` dispatch — split from
-    /// `lower_set_call` for the complexity budget.
     fn lower_set_call_b(
         &mut self,
         func: &str,
@@ -493,7 +448,6 @@ impl Emitter<'_> {
                 self.f.instructions().i32_const(0).call(F_ALLOC);
                 Ok(Some(Lowered::owned(ty)))
             }
-            // A tombstone var (#4208) is read raw: its holes are subtracted.
             ("len", [s]) => {
                 let holed = self.tomb_receiver(s);
                 let e = match self.lower_map_receiver(s, holed)? {
@@ -504,8 +458,6 @@ impl Emitter<'_> {
                 self.f.instructions().i64_extend_i32_u();
                 Ok(Some(Lowered::scalar(INT)))
             }
-            // #1423 stage 4: is_empty = the len slot at zero (stride-free);
-            // a tombstone var's holes count as empty.
             ("is_empty", [s]) => {
                 let holed = self.tomb_receiver(s);
                 let SliceTy::Set(h) = self.lower_map_receiver(s, holed)? else {
@@ -521,11 +473,6 @@ impl Emitter<'_> {
                 Ok(Some(Lowered::scalar(BOOL)))
             }
             ("to_list", [s]) => {
-                // Layout-identical, but the list is a COPY with its own
-                // member credits: a set block must reach rc 0 through the
-                // entries drop (which clears its index side-table entry),
-                // never through a list's — a shared block freed by the
-                // list drop would leave a stale index on a reused address.
                 let e = match self.lower_arg(s, None, ArgMode::Borrow)? {
                     SliceTy::Set(h) => self.types.el(h),
                     other => return unsup(&format!("set-op-of:{other:?}")),
@@ -535,13 +482,12 @@ impl Emitter<'_> {
                 self.f.instructions().call(copy);
                 Ok(Some(Lowered::owned(lt)))
             }
-            // a pure probe reads a tombstone var raw: the index steps over holes
             ("contains", [s, x]) => {
                 let (_sh, _xh, eh, e) = self.set_scan_raw(s, x, ArgMode::Borrow, true)?;
                 self.f.instructions().local_get(eh).i32_const(0).i32_ne();
-                self.release_i32(); // eh
+                self.release_i32();
                 self.release_for(e);
-                self.release_i32(); // sh
+                self.release_i32();
                 Ok(Some(Lowered::scalar(BOOL)))
             }
             ("insert", [s, x]) => {
@@ -555,9 +501,6 @@ impl Emitter<'_> {
                     .i32_const(0)
                     .i32_ne()
                     .if_(BlockType::Result(wasm_encoder::ValType::I32));
-                // already present: the functional result IS the input
-                // block, which the owned result co-owns (+1); the unstored
-                // member's Retain credit goes back.
                 self.arm_release_hold(xh, e, x);
                 self.f.instructions().local_get(sh);
                 self.rc_inc_top();
@@ -579,21 +522,17 @@ impl Emitter<'_> {
                 self.release_i32();
                 self.release_i32();
                 self.f.instructions().end();
-                self.release_i32(); // eh
+                self.release_i32();
                 self.release_for(e);
-                self.release_i32(); // sh
+                self.release_i32();
                 Ok(Some(Lowered::owned(SliceTy::Set(self.types.intern(e)))))
             }
-            // The set IS an insertion-ordered flat array (to_list is a
-            // cast), so fold walks it exactly like map.fold walks entries.
             ("fold", [s, init, cb]) => {
                 let (params, body) = self.hof_lambda(cb, 2)?;
                 let (acc_p, x_p) = (params[0], params[1]);
                 let Some(b) = slice_ty_of(&init.ty, self.types) else {
                     return unsup(&format!("set-fold-acc:{}", ty_name(&init.ty)));
                 };
-                // The source before the init, as native evaluates them
-                // (#2045); an init that runs code keeps the source alive.
                 let (got, keep) = self.lower_fold_source(s, init)?;
                 let e = match got {
                     SliceTy::Set(h) => self.types.el(h),
@@ -619,16 +558,8 @@ impl Emitter<'_> {
                 }
                 self.load_ty_slot_at(e);
                 self.f.instructions().local_set(x_p);
-                // #2755: the list.fold activation (`witness_fold_step`).
                 self.witness_callback_open(cb, Some(acc_p));
                 self.lower_fold_body(cb, body, b)?;
-                // Same three-part change as `map.fold` (`collections.rs`) and the
-                // staged `list.fold` (`list.rs:647`): share the borrowed body
-                // result, release the PREVIOUS accumulator before the rebind, and
-                // return `owned` rather than `view`. `init` arrived
-                // `ArgMode::Retain`, so the missing dec abandoned that credit and
-                // every intermediate one; `View` on a block the arm owns is the
-                // "growing row" case in `arm.rs` (#2408).
                 self.rc_share_guard(body, b);
                 if let Some(dec) = self.elem_is_handle(b).then(|| self.dec_fn_of(b)) {
                     self.f.instructions().local_get(acc_p).call(dec);
@@ -651,8 +582,6 @@ impl Emitter<'_> {
                 Ok(Some(Lowered::owned(b)))
             }
             ("from_list", [xs]) => {
-                // the members are shared one by one below; the list itself
-                // is only read (a born-here literal is released after)
                 let e = match self.lower_arg(xs, None, ArgMode::Borrow)? {
                     SliceTy::List(h) => self.types.el(h),
                     other => return unsup(&format!("set-from-of:{other:?}")),
@@ -660,11 +589,6 @@ impl Emitter<'_> {
                 if !crate::equality::has_structural_eq(e) {
                     return unsup("set-elem-nonscalar");
                 }
-                // The result is fresh and ours alone, so it grows in place
-                // through `$map_reserve` (amortized) and dedups through the
-                // key index its append hook keeps — the `map.from_list`
-                // shape (#3544). The old body scanned the result linearly
-                // and copy-grew it per member: O(n²) on wasm (#3552).
                 let stride = e.slot_size();
                 let scan = self.keyed_find(e)?;
                 let append = self.keyed_append(e);
@@ -698,7 +622,6 @@ impl Emitter<'_> {
                     .i32_add();
                 self.load_ty_slot(e, 0);
                 self.f.instructions().local_set(xh);
-                // dedup: append only when absent
                 self.f
                     .instructions()
                     .local_get(rh)
@@ -708,8 +631,6 @@ impl Emitter<'_> {
                     .call(scan)
                     .i32_eqz()
                     .if_(BlockType::Empty);
-                // room for one member (in place under class slack, else the
-                // doubled block), then the member at the old end
                 self.f
                     .instructions()
                     .local_get(rh)
@@ -724,8 +645,6 @@ impl Emitter<'_> {
                     .i32_load(len_memarg())
                     .i32_add()
                     .local_get(xh);
-                // The member handle copied into the set takes +1: the set
-                // releases it through its typed drop (#2010 Map stage b).
                 self.arm_share_handle_top(e);
                 self.store_ty_slot_raw(e);
                 {
@@ -736,7 +655,6 @@ impl Emitter<'_> {
                         .i32_const(stride as i32)
                         .i32_add()
                         .i32_store(len_memarg());
-                    // the index follows the member (and the block, if it moved)
                     if let Some(append) = append {
                         i.local_get(oh).local_get(rh).i32_const(stride as i32).i32_const(0).call(append).drop();
                     }
@@ -753,7 +671,7 @@ impl Emitter<'_> {
                     .end();
                 self.f.instructions().local_get(rh);
                 self.release_for(e);
-                self.release_i32(); // oh
+                self.release_i32();
                 self.release_i32();
                 self.release_i32();
                 self.release_i32();

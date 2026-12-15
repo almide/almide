@@ -1,0 +1,272 @@
+// @contract: C-132
+// #5300: a scalar module `var` passed to a `mut` parameter is written by the
+// callee, on every route. Native's standard codegen passed a copy of the
+// variable's cell and lost the write; the captured local has the same cell.
+// And a write made before an err stays in a module variable when the err
+// propagates out of the caller, as it does in the caller's own `mut` buffer.
+// tests/mut_param_scalar_cell_test.rs builds this file through the standard
+// codegen and holds the cross-module and the walled program.
+type Rec = { n: Int, f: Float, t: (Int, Int), xs: List[Int] }
+
+type Wrap = { r: Rec, k: Int }
+
+var count = 1
+
+var ratio = 1.0
+
+var flag = false
+
+local var hidden = 1
+
+mod var shared = 1
+
+var i8: Int8 = 1
+
+var i32: Int32 = 1
+
+var u8: UInt8 = 1
+
+var u64: UInt64 = 1
+
+var f32: Float32 = 1.5
+
+var pair = (1, true)
+
+var rec = Rec { n: 1, f: 1.0, t: (1, 2), xs: [3] }
+
+var wrap = Wrap { r: Rec { n: 1, f: 1.0, t: (1, 2), xs: [3] }, k: 4 }
+
+var items: List[Int] = []
+
+fn bump(mut n: Int) -> Unit = {
+  n = n + 1
+}
+
+fn bump_twice(mut n: Int) -> Unit = {
+  bump(n)
+  bump(n)
+}
+
+fn bump_float(mut x: Float) -> Unit = {
+  x = x + 1.5
+}
+
+fn flip(mut b: Bool) -> Unit = {
+  b = not b
+}
+
+fn next(mut n: Int) -> Int = {
+  n = n + 1
+  n * 10
+}
+
+fn add_to(mut n: Int, v: Int) -> Unit = {
+  n = n * 10 + v
+}
+
+fn two(mut a: Int, mut b: Int) -> Unit = {
+  a = a + 1
+  b = b + 10
+}
+
+fn push_count(mut xs: List[Int], mut n: Int) -> Unit = {
+  list.push(xs, n)
+  n = n + 1
+}
+
+fn stops(mut n: Int, stop: Bool) -> Int = {
+  n = n + 1
+  guard not stop else -1
+  n = n + 10
+  n
+}
+
+fn fails(mut n: Int, bad: Bool) -> Int! = {
+  n = n + 1
+  guard not bad else err("bad")
+  ok(n)
+}
+
+fn fails_list(mut xs: List[Int], bad: Bool) -> Int! = {
+  list.push(xs, 1)
+  guard not bad else err("bad")
+  ok(list.len(xs))
+}
+
+test "Int, Float and Bool, and a nested pass" {
+  count = 1
+  bump(count)
+  bump_twice(count)
+  bump_float(ratio)
+  flip(flag)
+  bump(hidden)
+  bump(shared)
+  assert_eq((count, ratio, flag), (4, 2.5, true))
+  assert_eq((hidden, shared), (2, 2))
+}
+
+fn i8_up(mut n: Int8) -> Unit = {
+  n = n + 1
+}
+
+fn i32_up(mut n: Int32) -> Unit = {
+  n = n + 1
+}
+
+fn u8_up(mut n: UInt8) -> Unit = {
+  n = n + 1
+}
+
+fn u64_up(mut n: UInt64) -> Unit = {
+  n = n + 1
+}
+
+fn f32_up(mut n: Float32) -> Unit = {
+  n = n + 1.5
+}
+
+test "the sized numbers" {
+  i8_up(i8)
+  i32_up(i32)
+  u8_up(u8)
+  u64_up(u64)
+  f32_up(f32)
+  assert_eq("${i8} ${i32} ${u8} ${u64} ${f32}", "2 2 2 2 3")
+}
+
+test "a call that also returns a value, in an expression" {
+  count = 1
+  assert_eq(next(count), 20)
+  assert_eq(count, 2)
+  assert_eq(next(count) + next(count), 70)
+  assert_eq(count + next(count) + count, 59)
+  add_to(count, next(count))
+  assert_eq(count, 120)
+}
+
+test "a guard that returns after the write" {
+  count = 1
+  assert_eq(stops(count, true), -1)
+  assert_eq(count, 2)
+  assert_eq(stops(count, false), 13)
+  assert_eq(count, 13)
+}
+
+fn raises_after() -> Int! = {
+  let a = fails(count, false)!
+  let b = fails(count, true)!
+  ok(a + b)
+}
+
+fn raises_list() -> Int! = {
+  let a = fails_list(items, false)!
+  let b = fails_list(items, true)!
+  ok(a + b)
+}
+
+test "a write before an err, kept whether the err is caught or propagated" {
+  count = 1
+  assert_eq(fails(count, true), err("bad"))
+  assert_eq(count, 2)
+  assert_eq(raises_after(), err("bad"))
+  assert_eq(count, 4)
+  items = []
+  assert_eq(raises_list(), err("bad"))
+  assert_eq(items, [1, 1])
+}
+
+fn reads_while_held(mut n: Int) -> Int = {
+  n = n + 1
+  count * 100 + n
+}
+
+fn writes_while_held(mut n: Int) -> Int = {
+  count = 50
+  n = n + 1
+  count * 100 + n
+}
+
+test "the callee reads and writes the variable it was given" {
+  count = 1
+  assert_eq(reads_while_held(count), 102)
+  assert_eq(count, 2)
+  assert_eq(writes_while_held(count), 5003)
+  assert_eq(count, 3)
+}
+
+test "two variables, and one beside a list" {
+  count = 1
+  shared = 1
+  two(count, shared)
+  assert_eq((count, shared), (2, 11))
+  items = []
+  push_count(items, count)
+  push_count(items, count)
+  assert_eq((items, count), ([2, 3], 4))
+}
+
+test "a field and a tuple slot" {
+  bump(rec.n)
+  bump_float(rec.f)
+  bump(rec.t.1)
+  two(rec.n, rec.t.0)
+  assert_eq((rec.n, rec.f, rec.t), (3, 2.5, (11, 3)))
+  bump(pair.0)
+  flip(pair.1)
+  assert_eq(pair, (2, false))
+  bump_twice(wrap.k)
+  bump(wrap.r.n)
+  bump(wrap.r.t.0)
+  assert_eq((wrap.k, wrap.r.n, wrap.r.t), (6, 2, (2, 2)))
+}
+
+test "an assignment whose value calls it" {
+  count = 1
+  count = count + next(count)
+  assert_eq(count, 21)
+  items = [1, 2]
+  items[0] = next(count)
+  items[1] = items[1] + next(count)
+  assert_eq((items, count), ([220, 232], 23))
+}
+
+test "from a closure" {
+  count = 1
+  let f = () => { bump(count) }
+  f()
+  f()
+  let seen = list.map([1, 2], (x) => {
+    bump(count)
+    count + x
+  })
+  assert_eq((count, seen), (5, [5, 7]))
+}
+
+test "a local a closure shares" {
+  var n = 1
+  var x = 1.0
+  var b = false
+  let f = () => {
+    bump(n)
+    bump_float(x)
+    flip(b)
+  }
+  f()
+  bump(n)
+  assert_eq((n, x, b), (3, 2.5, true))
+  let g = () => next(n)
+  add_to(n, g())
+  assert_eq(n, 80)
+}
+
+test "a local a closure shares, written before the closure's err" {
+  var n = 1
+  let f: effect (Int) -> Int = (k) => {
+    var own = k
+    let a = fails(own, false)!
+    let b = fails(n, true)!
+    a + b
+  }
+  assert_eq(f(5), err("bad"))
+  assert_eq(n, 2)
+}

@@ -1,60 +1,3 @@
-// kv_core (ADR-0020 §4, ADR-0040, #2699): the key-value store behind `kv`,
-// ONE source for two consumers —
-//
-// - runtime/rs/src/kv.rs `include!`s this file verbatim and keeps one
-//   `AlmideKvTables` for the whole process, so every worker thread of
-//   `http.serve` reads and writes the same stores;
-// - almide-wasm-run links this crate and keeps one table per run for the
-//   embedded host's kv ops (dropped with the run, as a native process's is at
-//   exit).
-//
-// Both reach it through ONE entry, `AlmideKvTables::call`, with the operands
-// stdlib/kv.almd builds: the handle's limits, the store's id and the key in
-// one text, the value in the other. So the two hosts answer by the same code
-// from the same bytes.
-//
-// EVERY STORE IS BOUNDED (ADR-0040 D1). A write is held to the limits of the
-// handle it came through (`AlmideKvLimits`: how many keys, how long a key and
-// a value, how many bytes in all, how long an entry lives), and a write that
-// would pass one is refused with an err and changes nothing. So a store that
-// takes its keys from requests cannot grow without end, whatever the
-// requests are. An entry past its time is absent to every read and is
-// dropped before a store is called full.
-//
-// A key is updated in two steps, so that the function an update applies runs
-// in the program and never under a lock of this file: `begin` takes the key
-// and answers its value, and the taker's `commit` stores the result and gives
-// the key back. While a key is taken, a `get` still answers the value stored
-// (the update shows with its write), and another thread's write or `begin`
-// waits. That makes an update linearizable per key with its function called
-// exactly once: N threads each adding 1 leave N.
-//
-// AN UPDATE THAT NEVER COMES BACK IS BOUNDED TOO. An update of an absent key
-// holds a cell with no value until it commits, and one whose function aborted
-// under a contained handler never does. Such a cell is no stored key, so
-// `max_keys` and `max_bytes` do not see it; left alone, a request that names a
-// new key and aborts its update would leave one behind each time. So a store
-// holds at most `max_keys` of them: at that number the ones whose hold ran out
-// are dropped (their update is over, as far as the store can tell), and an
-// update of one more absent key is refused if none did.
-//
-// THE WAIT IS BOUNDED (ADR-0040 D4). A key is held for at most the taker's
-// `max_update_ms`. Past that, the next writer takes it over, and the late
-// `commit` of the thread that held it is refused: its update never happened,
-// as far as the store can tell. So an update whose function runs away costs
-// its own request, and every other writer of the key goes on within the
-// hold.
-//
-// A thread never waits while it holds a key: the function between `begin`
-// and `commit` is pure, so it cannot reach this store. A thread that takes a
-// key it still holds is resuming after an update it gave up half way (its
-// function aborted inside an `http.serve` handler, #4203).
-//
-// Every err text is fixed: none names a store, a key or a value, so an err
-// that reaches a log or a response carries nothing a request chose.
-//
-// Splice discipline (lib.rs): no `crate::` paths, no `mod`, no `use` lines.
-
 pub const ALMIDE_KV_ERR_KEY: &str = "kv: the key is longer than the store's max_key_bytes";
 pub const ALMIDE_KV_ERR_VALUE: &str = "kv: the value is longer than the store's max_value_bytes";
 pub const ALMIDE_KV_ERR_KEYS: &str = "kv: the store is full (max_keys)";
@@ -123,8 +66,6 @@ pub enum AlmideKvOp {
     Commit,
 }
 
-/// One key: the value stored (none = absent), when it stops being there, and
-/// the thread updating it with the time its hold runs out.
 struct AlmideKvCell {
     value: Option<String>,
     expires: Option<std::time::Instant>,
@@ -132,7 +73,6 @@ struct AlmideKvCell {
 }
 
 impl AlmideKvCell {
-    /// The value a reader gets at `now`: none once the entry's time is over.
     fn live(&self, now: std::time::Instant) -> Option<&String> {
         match self.expires {
             Some(at) if at <= now => None,
@@ -141,18 +81,14 @@ impl AlmideKvCell {
     }
 }
 
-/// One store's keys, and what its stored entries add up to.
 #[derive(Default)]
 struct AlmideKvKeys {
     cells: std::collections::BTreeMap<String, AlmideKvCell>,
-    /// How many cells hold a value (expired ones included until dropped).
     stored: usize,
-    /// The bytes of those cells' keys and values.
     bytes: usize,
 }
 
 impl AlmideKvKeys {
-    /// Drops the value of `key`, keeping the cell while a thread holds it.
     fn clear(&mut self, key: &str) {
         let Some(cell) = self.cells.get_mut(key) else { return };
         if let Some(old) = cell.value.take() {
@@ -165,7 +101,6 @@ impl AlmideKvKeys {
         }
     }
 
-    /// Drops every entry whose time is over at `now`.
     fn sweep(&mut self, now: std::time::Instant) {
         let over: std::vec::Vec<String> =
             self.cells.iter().filter(|(_, c)| c.value.is_some() && c.live(now).is_none()).map(|(k, _)| k.clone()).collect();
@@ -174,8 +109,6 @@ impl AlmideKvKeys {
         }
     }
 
-    /// Why `value` cannot be stored at `key` under `limits`, or none. A full
-    /// store first drops what has expired.
     fn refusal(&mut self, key: &str, value: &str, limits: &AlmideKvLimits, now: std::time::Instant) -> Option<&'static str> {
         if key.len() > limits.max_key_bytes {
             return Some(ALMIDE_KV_ERR_KEY);
@@ -200,8 +133,6 @@ impl AlmideKvKeys {
         full(self)
     }
 
-    /// Stores `value` at `key`, already admitted by [`Self::refusal`], and
-    /// gives the key back.
     fn store(&mut self, key: &str, value: &str, limits: &AlmideKvLimits, now: std::time::Instant) {
         let expires = limits.ttl.and_then(|ttl| now.checked_add(ttl));
         match self.cells.get_mut(key) {
@@ -225,7 +156,6 @@ impl AlmideKvKeys {
         }
     }
 
-    /// Gives `key` back; with `remove`, its value goes too.
     fn release(&mut self, key: &str, remove: bool) {
         let Some(cell) = self.cells.get_mut(key) else { return };
         cell.updating = None;
@@ -234,28 +164,19 @@ impl AlmideKvKeys {
         }
     }
 
-    /// How many cells hold no value: absent keys an update took and has not
-    /// given back.
     fn held(&self) -> usize {
         self.cells.len() - self.stored
     }
 
-    /// Drops every cell with no value whose hold ran out at `now`: updates
-    /// of absent keys that never came back. A commit that arrives after this
-    /// finds the key no longer held and is refused.
     fn sweep_holds(&mut self, now: std::time::Instant) {
         self.cells.retain(|_, c| c.value.is_some() || c.updating.is_some_and(|(_, until)| until > now));
     }
 
-    /// Whether `me` still holds `key`: false once another writer took it
-    /// over.
     fn holds(&self, key: &str, me: std::thread::ThreadId) -> bool {
         self.cells.get(key).and_then(|c| c.updating).is_some_and(|(by, _)| by == me)
     }
 }
 
-/// One store: its keys behind one lock, and the signal that a key of it was
-/// given back.
 #[derive(Default)]
 struct AlmideKvStore {
     keys: std::sync::Mutex<AlmideKvKeys>,
@@ -267,8 +188,6 @@ impl AlmideKvStore {
         self.keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The store's keys once no other thread holds `key`. The wait ends when
-    /// the holder gives the key back or its hold runs out.
     fn wait_free(&self, key: &str, me: std::thread::ThreadId) -> std::sync::MutexGuard<'_, AlmideKvKeys> {
         let mut keys = self.lock();
         loop {
@@ -393,7 +312,6 @@ impl AlmideKvTables {
         if keys.cells.get(key).is_some_and(|c| c.value.is_some() && c.live(now).is_none()) {
             keys.clear(key);
         }
-        // A hold too long for the clock to name is one that never runs out.
         let far = std::time::Duration::from_secs(60 * 60 * 24 * 365);
         let until = now.checked_add(limits.hold).or_else(|| now.checked_add(far)).unwrap_or(now);
         match keys.cells.get_mut(key) {

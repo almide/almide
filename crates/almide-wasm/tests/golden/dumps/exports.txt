@@ -254,22 +254,22 @@ code locals=[]
 code locals=[]
   Unreachable
   End
-code locals=[3xI32,1xI64,1xF64,24xI32,16xI64,8xF64,8xI32]
+code locals=[]
   LocalGet { local_index: 0 }
   I64Const { value: 2 }
   I64Mul
   End
-code locals=[3xI32,1xI64,1xF64,24xI32,16xI64,8xF64,8xI32]
+code locals=[]
   LocalGet { local_index: 0 }
   I64Const { value: 1 }
   I64Add
   End
-code locals=[3xI32,1xI64,1xF64,24xI32,16xI64,8xF64,8xI32]
+code locals=[]
   LocalGet { local_index: 0 }
   I64Const { value: 3 }
   I64Add
   End
-code locals=[3xI32,1xI64,1xF64,24xI32,16xI64,8xF64,8xI32]
+code locals=[]
   I64Const { value: 1 }
   I64Const { value: 3 }
   I64Add

@@ -1,32 +1,3 @@
-//! The public stdlib surface whose Almide body lives in a BUNDLED module.
-//!
-//! `stdlib_pool` lowers the self-host REGISTRY sources only, so a public fn
-//! the stdlib writes in its bundled module (`stdlib/int.almd`'s `int.pow`,
-//! `stdlib/float.almd`'s `float.from`) has no lowered body here, and every
-//! fixture that calls one abstained with `<m>.<f>: no lowered body`. The
-//! removal of the off-target spellings (`int.to_float`, `float.to_int`, the
-//! sized `to_*` / `from_*` cells, `math.pow`, `int.bits_to_float`, …) moved
-//! their callers onto exactly this surface.
-//!
-//! Each arm below is the bundled body, step for step:
-//!
-//! - a THIN WRAPPER over a registry body (`int.pow` = `math.__pow`) forwards
-//!   to that body through the ordinary module dispatch, so the vote is still
-//!   the linked self-hosted definition;
-//! - a body with its own logic (`int.parse_radix`, the `bytes.get_*` window
-//!   check, `list.binary_search`'s branchless loop) is restated over `Value`s
-//!   with the source line it mirrors;
-//! - the `<T>.from` family is generic over its `Numeric` source and reads the
-//!   source through the protocol pivots (`__int_exact`, `__trunc`, `__int_sat`,
-//!   `__to_float`, …) — a call the pool cannot lower without monomorphizing.
-//!   The pivot is picked here by the argument's STATIC type, the same choice
-//!   mono makes for the backends, and each pivot is its declaring module's
-//!   one-liner (`stdlib/<type>.almd`, "Numeric / Integer requirements").
-//!
-//! Nothing here touches process state: the only host read is the wall clock
-//! (`datetime.now_ms`), the same clock the prim floor serves to
-//! `prim.clock_time_get`.
-
 use std::rc::Rc;
 
 use almide_base::intern::{sym, Sym};
@@ -36,16 +7,10 @@ use almide_lang::types::Ty;
 use crate::value::Value;
 use crate::{Flow, Interpreter};
 
-/// 2^63 and 2^64 as f64 — the bounds the stdlib pivots compare against
-/// (`9223372036854775808.0`, `18446744073709551616.0`).
 const TWO63: f64 = 9223372036854775808.0;
 const TWO64: f64 = 18446744073709551616.0;
 
 impl<'a> Interpreter<'a> {
-    /// `<T>.from` / `from_checked` / `from_saturating` / `from_wrapping` with
-    /// a numeric target `T`: the generic body, its pivots chosen by the
-    /// argument's static type. `None` = not one of these calls (or a source
-    /// shape this does not read) — the caller dispatches as before.
     pub(crate) fn eval_numeric_carrier(
         &mut self,
         module: Sym,
@@ -66,9 +31,6 @@ impl<'a> Interpreter<'a> {
         Some(flow)
     }
 
-    /// A public bundled-module fn with no lowered body, answered from its
-    /// bundled definition. `None` = not one of them; the caller keeps the
-    /// `no lowered body` abstain.
     pub(crate) fn eval_bundled_surface(&mut self, module: Sym, func: Sym, args: &[Value]) -> Option<Flow> {
         let f = func.as_str();
         match module.as_str() {
@@ -87,15 +49,12 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// A thin wrapper's one call, through the same module dispatch a
-    /// fixture-spelled call of the internal name takes.
     pub(crate) fn forward(&mut self, module: &str, func: &str, args: &[Value]) -> Flow {
         self.dispatch_module_resolved(sym(module), sym(func), args.to_vec())
     }
 
     fn surface_int(&mut self, f: &str, args: &[Value]) -> Option<Flow> {
         match f {
-            // `fn pow(base: Int, exp: Int) -> Int = math.__pow(base, exp)`
             "pow" if args.len() == 2 => Some(self.forward("math", "__pow", args)),
             "wrap" => {
                 let (Some(Value::Int(x)), Some(Value::Int(bits))) = (args.first(), args.get(1)) else {
@@ -113,8 +72,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `int.wrap` (stdlib/int.almd): `bits <= 0` aborts, `bits >= 64` keeps
-    /// x, else `int.band(x, int.bnot(int.bshl(-1, bits)))`.
     fn int_wrap(&mut self, x: i64, bits: i64) -> Flow {
         if bits <= 0 {
             return self.panic_flow("wrap width must be positive".to_string());
@@ -125,10 +82,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Int(x & !((-1i64) << bits)))
     }
 
-    /// `int.parse_radix` (stdlib/int.almd) with its local helpers
-    /// `check_radix`, `strip_radix_prefix`, `accumulate_negative` and
-    /// `accumulate_digits`: the digits are accumulated as a non-positive
-    /// value so `min_value` is reachable.
     fn int_parse_radix(&mut self, s: &str, radix: i64) -> Flow {
         if !(2..=36).contains(&radix) {
             return self.panic_flow(format!("radix must be in 2..36, got {radix}"));
@@ -172,20 +125,14 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `float.*` and `float64.*` (the same f64 carrier).
     fn surface_float(&mut self, f: &str, args: &[Value]) -> Option<Flow> {
         match f {
-            // `fn pow(base: Float, exp: Float) -> Float = math.__fpow(base, exp)`
             "pow" if args.len() == 2 => Some(self.forward("math", "__fpow", args)),
-            // `fn from_bits(bits: Int) -> Float = int.__bits_to_float(bits)`
-            // (float64's adds an identity `float.__to_float64`).
             "from_bits" if args.len() == 1 => Some(self.forward("int", "__bits_to_float", args)),
             _ => None,
         }
     }
 
-    /// `float32.from_bits(bits) = float.__raw_to_float32(int.__bits_to_f32(bits))`:
-    /// the widened f32 the second step narrows back without rounding.
     fn surface_float32(&mut self, f: &str, args: &[Value]) -> Option<Flow> {
         match f {
             "from_bits" if args.len() == 1 => Some(match self.forward("int", "__bits_to_f32", args) {
@@ -196,16 +143,11 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `list.binary_search(xs, target) = list.binary_search_by(xs, target, (x) => x)`:
-    /// the branchless loop of `binary_search_by`, ordered by `__key_order`
-    /// (equal is 0, else `list.sort`'s order).
     fn surface_list(&mut self, f: &str, args: &[Value]) -> Option<Flow> {
         match f {
             "binary_search" if args.len() == 2 => {
                 let items = args.first()?.as_iter_items()?;
                 let target = args.get(1)?;
-                // `__key_order`'s order is `list.sort`'s, a protocol-ordered
-                // record's `compare` included (C-456).
                 let found = self.with_total_order(|order| {
                     let key_order = |e: &Value| -> i64 {
                         if e == target {
@@ -239,11 +181,6 @@ impl<'a> Interpreter<'a> {
         Flow::Abort(msg)
     }
 
-    /// An arithmetic operator over Matrix operands, as the backends lower it
-    /// (`almide-mir` `matrix_binop_rewrite`): both Matrix → `matrix.__add` /
-    /// `__sub` / `__mul` / `__div`; one Matrix and a scalar (`ScaleMatrix`) →
-    /// `matrix.scale(m, k)` with the Matrix first and an Int `k` converted
-    /// (`int.__raw_to_float`). `None` = not a Matrix operator.
     pub(crate) fn eval_matrix_binop(
         &mut self,
         op: BinOp,
@@ -278,26 +215,16 @@ impl<'a> Interpreter<'a> {
     }
 }
 
-/// A Matrix-typed operand, bare or applied (`Matrix[Float]`).
 pub(crate) fn is_matrix_ty(t: &Ty) -> bool {
     matches!(t, Ty::Matrix)
         || matches!(t, Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Matrix, _))
 }
 
-// ── the `<T>.from` family ───────────────────────────────────────────
-
-/// A numeric source value, read through its STATIC type: the interp carries
-/// every integer in one i64 (a UInt64 as its bit pattern) and every float in
-/// one f64 (a Float32 widened, exactly).
 #[derive(Clone, Copy)]
 enum Num {
-    /// Int, Int8..Int64, UInt8..UInt32 — the value itself.
     Signed(i64),
-    /// UInt64 — the u64 its slot's bits spell.
     U64(u64),
-    /// Float / Float64.
     Float(f64),
-    /// Float32, widened.
     F32(f64),
 }
 
@@ -316,14 +243,10 @@ impl Num {
     }
 }
 
-/// The numeric carrier a module names.
 #[derive(Clone, Copy)]
 enum Target {
-    /// An integer carrier other than UInt64: its type name, range, width and
-    /// signedness.
     Int { ty: &'static str, lo: i64, hi: i64, bits: u32, signed: bool },
     UInt64,
-    /// Float and Float64 — one f64.
     Float,
     Float32,
 }
@@ -349,13 +272,9 @@ fn target_of(module: &str) -> Option<Target> {
 
 #[derive(Clone, Copy)]
 enum CarrierOp {
-    /// `from`: toward zero; NaN, an infinity or out of range aborts.
     Plain,
-    /// `from_checked`: some only when the target holds x exactly.
     Checked,
-    /// `from_saturating`: toward zero, clamped; NaN is 0.
     Saturating,
-    /// `from_wrapping` (Integer sources): the low bits.
     Wrapping,
 }
 
@@ -377,8 +296,6 @@ fn out_of_range(module: &str, ty: &str) -> Flow {
     Flow::Abort(format!("{module}.from: the value is not a number in the range of {ty}"))
 }
 
-/// One cell of the family. `None` = a cell the stdlib does not declare (a
-/// float target's `from_saturating`, a float source's `from_wrapping`).
 fn carrier(module: &str, target: Target, op: CarrierOp, x: Num) -> Option<Flow> {
     Some(match (target, op) {
         (Target::Int { ty, lo, hi, .. }, CarrierOp::Plain) => {
@@ -409,8 +326,6 @@ fn carrier(module: &str, target: Target, op: CarrierOp, x: Num) -> Option<Flow> 
     })
 }
 
-/// `__trunc`: the identity on integers, `float.trunc` / `float32.trunc`
-/// (toward zero, exact) on floats.
 fn trunc(x: Num) -> Num {
     match x {
         Num::Float(f) => Num::Float(f.trunc()),
@@ -419,8 +334,6 @@ fn trunc(x: Num) -> Num {
     }
 }
 
-/// `__int_exact`: Int's `some(x)`, UInt64's `int.__from_uint64_checked`, and
-/// `float.__int_exact` (an integral value in -2^63..2^63) for the floats.
 fn int_exact(x: Num) -> Option<i64> {
     match x {
         Num::Signed(n) => Some(n),
@@ -429,8 +342,6 @@ fn int_exact(x: Num) -> Option<i64> {
     }
 }
 
-/// `__uint64_exact`: `int.__to_uint64_checked` (none below 0), UInt64's
-/// `some(x)`, and `float.__uint64_exact` (an integral value in 0..2^64).
 fn u64_exact(x: Num) -> Option<u64> {
     match x {
         Num::Signed(n) => u64::try_from(n).ok(),
@@ -439,8 +350,6 @@ fn u64_exact(x: Num) -> Option<u64> {
     }
 }
 
-/// `__int_sat`: the integer itself (UInt64 clamped to 2^63-1), and
-/// `float.__int_sat` — NaN is 0, the bounds saturate, else toward zero.
 fn int_sat(x: Num) -> i64 {
     match x {
         Num::Signed(n) => n,
@@ -459,8 +368,6 @@ fn int_sat(x: Num) -> i64 {
     }
 }
 
-/// `__uint64_sat`: `int.__to_uint64_saturating` (below 0 is 0), UInt64
-/// itself, and `float.__to_uint64` (Rust's saturating `as u64`, NaN 0).
 fn u64_sat(x: Num) -> u64 {
     match x {
         Num::Signed(n) => u64::try_from(n).unwrap_or(0),
@@ -469,7 +376,6 @@ fn u64_sat(x: Num) -> u64 {
     }
 }
 
-/// `__bits64` of an Integer source: its two's-complement 64 bits.
 fn bits64(x: Num) -> Option<i64> {
     match x {
         Num::Signed(n) => Some(n),
@@ -478,8 +384,6 @@ fn bits64(x: Num) -> Option<i64> {
     }
 }
 
-/// The sized `from_wrapping` bodies: `int.wrap(b, w)`, then the signed
-/// reading `if u >= 2^(w-1) then u - 2^w else u` for a signed target.
 fn wrap_to(b: i64, bits: u32, signed: bool) -> i64 {
     if bits >= 64 {
         return b;
@@ -492,9 +396,6 @@ fn wrap_to(b: i64, bits: u32, signed: bool) -> i64 {
     }
 }
 
-/// `uint64.__to_float64`: the lower half through the signed pivot; the upper
-/// half as `hf + hf + (x % 2)` with `hf` the f64 of `x / 2` — the body's own
-/// steps, roundings included.
 fn u64_to_f64(u: u64) -> f64 {
     if (u as i64) >= 0 {
         (u as i64) as f64
@@ -504,7 +405,6 @@ fn u64_to_f64(u: u64) -> f64 {
     }
 }
 
-/// `uint64.__raw_to_float32`: the same split, narrowed to f32 at the end.
 fn u64_to_f32(u: u64) -> f64 {
     if (u as i64) >= 0 {
         ((u as i64) as f32) as f64
@@ -514,7 +414,6 @@ fn u64_to_f32(u: u64) -> f64 {
     }
 }
 
-/// `__to_float`: `int.__raw_to_float`, `uint64.__to_float64`, or the float.
 fn to_f64(x: Num) -> f64 {
     match x {
         Num::Signed(n) => n as f64,
@@ -523,8 +422,6 @@ fn to_f64(x: Num) -> f64 {
     }
 }
 
-/// `__to_float_exact`: Int's round trip below 2^63, UInt64's round trip
-/// through `float.__uint64_exact`, a float's `none` for NaN only.
 fn f64_exact(x: Num) -> Option<f64> {
     match x {
         Num::Signed(n) => {
@@ -539,8 +436,6 @@ fn f64_exact(x: Num) -> Option<f64> {
     }
 }
 
-/// `__to_float32`: `int.__raw_to_float32` (`as f32`), `uint64.__raw_to_float32`,
-/// `float.__raw_to_float32`, Float32 itself.
 fn to_f32(x: Num) -> f64 {
     match x {
         Num::Signed(n) => (n as f32) as f64,
@@ -550,9 +445,6 @@ fn to_f32(x: Num) -> f64 {
     }
 }
 
-/// `__to_float32_exact`: `int.__to_float32_checked` (the widened read-back
-/// at or past 2^63 is none), UInt64's round trip, `float.__to_float32_checked`
-/// (NaN and ±inf are none), and Float32's `none` for NaN only.
 fn f32_exact(x: Num) -> Option<f64> {
     match x {
         Num::Signed(n) => {
@@ -571,9 +463,6 @@ fn f32_exact(x: Num) -> Option<f64> {
     }
 }
 
-// ── int.parse_radix's helpers ───────────────────────────────────────
-
-/// `prefix_radix`: the radix a `0x` / `0o` / `0b` letter names, any case.
 fn prefix_radix(b: u8) -> i64 {
     match b {
         b'x' | b'X' => 16,
@@ -583,7 +472,6 @@ fn prefix_radix(b: u8) -> i64 {
     }
 }
 
-/// `digit_value`: an ASCII digit or letter, any case; 99 for any other byte.
 fn digit_value(b: u8) -> i64 {
     match b {
         b'0'..=b'9' => (b - b'0') as i64,
@@ -593,10 +481,6 @@ fn digit_value(b: u8) -> i64 {
     }
 }
 
-// ── the value-only arms ─────────────────────────────────────────────
-
-/// `string.from_codepoint(n)`: none outside the Unicode scalar values, else
-/// the one-char string `string.__from_codepoint` encodes.
 fn surface_string(f: &str, args: &[Value]) -> Option<Flow> {
     match (f, args) {
         ("from_codepoint", [Value::Int(n)]) => {
@@ -612,9 +496,6 @@ fn surface_string(f: &str, args: &[Value]) -> Option<Flow> {
     }
 }
 
-/// `datetime.now_ms()`: wall-clock milliseconds since the Unix epoch — the
-/// real host clock, as the prim floor serves `prim.clock_time_get` (a
-/// fixture can only print relations between reads).
 fn surface_datetime(f: &str, args: &[Value]) -> Option<Flow> {
     match (f, args) {
         ("now_ms", []) => {
@@ -628,14 +509,7 @@ fn surface_datetime(f: &str, args: &[Value]) -> Option<Flow> {
     }
 }
 
-/// `io.stdin()` / `io.stdout()` / `io.stderr()`: `Stdin(0)` / `Stdout(1)` /
-/// `Stderr(2)`, `mod type`s over Int that both backends erase to the Int.
 impl<'a> Interpreter<'a> {
-    /// `io.stdin` / `stdout` / `stderr` mint the handle (its `mod type` is an
-    /// Int newtype); `io.print` / `io.eprint` are the text shortcuts, written
-    /// to the run's captured stream exactly as the `print` / `eprint`
-    /// builtins write it (`dispatch.rs::eval_builtin_print`) — the captured
-    /// buffers are interpreter state, never the process's own streams.
     fn surface_io(&mut self, f: &str, args: &[Value]) -> Option<Flow> {
         if let ("print" | "eprint", [Value::Str(s)]) = (f, args) {
             let stream = if f == "print" { &mut self.stdout } else { &mut self.stderr };
@@ -654,14 +528,6 @@ impl<'a> Interpreter<'a> {
         Some(Flow::val(Value::Int(fd)))
     }
 
-    /// `io.write(h, data)` on a standard stream: `write[H: Write]` is
-    /// `h.__self_write(data)`, and `Stdout` / `Stderr` answer it with
-    /// `io.__write_stdout` / `io.__write_stderr` and `ok(())`
-    /// (stdlib/io.almd). The handle is told by its STATIC type — every `Write`
-    /// handle is an Int newtype, so the value cannot say which stream it is.
-    /// `None` = not this call; a handle of another module keeps its abstain.
-    /// The captured streams are text, so bytes that are not UTF-8 abstain by
-    /// name instead of voting a lossy rendering.
     pub(crate) fn eval_io_stream_write(&mut self, module: Sym, func: Sym, args: &[IrExpr], evaled: &[Value]) -> Option<Flow> {
         if module.as_str() != "io" || func.as_str() != "write" {
             return None;
@@ -682,8 +548,6 @@ impl<'a> Interpreter<'a> {
     }
 }
 
-/// `type Deque[A] = { front: List[A], back: List[A] }` and the readers that
-/// build or read it whole (stdlib/deque.almd).
 fn surface_deque(f: &str, args: &[Value]) -> Option<Flow> {
     let deque = |front: Vec<Value>, back: Vec<Value>| Value::Record {
         name: Some(sym("Deque")),
@@ -715,8 +579,6 @@ fn surface_deque(f: &str, args: &[Value]) -> Option<Flow> {
     }))
 }
 
-/// A `bytes.get_<k><bits>[_<le|be>]` / `next_…` layout: width in bytes,
-/// big-endian, the scalar kind.
 #[derive(Clone, Copy)]
 struct ReadEnc {
     width: usize,
@@ -724,9 +586,6 @@ struct ReadEnc {
     kind: u8,
 }
 
-/// `u16_le`, `i32_be`, `f64_le`, `u8`, `i8`: a 1-byte scalar carries no
-/// order, a wider one must; f16 is not read here (its decode is the body's
-/// own `__read_f16_*` arithmetic).
 fn read_enc(suffix: &str) -> Option<ReadEnc> {
     let (kind_bits, big_endian) = match suffix.rsplit_once('_') {
         Some((k, "le")) => (k, Some(false)),
@@ -757,8 +616,6 @@ fn read_enc(suffix: &str) -> Option<ReadEnc> {
     }
 }
 
-/// The octets of a Bytes value, `None` when it is not one (a block address
-/// inside the pool tier is not decoded here).
 fn octets(v: &Value) -> Option<Vec<u8>> {
     let Value::List(xs) = v else { return None };
     xs.iter()
@@ -769,8 +626,6 @@ fn octets(v: &Value) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// `get_<enc>(b, pos)`: `if fits(b, pos, w) then some(__read_<enc>(b, pos)) else none`,
-/// `fits` being `pos >= 0 and pos <= bytes.len(b) - w`.
 fn read_at(b: &[u8], pos: i64, enc: ReadEnc) -> Option<Value> {
     let w = enc.width;
     if !(0..=b.len() as i64 - w as i64).contains(&pos) {
@@ -794,10 +649,6 @@ fn read_at(b: &[u8], pos: i64, enc: ReadEnc) -> Option<Value> {
     })
 }
 
-/// The `bytes` readers: `get_<enc>` (an Option), `next_<enc>` (that Option
-/// and the position, advanced by the width only when something was read),
-/// and `next_bytes(b, pos, n)` — `__take_at`'s window swapped into
-/// `(Bytes?, next)`.
 fn surface_bytes(f: &str, args: &[Value]) -> Option<Flow> {
     if f == "next_bytes" {
         let [b, Value::Int(pos), Value::Int(n)] = args else { return None };

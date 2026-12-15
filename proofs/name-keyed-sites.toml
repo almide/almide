@@ -156,11 +156,6 @@ class = "legacy"
 names = 3
 
 [[site]]
-id = "crates/almide-codegen/src/runtime_crates.rs::RUNTIME_MODULE_CRATES::table"
-class = "legacy"
-names = 2
-
-[[site]]
 id = "crates/almide-codegen/src/walker/expressions.rs::render_expr_index_access::table"
 class = "legacy"
 names = 2
@@ -274,11 +269,6 @@ class = "legacy"
 names = 38
 
 [[site]]
-id = "crates/almide-frontend/src/stdlib.rs::MODULE_DESCRIPTIONS::table"
-class = "legacy"
-names = 50
-
-[[site]]
 id = "crates/almide-frontend/src/stdlib.rs::comparison_operator_of::or-pattern"
 class = "legacy"
 names = 4
@@ -379,11 +369,6 @@ class = "legacy"
 names = 5
 
 [[site]]
-id = "crates/almide-ir/src/effect.rs::STDLIB_MODULE_EFFECTS::table"
-class = "legacy"
-names = 50
-
-[[site]]
 id = "crates/almide-ir/src/fusion.rs::TOTAL_MODULES::table"
 class = "legacy"
 names = 4
@@ -412,11 +397,6 @@ names = 55
 id = "crates/almide-mir/src/coown_names.rs::COOWN_SET_REPLACE::table"
 class = "legacy"
 names = 6
-
-[[site]]
-id = "crates/almide-mir/src/host_ops.rs::CAP_MODULES::table"
-class = "legacy"
-names = 15
 
 [[site]]
 id = "crates/almide-mir/src/lower/binds_p2_c.rs::seed_call_module_heap_read_shape::or-pattern"
@@ -671,7 +651,7 @@ names = 9
 [[site]]
 id = "crates/almide-mir/src/purity.rs::PURE_MODULES::table"
 class = "legacy"
-names = 137
+names = 102
 
 [[site]]
 id = "crates/almide-mir/src/render_native_shims.rs::SHIMS::table"
@@ -711,7 +691,7 @@ names = 46
 [[site]]
 id = "crates/almide-types/src/self_host_registry.rs::self_host_runtime::table"
 class = "legacy"
-names = 1218
+names = 1214
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::AUTO_IMPORT_BUNDLED::table"
@@ -719,19 +699,9 @@ class = "legacy"
 names = 25
 
 [[site]]
-id = "crates/almide-types/src/stdlib_info.rs::BUNDLED_MODULES::table"
-class = "legacy"
-names = 50
-
-[[site]]
 id = "crates/almide-types/src/stdlib_info.rs::RUNTIME_BACKED_TYPES::table"
 class = "legacy"
 names = 1
-
-[[site]]
-id = "crates/almide-types/src/stdlib_info.rs::STDLIB_MODULES::table"
-class = "legacy"
-names = 44
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::TIER1_ALWAYS_ACCESSIBLE::table"
@@ -1308,3 +1278,21 @@ id = "src/cli/js_host.rs::JS_RESERVED::table"
 class = "justified"
 names = 2
 why = "JS_RESERVED is ECMAScript's list of words a binding in module code cannot take (ReservedWord plus the strict-mode and module-goal words), not a group of stdlib functions: `new` and `null` only happen to spell stdlib names. The `.d.ts` the JS host writes declares each pub fn and its parameters as TypeScript bindings, and Almide admits these words as fn and parameter names, so the typings escape exactly them (#4943). The `.js` glue needs no table: its wrappers are `$`-named bindings exported under any name. tests/js_host_test.rs checks the escaped typings, and tsc accepts them."
+
+[[site]]
+id = "src/cli/repl.rs::run_wasm_fast::table"
+class = "justified"
+names = 2
+why = "The array is the argv of an `almide run <file> --target wasm` subprocess, not a group of stdlib functions: `run` is the subcommand and `wasm` the target, and they only happen to spell a stdlib function and, since #5125, the wasm module. No property of either is read from the list."
+
+[[site]]
+id = "src/cli/survive_legs.rs::contract_leg::table"
+class = "justified"
+names = 2
+why = "The array is the argv of an `almide run <fixture> --target wasm` subprocess for the wasm leg, not a group of stdlib functions: `run` is the subcommand and `wasm` the target, and they only happen to spell a stdlib function and, since #5125, the wasm module. No property of either is read from the list."
+
+[[site]]
+id = "crates/almide-wasm/src/fs_meta.rs::fs_result_file_stat::table"
+class = "justified"
+names = 2
+why = "The list names the fields of the fs.FileStat record (size, is_dir, is_file, modified, device, inode, modified_ns, changed_ns, #5133) whose slots the incumbent emitter fills from the stat host op's answer (OP_STAT); is_dir and is_file are field names that coincide with fs.is_dir and fs.is_file, not those functions. The record's declared layout is the authority: a renamed or dropped field makes the lookup refuse (`fs-stat-type:fields`), and spec/stdlib/fs_stat_test.almd reads the record's fields back on native and the wasm legs."

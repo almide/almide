@@ -1,12 +1,3 @@
-//! #3217 — a `for` over a list the fn owns, at that list's last use, moves
-//! its elements out instead of copying each one.
-//!
-//! `for x in xs { if f(x) then … }` with `f` taking its argument owned
-//! rendered `for x in xs.iter().cloned()` over an OWNED `xs: Vec<T>`: the
-//! caller copied the list to hand it over (`xs.clone()`) and the loop then
-//! copied every element again. The loop is `xs`'s last use, so it consumes
-//! it (`into_iter`) and each element moves into `f`. A list read after the
-//! loop is still iterated by copy.
 use std::process::Command;
 
 const SRC: &str = r#"fn count_hits(xs: List[String], f: (String) -> Bool) -> Int = {

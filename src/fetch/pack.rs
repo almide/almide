@@ -1,7 +1,3 @@
-//! A git packfile, read into objects whose ids are recomputed from their
-//! content: the commit a lock names is bound to every byte of its tree by
-//! hashing, not by trusting the remote's word.
-
 use std::collections::HashMap;
 
 /// The repository's hash function (protocol `object-format`).
@@ -87,13 +83,13 @@ impl Objects {
 /// or commit is far smaller than one. One byte past the per-file budget is
 /// still inflated, so a file just over it reaches the package format check,
 /// which names it; a larger object is refused here, before it is inflated.
-const MAX_OBJECT: usize = crate::package_tree::MAX_FILE_BYTES as usize + 1;
+pub const MAX_OBJECT: usize = crate::package_tree::MAX_FILE_BYTES as usize + 1;
 /// Inflated bytes of every object of one pack together.
-const MAX_INFLATED: usize = 2 * crate::package_tree::MAX_PACKAGE_BYTES as usize;
+pub const MAX_INFLATED: usize = 2 * crate::package_tree::MAX_PACKAGE_BYTES as usize;
 /// Objects one pack may hold: the package's files plus its trees and commit.
-const MAX_OBJECTS: usize = 4 * crate::package_tree::MAX_FILES;
+pub const MAX_OBJECTS: usize = 4 * crate::package_tree::MAX_FILES;
 /// Delta chain length.
-const MAX_CHAIN: usize = 1000;
+pub const MAX_CHAIN: usize = 1000;
 
 enum Raw {
     Full(Kind, Vec<u8>),
@@ -105,8 +101,6 @@ fn err<T>(what: impl Into<String>) -> Result<T, String> {
     Err(format!("the pack the remote sent is malformed: {}", what.into()))
 }
 
-/// Inflate one zlib stream of `size` bytes starting at `data[at..]`; returns
-/// the bytes and how much input it took.
 fn inflate(data: &[u8], at: usize, size: usize) -> Result<(Vec<u8>, usize), String> {
     use miniz_oxide::inflate::TINFLStatus;
     use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
@@ -116,10 +110,11 @@ fn inflate(data: &[u8], at: usize, size: usize) -> Result<(Vec<u8>, usize), Stri
             crate::package_tree::MAX_FILE_BYTES
         ));
     }
+    let Some(input) = data.get(at..) else { return err("truncated") };
     let mut out = vec![0u8; size];
     let mut d = DecompressorOxide::new();
     let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    let (status, used, written) = decompress(&mut d, &data[at..], &mut out, 0, flags);
+    let (status, used, written) = decompress(&mut d, input, &mut out, 0, flags);
     match status {
         TINFLStatus::Done if written == size => Ok((out, used)),
         TINFLStatus::Done => err(format!("an object inflated to {written} bytes, not the {size} its header says")),
@@ -141,7 +136,6 @@ fn varint_size(data: &[u8], mut at: usize, mut value: usize, mut shift: u32, mut
     Ok((value, at))
 }
 
-/// Apply a git delta to `base`.
 fn apply_delta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>, String> {
     let read_size = |at: &mut usize| -> Result<usize, String> {
         let (mut v, mut shift) = (0usize, 0u32);
@@ -275,8 +269,6 @@ pub fn read(data: &[u8], format: ObjectFormat) -> Result<Objects, String> {
     if at != body_end {
         return err("bytes after the last object");
     }
-    // Resolve deltas: repeat until nothing changes; a chain is bounded by
-    // the passes, and a cycle leaves objects unresolved.
     let index_of: HashMap<usize, usize> = raws.iter().enumerate().map(|(i, (s, _))| (*s, i)).collect();
     let mut done: Vec<Option<(Kind, Vec<u8>, Vec<u8>)>> = vec![None; raws.len()];
     let mut by_id_idx: HashMap<Vec<u8>, usize> = HashMap::new();
@@ -339,7 +331,6 @@ mod tests {
 
     #[test]
     fn deltas_apply_and_bad_ones_are_refused() {
-        // src 5, dst 7: copy base[0..5], insert "!!".
         let delta = [5u8, 7, 0x80 | 0x01 | 0x10, 0, 5, 2, b'!', b'!'];
         assert_eq!(apply_delta(b"hello", &delta).unwrap(), b"hello!!");
         assert!(apply_delta(b"hell", &delta).is_err());

@@ -3,7 +3,7 @@
 diff --git a/src/cli/check.rs b/src/cli/check.rs
 --- a/src/cli/check.rs
 +++ b/src/cli/check.rs
-@@ -306,7 +306,7 @@
+@@ -231,7 +231,7 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
              std::process::exit(1);
          }
          let ir = whole_ir.unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));

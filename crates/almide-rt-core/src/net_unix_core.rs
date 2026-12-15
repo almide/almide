@@ -1,39 +1,5 @@
-// net_unix_core (#3620): net's local half — Unix-domain stream sockets, the
-// descriptors they carry beside their bytes (SCM_RIGHTS), and the
-// shared-memory files such descriptors usually point at; the floor of
-// Wayland, X11's shm extension, PipeWire and D-Bus fd passing. ONE source for
-// two consumers, as net_core is for tcp:
-//
-// - runtime/rs/src/net.rs `include!`s this file verbatim and keeps one
-//   `AlmideUnixTables` per thread, so the native `almide_rt_net_unix_*` and
-//   `almide_rt_net_shm_*` intrinsics are thin wrappers over these methods;
-// - almide-wasm-run links this crate and keeps one table per run for the
-//   embedded host's interim ops 104..=116 (dropped with the run, which closes
-//   every descriptor, as process exit does natively).
-//
-// Descriptors are the RAW OS numbers, on both legs: a descriptor is what
-// crosses to the peer, and one received from it is a number the program
-// passes on. The table holds every descriptor the program was given (opened
-// here or received — at most MAX_FDS untaken per socket, the rest closed on
-// receipt, #4124), each as an `OwnedFd`, and a call naming any other
-// number — never issued, a standard stream, closed — is refused before any
-// system call. That is what keeps a guest on the embedded host from reaching
-// the host's own descriptors, and native answers the same by construction.
-// Every descriptor is close-on-exec.
-//
-// The four syscalls std has no safe form of live in net_unix_sys.rs, the
-// crate's one sanctioned `unsafe` module; this file is safe code.
-//
-// Splice discipline (lib.rs): no `crate::` paths, no `mod`, no `use` lines.
-
 include!("net_unix_sys.rs");
 
-/// `[permissions] fs` over a socket path (C-393, #4832): the decision a
-/// consumer that bounds the file system installs — the embedded host's
-/// scope; natively the guard wraps the call before it gets here. A path it
-/// refuses is answered with its refusal before any socket is created. The
-/// bind and connect are then made on the path as given, not beneath a held
-/// descriptor: a socket address is a path the kernel resolves again.
 static ALMIDE_UNIX_PATH_GATE: std::sync::OnceLock<fn(&str) -> Result<(), String>> = std::sync::OnceLock::new();
 
 /// Install the socket path decision (once per process).
@@ -60,7 +26,6 @@ fn almide_unix_timeout(ms: i64) -> i32 {
     if ms < 0 { -1 } else { ms.min(i64::from(i32::MAX)) as i32 }
 }
 
-/// Retry `f` while the call was interrupted by a signal.
 #[cfg(unix)]
 fn almide_unix_retry<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     loop {
@@ -71,8 +36,6 @@ fn almide_unix_retry<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::R
     }
 }
 
-// The descriptors this thread came to hold while an `http.serve` handler
-// runs on it (#4203) — per thread, as for tcp (net_core.rs).
 thread_local! {
     static ALMIDE_UNIX_REQUEST: std::cell::RefCell<Option<std::vec::Vec<i64>>> = const { std::cell::RefCell::new(None) };
 }
@@ -128,7 +91,6 @@ impl AlmideUnixTables {
         n
     }
 
-    /// `fd` itself when the table holds it; else the err naming `call`.
     fn check(&self, call: &'static str, fd: i64) -> Result<i64, String> {
         if fd < 0 || fd > i64::from(i32::MAX) {
             return Err(format!("{call}: not a file descriptor: {fd}"));
@@ -143,8 +105,6 @@ impl AlmideUnixTables {
         std::os::fd::AsFd::as_fd(&self.held[&fd])
     }
 
-    /// Run `f` on the held descriptor `fd` viewed as a `T` (a listener, a
-    /// file), then hold it again.
     fn with_as<T, R>(&mut self, call: &'static str, fd: i64, f: impl FnOnce(&T) -> R) -> Result<R, String>
     where
         T: From<std::os::fd::OwnedFd>,
@@ -213,7 +173,6 @@ impl AlmideUnixTables {
         let (n, fds) = almide_unix_retry(|| almide_unix_sys::recv(&s, &mut buf)).map_err(|e| format!("unix_recv: {e}"))?;
         let waiting = self.received.get(&sock).map_or(0, |q| q.len());
         let room = almide_unix_sys::MAX_FDS.saturating_sub(waiting);
-        // `fds` beyond the room drop here: their OwnedFd closes them.
         let got: std::vec::Vec<i64> = fds.into_iter().take(room).map(|f| self.hold(f)).collect();
         if !got.is_empty() {
             self.received.entry(sock).or_default().extend(got);
@@ -286,8 +245,6 @@ impl AlmideUnixTables {
     /// A new shared-memory file of `size` bytes, zero-filled, with no name
     /// left in any directory: its descriptor, to write into and pass on.
     pub fn shm_create(&mut self, size: i64) -> Result<i64, String> {
-        // C-393: judged by the directory its file is made in, before anything
-        // is made (natively the `@fs_shm_dir` guard wraps the call first).
         almide_unix_path_admitted(&almide_shm_dir().to_string_lossy())?;
         if size < 0 {
             return Err(format!("shm_create: negative size {size}"));
@@ -318,8 +275,6 @@ impl AlmideUnixTables {
             return Err(format!("unix.shm_write: negative offset {offset}"));
         }
         self.with_as("shm_write", fd, |f: &std::fs::File| {
-            // The bound is a shared-memory FILE's size; any other descriptor
-            // (a socket) is left to the OS, which refuses the write.
             let meta = f.metadata()?;
             let size = meta.len();
             let end = (offset as u64).checked_add(data.len() as u64);
@@ -345,12 +300,6 @@ impl AlmideUnixTables {
     }
 }
 
-/// A shared-memory region's backing file: storage NO path names (#4850).
-/// `[permissions] fs` bounds the paths a program reaches; a region is not
-/// one, so its file is never reachable by a path, the program's or another
-/// user's. Linux: an unnamed `O_TMPFILE` inode in the session's runtime
-/// directory (a tmpfs), else the temp dir. Elsewhere: a fresh 0700 directory,
-/// the file made in it, both unlinked at once.
 #[cfg(unix)]
 fn almide_shm_open() -> std::io::Result<std::fs::File> {
     almide_shm_open_in(&almide_shm_dir())
@@ -404,13 +353,9 @@ pub fn almide_shm_open_in(dir: &std::path::Path) -> std::io::Result<std::fs::Fil
     Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free name"))
 }
 
-/// The most one `unix_recv` or one `shm_read` step takes into memory (#4123).
 #[cfg(unix)]
 const ALMIDE_UNIX_RECV_CHUNK: usize = 64 * 1024;
 
-/// Up to `len` bytes from `offset`, the answer growing with the bytes the file
-/// has (#4123): allocating the program's `len` up front aborted the process
-/// on a huge one.
 #[cfg(unix)]
 fn almide_shm_read_at(f: &std::fs::File, offset: u64, len: usize) -> std::io::Result<AlmideList<u8>> {
     let mut chunk = ::std::vec![0u8; len.min(ALMIDE_UNIX_RECV_CHUNK)];
@@ -425,7 +370,6 @@ fn almide_shm_read_at(f: &std::fs::File, offset: u64, len: usize) -> std::io::Re
     Ok(buf)
 }
 
-/// Off Unix there is nothing to hold: every call is the platform err.
 #[cfg(not(unix))]
 impl AlmideUnixTables {
     fn unsupported<T>(call: &'static str) -> Result<T, String> {

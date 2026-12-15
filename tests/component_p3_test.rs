@@ -1,19 +1,3 @@
-//! #1628 stage 2, increment 1: `ALMIDE_COMPONENT_P3=1` + `--component`
-//! emits a WASI 0.3 component — stdio over component-model streams on the
-//! async canonical ABI (async stream/future builtins completed through
-//! `waitable-set.wait` inside an async-lifted `run`). The observable
-//! contract is the same as every other leg: stdout, stderr and the exit
-//! code are byte-identical to the plain wasm artifact (and thereby to
-//! native, which the run-manifest already pins for the fixture programs).
-//!
-//! The runtime is a STOCK wasmtime 46+ with NO feature flag (ADR-0023
-//! step 1): `wasmtime run app.wasm`, plus `-S http` — the capability grant,
-//! like `--dir` — for an http client. No harness here passes `-W` or
-//! `-S p3`, so a shim that reintroduces a 🚝 synchronous builtin fails the
-//! execution tests instead of being carried by a flag; CI installs 49.x.
-//! A wasmtime older than the p3 floor (46) skips the execution half (the
-//! emission half always runs); a refusal from a 46+ wasmtime is a failure.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,11 +17,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// The installed wasmtime runs p3 components by default (the pin policy's
-/// floor, `proofs/wasi-pin-policy.toml` [runtime].floor = 46). Below it the
-/// execution half is an environment gap and skips; at or above it every
-/// refusal is a product failure — the old substring skip ("requires the
-/// component model", "unknown") would have read a 🚝 regression as a gap.
 fn wasmtime_runs_p3() -> bool {
     let Ok(o) = Command::new("wasmtime").arg("--version").output() else {
         return false;
@@ -95,9 +74,6 @@ fn build_core(src: &Path, out: &Path) {
     assert!(o.status.success(), "core build failed:\n{}", String::from_utf8_lossy(&o.stderr));
 }
 
-/// Run a module/component under wasmtime with the p3 feature set.
-/// `None` = this wasmtime cannot host the p3 feature set (skip);
-/// `Some((stdout, stderr, code))` otherwise.
 fn run_p3(module: &Path, stdin: &str) -> Option<(String, String, i32)> {
     if !wasmtime_runs_p3() {
         return None;
@@ -117,8 +93,6 @@ fn run_p3(module: &Path, stdin: &str) -> Option<(String, String, i32)> {
         .expect("write stdin");
     let out = child.wait_with_output().expect("wait wasmtime");
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    // A wasmtime without the flags/feature refuses at the CLI or the
-    // validator — that is an environment gap, not a product failure.
     Some((
         String::from_utf8_lossy(&out.stdout).to_string(),
         stderr,
@@ -154,10 +128,6 @@ fn dir() -> PathBuf {
     d
 }
 
-// The stdin family (cursor op-35 + read-to-end op-31), interpolation, and
-// both output streams — the five-op host surface minus clock/entropy,
-// which are covered by the abort fixture below and the full-surface
-// smoke in the PR record.
 const ECHO: &str = r#"import io
 
 effect fn main() -> Unit = {
@@ -171,8 +141,6 @@ effect fn main() -> Unit = {
 
 const ECHO_STDIN: &str = "Xline-one\nrest-of-it";
 
-// Clock + a `!` unwrap abort: the trap→exit rewrite must land exit code 1
-// through `wasi:cli/exit@0.3.0` exactly as p1/p2 spell it.
 const ABORT: &str = r#"import datetime
 
 effect fn main() -> Unit = {
@@ -199,7 +167,6 @@ fn p3_component_emits_and_matches_core() {
         line.contains("WASI 0.3 component (direct, async ABI)"),
         "the p3 build must name its leg:\n{line}"
     );
-    // Component layer marker (bytes 6..8: layer 1 = component).
     let bytes = std::fs::read(&p3).expect("read");
     assert_eq!(&bytes[6..8], &[1, 0], "not a component-layer artifact");
 
@@ -217,14 +184,6 @@ fn p3_component_emits_and_matches_core() {
     assert_eq!(p3_code, core_code, "p3 exit code diverged");
 }
 
-
-// fan.* on the p3 component (#1628 stage 2, the deterministic half): the
-// C-004 contract's combinators — list-order map, a first-success `??` chain / list.find_map,
-// settle — must answer byte-identically through the async canonical ABI.
-// Deterministic fan needs NO overlap machinery (arms evaluate in list
-// order by the language's own semantics); the async-I/O overlap half
-// arrives with an async import surface (wasi:http p3) and rides the SAME
-// plumbing this pins.
 const FAN: &str = r#"effect fn dbl(x: Int) -> Result[Int, String] = ok(x * 2)
 
 effect fn main() -> Unit = {
@@ -260,14 +219,6 @@ fn p3_component_runs_fan_deterministically() {
     assert_eq!(p3_code, core_code);
 }
 
-// The filesystem READ surface (#1628 increment 2a): exists/is_dir/is_file
-// via stat-at, read_text via open-at + sync stream reads, the if-exists
-// none leg, and the not-found error leg — all against the first preopen,
-// byte-identical to the incumbent adapter leg. The structural leg still
-// routes fs programs to the incumbent by default (the write surface is
-// not ported), so the build uses the frontier probe switch
-// ALMIDE_WASM_SKIP_STOCK_AUDIT=1 — the documented lever the eventual route
-// flip is verified with.
 const FS_READ: &str = r#"import fs
 
 effect fn main() -> Unit = {
@@ -290,12 +241,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-// #2206: the p3 lane's messages are `almide_base::fs_errno`'s texts — the same
-// table native's `Display` is pinned to. Since #3140 the component runs the p1
-// fs service itself, so each line also carries native's `fs.<call>("<operand>"): `
-// head (the gap this lane used to have) — the lines are native's, byte for
-// byte. The EEXIST line prints twice: a scratch overlap only shows on a row's
-// second print.
 const FS_ERRNO_TABLE: &str = r#"import fs
 
 effect fn main() -> Unit = {
@@ -331,7 +276,6 @@ fn build_p3_structural(src: &Path, out: &Path) -> String {
     stderr
 }
 
-/// Run under wasmtime with the p3 feature set AND `--dir .` from `cwd`.
 fn run_p3_dir(module: &Path, cwd: &Path) -> Option<(String, String, i32)> {
     if !wasmtime_runs_p3() {
         return None;
@@ -379,8 +323,6 @@ fn p3_component_reads_the_filesystem() {
     );
     assert_eq!(code, 0);
 
-    // The not-found error leg: the WIT-derived no-entry mapping must
-    // answer the native io::Error Display string, exit 1.
     let esrc = d.join("err.almd");
     std::fs::write(&esrc, FS_ERR).expect("write");
     let ep3 = d.join("err_p3.wasm");
@@ -396,12 +338,6 @@ fn p3_component_reads_the_filesystem() {
     assert_eq!(ecode, 1);
 }
 
-// The fan prefetch (#1628 increment 2b): fan.map whose arm body is one
-// fs.read_text lowers to start-all (op 40, [async-lower]open-at joined
-// to the one waitable set) then await-in-arm-order (op 41, the drain
-// loop). Output must be byte-identical to the sequential semantics on
-// BOTH the happy path and the first-err path (where remaining awaits
-// drain and discard).
 const FAN_PREFETCH: &str = r#"import fs
 
 effect fn main() -> Unit = {
@@ -432,11 +368,6 @@ fn p3_component_fan_prefetch_reads_concurrently() {
     std::fs::write(&src, FAN_PREFETCH).expect("write");
     let p3 = d.join("pf_p3.wasm");
     let build_log = build_p3_structural(&src, &p3);
-    // The build must actually take the PREFETCH route — asserted on the
-    // emitter's own route line (ALMIDE_DBG_FAN), because the import
-    // assertion below is vacuous on its own: to_p3 declares the async
-    // imports unconditionally, so a pattern regression that fell back to
-    // the sequential accumulator would still carry them.
     assert!(
         build_log.contains("prefetch lowering engaged"),
         "fan.map over fs.read_text must lower through the prefetch route:
@@ -458,7 +389,6 @@ fn p3_component_fan_prefetch_reads_concurrently() {
     assert_eq!(out, "file-1 body|file-2 body|file-3 body\n", "stderr: {err}");
     assert_eq!(code, 0);
 
-    // First-err path: arm 2 fails; arms 1/3 drain and discard.
     let esrc = d.join("pferr.almd");
     std::fs::write(&esrc, FAN_PREFETCH_ERR).expect("write");
     let ep3 = d.join("pferr_p3.wasm");
@@ -474,11 +404,6 @@ fn p3_component_fan_prefetch_reads_concurrently() {
     assert_eq!(ecode, 1);
 }
 
-// list.find_map over the same shape — the first-Ok selection that
-// `fan.any(xs, f)` spelled until dialect epoch 14 (ADR-0028; #1628 increment
-// 2c was the prefetch-any lowering of that form): the first ok in LIST order
-// wins, later elements never start, the p3 run exits clean, and all-fail is
-// the `??` fallback.
 const FAN_ANY: &str = r#"import fs
 
 effect fn main() -> Unit = {
@@ -516,12 +441,6 @@ fn p3_component_find_map_over_fs_stops_at_the_first_ok() {
     assert_eq!(code, 0, "an outstanding subtask would trap at task exit");
 }
 
-// The filesystem WRITE surface (#1628 increment 2d): recursive mkdir_p
-// (create-directory-at per prefix, exist idempotent), write (truncate) /
-// append / write_bytes (slot packing) through write-via-stream with the
-// completion-future durability handshake, remove / remove_all via
-// stat-then-unlink-or-rmdir, and the missing-parent error leg — all
-// byte-identical to the incumbent adapter leg.
 const FS_WRITE: &str = r#"import fs
 
 effect fn main() -> Unit = {
@@ -593,9 +512,6 @@ effect fn main() -> Unit = {
 ",
     )
     .expect("write");
-    // With the p3 component requested, an fs program's build takes the
-    // STRUCTURAL leg by default (#1584's first default-route slice) —
-    // no ALMIDE_WASM_SKIP_STOCK_AUDIT override.
     let o = Command::new(almide_bin())
         .args(["build", src.to_str().unwrap(), "--target", "wasm", "--component", "-o",
                d.join("flip_p3.wasm").to_str().unwrap()])
@@ -608,9 +524,6 @@ effect fn main() -> Unit = {
         log.contains("structural leg, WASI 0.3 component (direct, async ABI)"),
         "the p3-requested fs build must route structurally by default:\n{log}"
     );
-    // Without the p3 request the structural leg takes it too, through the
-    // p1 fs service and the preview1 adapter (#2742) — the incumbent no
-    // longer carries fs components.
     let o = Command::new(almide_bin())
         .args(["build", src.to_str().unwrap(), "--target", "wasm", "--component", "-o",
                d.join("flip_ad.wasm").to_str().unwrap()])
@@ -645,21 +558,6 @@ fn p3_component_abort_answers_exit_one() {
     assert_eq!(code, 1, "the abort must answer exit 1 on the p3 leg");
 }
 
-// ── #1710 PR B: the wasi:http@0.3 client leg ──────────────────────────
-//
-// The five-fn http string family (ops 43..=47) rides the p3 component
-// through an async-lowered exchange: the trailers future-write, the body
-// stream-writes and `send` itself are all `[async-lower]` builtins joined
-// on one waitable set, drained by a guest scheduler loop — the sync
-// lowers deadlock on the host's rendezvous (the write's reader only
-// appears inside `send`), which the bring-up bisect proved empirically.
-// The big-body PUT below crosses the host's 1MiB
-// `http-outgoing-body-buffer-chunks` rendezvous buffer on purpose: it is
-// the regression fixture for that deadlock class.
-
-/// One-connection-per-request HTTP/1.1 echo server: GET answers a fixed
-/// body, DELETE a marker, POST/PUT/PATCH echo the decoded body length
-/// (chunked and content-length both). Serves until the process exits.
 fn spawn_http_echo() -> std::net::SocketAddr {
     use std::io::{BufRead, BufReader, Read, Write};
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind echo server");
@@ -723,12 +621,6 @@ fn spawn_http_echo() -> std::net::SocketAddr {
             let resp = match method.as_str() {
                 "GET" => "hello from p3".to_string(),
                 "DELETE" => "gone".to_string(),
-                // The probe cell also reflects the FRAMING: `cl` for a
-                // content-length body, `chunked` for transfer-encoding —
-                // the native lane's client sends content-length for its
-                // String/Bytes body, and #1924 B is the p3 shim sending
-                // chunked, which a server without chunked support reads
-                // as empty.
                 _ if !probe.is_empty() => format!(
                     "len:{};probe:{probe};framing:{}",
                     body.len(),
@@ -748,9 +640,6 @@ fn spawn_http_echo() -> std::net::SocketAddr {
     addr
 }
 
-/// Run a p3 component with the http feature mounted, under a watchdog:
-/// a scheduler regression is a deadlock, and it must fail the test in
-/// two minutes, not hang the suite.
 fn run_p3_http(module: &Path) -> Option<(String, String, i32)> {
     if !wasmtime_runs_p3() {
         return None;
@@ -786,8 +675,6 @@ fn run_p3_http(module: &Path) -> Option<(String, String, i32)> {
 #[test]
 fn p3_component_speaks_http() {
     let addr = spawn_http_echo();
-    // All five family members in program order; the PUT body is 2MiB —
-    // past the host's rendezvous buffer, the deadlock-class fixture.
     let probe = format!(
         r#"import http
 
@@ -837,13 +724,6 @@ effect fn main() -> Unit = {{
     );
 }
 
-/// #2955: a response body that arrives AFTER the headers — the shape a
-/// real server produces whenever the body is not in the header segment.
-/// The shim used to drop the request's transmit-result future right after
-/// `send`; wasmtime 49 ties the connection driver to it, so a late body
-/// came back empty (Linux CI saw `get:` / `put:` from the echo server,
-/// whose one `write!` the kernel may split). The server here makes the
-/// split deterministic: headers, a pause, then the body in pieces.
 #[test]
 fn p3_component_reads_a_body_that_arrives_after_the_headers() {
     use std::io::{BufRead, BufReader};
@@ -904,14 +784,6 @@ effect fn main() -> Unit = {{
     );
 }
 
-/// #1710 PR B, the framed family on the p3 component: `request` /
-/// `send` / `get_response` ride the same async-lowered exchange (op 48
-/// and the response op 65; op 50, the retired bytes form, is unused). The frame the guest
-/// builds (stdlib/http_framed.almd: method, body, header cells with CHAR
-/// counts) is parsed in the shim; the method lands as the named variant
-/// case (or `other(string)`), the headers through `fields.append` (the
-/// echo server reflects `x-probe` into the body to prove they crossed),
-/// and `send` answers the status the host lane prints.
 #[test]
 fn p3_component_speaks_framed_http() {
     let addr = spawn_http_echo();
@@ -967,20 +839,9 @@ effect fn main() -> Unit = {{
     );
 }
 
-/// #1924 A: a transport-errored exchange must leave the shim's handle
-/// bookkeeping clean. Before, send's `err` payload (an error-code with
-/// string pointers) was written over the RET scratch where the trailers
-/// future's pending ok(none) buffer lived, and the NEXT exchange trapped
-/// (`failed to read result … unknown handle index <an address>`); the
-/// waitable set leaked per failed exchange; and a bare status read as
-/// the FIRST call trapped `index 3 is not a resource` — the status was
-/// read AFTER consume-body had taken the response by value. The program
-/// below is every one of those shapes in sequence against one echo.
 #[test]
 fn p3_http_transport_error_leaves_the_next_exchange_intact() {
     let addr = spawn_http_echo();
-    // A port nothing listens on: the connection is refused, the exchange
-    // is the static transport err — and nothing else.
     let dead = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         l.local_addr().expect("addr")
@@ -1068,12 +929,6 @@ fn p3_component_spells_the_fs_errno_table() {
     assert_eq!(code, 0);
 }
 
-/// Count the component's stream/future copy builtins by form: (async,
-/// sync). ADR-0023 step 1: the sync `stream.read/write` /
-/// `future.read/write` are the 🚝 `component-model-more-async-builtins`
-/// builtins, so a p3 artifact must carry none. The async count is the
-/// reader's own control: a scan that sees no copy at all would pass the
-/// "no sync" half for free.
 fn copy_builtins(component: &[u8]) -> (usize, usize) {
     use wasmparser::{CanonicalFunction, CanonicalOption, Parser, Payload};
     let (mut asy, mut sync) = (0, 0);
@@ -1099,12 +954,6 @@ fn copy_builtins(component: &[u8]) -> (usize, usize) {
     (asy, sync)
 }
 
-/// ADR-0023 step 1's gate: a p3 artifact needs NO wasmtime feature flag.
-/// Every shim surface — stdio, the fs read and write streams, the http
-/// exchange, the env service — is built, scanned for synchronous copy
-/// builtins, validated with the 🚝 feature OFF, and run with the bare
-/// command line a user types: `wasmtime run app.wasm` (`--dir .` for the
-/// fs program, the capability grant; `-S http` for the http client).
 #[test]
 fn p3_components_need_no_feature_flag() {
     if Command::new(almide_bin()).arg("--version").output().is_err() {
@@ -1178,12 +1027,6 @@ effect fn main() -> Unit = {
     }
 }
 
-// ADR-0023 step 3: env.get, the program arguments and env.sleep_ms on the
-// p3 component, against native. Presence, absence, an empty value, a name
-// that is a strict PREFIX of a present one (the scan compares lengths
-// first), non-ASCII value bytes with a `=` inside, a repeated read (the
-// cached list), argv[0] skipped with an empty and a spaced argument, and
-// a sleep that is observed on the monotonic clock.
 const ENV_PROBE: &str = r#"import env
 
 effect fn main() -> Unit = {

@@ -3,7 +3,7 @@
 diff --git a/src/cli/check.rs b/src/cli/check.rs
 --- a/src/cli/check.rs
 +++ b/src/cli/check.rs
-@@ -605,6 +605,7 @@ fn enforce_effect_permissions(
+@@ -479,6 +479,7 @@ pub(super) fn whole_program_ir_or_exit(file: &str) -> almide::ir::IrProgram {
  }
  
  pub fn cmd_check_effects(file: &str) {

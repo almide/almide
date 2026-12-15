@@ -1,0 +1,30 @@
+// A field read on a value whose type is still open (a lambda's parameter
+// before the pipe's left side is unified with it) guesses the record from the
+// field name only among the records this file can see (#5161). Every bundled
+// module's types are registered on every compile, so before the fix a
+// private record of a module this file never imports captured the anonymous
+// record through one shared field name, and the program did not compile:
+// `kv`'s `mod type KvStore = { at: String }` (kv is not imported here),
+// `heap`'s `mod type Heap[A] = { slots, next, cmp }` and `secret`'s
+// `mod type Secret[A] = { hidden: A }` (auto-imported, but private records).
+test "a field named like a private record field of a module not imported" {
+  let s = { k: "a", at: 2 } |> (r) => r.k + int.to_string(r.at)
+  assert_eq(s, "a2")
+}
+
+test "a field named like a private record field of an auto-imported module" {
+  let t = { k: "b", slots: 3 } |> (r) => r.k + int.to_string(r.slots)
+  assert_eq(t, "b3")
+  let u = { hidden: 4, k: "c" } |> (r) => r.k + int.to_string(r.hidden)
+  assert_eq(u, "c4")
+}
+
+// `Spot` is this file's own record and the only visible one with `next`
+// (`heap`'s private `Heap` has one too), so the guess still answers: the
+// lambda's parameter is `Spot`.
+type Spot = { next: Int, tag: String }
+
+test "an own record with the field is still found from the field name" {
+  let show = (r) => r.tag + int.to_string(r.next)
+  assert_eq(show(Spot { next: 5, tag: "d" }), "d5")
+}

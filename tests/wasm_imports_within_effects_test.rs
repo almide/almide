@@ -1,34 +1,3 @@
-//! #4102: a shipped wasm module carries its capability set in its import
-//! table. For every `spec/wasm_cross` fixture, the artifact users build
-//! (`almide build --target wasm`, the stock `to_wasi` form) imports only the
-//! WASI calls its INFERRED effects allow. A program without `IO` has no path
-//! to the file system, stdin or the preopens even if a miscompile tried to
-//! reach one: the host gives it nothing to call. A reviewer or a host can read
-//! the module's capabilities from its imports without trusting the compiler.
-//!
-//! The check runs on two independent readings of the same program: the
-//! checker's effect report (`almide check --effects`) and the artifact's
-//! import section. Neither is derived from the other: the emitter keeps an
-//! import only when a reachable function calls it.
-//!
-//! The same holds one layer down, for the in-process module `almide run
-//! --target wasm` hands the embedded host. That module imports the whole
-//! `almide.fs_call` gateway whatever its effects, so the bound there is the
-//! op numbers: every `fs_call` site's op must be a visible constant
-//! (`almide_wasm::cert_project::fs_call_ops`), the host serves no other op
-//! (crates/almide-wasm-run/src/host.rs `op_allowed`), and the capabilities
-//! those ops reach (`cert_project::op_caps`) stay inside the effects.
-//!
-//! Controls, so the gate cannot pass blind:
-//! - every fixture's effect report must be read. A missing report fails the
-//!   fixture; it is never read as "no effects";
-//! - the IO fixtures must import the file system and the pure ones must
-//!   exist in number, so the import reader and the effect reader both see
-//!   something to compare.
-//!
-//! Release-only (a full corpus build); CI runs it in the commissioned wasm
-//! gates job's release-only root tests.
-
 use std::collections::BTreeSet;
 
 use almide::wasm_route::{route_wasm, ModuleSource, RouteOptions};
@@ -40,25 +9,12 @@ fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// What any program may import: console output and exit, and the monotonic
-/// clock the runtime's own `fan` deadline and fuel machinery reads (it carries
-/// no data in or out but the time).
 const BASE: &[&str] = &["fd_write", "proc_exit", "clock_time_get"];
 
-/// The WASI preview-1 calls each effect adds to [`BASE`]. One row per effect
-/// category; an effect missing here allows nothing more, so a new category
-/// fails this gate until its row is written down.
 const BY_EFFECT: &[(&str, &[&str])] = &[
-    // #4155 reports ADR-0026 D2 leaves. The file and stdin leaves each keep
-    // the whole call set the old `IO` row allowed: a program that reads one
-    // file links the fs service, so a per-leaf split here would only move
-    // the bound, not tighten it. Narrowing per leaf is a follow-up.
     ("FS.read", FILE_AND_STDIN),
-    // `fs.create_temp_file` / `create_temp_dir` name the entry from the
-    // entropy source (#4113), so writing may draw random bytes.
     ("FS.write", FILE_AND_STDIN_WITH_TEMP_NAMES),
     ("IO.stdin", FILE_AND_STDIN),
-    // Console output and abort are [`BASE`]: they add nothing.
     ("IO.stdout", &[]),
     ("IO.stderr", &[]),
     ("Abort", &[]),
@@ -69,7 +25,6 @@ const BY_EFFECT: &[(&str, &[&str])] = &[
     ("Fan", &[]),
 ];
 
-/// [`FILE_AND_STDIN`] plus the entropy a temp entry's name is drawn from.
 const FILE_AND_STDIN_WITH_TEMP_NAMES: &[&str] = &[
     "fd_read",
     "fd_close",
@@ -88,9 +43,6 @@ const FILE_AND_STDIN_WITH_TEMP_NAMES: &[&str] = &[
     "random_get",
 ];
 
-/// The calls the old single `IO` category allowed: stdin, files,
-/// directories, and the preopen walk that resolves a relative path (which
-/// reads the environment for the cwd).
 const FILE_AND_STDIN: &[&str] = &[
     "fd_read",
     "fd_close",
@@ -108,16 +60,9 @@ const FILE_AND_STDIN: &[&str] = &[
     "environ_sizes_get",
 ];
 
-/// The `cert_project::cap` ids any program's `fs_call` ops may reach:
-/// console output and the clock, as [`BASE`].
 const BASE_CAPS: &[u32] = &[cap::STDOUT, cap::CLOCK];
 
-/// The capability ids each effect adds to [`BASE_CAPS`], as [`BY_EFFECT`].
 const CAPS_BY_EFFECT: &[(&str, &[u32])] = &[
-    // The temp root (`fs.temp_dir`, the parent `fs.create_temp_*` names an
-    // entry under) is `$TMPDIR` ?? "/tmp" (C-189), so the file leaves reach
-    // the environment — the `environ_get` their [`BY_EFFECT`] rows already
-    // allow — and writing may draw a temp name's entropy (`random_get`).
     ("FS.read", &[cap::FS_READ, cap::FS_WRITE, cap::STDIN, cap::ENV]),
     ("FS.write", &[cap::FS_READ, cap::FS_WRITE, cap::STDIN, cap::ENV, cap::ENTROPY]),
     ("IO.stdin", &[cap::FS_READ, cap::FS_WRITE, cap::STDIN]),
@@ -134,25 +79,18 @@ const CAPS_BY_EFFECT: &[(&str, &[u32])] = &[
     ("Fan", &[]),
 ];
 
-/// Effects a program may have and still count as touching nothing: console
-/// output and abort (ADR-0022 lets a plain `fn` print), which [`BASE`] covers.
 const CONSOLE_ONLY: &[&str] = &["IO.stdout", "IO.stderr", "Abort"];
 
-/// The leaves that reach files or stdin: what the old `IO` category meant.
 const FILE_LEAVES: &[&str] = &["FS.read", "FS.write", "IO.stdin"];
 
-/// The file-system calls: what a program without `IO` must never import.
 const FILE_SYSTEM: &[&str] = &["path_open", "fd_prestat_get", "fd_readdir", "fd_filestat_get", "path_filestat_get"];
 
-/// The effect names the checker reports for any function of `src`, or why
-/// the report could not be read.
 fn effects(bin: &str, src: &Path) -> Result<BTreeSet<String>, String> {
     let o = Command::new(bin)
         .args(["check", "--effects", src.to_str().expect("utf8")])
         .stdin(Stdio::null())
         .output()
         .expect("almide runs");
-    // The report is written to stderr.
     let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     if !o.status.success() || !text.contains("functions:") {
         return Err(format!("no effect report (exit {:?}):\n{text}", o.status.code()));
@@ -166,7 +104,6 @@ fn effects(bin: &str, src: &Path) -> Result<BTreeSet<String>, String> {
     Ok(out)
 }
 
-/// The function imports of a module, by field name.
 fn imports(bytes: &[u8]) -> Result<BTreeSet<String>, String> {
     let mut out = BTreeSet::new();
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
@@ -204,8 +141,6 @@ struct Row {
     name: String,
     effects: BTreeSet<String>,
     imports: BTreeSet<String>,
-    /// The in-process module's `fs_call` ops; `None` when a site's op is not
-    /// a visible constant.
     raw_ops: Option<BTreeSet<i32>>,
 }
 
@@ -223,7 +158,6 @@ fn measure(bin: &str, src: &Path, dir: &Path) -> Result<Row, String> {
     }
     let bytes = std::fs::read(&wasm).map_err(|e| format!("{name}: {e}"))?;
     let imports = imports(&bytes).map_err(|e| format!("{name}: {e}"))?;
-    // The in-process module, routed the way `almide build` routes it.
     let path = src.to_str().expect("utf8");
     let text = std::fs::read_to_string(src).map_err(|e| format!("{name}: {e}"))?;
     let opts = RouteOptions { library: true, ..RouteOptions::default() };
@@ -243,10 +177,6 @@ fn every_shipped_module_imports_only_what_its_effects_allow() {
         .filter(|p| p.extension().is_some_and(|x| x == "almd"))
         .collect();
     fixtures.sort();
-    // Every fixture on a full run; the CI slice (ALMIDE_CI_SLICE) plus the
-    // change's own fixtures otherwise. The blind-gate floors below count the
-    // whole corpus and are judged on a full run only; a slice must still
-    // judge at least one fixture.
     let fixtures = almide_corpus::select(fixtures, "wasm_imports_within_effects", |p| {
         format!("spec/wasm_cross/{}", p.file_name().unwrap_or_default().to_string_lossy())
     });
@@ -260,7 +190,6 @@ fn every_shipped_module_imports_only_what_its_effects_allow() {
             .chunks(chunk)
             .map(|part| {
                 let (bin, tmp) = (&bin, tmp.path());
-                // The compiler runs on a deep stack (src/main.rs).
                 std::thread::Builder::new()
                     .stack_size(256 * 1024 * 1024)
                     .spawn_scoped(s, move || part.iter().map(|src| measure(bin, src, tmp)).collect::<Vec<_>>())

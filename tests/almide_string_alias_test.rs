@@ -1,9 +1,3 @@
-//! ADR-0013: generated native Rust spells the Almide `String`
-//! type as `AlmideString`, declared once per render as the shared buffer
-//! `AlmideStr` (docs/roadmap/active/adr-0013-string-sharing.md).
-//! Both native renderers are pinned: the v0 walker (`--target rust`, what
-//! `almide test` and every program v1 walls on use) and the v1 render (what
-//! `almide build` / `run` ship when it does not wall).
 use std::process::Command;
 
 const SOURCE: &str = r#"fn greet(name: String, n: Int) -> String = "hi " + name + int.to_string(n)
@@ -21,12 +15,10 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The `fn` signature lines of a render (the line that opens each item).
 fn signatures(rust: &str) -> Vec<&str> {
     rust.lines().map(str::trim_start).filter(|l| l.starts_with("fn ") || l.starts_with("pub fn ")).collect()
 }
 
-/// `String` as its own identifier (not the tail of `AlmideString`).
 fn has_bare_string(sig: &str) -> bool {
     sig.match_indices("String").any(|(i, _)| {
         let before = sig[..i].chars().next_back();

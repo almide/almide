@@ -1,3 +1,5 @@
+// @module(description = "command-line arguments", effects = "all Env.read", registry = "bundled")
+//
 // args — command-line argument parsing
 // Bundled stdlib module (written in Almide, auto multi-target)
 //

@@ -1,34 +1,3 @@
-// `include!`d part of wasi_p3.rs (#3620, the net/tcp design step 4): TCP on
-// the WASI 0.3 component over wasi:sockets@0.3.0 `tcp-socket`, the ops
-// 91..=103 the embedded host serves with native's net core in the interim.
-// The same guest bodies (stdlib/net_wasm.almd) call the same ops; this shim
-// answers what native's `net_core` answers (C-377, C-378, C-379):
-//
-// - streams and listeners are two guest-side tables numbered from 0, the
-//   lowest free slot reused after a close, as native's are;
-// - a stream's bytes ride the `stream<u8>` pair `receive` / `send` hand
-//   over, opened on first use; a read answers what one copy delivers (at
-//   most 64 KiB, native's read chunk), an empty answer at end of stream, and
-//   the receive future's `error-code` when the peer reset it;
-// - a timeout (`tcp_set_timeout`, `tcp_read_timeout`) is guest-enforced
-//   (WASI has no SO_RCVTIMEO): the copy races an async-lowered
-//   `monotonic-clock.wait-for` in a waitable set, and a timer win cancels the
-//   copy with the baseline sync `stream.cancel-read` / `cancel-write`;
-// - `tcp_available` fills a guest-side lookahead buffer (≤ 64 KiB, the Q4
-//   ruling) with whatever one copy delivers without waiting — the copy is
-//   cancelled if it would block — and later reads drain it first;
-// - every err text is the net core's (`NetTexts`), the class from the
-//   `error-code` case by name.
-//
-// Where it blocks: connect is a sync lower of the async func, accept waits
-// for the next client on the listener's stream, and a read or write without
-// a timeout waits for its copy — each holds the run task as native's call
-// holds its thread. `fan` arms run in turn on this component (op 74 answers
-// "not served"), and the serve export imports no sockets.
-
-/// The tcp family's ops, in net_host.rs's order. `tcp_read_exact` (op 95)
-/// has no guest body (io.read_exact loops io.read), so the shim leaves it to
-/// the defined refusal and `serves` does not claim it.
 const OP_TCP_LISTEN: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::TCP, 0);
 const OP_TCP_ACCEPT: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::TCP, 1);
 const OP_TCP_CONNECT: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::TCP, 2);
@@ -43,20 +12,12 @@ const OP_TCP_CLOSE_LISTENER: i32 = almide_wasm::host_ops::nth(almide_wasm::host_
 const OP_TCP_IS_OPEN: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::TCP, 11);
 const OP_TCP_LOCAL_PORT: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::TCP, 12);
 
-/// Whether the p3 shim serves tcp op `op`.
 pub(crate) fn tcp_served(op: i32) -> bool {
     almide_wasm::host_ops::TCP.contains(&op) && op != OP_TCP_READ_EXACT
 }
 
-/// The most one read answers: native's `ALMIDE_NET_READ_CHUNK`, which is
-/// also the lookahead's capacity and `tcp_available`'s ceiling.
 const TCP_CHUNK: i32 = 64 * 1024;
 
-/// A stream slot: the socket (-1 once closed), the receive pair (-1 until
-/// first read), the send pair (-1 until first write), the end-of-stream
-/// state (0 open, 1 the receive stream ended and its future is unread, 2
-/// the future read), the lookahead buffer (base, offset of the first unread
-/// byte, unread count) and the timeout in ms (0 = none).
 const TS_SOCK: u64 = 0;
 const TS_RX: u64 = 4;
 const TS_RXF: u64 = 8;
@@ -68,12 +29,10 @@ const TS_LOFF: u64 = 28;
 const TS_LLEN: u64 = 32;
 const TS_TMO: u64 = 40;
 const TS_STRIDE: i32 = 48;
-/// A listener slot: the socket (-1 once closed) and its client stream.
 const TL_SOCK: u64 = 0;
 const TL_STREAM: u64 = 4;
 const TL_STRIDE: i32 = 8;
 
-/// The tcp funcs the WIT declares and the layout facts of their results.
 struct TcpAbiParts {
     f_create: wit_parser::Function,
     f_bind: wit_parser::Function,
@@ -132,13 +91,6 @@ fn tcp_abi(
     })
 }
 
-/// The tcp family's text pieces, cut out of what the net core answers for
-/// marker operands (the `NetTexts` doctrine): the connect / listen heads'
-/// openings, the stream and listener handle texts, the negative-length and
-/// non-positive-timeout texts, and the io-failure heads; plus the
-/// `error-code` discriminants the shim names itself (a timer win, a send
-/// stream the host dropped without an error, an accept the host could not
-/// complete).
 struct TcpTexts {
     connect_open: NetPiece,
     listen_open: NetPiece,
@@ -168,16 +120,12 @@ impl TcpTexts {
         };
         let num = NET_MARK_NUM.to_string();
         let mut t = nc::AlmideNetTables::default();
-        // `tcp_connect(<host>:<port>)` / `tcp_listen(...)`: the port-range
-        // refusal comes before any transport.
         let open = |r: Result<i64, String>, what: &str| -> String {
             let e = r.expect_err(what);
             split2(&e, NET_MARK_HOST).0
         };
         let connect_open = open(t.tcp_connect(NET_MARK_HOST, 70_000), "tcp_connect's port range");
         let listen_open = open(t.tcp_listen(NET_MARK_HOST, 70_000), "tcp_listen's port range");
-        // An empty table's handles: `tcp_read` checks its length first, so
-        // a length of 1 reaches the stream check.
         let inv_s = t.tcp_read(NET_MARK_NUM, 1).expect_err("an empty table's stream");
         let inv_l = t.tcp_local_port(NET_MARK_NUM).expect_err("an empty table's listener");
         let kind = |inv: &str| inv.strip_prefix("invalid ").and_then(|k| k.strip_suffix(&format!(" handle: {num}"))).map(str::to_string);
@@ -202,13 +150,10 @@ impl TcpTexts {
             read_negative: [put(neg_pre.as_bytes()), put(neg_post.as_bytes())],
             rt_negative: [put(rtn_pre.as_bytes()), put(rtn_post.as_bytes())],
             rt_not_positive: [put(tmo_pre.as_bytes()), put(tmo_post.as_bytes())],
-            // The heads of io failures, as the core passes them.
             accept_head: put(b"tcp_accept"),
             read_head: put(read_head.as_bytes()),
             rt_head: put(rt_head.as_bytes()),
             write_head: put(b"tcp_write"),
-            // No `tcp_available` head: past the handle check the lookahead
-            // copy never fails; a broken stream reaches the next read.
             local_head: put(b"tcp_local_port"),
             ec_timeout: disc(nc::NetErrorClass::Timeout),
             ec_broken: disc(nc::NetErrorClass::ConnectionBroken),

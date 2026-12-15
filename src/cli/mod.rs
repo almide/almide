@@ -1,5 +1,3 @@
-/// CLI command implementations.
-
 mod proc_spawn;
 mod run;
 mod build_dir;
@@ -47,7 +45,9 @@ mod module_files;
 pub(crate) mod rustc_floor;
 mod cargo_ice;
 mod cargo_toml;
+mod build_allocator;
 mod crate_inputs;
+mod native_lock;
 pub(crate) use crate_inputs::native_rust_text;
 mod native_target;
 mod native_extern_gate;
@@ -64,10 +64,6 @@ mod std_split;
 mod js_host;
 mod wasm_debug;
 
-// `cargo_build_cdylib`/`cargo_build_generated`/`cargo_build_generated_with_native`/
-// `cargo_build_test_with_native` are called from sibling modules (`build.rs`,
-// `repl.rs`, `run.rs`) as `super::cargo_build_*` — re-exported here (private,
-// visible to `cli`'s descendants) so those call sites don't need to change.
 use cargo_build::{cargo_build_cdylib, cargo_build_generated, cargo_build_generated_with_native, cargo_build_test_with_native};
 
 pub use run::{cmd_run, RunArgs};
@@ -148,6 +144,7 @@ pub(crate) fn effect_map_of(ir: &almide::ir::IrProgram) -> almide::ir::effect::E
 }
 
 fn judged(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(Vec<grant_gate::Refusal>, Vec<String>), String> {
+    let ir = &almide::ir::exit_code::without_exit_guards(ir);
     let map = &effect_map_of(ir);
     Ok((grant_gate::refusals(ir, map, proj, kind)?, grant_gate::unreached_past_the_grant(map, proj, kind)))
 }
@@ -193,10 +190,6 @@ pub(crate) fn check_permissions(ir: &almide::ir::IrProgram, proj: &crate::projec
     Ok(())
 }
 
-/// What a manifest written before dialect epoch 15 meant by a name that now
-/// means less (#4155, ADR-0026 D2): `IO` was files and the standard streams
-/// and is the streams only, `Env` admitted starting a process and no longer
-/// does. Said once per refused leaf the old name would have covered.
 pub(crate) fn epoch15_category_note(
     e: almide::ir::effect::Effect,
     allowed: &std::collections::HashSet<almide::ir::effect::Effect>,
@@ -222,6 +215,23 @@ pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(),
     err("error: [permissions] proc = [\"*\"] lets the program start any command, and a started command can reach every other capability");
     err("  hint: list the commands it may start — `proc = [\"git\"]` under [permissions] (ADR-0025)");
     Err("`Proc` granted for every command under --profile critical".to_string())
+}
+
+pub fn unchecked_dependencies(proj: &crate::project::Project) -> Result<(), String> {
+    let found = crate::project_fetch::unvouched_deps(proj).inspect_err(|e| err(e))?;
+    if found.unchecked.is_empty() && found.outside_ledger.is_empty() {
+        return Ok(());
+    }
+    for (_, why) in found.unchecked.iter().chain(&found.outside_ledger) {
+        err(&format!("error: --profile critical refuses a dependency nobody vouches for: {why}"));
+    }
+    if !found.unchecked.is_empty() {
+        err("  hint: use a version of the package that requires it whose repository has a complete almide.lock, or name the dependency in this project's own almide.toml (ADR-0045)");
+    }
+    if !found.outside_ledger.is_empty() {
+        err("  hint: depend on a tag the ledger records (a tag of a github.com/almide package released before this almide), or vendor the package as a `path =` dependency (ADR-0047)");
+    }
+    Err("a dependency nobody vouches for under --profile critical".to_string())
 }
 
 fn every_command(list: Option<&[String]>) -> bool {
@@ -256,13 +266,6 @@ pub(crate) fn places_held(proj: &crate::project::Project) -> Result<(), String> 
 }
 
 pub(crate) fn enforce_project_permissions_as(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
-    // `[permissions] fs` (#4022): the directories the program may touch. Paths
-    // are run-time values, so the bound is enforced where they are used: the
-    // embedded wasm host checks every fs op and preopens only these roots, and
-    // the native build embeds them in `main` (`build::inject_fs_scope`).
-    // A platform whose build has no descriptor-relative fs calls cannot hold
-    // the bound against a concurrent rewrite: the key is refused here, before
-    // anything is built or run, rather than enforced by a racy path check.
     let fs_scope = proj.fs_scope(kind == RunKind::Tests);
     almide_rt_core::fs_beneath_core::fs_scope_platform_check(fs_scope.is_some())?;
     almide_wasm_run::set_fs_scope(fs_scope);
@@ -271,10 +274,6 @@ pub(crate) fn enforce_project_permissions_as(ir: &almide::ir::IrProgram, proj: &
     Ok(())
 }
 
-/// `[permissions] native` (#4093): `Err` with the refusal when a fetched
-/// dependency of `proj` brings native code the manifest does not grant.
-/// With `announce`, a native build names each granted dependency that brings
-/// native code, once per package per process (a test run builds many files).
 pub(crate) fn enforce_native_grants(
     proj: &crate::project::Project,
     fetched: &[crate::project::FetchedDep],
@@ -297,15 +296,6 @@ pub(crate) fn enforce_native_grants(
     Ok(())
 }
 
-/// Resolve the dependencies of the project governing `entry` (the one
-/// lookup, `project::manifest_for_entry`; #4830: it read `./almide.toml`
-/// while the build compiled the entry's own project) before a command that
-/// builds runs (#4093): a fetch error (an untrusted owner, a source changed
-/// under the lock, a `--locked` miss, a missing repository) and an ungranted
-/// native dependency ([`enforce_native_grants`]) are printed and exit 1.
-/// Several build routes read the dependencies with errors swallowed (the
-/// wasm test lane resolved against an empty set), so the refusal is made
-/// once, here, for every route.
 pub(crate) fn resolve_deps_or_exit(entry: &str) {
     let Some(proj) = crate::project::permissions_project_for(entry) else { return };
     if proj.dependencies.is_empty() && proj.media_grants.is_empty() {
@@ -322,10 +312,6 @@ pub(crate) fn resolve_deps_or_exit(entry: &str) {
     enforce_media_grants_or_exit(&proj, &fetched);
 }
 
-/// `[trust] media` (ADR-0032 D7): exit 1 with the E118 refusal when a
-/// dependency owns a script-capable media type the root manifest does not
-/// grant, a grant names a type its package does not declare, or two owners
-/// overlap.
 fn enforce_media_grants_or_exit(proj: &crate::project::Project, fetched: &[crate::project::FetchedDep]) {
     let deps = crate::media_grant::survey(proj, fetched);
     if let Some(refusal) = crate::media_grant::refusal(proj, &deps) {
@@ -334,8 +320,6 @@ fn enforce_media_grants_or_exit(proj: &crate::project::Project, fetched: &[crate
     }
 }
 
-/// `almide check`'s share of the dependency gate: the media grant only, as
-/// it is a check-time rule (ADR-0032 D7). Fetch errors are left to the check.
 pub(crate) fn check_media_grants_or_exit(entry: &str) {
     let Some(proj) = crate::project::permissions_project_for(entry) else { return };
     if proj.dependencies.is_empty() && proj.media_grants.is_empty() {
@@ -350,35 +334,22 @@ pub fn enforce_proc_allowlist(allow: Option<&[String]>) {
     almide_wasm_run::set_proc_allowlist(allow.map(<[String]>::to_vec));
 }
 
-/// `[permissions].allow` → the categories it grants, via the one shared
-/// matcher (`project::allowed_effects`). The manifest gate in `main` refuses
-/// an unknown name on its line before any command runs; this reports it
-/// again for a caller that reached here without that gate (#3247).
 pub(crate) fn allowed_permissions_or_report(
     permissions: &[String],
 ) -> Result<std::collections::HashSet<almide::ir::effect::Effect>, String> {
     crate::project::allowed_effects(permissions).inspect_err(|e| err(&format!("error: {e}")))
 }
 
-/// Compute a 64-bit hash of a byte slice (using DefaultHasher).
 fn hash64(data: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     data.hash(&mut hasher);
     hasher.finish()
 }
 
-/// Cache directory for incremental compilation.
 fn incremental_cache_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(".almide/cache")
 }
 
-/// The native v1 render of `pending`'s checked input — or of its source when
-/// it carries none — with the certificates of the MIR it renders from, in the
-/// native route's own family (native-calls with its runtime blocks, bounds).
-/// The one render both the build ([`render_v1_native_or_fallback`]) and
-/// `verify --mir` (#4909) take, so the certificates are of the MIR that ships.
-/// Returns the source text it took from `pending` and the callbacks scope,
-/// which must outlive whatever else is generated from `pending`.
 #[allow(clippy::type_complexity)]
 pub(crate) fn render_v1_native_certified(
     pending: &mut crate::compile_driver::PendingRust,
@@ -394,28 +365,11 @@ pub(crate) fn render_v1_native_certified(
     let callbacks = almide_mir::native_callbacks::Scope::enter(std::mem::take(&mut pending.native_text)).with_host_source(host);
     let rendered = match native_input {
         Some((ir, checker)) => almide_mir::pipeline::try_render_rust_checked_scoped_certified(&source_text, ir, checker, fs_scope),
-        // A caller without checked IR retains the standalone source route.
         None => almide_mir::pipeline::try_render_rust_source_certified(&source_text),
     };
     (callbacks, source_text, rendered)
 }
 
-/// The v1 MIR trust-spine render used by `--verified`/`--native-verified`:
-/// try `almide_mir::pipeline::try_render_rust_source`, falling back to the v0
-/// `rs_code` on any WALL — a v1-rendered program is never wrong, so a wall
-/// just means "build via v0 exactly as without the flag". Shared by
-/// `cmd_build`'s native path (`build.rs`) and `compile_to_binary_with`
-/// (`run.rs`), which had identical copies of this try/fallback logic gated
-/// behind their own (different) `native_verified` conditions.
-///
-/// `metered` is the linked IR of a program that calls the meter prims
-/// (`almide_ir::runtime_use::uses_metered_prims`, read from the IR, never
-/// from `rs_code`: a user string literal is emitted into that text verbatim,
-/// and `println("almide_rt_prim_budget_x")` was refused here, #3486).
-///
-/// `pending` retains the checked frontend input and produces the standard codegen's Rust. It runs only on a route
-/// that ships it (a wall, a bounded fs program, a metered splice): a program
-/// the v1 render covers never pays for it (#4595).
 pub(crate) fn render_v1_native_or_fallback(
     mut pending: crate::compile_driver::PendingRust,
     metered: Option<almide::ir::IrProgram>,
@@ -423,23 +377,13 @@ pub(crate) fn render_v1_native_or_fallback(
 ) -> String {
     let (_callbacks, source_text, rendered) = render_v1_native_certified(&mut pending);
     let rs_code = move || pending.generate();
-    // ALMIDE_FORCE_METER_CODEGEN=1 meters the program in the standard
-    // codegen even when the whole program renders — the differential that
-    // holds the codegen meter to the v1 render (tests/fan_region_floor_test.rs).
     let metered = match metered {
         Some(ir) if almide_base::env::flag("ALMIDE_FORCE_METER_CODEGEN") => {
             return meter_in_codegen(ir, opts, "forced by ALMIDE_FORCE_METER_CODEGEN");
         }
         other => other,
     };
-    // ALMIDE_FORCE_METER_SPLICE=1 takes the region-splice route even when the
-    // whole program renders — the differential that holds the two routes'
-    // spends equal (tests/fan_meter_splice_test.rs).
     let force_splice = metered.is_some() && almide_base::env::flag("ALMIDE_FORCE_METER_SPLICE");
-    // #4828, #4930 (owner ruling 2026-11-24 W2): the v1 render's own
-    // certificates — of the MIR it rendered — are judged by the linked
-    // verifier against the exact Rust text that ships, before rustc sees it.
-    // A rejection is a compiler bug: the build stops.
     let rendered = rendered.map(|(rust, certs)| {
         if let Err(e) = almide::certificate_gate_native::judge_native(&format!("almide {}", env!("ALMIDE_VERSION_LINE")), "native v1 render", &rust, &certs) {
             err(&format!(
@@ -462,32 +406,15 @@ pub(crate) fn render_v1_native_or_fallback(
         }
         Err(e) => {
             record_native_wall(if metered.is_some() { "metered" } else { "program" }, &source_text, &e.to_string());
-            // Stage 1 probe: fuel is built on the trust spine ONLY. A v0
-            // fallback has no Charge ops, so the probe would silently report
-            // nothing — the exact silent-miss the probe exists to prevent.
-            // Hard error instead of a quiet unmeasured run.
             if almide_mir::charge_probe::probe_enabled() {
                 err(&format!(
                     "error: ALMIDE_FUEL_PROBE / --time-report require the v1 native render, but it walled\n  reason: {e}\n  hint: the deterministic meter cannot measure a v0-codegen binary; fix the wall or drop the flag"
                 ));
                 std::process::exit(1);
             }
-            // Budget semantics (fan.bounded / fan.race / fan.timeout): the
-            // program walled on the whole-program v1 render, so the standard
-            // codegen builds it with the v1-rendered regions linked in
-            // (#3669), or meters the regions itself (#3673).
             if let Some(ir) = metered {
                 return link_metered_regions(&source_text, rs_code(), &e.to_string(), ir, opts);
             }
-            // #931 made this note loud because verified was an explicit
-            // opt-in; #1074 makes it opt-in again because verified is now the
-            // DEFAULT and a wall is normal operation for a large legitimate
-            // class of programs (every derived Codec returns Value). The
-            // routing changes nothing observable — the standard codegen
-            // produces a correct binary — so ambient stderr noise reads as a
-            // false warning. `-v` / ALMIDE_VERBOSE=1 (or the deeper
-            // ALMIDE_VERIFIED_DEBUG) surfaces it for native-rung-coverage
-            // debugging. The wasm leg is untouched: there a wall IS an error.
             if almide_base::env::flag("ALMIDE_VERBOSE") || almide_base::env::flag("ALMIDE_VERIFIED_DEBUG") {
                 err(&format!("note: verified native render walled — building via the standard codegen\n  reason: {e}"));
             }
@@ -496,24 +423,12 @@ pub(crate) fn render_v1_native_or_fallback(
     }
 }
 
-/// W3 (#4006, owner ruling 2026-11-24): a route the verified native render
-/// does not serve — `--target rust` source, `--repr-c` / `--cdylib`, the
-/// rustc `--target wasi` route, the REPL — ships the standard codegen's Rust,
-/// which no certificate covers. It stays, declared unverified (decision row
-/// witness.native-verified-fallback), and says so on every use.
 pub(crate) fn warn_unverified_route(route: &str) {
     err(&format!(
         "warning: {route} is an unverified route: it ships the standard codegen's Rust, which no certificate covers (#4006); `almide build` / `almide run` ship the verified native render"
     ));
 }
 
-/// #4006: one line per verified native render wall into the file
-/// `ALMIDE_NATIVE_WALL_LOG` names, `wall<TAB>route<TAB>hash<TAB>reason<TAB>caller`
-/// (the caller: the executable that started this compiler, a test binary
-/// where the process table says so), so a whole test run's walls are counted (scripts/check-native-walls.sh
-/// --cli-log), not only the corpus programs the gate builds itself. When a
-/// directory `<log>.src` exists, the program's source is kept there under its
-/// hash, for triage.
 pub(crate) fn record_native_wall(route: &str, source_text: &str, reason: &str) {
     let Some(log) = almide_base::env::var("ALMIDE_NATIVE_WALL_LOG") else { return };
     let hash = format!("{:016x}", hash64(source_text.as_bytes()));
@@ -528,8 +443,6 @@ pub(crate) fn record_native_wall(route: &str, source_text: &str, reason: &str) {
     }
 }
 
-/// The file name of the executable that started this process, for the wall
-/// log's caller column (empty where the platform does not say).
 fn wall_caller() -> String {
     #[cfg(target_os = "linux")]
     {
@@ -547,12 +460,6 @@ fn verbose() -> bool {
     almide_base::env::flag("ALMIDE_VERBOSE") || almide_base::env::flag("ALMIDE_VERIFIED_DEBUG")
 }
 
-/// #3669: link the v1-rendered metered regions of `source_text` into the
-/// standard codegen's `rs_code` (whose region fns already delegate to them —
-/// `MeteredRegionDelegatePass`). `whole_wall` is why the whole-program render
-/// was not used. When a region itself is outside the v1 subset, the program
-/// `metered` is built again with the codegen's own meter (#3673) — never
-/// without one, which would change which arm wins.
 pub(crate) fn link_metered_regions(
     source_text: &str,
     rs_code: String,
@@ -571,8 +478,6 @@ pub(crate) fn link_metered_regions(
     }
 }
 
-/// #3673: build the metered program with the standard codegen's own
-/// deterministic meter (`MeterChargePass` + its runtime).
 fn meter_in_codegen(metered: almide::ir::IrProgram, opts: &crate::codegen::CodegenOptions, why: &str) -> String {
     if verbose() {
         err(&format!("note: metered program built via the standard codegen, its regions metered by the standard codegen\n  reason: {why}"));
@@ -580,10 +485,6 @@ fn meter_in_codegen(metered: almide::ir::IrProgram, opts: &crate::codegen::Codeg
     crate::codegen_metered(metered, opts)
 }
 
-/// The `[dependencies]` search paths of `entry`'s own project (the one
-/// lookup, `project::manifest_for_entry`: never the working directory's,
-/// #4830), exiting the process on a fetch failure; none outside a package.
-/// Shared by `check`, `emit`, `fix`, `compile` and `survive`.
 pub(crate) fn dep_paths_for(entry: &str) -> Vec<(crate::project::PkgId, std::path::PathBuf)> {
     match crate::project::permissions_project_for(entry) {
         Some(proj) => crate::project_fetch::fetch_all_deps(&proj)
@@ -595,48 +496,23 @@ pub(crate) fn dep_paths_for(entry: &str) -> Vec<(crate::project::PkgId, std::pat
     }
 }
 
-/// The `[permissions] fs` roots of `file`'s own project (the one lookup):
-/// what a native build of `file` bakes in (#4833: it read the process-wide
-/// copy, which a parallel check of another file could have set).
 pub(crate) fn fs_scope_for(file: &str) -> Option<Vec<String>> {
     crate::project::permissions_project_for(file).and_then(|p| p.fs_scope(run_kind() == RunKind::Tests))
 }
 
-/// Load `[native-deps]` and dependency-presence info from the `almide.toml`
-/// governing `file` (the one lookup, `project::manifest_for_entry`, #4830:
-/// it used to read only `file`'s own directory and then the cwd, so a
-/// `src/main.almd` entry got no `source_root` and the `CrateInputs` native-
-/// grant backstop never ran). `source_root` (the directory containing
-/// `almide.toml`, where `native/*.rs` lives) is `Some` whenever there's
-/// anything to inject — native deps or `[dependencies]` — `None` otherwise.
-/// Shared by `cmd_build` (`build.rs`) and `compile_to_binary_with` (`run.rs`).
 pub(crate) fn load_native_build_config(file: &str) -> (Vec<crate::project::NativeDep>, Option<std::path::PathBuf>) {
     let Some(toml_path) = crate::project::manifest_for_entry(file) else { return (Vec::new(), None) };
-    // A broken almide.toml is refused (#4829): ignoring it with a warning
-    // dropped its [permissions] and [native-deps] alike.
     let parsed = crate::project::governing_manifest(&toml_path);
     let native_deps = parsed.native_deps.clone();
     let toml_dir = toml_path.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| std::path::PathBuf::from("."));
     let has_deps = !parsed.dependencies.is_empty();
-    // A `native/` DIRECTORY is itself something to inject (#886): a package
-    // whose only native requirement is a `native/*.rs` module — no
-    // [native-deps], no [dependencies] — got `None` here, so the module was
-    // never copied into the generated crate and the build failed with an
-    // opaque `E0433: could not find <mod> in the crate root` pointing at
-    // generated code the user cannot see.
     let has_native_dir = toml_dir.join("native").is_dir();
+    let has_allocator = build_allocator::for_this_build(parsed.allocator).is_some();
     let source_root =
-        if !native_deps.is_empty() || has_deps || has_native_dir { Some(toml_dir) } else { None };
+        if !native_deps.is_empty() || has_deps || has_native_dir || has_allocator { Some(toml_dir) } else { None };
     (native_deps, source_root)
 }
 
-/// `collect_test_files`'s per-entry body: recurse into subdirectories, or
-/// check a `.almd` file for a `test` block. A symlinked directory is not
-/// descended (#4140): a link loop would collect the same files at every
-/// level, and a link out would run tests from outside the tree. A directory
-/// holding an `.almideignore` marker is not descended either: it holds `.almd`
-/// files that are not tests to run (answer corpora, deliberately broken
-/// diagnostics fixtures).
 fn collect_test_files_entry(path: &std::path::Path, walk: &Walk, files: &mut Vec<String>) {
     let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     if path.is_dir() && !is_link {
@@ -645,7 +521,6 @@ fn collect_test_files_entry(path: &std::path::Path, walk: &Walk, files: &mut Vec
         }
         files.extend(collect_almd_files(path, walk));
     } else if path.extension().map(|e| e == "almd").unwrap_or(false) {
-        // Check if file contains a test block
         if let Ok(content) = almide::source_overlay::read_to_string(path) {
             if (walk.keep)(&content) {
                 files.push(path.to_string_lossy().to_string());
@@ -670,7 +545,6 @@ fn has_main(content: &str) -> bool {
     })
 }
 
-/// Recursively collect .almd files that contain `test` blocks.
 fn collect_test_files(dir: &std::path::Path) -> Vec<String> {
     collect_almd_files(dir, &Walk { keep: has_test_block, one_project: false })
 }
@@ -683,7 +557,6 @@ pub(crate) fn collect_entry_files(root: &std::path::Path) -> Vec<String> {
 }
 
 fn collect_almd_files(dir: &std::path::Path, walk: &Walk) -> Vec<String> {
-    // Skip hidden directories, target/, node_modules/, etc.
     let dir_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if project_scope::is_skipped_dir(dir_name) {
         return Vec::new();

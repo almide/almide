@@ -1,9 +1,3 @@
-//! `list.get(ts, p) ?? "lit"` over a borrowed `List[String]` parameter, the
-//! result only compared or measured (a parser's token test) and the result
-//! escaping (returned, stored, appended to): the certified render reads the
-//! first through a borrow and shares the element's handle for the second.
-//! Both must print what the previous release printed, on both legs, under the
-//! ownership certifier — present, empty, absent and negative positions.
 use std::process::Command;
 
 const SHAPE: &str = r#"fn eq_at(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
@@ -40,8 +34,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "false false 2 3 1\ntrue false 1 1 1\nfalse false 2 2 5\nfalse true 2 2 0\nfalse true 1 2 4\nfalse true 1 2 4\n385714\nA|(|)|héllo|\n";
 
-/// The element leaves the function: it must be an owned value the caller
-/// keeps, and the list it came from must be unchanged.
 const CONTROL: &str = r#"fn returned(ts: List[String], p: Int) -> String = list.get(ts, p) ?? "<end>"
 
 fn stored(ts: List[String], p: Int) -> List[String] = {

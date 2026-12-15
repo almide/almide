@@ -1,21 +1,3 @@
-//! A variant match whose arms refine a constructor's fields with a guard, a
-//! nested String literal or a list shape, and fall through to a binding arm:
-//!
-//! ```text
-//! EWith(EApp(EVar(tag), [x]), arms) if string.starts_with(tag, "%in:") => …,
-//! EWith(s, arms) => …,
-//! ```
-//!
-//! The regroup turns each constructor's arms into a tuple match over its
-//! fields. Compiling that match column by column would copy the binding arm
-//! into every branch that can reach it, so the certified native render
-//! refused it (#4640). It is now an ordered chain: each row is tested in turn
-//! (tag, literal and list-length tests, then the guard under the row's
-//! binders) and each arm body is lowered once.
-//!
-//! Each program prints one fixed text on the native render (ownership
-//! certificate required, rendered by the certified render itself) and on wasm.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -29,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -40,8 +21,6 @@ fn run(src: &Path, target: Option<&str>) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// `source` prints `expected` on the native render and on wasm, and the
-/// native build is the certified render's own.
 fn prints(tag: &str, source: &str, expected: &str) {
     if let Err(e) = almide_mir::pipeline::try_render_rust_source(source) {
         panic!("{tag} left the certified render: {e:?}");

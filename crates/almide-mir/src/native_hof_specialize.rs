@@ -1,7 +1,3 @@
-// Preserve explicit Float instantiations of generic runtime declarations.
-// MIR stores list Float elements as i64 bits. Binding the generic from that
-// erased representation would compare bit patterns rather than Float values.
-// Only a consistent, declaration-level Float binding selects this conversion.
 fn specialize_float_params(impl_fn: &str, params: &mut [(DTy, bool)], ret: &mut DTy) {
     let declared = crate::mir_ops::self_host_runtime().iter().find_map(|(source, pairs)| {
         pairs.iter().any(|(name, _)| *name == impl_fn).then_some(())?;

@@ -1,26 +1,8 @@
-//! The typed byte IO writers inline at their call sites on the structural leg
-//! (#4550, src/inline_calls.rs `writer_body` / `Rewriter::splice_writers`,
-//! and the set arm's skipped room test, src/bytes_rw.rs `proven_room`).
-//!
-//! FAMILY RULE: every `put_*` the bytes module declares is one checked
-//! in-place write — `if fits(b, pos, w) then bytes.__set_*(b, pos, x) else
-//! put_out_of_range(..)` — so EVERY one inlines at a write-back site whose
-//! buffer is a bare variable: all widths (1, 2, 4, 8), both endiannesses,
-//! signed and unsigned, bool, f16 / f32 / f64. The matrix below is read from
-//! the stdlib source, so a new `put_*` joins it without an edit here. The
-//! `get_*` readers are exercised here as the read half of each cell; where
-//! their Option is taken apart on the spot they inline too (#4944,
-//! byte_reader_inline.rs).
-//!
-//! Each case runs on the wasm leg and on the interpreter (the definition) and
-//! pins the expected text where it is short, so a bug in both cannot agree.
-
 mod harness;
 use harness::run_wasm;
 
 const LEN: i64 = 16;
 
-/// (name, width, kind) of every `put_*` in stdlib/bytes.almd.
 fn put_family() -> Vec<(String, i64, &'static str)> {
     let src = include_str!("../../../stdlib/bytes.almd");
     src.lines()
@@ -47,7 +29,6 @@ fn ir_of(name: &str, src: &str) -> almide_ir::IrProgram {
     almide_spine::s5::lower_to_ir(&format!("{name}.almd"), src).expect("lowers")
 }
 
-/// (exit, stdout, stderr) on the wasm leg and on the interpreter.
 fn both(name: &str, src: &str) -> ((i32, String, String), (i32, String, String)) {
     let bytes = almide_wasm::emit_program(&ir_of(name, src)).expect("emits");
     let r = run_wasm(&bytes).expect("runs");
@@ -63,9 +44,6 @@ fn agree(name: &str, src: &str) -> String {
     out
 }
 
-/// The values a cell writes: ints that wrap at every width and sign, both
-/// bools, and the floats whose bits are the edge (-0.0, NaN payloads of both
-/// signs, the infinities, an f32 denormal, f16's largest finite).
 fn values(kind: &str) -> Vec<&'static str> {
     match kind {
         "bool" => vec!["true", "false"],
@@ -83,15 +61,11 @@ fn values(kind: &str) -> Vec<&'static str> {
     }
 }
 
-/// The reader of a writer's cell, printing its value or `none`.
 fn reader(name: &str) -> String {
     let get = name.replacen("put_", "get_", 1);
     format!("fn rd(b: Bytes, p: Int) -> String = match bytes.{get}(b, p) {{\n  some(v) => \"${{v}}\",\n  none => \"none\",\n}}\n")
 }
 
-/// Every in-range write lands where the call would have put it — at the
-/// first and the last position that fits — and every read at the boundary
-/// offsets (0, len - w, len - w + 1, -1, past the end) answers what it did.
 #[test]
 fn every_writer_writes_its_window_at_both_edges() {
     for (name, w, kind) in put_family() {
@@ -112,9 +86,6 @@ fn every_writer_writes_its_window_at_both_edges() {
     }
 }
 
-/// A write whose window leaves the buffer aborts with the call's message and
-/// exit code: one past the last fitting position, negative, past the end, and
-/// at the top of i64 (where `pos + w` would wrap).
 #[test]
 fn every_writer_aborts_outside_its_window() {
     for (name, w, kind) in put_family() {
@@ -136,10 +107,6 @@ fn every_writer_aborts_outside_its_window() {
     }
 }
 
-/// The family rule, as one program: one site per `put_*` inlines, and
-/// nothing else does — not the readers, not a main-program fn of the same
-/// shape (the CONTROL: only a module's declaration is a checked writer), not
-/// an append.
 #[test]
 fn the_whole_family_and_nothing_else_inlines() {
     let fam = put_family();
@@ -162,17 +129,11 @@ effect fn main() -> Unit = {{
     agree("wr_family", &src);
     let mut sites = almide_wasm::writer_sites(&ir_of("wr_family", &src));
     sites.sort();
-    // put_mine's own `bytes.put_u8` is a site; its call is not (a main-
-    // program fn is never a checked writer).
     let mut want: Vec<String> = fam.iter().map(|(n, _, _)| format!("bytes.{n}")).chain(["bytes.put_u8".to_string()]).collect();
     want.sort();
     assert_eq!(sites, want);
 }
 
-/// The buffer keeps value semantics through the inlined write: an alias
-/// taken before it keeps the old bytes (the set's COW gate still runs), a
-/// module-level `var` and a `mut` param are written in place and seen by
-/// the caller.
 #[test]
 fn inlined_writes_keep_value_semantics() {
     let src = r#"var g = bytes.zeros(4)
@@ -198,10 +159,6 @@ effect fn main() -> Unit = {
     assert_eq!(almide_wasm::writer_sites(&ir_of("wr_alias", src)).len(), 5);
 }
 
-/// The room test the set skips is only the one its guard already asked: a
-/// guard for a NARROWER window over the same variables keeps the set's own
-/// test (the CONTROL for `proven_room`), so a 4-byte write with room for 2
-/// stays a no-op, as C-229 says.
 #[test]
 fn a_narrower_guard_keeps_the_sets_own_room_test() {
     let src = r#"fn w4(mut b: Bytes, p: Int) -> Unit = if p >= 0 and p <= bytes.len(b) - 2 then bytes.__set_u32_le(b, p, 0x01020304) else ()

@@ -1,10 +1,5 @@
-//! Option builders reserve one payload slot, clear their length, then store
-//! the selected payload before committing length one. Rust's Option carries
-//! that presence in its variant; only these checked constructor stores vanish.
 use super::*;
 
-/// Only immutable scalar None constructors can be specialized at a typed
-/// payload boundary. A mutable local or arbitrary Option value cannot.
 pub(super) fn known_none(f: &MirFunction) -> BTreeSet<ValueId> {
     let mutable: BTreeSet<_> = f.ops.iter().filter_map(|op| match op {
         Op::SetLocal { local, .. } => Some(*local), _ => None,

@@ -1,0 +1,2 @@
+expects_error = "module 'jsonschema' not found"
+hint_substring = "Create jsonschema.almd"

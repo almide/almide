@@ -1,9 +1,3 @@
-//! #5108: `value.__value_to_bytes` calls its sibling `__stringify` (an
-//! `@intrinsic`) by its bare name. When the effect flow does not hold that
-//! fn, the bare call went unclassified and was charged every capability, so
-//! `almide test` refused a `[permissions]` table that `check` and `grant`
-//! accept (and walled the file off the wasm lane). The sibling is judged by
-//! its stdlib declaration, as `value.__stringify` is.
 use std::path::Path;
 use std::process::{Command, Output};
 

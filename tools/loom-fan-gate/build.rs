@@ -1,38 +1,3 @@
-//! Extract the fan gate protocol from the runtime source and point it at loom.
-//!
-//! The span is `fn almide_fan_deal` .. the end of `fn almide_fan_steal` in
-//! runtime/rs/src/list.rs: the offer (publish, take, withdraw, wait), the gate
-//! and its `unsafe impl Sync`, the helper's entry and exit, the slot table.
-//! The pool's resident loop and its wake-ups lie outside it: they reach a gate
-//! only through `almide_fan_steal` and `almide_fan_help`, which the model's
-//! helper threads call directly.
-//!
-//! The rewrite is by syntax, never by item name:
-//! - `std::sync::atomic::`, `std::sync::Mutex`, `std::cell::UnsafeCell`,
-//!   `std::thread::`, `std::time::Instant` become the shim's (src/shim.rs);
-//!   `std::thread_local!` and `std::hint::spin_loop` become loom's.
-//! - a `thread_local!` `const { E }` initialiser becomes `E` (loom's macro
-//!   has no const form);
-//! - a top-level `const` whose initialiser builds a shim type (loom's
-//!   primitives are not const-constructible) becomes a `fn`, and an array
-//!   repeat of it becomes `std::array::from_fn`;
-//! - a top-level `static` becomes a `loom::lazy_static!` (loom resets those
-//!   per execution; a plain static would carry one execution's objects into
-//!   the next).
-//! - a reference PARAMETER to a type the span shares across threads (one
-//!   with an `unsafe impl Sync`), `&self` of its methods included, is
-//!   protected (#4452): Rust's aliasing model requires the referent to stay
-//!   valid until the function RETURNS, not only until the parameter's last
-//!   use. The type gets a `Live` witness field and each such function a
-//!   `crate::shim::Protector` over it as its first local, which touches the
-//!   witness when the function returns; so a caller that frees the frame
-//!   while a helper's protected borrow of it is still on the helper's stack
-//!   (the defect Miri reported, run 41854359018) is a causality violation.
-//!
-//! `LOOM_FAN_CONTROL` breaks the protocol on purpose (the negative controls
-//! of scripts/loom-fan-gate.sh); each control's anchor must occur exactly
-//! once, or the build fails rather than run an unbroken model as a control.
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -40,12 +5,6 @@ const SOURCE: &str = "../../runtime/rs/src/list.rs";
 const FIRST: &str = "fn almide_fan_deal<";
 const LAST: &str = "fn almide_fan_steal(";
 
-/// (control, anchor, replacement). `nowait`: the caller returns without
-/// waiting for the helpers inside its gate. `noreaders`: withdrawing an offer
-/// does not wait for the threads that are reading its slot. `refparam`: the
-/// helper's body runs under a reference parameter to the gate again (the
-/// shape before #4452), so that protected borrow spans the helper's leaving
-/// decrement.
 const CONTROLS: &[(&str, &str, &str)] = &[
     ("nowait", "if gate.inside.load(Ordering::SeqCst) == 0 {", "if true {"),
     ("noreaders", "while slot.readers.load(Ordering::SeqCst) > 0 {", "while false {"),
@@ -72,7 +31,6 @@ fn main() {
     while i < span.len() {
         let line = span[i];
         if line.starts_with("const ") {
-            // gather the whole item (it may span lines)
             let mut item = String::from(line);
             while !item.trim_end().ends_with(';') {
                 i += 1;
@@ -107,7 +65,6 @@ fn main() {
         i += 1;
     }
     for name in &fn_consts {
-        // `[NAME; N]` -> `std::array::from_fn(|_| NAME())`
         let pat = format!("[{name}; ");
         while let Some(at) = out.find(&pat) {
             let close = at + out[at..].find(']').unwrap();
@@ -138,11 +95,6 @@ fn rewrite_paths(s: &str) -> String {
         .replace("std::hint::spin_loop", "loom::hint::spin_loop")
 }
 
-/// The protector rewrite (see the module doc): for every type the span
-/// declares `unsafe impl Sync for T {}`, a `Live` witness field on `T`, its
-/// initialiser in each `= T {` literal, and a `Protector` as the first local
-/// of every `fn` with a `NAME: &T` parameter, or `&self` inside `impl T`.
-/// By syntax: the shared type is whatever the `unsafe impl Sync` names.
 fn protect_reference_params(src: &str) -> String {
     let shared: Vec<String> = src
         .lines()

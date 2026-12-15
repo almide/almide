@@ -1,22 +1,3 @@
-//! #4782 — `io.read_to_end` / `io.read_exact` are linear in the input on the
-//! native render, as on v0.69.1.
-//!
-//! Both gather their chunks into a `List[Bytes]` and finish with
-//! `list.join(chunks, bytes.new())`, which reaches `bytes.__join`. Its
-//! declaration is `@intrinsic("almide_rt_bytes_join")`, but the native floor
-//! had no per-type rule for a `List[Bytes]` param, so the certified v1 render
-//! linked the self-hosted body instead: a fold of `bytes.__concat(acc, ..)`
-//! that copies the whole accumulator on every chunk. 32 MiB of stdin took
-//! 0.037 s on v0.69.1 and 4.45 s after (×4 per doubling).
-//!
-//! Two checks:
-//! - STRUCTURE: the shipped render of a `list.join` over `List[Bytes]` — an
-//!   owned list and one borrowed through a param — calls the runtime body and
-//!   builds no per-element concatenation.
-//! - GROWTH: the built `io.read_to_end` / `io.read_exact` programs, timed at
-//!   N and 8N bytes of stdin. Linear work grows ×8; the quadratic one grew
-//!   ×50 and more. The bound is the ratio, never a wall-clock number.
-
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -48,7 +29,6 @@ effect fn main() -> Unit = {
     }
 }
 
-/// Build `src` with the `almide` under test into `dir`.
 fn build(dir: &std::path::Path, name: &str, src: &str) -> std::path::PathBuf {
     let file = dir.join(format!("{name}.almd"));
     std::fs::write(&file, src).unwrap();
@@ -61,8 +41,6 @@ fn build(dir: &std::path::Path, name: &str, src: &str) -> std::path::PathBuf {
     exe
 }
 
-/// The fastest of three runs of `exe` over `n` bytes of stdin; checks it
-/// printed `n`.
 fn best_of_three(exe: &std::path::Path, n: usize) -> Duration {
     let input = vec![b'a'; n];
     (0..3)
@@ -98,8 +76,6 @@ fn reading_stdin_to_the_end_grows_linearly() {
     for (name, small, large) in &cases {
         let (s, l) = (best_of_three(small, SMALL), best_of_three(large, LARGE));
         let ratio = l.as_secs_f64() / s.as_secs_f64().max(1e-4);
-        // ×8 input: linear is ≈×8, quadratic ≈×64. 24 leaves room for noise
-        // on a small input and still refuses the quadratic shape.
         assert!(ratio < 24.0, "{name}: 8× the input took {ratio:.1}× the time ({s:?} → {l:?}) — not linear");
     }
     let _ = std::fs::remove_dir_all(&dir);

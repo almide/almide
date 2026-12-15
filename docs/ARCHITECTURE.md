@@ -136,7 +136,8 @@ almide/                    Workspace root
 │   ├── almide-base/       Foundation: Sym interning (lasso), Span, Diagnostic
 │   ├── almide-syntax/     Lexer, recursive-descent parser, untyped AST
 │   ├── almide-types/      Resolved Ty, unification, protocol defs,
-│   │                      stdlib_info.rs (module registry, auto-import lists,
+│   │                      stdlib_info.rs (auto-import lists, module registry via
+│   │                      generated/modules.rs, from each `// @module` line,
 │   │                      bundled stdlib sources via generated/embedded.rs)
 │   ├── almide-lang/       Facade crate: re-exports syntax + types (no logic)
 │   ├── almide-frontend/   Type checker (Infer → Solve → Resolve), AST→IR
@@ -241,7 +242,7 @@ from `almide-mir` was deleted by #2761.
   `proofs/structural-wall.sh`. This is not a proof of semantic correctness
   or whole-artifact memory safety: coverage and recording assumptions remain.
   See [proven vs trusted](./contracts/proven-vs-trusted.md) and the
-  [memory-safety gap table](./design/MEMORY-SAFETY.md#the-gap-table-2026-10-24-4011).
+  [memory-safety gap table](./design/MEMORY-SAFETY.md#the-gap-table-2026-11-30-4011).
 - Stdlib calls are *self-hosted*: implementations from `stdlib/*.almd` are
   compiled along with user code. New self-hosted bodies declare
   `@implements("module.fn")`; the build generates
@@ -319,6 +320,7 @@ The Wgsl arm is the four rows marked W. Class:
 | 0 | `OwnPlaceOperands` | `pass_own_place_operands.rs` | Rust | Rust by design | an operand of `r.f = v` / `xs[i] = v` / `m[k] = v` that can write the statement's own target is bound first (#5024, the statement half of `almide_ir::call_writes`); otherwise `m.insert(k, grow(&mut m))` borrows `m` twice | the same rule, `call_writes::hoist_operands_before_mut_places` (`mut_param.rs`) |
 | 1 | `UnifyVarTables` | `pass_unify_var_tables.rs` | all, W | enabler | merge every `IrModule.var_table` into the program table | reads per-module tables (`build_globals`) |
 | 2 | `ListPatternLowering` | `pass_list_pattern.rs`, `pass_list_pattern_nested.rs` | all | enabler | list patterns → length checks + indexing; a list below a constructor / option / record position is rewritten in place (#3413) | lowers `IrPattern::List` natively (`patterns.rs`) |
+| 2b | `AsBinderSplit` | `pass_as_binder_split.rs` | Rust | Rust by design | an `as` binder over a pattern whose inner binders move a non-`Copy` value (`w @ P(s)`) keeps only the outer binder; the arm's body and guard rematch the inner pattern on `w.clone()`, since Rust rejects a by-move `@` beside a by-move sub-binding (#5370) | n/a |
 | 3 | `LambdaTypeResolve` | `pass_lambda_type_resolve.rs`, `pass_lambda_type_lookup.rs` | all, W | enabler | closure param types from the stdlib callee signature (top-down) | `TypeTable` (`types_table.rs`) |
 | 4 | `ConcretizeTypes` | `pass_concretize_types.rs`, `pass_concretize_types_call_ret.rs`, `pass_concretize_types_signatures.rs`, `pass_concretize_types_unresolved.rs`, `pass_concretize_types_walker.rs` | all, W | enabler | sync every `IrExpr.ty` with its authoritative concrete type | `TypeTable` |
 | 4b | `MeteredRegionDelegate` | `pass_metered_region_delegate.rs` | Rust | Rust by design | a metered region fn (`fan.bounded` / `fan.min` / `fan.timeout`) becomes a delegate into the v1-rendered region module the CLI links in when the whole program walls v1 (#3669) — the meter is MIR, this codegen has none | n/a (the structural leg meters its regions itself) |
@@ -355,7 +357,8 @@ The Wgsl arm is the four rows marked W. Class:
 | 30 | `VarStorage` | `pass_var_storage.rs` | Rust | Rust by design | which non-Copy `var` locals a closure captures and so live in an `AlmideRcCow` (`var_storage`); was the walker's own program-setup scan (#2186) | RC-3 borrow/fresh classifier (`rc_ownership.rs`) |
 | 31 | `RangeCountingVars` | `pass_range_counting.rs` | Rust | optimizer | a `let`-bound range read ONLY as `for-in` heads stays a bare `Range<i64>` instead of a materialized `Vec<i64>` (#1857); mirrors MIR's #1400 `range_counting_vars` admission rule and runs last so the set names the final IR | `ranges.rs` counting loop (#1400) — already has it |
 | 32 | `TopLetStorage` | `pass_top_let_storage.rs` | all | analysis | the unified top-let storage attribute for the walker (§4 Stage 1) | own globals plan (`build_globals`) |
-| 33 | `BorrowLowering` | `pass_borrow_lowering.rs`, `pass_borrow_lowering_take.rs` | Rust | Rust by design | the last word on every `Borrow` / `Clone` / stored read of a by-reference param — drop the `&` a `&T` param already has, `.to_string()` / `.to_vec()` / `.clone()` an owned read, `.clone()` a spread base, borrow INTO a list (`almide_index_ref!`), the `_ref` field-lookup twin, `.as_str()` a `&String` loop binder, deref a `&T` param in an equality — and publishes `param_borrows`; the walker renders what it sees (#2186). A `mut` param an assign overwrites from its own old value is moved out with `std::mem::take` when nothing in the right-hand side can see the hole (#3170) | n/a (the wasm leg has no references) |
+| 32b | `CellPlaceOperands` | `pass_cell_place_operands.rs` | Rust | Rust by design | an operand of `r.f = v` / `xs[i] = v` / `m[k] = v` whose target is a `RefCell` (a closure-captured `var` or a heap module global) is bound before the statement, so its reads of the cell finish before the write borrows it mutably (#5370) | n/a (the wasm leg has no `RefCell`) |
+| 33 | `BorrowLowering` | `pass_borrow_lowering.rs`, `pass_borrow_lowering_match.rs`, `pass_borrow_lowering_take.rs`, `pass_borrow_lowering_capture.rs` | Rust | Rust by design | the last word on every `Borrow` / `Clone` / stored read of a by-reference param — drop the `&` a `&T` param already has, `.to_string()` / `.to_vec()` / `.clone()` an owned read, `.clone()` a spread base, borrow INTO a list (`almide_index_ref!`), the `_ref` field-lookup twin, `.as_str()` a `&String` loop binder, deref a `&T` param in an equality — and publishes `param_borrows`; the walker renders what it sees (#2186). A `mut` param an assign overwrites from its own old value is moved out with `std::mem::take` when nothing in the right-hand side can see the hole (#3170) | n/a (the wasm leg has no references) |
 | 34 | `SliceBinders` | `pass_slice_binders.rs` | Rust | optimizer | a `match` over `split_once` / `strip_prefix` / `strip_suffix` whose payload binders are only read as `&str` or consumed binds them as slices of the subject (the runtime's `_ref` twins); a consumed binder is copied where it is consumed, any other use keeps the owned twin | n/a (the wasm leg has no references) |
 | 35 | `StrMapKey` | `pass_str_map_key.rs` | Rust | optimizer | a String-keyed `map.set` / `map.upsert` whose key is `k.to_string()` takes `&k` through the runtime's `_str` twin, which copies the key only when it inserts it | n/a |
 | 36 | `ThreadShareMarks` | `pass_thread_share.rs` | Rust | Rust by design | ADR-0013: every variable a spawned fan arm or a call to a thread-crossing runtime helper (`crosses_threads`, as a `RuntimeCall` or a `Call { Module }` such as `fan.map_par`) reaches is marked `(v).almide_share();` before the threads start, as an `InlineRust` block — the walker renders it and runs no `free_vars` walk of its own (#2186) | n/a |

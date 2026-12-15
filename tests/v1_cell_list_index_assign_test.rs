@@ -1,16 +1,5 @@
-//! An index-assign into a list a closure captures and the fn reassigns, on
-//! the certified native render (#4640).
-//!
-//! Such a list lives in a shared cell. A heap element's write read the list
-//! as a plain local for its bounds guard, found none, and the fn was refused;
-//! the guard now reads the cell, as every other reference to the list does,
-//! and the rebind writes it back. A scalar element's write had no cell form
-//! at all; it now takes the list out of the cell, makes it unique, stores the
-//! element and stores the list back, as a mutable global's write does.
 use std::process::Command;
 
-/// The program on the native leg under the ownership certificate with no
-/// fallback to the standard codegen, and on wasm: both print `expected`.
 fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));
@@ -26,7 +15,6 @@ fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     }
 }
 
-/// A swap in a call-bearing `if` arm, then a sort through closures that read the list.
 const REORDER: &str = r##"type Info = { cp: Int, cat: Int, pos: Int }
 
 fn merge(b: List[Info], s: Int, e: Int) -> List[Info] = b |> list.enumerate |> list.map(((i, x)) => if i >= s and i < e then { ...x, pos: 9 } else x)
@@ -57,7 +45,6 @@ effect fn main() -> Unit = {
 
 const REORDER_STDOUT: &str = "8/4/0 1/0/0 9/5/3 7/1/5\n1/0/0 7/1/5 9/5/9 8/4/9\n8/4/0 1/0/0 9/5/3 7/1/5\n";
 
-/// Int and Bool lists in cells: stores in both arms, a for body, a while body; an alias stays as it was.
 const SCALAR_CELLS: &str = r##"fn rot(xs: List[Int]) -> List[Int] = list.drop(xs, 1) + list.take(xs, 1)
 
 fn show(xs: List[Int]) -> String = xs |> list.map((x) => int.to_string(x)) |> list.join(" ")

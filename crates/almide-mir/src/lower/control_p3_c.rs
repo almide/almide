@@ -1,12 +1,4 @@
 impl LowerCtx {
-
-    /// Materialize both operands of a heap `==` into owned blocks (in the current cond frame) and
-    /// emit the typed equality, returning the Bool ValueId. Each operand is materialized by
-    /// `materialize_eq_operand` (a tracked Var is BORROWED, a fresh heap value is an owned temp
-    /// added to `live_heap_handles` with its recursive drop set). The eq BORROWS the operand
-    /// handles (it only reads), so the owned temps survive to the frame teardown. The per-type
-    /// dispatch is the ONE recursive engine [`Self::typed_slot_eq`]; an unsupported shape returns
-    /// None and the caller rolls back (walls) — never wrong bytes.
     pub(crate) fn lower_heap_eq_typed_materialized(
         &mut self,
         left: &IrExpr,
@@ -20,24 +12,6 @@ impl LowerCtx {
         self.typed_slot_eq(lh, rh, ty, 0)
     }
 
-    /// Recursive typed equality over two 8-byte SLOT VALUES of type `ty` — the ONE eq engine
-    /// every `==`/`!=` compose routes through (the unit-if cond, the value-position BinOp, and
-    /// every nested payload/field recursion). A scalar slot holds the value itself (int-class
-    /// i64 / float-class f64 bits); a heap slot holds the block's byte-address HANDLE, read
-    /// through its layout:
-    ///   String/Value/List[T] → the borrowed module eq call; Option/Result → the tag-compare
-    ///   cores; tuple/record → per-slot recursion ANDed; custom variant → tag eq + a
-    ///   tag-dispatched per-field recursion chain.
-    /// Every path only READS (borrows) — no ownership events — so the recursion composes freely
-    /// inside branch merges, and a `None` anywhere propagates to the caller's rollback (the
-    /// unlowered shape walls, never wrong output). `depth` caps type-level recursion (a variant
-    /// containing itself — `Cons(Int, MyList)` — would otherwise recurse forever at COMPILE
-    /// time); a capped shape walls, honest (runtime-recursive eq needs a synthesized fn brick).
-    /// The `String`/`Value`/`List[T]` borrowed-handle module-eq call name for
-    /// [`Self::typed_slot_eq`]'s slot classification — a pure, `self`-free lookup keyed on
-    /// `ty` alone (no ownership events, matching the doc above). Verbatim extraction
-    /// (guard-clause flattening) of the former inline if-else-if chain, no behavior change —
-    /// see docs/roadmap/active/code-health-codopsy.md.
     fn module_eq_call_name(ty: &Ty) -> Option<&'static str> {
         use almide_lang::types::constructor::TypeConstructorId as TC;
         if matches!(ty, Ty::String) { return Some("string.eq"); }
@@ -54,20 +28,11 @@ impl LowerCtx {
         Self::list_elem_eq_call_name(&es[0])
     }
 
-    /// The `List[T]` ELEMENT classification half of [`Self::module_eq_call_name`] — split out
-    /// (rather than left nested) so neither function's guard-clause chain re-exceeds the
-    /// depth this extraction exists to fix. Verbatim extraction, no behavior change.
     fn list_elem_eq_call_name(elem_ty: &Ty) -> Option<&'static str> {
-        // Pattern-1/2 split (codopsy8 complexity sweep): the flat-scalar checks and the
-        // 3 nested-container checks are independent, self-contained classifications with
-        // no shared state — a pure text-move split of the original guard-clause chain,
-        // called in the SAME order via `.or_else()`, no logic change.
         Self::list_elem_eq_call_name_scalar(elem_ty)
             .or_else(|| Self::list_elem_eq_call_name_container(elem_ty))
     }
 
-    /// Extracted from `list_elem_eq_call_name` (codopsy8 complexity sweep, phase 1 of 2):
-    /// the flat-scalar element classes. Verbatim.
     fn list_elem_eq_call_name_scalar(elem_ty: &Ty) -> Option<&'static str> {
         if matches!(elem_ty, Ty::Int) || (crate::lower::owned_tco_slots()
             && Self::int_eq_operand_ty(elem_ty) && !matches!(elem_ty, Ty::Bool)) {
@@ -88,19 +53,12 @@ impl LowerCtx {
         None
     }
 
-    /// Extracted from `list_elem_eq_call_name` (codopsy8 complexity sweep, phase 2 of 2):
-    /// the 3 nested-container element classes (List/Option/Tuple), further split by
-    /// container kind (codopsy8 follow-up: the merged version still exceeded the
-    /// max-complexity threshold) — a pure text-move, no logic change.
     fn list_elem_eq_call_name_container(elem_ty: &Ty) -> Option<&'static str> {
         Self::list_elem_eq_call_name_nested_list(elem_ty)
             .or_else(|| Self::list_elem_eq_call_name_nested_option(elem_ty))
             .or_else(|| Self::list_elem_eq_call_name_nested_tuple(elem_ty))
     }
 
-    /// Extracted from `list_elem_eq_call_name_container` (codopsy8 complexity sweep,
-    /// container group 1 of 3): nested lists — the element-wise recursion into the flat
-    /// list eq (value_core `list_eq_list_*`). Verbatim.
     fn list_elem_eq_call_name_nested_list(elem_ty: &Ty) -> Option<&'static str> {
         use almide_lang::types::constructor::TypeConstructorId as TC;
         let Ty::Applied(TC::List, inner) = elem_ty else { return None };
@@ -116,25 +74,16 @@ impl LowerCtx {
         None
     }
 
-    /// Extracted from `list_elem_eq_call_name_container` (codopsy8 complexity sweep,
-    /// container group 2 of 3): `List[Option[Int/Bool]]` — element-wise len-as-tag + i64
-    /// payload compare (value_core `list_eq_opt_int`). Scalar payloads only: a Float
-    /// payload's slot is f64 BITS (bit-eq ≠ `==` on -0.0/NaN). Verbatim.
     fn list_elem_eq_call_name_nested_option(elem_ty: &Ty) -> Option<&'static str> {
         use almide_lang::types::constructor::TypeConstructorId as TC;
         if let Ty::Applied(TC::Option, inner) = elem_ty {
             if inner.len() == 1 && matches!(inner[0], Ty::Int | Ty::Bool) {
                 return Some("list.eq_opt_int");
             }
-            // `List[Option[String]]` — the String twin (byte compare on both-Some).
             if inner.len() == 1 && matches!(inner[0], Ty::String) {
                 return Some("list.eq_opt_str");
             }
         }
-        // `List[Result[Int/Bool, String]]` — element-wise len-as-tag + i64/byte
-        // payload compare (value_core `list_eq_res_int`, #1134 Shape 2: the
-        // fallible-HOF marker cond `long == [ok(1), err("…")]`). Scalar Ok only
-        // (a Float payload's bit-eq ≠ `==` on -0.0/NaN), String Err only.
         if let Ty::Applied(TC::Result, ra) = elem_ty {
             if ra.len() == 2 && matches!(ra[0], Ty::Int | Ty::Bool) && matches!(ra[1], Ty::String) {
                 return Some("list.eq_res_int");
@@ -143,14 +92,6 @@ impl LowerCtx {
         None
     }
 
-    /// Extracted from `list_elem_eq_call_name_container` (codopsy8 complexity sweep,
-    /// container group 3 of 3): `List[Tuple[scalar…]]` — a scalar tuple block is
-    /// LAYOUT-IDENTICAL to a same-arity List of its slot class (len@4 = arity, 8-byte
-    /// slots @12), so the nested-list eq of the matching class compares it exactly:
-    /// Int/Bool slots bit-compare (list.eq_list_int), all-Float slots float-compare per
-    /// slot (list.eq_list_float). A MIXED Int/Float tuple has no matching flat class (a
-    /// bit-compare on the Float slot is wrong on -0.0/NaN) — decline, the eq site walls
-    /// honestly. Verbatim.
     fn list_elem_eq_call_name_nested_tuple(elem_ty: &Ty) -> Option<&'static str> {
         let Ty::Tuple(ts) = elem_ty else { return None };
         if !ts.is_empty() && ts.iter().all(|t| matches!(t, Ty::Int | Ty::Bool)) {
@@ -176,12 +117,6 @@ impl LowerCtx {
         if crate::lower::owned_tco_slots() && crate::render_native_rec::is_native_set(ty) {
             return self.native_set_content_eq(lv, rv);
         }
-        // The three tiers fall through IN ORDER (scalar/module call, then the
-        // custom-variant routes, then the container recursion); an OUTER `Some`
-        // is that tier's final verdict — `Some(None)` is an honest wall, not a
-        // fall-through.
-        // Native tuples have generated field types, not the wasm list layout.
-        // Reuse the typed per-field helper even for homogeneous scalar tuples.
         if crate::lower::owned_tco_slots()
             && matches!(ty, Ty::Applied(almide_lang::types::constructor::TypeConstructorId::List, es)
                 if matches!(&es[..], [Ty::Tuple(_)]))
@@ -195,8 +130,6 @@ impl LowerCtx {
         self.container_slot_eq(lv, rv, ty, depth)
     }
 
-    /// Tier 1 of [`Self::typed_slot_eq`]: scalars (the slot IS the value) and
-    /// the String/Value/List borrowed-handle module eq call. Verbatim.
     fn scalar_or_module_slot_eq(
         &mut self,
         lv: ValueId,
@@ -234,10 +167,6 @@ impl LowerCtx {
         None
     }
 
-    /// Tier 2 of [`Self::typed_slot_eq`]: the custom-variant routes — a
-    /// `List[<custom variant>]` via its synthesized loop helper, and a custom
-    /// VARIANT via its helper (recursive) or the proven inline tag-dispatch
-    /// chain. Verbatim.
     fn variant_slot_eq(
         &mut self,
         lv: ValueId,
@@ -246,9 +175,6 @@ impl LowerCtx {
         depth: u32,
     ) -> Option<Option<ValueId>> {
         use almide_lang::types::constructor::TypeConstructorId as TC;
-        // A `List[<custom variant>]` — the synthesized loop helper (the element
-        // eq is the variant helper; a non-variant element stayed in the module
-        // table above). Generated once per parent fn, called at the site.
         if let Ty::Applied(TC::List, es) = ty {
             if es.len() == 1 {
                 if let Some(elem_name) = self.custom_variant_type_name(&es[0]) {
@@ -266,16 +192,9 @@ impl LowerCtx {
                 }
             }
         }
-        // A custom VARIANT — a RECURSIVE one (or one already being generated)
-        // routes through its synthesized helper (recursion-by-call; the static
-        // inline could never terminate); everything else keeps the proven
-        // inline tag-dispatch chain, byte-identical to before.
         if let Some(tyname) = self.custom_variant_type_name(ty) {
             let layout = self.variant_layouts.by_type.get(&tyname).cloned();
             if let Some(layout) = layout {
-                // A GENERIC variant instantiates per-use (`Tree[Int]`): the
-                // helper key carries the args and the layout's field types are
-                // substituted, so `Leaf(T)` compares as `Leaf(Int)`.
                 let (key, layout) = instantiate_variant_layout(&tyname, &layout, ty);
                 if self.synth_eq_types.contains(&key) || self.variant_needs_eq_helper(&tyname) {
                     if self.ensure_variant_eq_helper(&key, &layout, ty) {
@@ -290,11 +209,6 @@ impl LowerCtx {
         None
     }
 
-    /// Tier 3 of [`Self::typed_slot_eq`]: the container recursion — Option
-    /// (scalar masked / heap conditional), Result (the proven masked core for
-    /// the (scalar Ok, String Err) layout; the general both-Ok/both-Err
-    /// conditional recursion otherwise), and tuple/record per-slot AND-fold.
-    /// Verbatim.
     fn container_slot_eq(
         &mut self,
         lv: ValueId,
@@ -303,10 +217,6 @@ impl LowerCtx {
         depth: u32,
     ) -> Option<ValueId> {
         use almide_lang::types::constructor::TypeConstructorId as TC;
-        // The two `List[...]` synthesized-loop routes come first and carry all of
-        // this tier's nesting, so they live in their own helper (same
-        // `Option<Option<_>>` convention the tiers above use: outer None = "not my
-        // shape, keep going", inner None = "mine, and it WALLS").
         if let Some(done) = self.list_element_eq_helper(lv, rv, ty) {
             return done;
         }
@@ -326,29 +236,12 @@ impl LowerCtx {
                 return self.result_eq_general_from_handles(lv, rv, &ra[0], &ra[1], depth);
             }
         }
-        // Tuple / record — per-slot recursion, ANDed in declaration order.
         if let Some((_names, ftys)) = self.aggregate_field_tys(ty) {
             return self.aggregate_eq_from_handles(lv, rv, &ftys, depth);
         }
         None
     }
 
-    /// The `List[<record>]` and `List[Option[<record>]]` routes of
-    /// [`Self::container_slot_eq`] — per-element eq through a SYNTHESIZED loop
-    /// helper (#1134 Shape 1: the codec `many: List[Inner]` and `lc: List[Inner?]`
-    /// cells). The same branchless loop `List[variant]` uses; Tier 2 has already
-    /// passed by here because a record is never in `variant_layouts`, so this is
-    /// the first tier that can serve it.
-    ///
-    /// Both routes are gated to a NON-GENERIC `Named` record with a resolvable
-    /// field layout. A field the engine cannot compare fails the `ensure` and the
-    /// SITE WALLS — honest refusal, never wrong bytes.
-    ///
-    /// Returns `None` for "not one of these shapes, keep walking the tier";
-    /// `Some(Some(v))` for the emitted call; `Some(None)` for the wall. Split out
-    /// of `container_slot_eq` because these two routes carried all of its nesting
-    /// (depth 7) and most of its cognitive complexity — the Option/Result/aggregate
-    /// arms that remain there are flat.
     fn list_element_eq_helper(
         &mut self,
         lv: ValueId,
@@ -372,13 +265,6 @@ impl LowerCtx {
             }
         }
 
-        // A TUPLE element (`List[(String, String)]` — the url.parse_query
-        // assertion shape): a tuple is an anonymous record, so the same
-        // synthesized per-element helper serves, keyed by a deterministic
-        // spelling of its slot types. A slot the engine cannot compare fails
-        // the `ensure` and the site walls — honest refusal, never wrong bytes.
-        // An anonymous RECORD element (`List[{ name: String, value: T }]`)
-        // takes the same route on the native render, in its layout's slot order.
         if let Some((key, ftys)) = self.anon_aggregate_eq_key(elem) {
             if !self.ensure_list_record_eq_helper(&key, &ftys, elem) {
                 return Some(None);
@@ -390,9 +276,6 @@ impl LowerCtx {
         if let Some(done) = self.list_opt_record_eq(lv, rv, elem) {
             return Some(done);
         }
-        // The native render types every element: a list of options, results or lists
-        // over heap payloads (`List[Result[String, String]]`, `List[List[Option[String]]]`,
-        // #4806) loops over a helper whose body is the same typed slot eq, per element.
         let heap_ctor_elem = matches!(elem, Ty::Applied(TC::Option | TC::Result | TC::List, a)
             if a.iter().any(is_heap_ty));
         if !(crate::lower::owned_tco_slots() && heap_ctor_elem) {
@@ -405,8 +288,6 @@ impl LowerCtx {
         Some(Some(self.emit_eq_helper_call(name, lv, rv)))
     }
 
-    /// `List[Option[<record>]]`: the loop runs over the option-element helper —
-    /// tag eq per element, with the record compare guarded to both-Some.
     fn list_opt_record_eq(&mut self, lv: ValueId, rv: ValueId, elem: &Ty) -> Option<Option<ValueId>> {
         use almide_lang::types::constructor::TypeConstructorId as TC;
         let Ty::Applied(TC::Option, oa) = elem else { return None };
@@ -423,9 +304,6 @@ impl LowerCtx {
         Some(Some(self.emit_eq_helper_call(name, lv, rv)))
     }
 
-    /// Tuple/record `==` over two materialized block HANDLES: load each declaration-order
-    /// uniform slot (a heap field as its owned handle, a scalar as its value), recurse the
-    /// typed eq per field, AND-fold. An empty aggregate compares equal.
     pub(crate) fn aggregate_eq_from_handles(
         &mut self,
         hl: ValueId,
@@ -461,11 +339,6 @@ impl LowerCtx {
         }))
     }
 
-    /// Custom-variant `==` over two materialized block HANDLES (`[tag@slot0][field0@slot1]…`):
-    /// tag-eq AND a tag-dispatched field-compare chain — each field-carrying ctor's fields
-    /// recurse through the typed eq (ANDed), fieldless ctors compare true. All merge values are
-    /// scalar Bools — the IfThen/Else/EndIf merges carry no ownership. A field whose typed eq
-    /// cannot lower (e.g. a recursive `List[Self]` payload) propagates None → the caller walls.
     pub(crate) fn variant_eq_from_handles(
         &mut self,
         hl: ValueId,
@@ -478,8 +351,6 @@ impl LowerCtx {
         let tr = self.load_at_offset(hr, toff, crate::PrimKind::Load { width: 8 });
         let t_eq = self.fresh_value();
         self.ops.push(Op::IntBinOp { dst: t_eq, op: IntOp::Eq, a: tl, b: tr });
-        // Field chain under EQUAL tags: nested merges over the field-carrying ctors; the
-        // fieldless remainder compares true.
         let fielded: Vec<(i64, Vec<Ty>)> = layout
             .cases
             .iter()
@@ -488,7 +359,6 @@ impl LowerCtx {
             .collect();
         let dst = self.fresh_value();
         self.ops.push(Op::IfThen { cond: t_eq, dst: Some(dst) });
-        // then-branch: the chain value.
         let mut ends: Vec<ValueId> = Vec::new();
         for (tag, ftys) in &fielded {
             let tagv = self.fresh_value();
@@ -497,7 +367,6 @@ impl LowerCtx {
             self.ops.push(Op::IntBinOp { dst: is_c, op: IntOp::Eq, a: tl, b: tagv });
             let d2 = self.fresh_value();
             self.ops.push(Op::IfThen { cond: is_c, dst: Some(d2) });
-            // This ctor's fields at slots 1.. — recurse the typed eq per field, AND-fold.
             let mut cmp: Option<ValueId> = None;
             for (j, fty) in ftys.iter().enumerate() {
                 let foff = crate::lower::layout::slot_offset(1 + j) as i64;
@@ -522,19 +391,13 @@ impl LowerCtx {
             self.ops.push(Op::Else { val: Some(cmp?) });
             ends.push(d2);
         }
-        // innermost else: no field-ctor matched (a fieldless ctor) — equal.
         let one = self.fresh_value();
         self.ops.push(Op::ConstInt { dst: one, value: 1 });
         let mut inner: ValueId = one;
-        // close the nested merges inside-out.
         for d2 in ends.iter().rev() {
             self.ops.push(Op::EndIf { val: Some(inner) });
             inner = *d2;
         }
-        // The chain's value is the OUTERMOST merge (`ends[0]`): each nested if's
-        // dst is only assigned along the path that reaches it, so yielding an
-        // inner dst reads an unassigned local whenever an OUTER arm was taken
-        // (first-ctor eq returned false with ≥2 fielded ctors).
         let then_v = inner;
         let zero = self.fresh_value();
         self.ops.push(Op::Else { val: Some(then_v) });
@@ -543,11 +406,6 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// General `Result[T, E] ==` over two materialized block HANDLES (len@4 = 0 Ok / 1 Err,
-    /// payload@12) for payload pairs beyond the proven (scalar, String) masked core. Two SIBLING
-    /// gated compares — dst = (bothOk ? okEq : 0) | (bothErr ? errEq : 0) — so a payload slot is
-    /// only ever read INSIDE the branch that knows both sides carry that variant (a heap handle
-    /// is never dereferenced against the wrong layout), and a mixed Ok/Err pair compares false.
     fn result_eq_general_from_handles(
         &mut self,
         hl: ValueId,
@@ -556,11 +414,6 @@ impl LowerCtx {
         err_ty: &Ty,
         depth: u32,
     ) -> Option<ValueId> {
-        // TWO Result layouts share this eq: a SCALAR-Ok Result is len-as-tag (@4: 0 = Ok,
-        // 1 = Err), but a HEAP-Ok Result is the cap-as-tag 1-slot block (len@4 is ALWAYS 1;
-        // the Ok/Err tag lives in slot 0's HIGH 32 bits @16 — materialize_result_str).
-        // Reading @4 on the heap-Ok layout classified EVERY value as Err, so
-        // `ok(xs) == ok(ys)` string-compared the two payload HANDLES (false for equal lists).
         let tag_off: i64 = if is_heap_ty(ok_ty) { 16 } else { 4 };
         let tag_l = self.load_at_offset(hl, tag_off, crate::PrimKind::Load { width: 4 });
         let tag_r = self.load_at_offset(hr, tag_off, crate::PrimKind::Load { width: 4 });
@@ -574,7 +427,6 @@ impl LowerCtx {
         self.ops.push(Op::IntBinOp { dst: both_ok, op: IntOp::And, a: ok_l, b: ok_r });
         let both_err = self.fresh_value();
         self.ops.push(Op::IntBinOp { dst: both_err, op: IntOp::And, a: tag_l, b: tag_r });
-        // Gated Ok compare.
         let ok_gate = self.begin_tag_pair_gate(both_ok, ok_l, ok_r);
         let (pl, pr) = if is_heap_ty(ok_ty) {
             (self.load_payload_addr(hl, 12), self.load_payload_addr(hr, 12))
@@ -586,7 +438,6 @@ impl LowerCtx {
         };
         let ok_eq = self.typed_slot_eq(pl, pr, ok_ty, depth + 1)?;
         self.end_tag_pair_gate(ok_gate, ok_eq);
-        // Gated Err compare.
         let err_gate = self.begin_tag_pair_gate(both_err, tag_l, tag_r);
         let (el, er) = if is_heap_ty(err_ty) {
             (self.load_payload_addr(hl, 12), self.load_payload_addr(hr, 12))
@@ -603,28 +454,17 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// The byte-address (`Prim::Handle`) of a materialized block — the operand handed to an eq core.
     pub(crate) fn handle_of(&mut self, block: ValueId) -> ValueId {
         let h = self.fresh_value();
         self.ops.push(Op::Prim { kind: crate::PrimKind::Handle, dst: Some(h), args: vec![block] });
         h
     }
 
-    /// LoadHandle a nested payload slot AND normalize it to the eq engine's i64
-    /// byte-ADDRESS form (`Prim::Handle`): a raw `LoadHandle` result is an i32 Ptr
-    /// local, but every structural recursion (`load_at_offset`'s IntBinOp address
-    /// math) consumes handles as i64 — mixing the classes emitted
-    /// `(i64.add (local.get $v:i32))`, invalid wasm (the Option[(Int, String)] eq).
-    /// Module-eq callees (`string.eq`/`list.eq_*`) accept the i64 form through
-    /// `render_arg_wasm`'s Handle wrap, so normalizing is uniformly safe.
     pub(crate) fn load_payload_addr(&mut self, h: ValueId, off: i64) -> ValueId {
         let raw = self.load_at_offset(h, off, crate::PrimKind::LoadHandle);
         self.handle_of(raw)
     }
 
-    /// [`Self::load_payload_addr`] of a constructor's payload, with its declared
-    /// type on the render-only side table: a slot several constructors hold
-    /// different heap kinds in reads as this constructor's.
     fn load_declared_payload_addr(&mut self, h: ValueId, off: i64, ty: &Ty) -> ValueId {
         let raw = self.load_at_offset(h, off, crate::PrimKind::LoadHandle);
         self.aggregate_blocks.insert(raw, crate::render_native_rec::block_key(ty));

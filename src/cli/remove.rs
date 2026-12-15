@@ -1,18 +1,6 @@
-//! `almide remove <name>` (#4590): the twin of `almide add`. It drops the
-//! dependency's entry from almide.toml `[dependencies]` and from
-//! almide.lock, so `add X` then `remove X` leaves both files as they were.
-//! `[trust] owners` is left alone: an owner may vouch for other packages,
-//! and `trust` is its own verb.
-
 use crate::{err, project};
 use std::path::Path;
 
-/// The manifest text without `name`'s dependency entry, or why it cannot be
-/// removed. Handles the two spellings a manifest holds: the one-line
-/// `name = { ... }` that `add` writes inside `[dependencies]`, and a
-/// `[dependencies.name]` table. A `[dependencies]` table left empty is
-/// dropped with the blank line `add` put before it, so `add` then `remove`
-/// on a manifest without dependencies returns its exact bytes.
 pub(crate) fn remove_from_manifest(content: &str, name: &str) -> Result<String, String> {
     let lines: Vec<&str> = content.split_inclusive('\n').collect();
     let header = |l: &str| -> Option<String> {
@@ -32,7 +20,6 @@ pub(crate) fn remove_from_manifest(content: &str, name: &str) -> Result<String, 
         if let Some(h) = header(l) {
             section = h.clone();
             if h == format!("dependencies.{name}") {
-                // The whole `[dependencies.name]` table, up to the next header.
                 found = true;
                 keep[i] = false;
                 let mut j = i + 1;
@@ -62,9 +49,6 @@ pub(crate) fn remove_from_manifest(content: &str, name: &str) -> Result<String, 
     Ok(kept.concat())
 }
 
-/// Drop a `[dependencies]` header with no entry under it (blank lines and
-/// comments do not count). When it was the last table, the blank line before
-/// it goes too — the pair `add` appends to a manifest without dependencies.
 fn drop_empty_dependencies_table(lines: &mut Vec<&str>, header: &dyn Fn(&str) -> Option<String>) {
     let Some(pos) = lines.iter().position(|l| header(l).as_deref() == Some("dependencies")) else { return };
     let mut end = pos + 1;
@@ -113,7 +97,6 @@ pub fn cmd_remove(name: &str) {
         None
     };
     std::fs::write(manifest, &updated).unwrap_or_else(|e| fail(&format!("error: failed to write almide.toml: {e}")));
-    // The manifest must still read, and without the dependency.
     match project::parse_toml(manifest) {
         Ok(p) if !p.dependencies.iter().any(|d| d.name == name) => {}
         _ => {
@@ -144,7 +127,6 @@ mod tests {
 
     #[test]
     fn add_then_remove_on_a_manifest_without_dependencies_is_the_identity() {
-        // What `add_dep_to_toml` appends to a manifest with no [dependencies].
         let added = format!("{BASE}\n[dependencies]\njson = {{ git = \"https://github.com/almide/json\", tag = \"v1\" }}\n");
         assert_eq!(remove_from_manifest(&added, "json").unwrap(), BASE);
     }
@@ -152,7 +134,6 @@ mod tests {
     #[test]
     fn add_then_remove_next_to_another_dependency_is_the_identity() {
         let before = format!("{BASE}\n[dependencies]\nhttp = {{ git = \"https://github.com/almide/http\" }}\n");
-        // `add` inserts its line right under the header.
         let added = before.replacen("[dependencies]\n", "[dependencies]\njson = { git = \"https://github.com/almide/json\" }\n", 1);
         assert_eq!(remove_from_manifest(&added, "json").unwrap(), before);
     }
@@ -166,7 +147,6 @@ mod tests {
     #[test]
     fn a_name_that_is_not_declared_is_an_error() {
         assert!(remove_from_manifest(BASE, "json").is_err());
-        // A key of the same name in another table is not the dependency.
         let m = format!("{BASE}\n[native-deps]\njson = \"1\"\n");
         assert!(remove_from_manifest(&m, "json").is_err());
     }

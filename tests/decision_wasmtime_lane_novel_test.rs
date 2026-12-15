@@ -1,11 +1,3 @@
-//! env.test-wasm-runner (#4842): `ALMIDE_TEST_WASM_RUNNER=wasmtime` runs the
-//! wasm test lane on the wasmtime CLI, and that lane is bounded by the test
-//! file's `[permissions] fs` as the embedded lane is: the CLI preopens the
-//! granted roots, never `/`. The granted directory and the file outside it are
-//! fresh names no test author wrote. The control runs the same read with no
-//! `[permissions]`, where the lane must read the file, so the refusal is not a
-//! file the lane could never see. Skips without wasmtime unless
-//! `ALMIDE_EXPECT_TOOLS` is set.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -59,7 +51,6 @@ fn novel_the_wasmtime_lane_refuses_a_read_outside_a_fresh_grant() {
     assert!(o.status.success(), "the wasmtime lane read outside a fresh [permissions] fs grant:\n{}", text(&o));
     assert!(text(&o).contains("1 passed, 0 failed (of 1 files)") && !text(&o).contains("native fallback"), "the file did not run on the wasm lane:\n{}", text(&o));
 
-    // Control: no grant, and the same lane reads the file.
     let open = project(td.path(), "\n[permissions.test]\nallow = [\"FS.read\"]\nfs = { read = [\"*\"] }\n", &outside, &marker);
     let o = lane(&open);
     assert!(o.status.success(), "control: the wasmtime lane could not read the file with no [permissions]:\n{}", text(&o));

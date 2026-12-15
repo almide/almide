@@ -1,3 +1,4 @@
+// @module(description = "mathematical functions", effects = "pure")
 /// Arctangent in radians, within -pi/2..pi/2.
 @intrinsic("almide_rt_math_atan")
 fn atan(x: Float) -> Float = _

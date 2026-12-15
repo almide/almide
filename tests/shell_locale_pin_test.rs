@@ -1,25 +1,6 @@
-//! Every repo script that SORTS must pin the collation locale (#1031).
-//!
-//! `sort`'s last-resort comparison is the whole line, and that comparison follows the
-//! ambient locale — punctuation is largely ignored under `en_US.UTF-8` and is byte order
-//! under `C`. A generator that sorts without pinning therefore emits DIFFERENT output on
-//! differently-configured machines.
-//!
-//! That is not hypothetical. `docs/roadmap/generate-readme.sh` produced 63 lines of pure
-//! row-order churn in the committed `README.md` depending on where it ran, and the churn is
-//! indistinguishable from a real update in review. It surfaced only because a second
-//! implementation existed to diff against (Unit 0.46's `tools/almide-gates`).
-//!
-//! The practice already existed — `proofs/output-parity.sh`, `proofs/corpus-wall.sh`,
-//! `proofs/coverage.sh` and `scripts/check-ratchet-separation.sh` pinned it — it just was not
-//! uniform. This test makes the family total: a NEW sorting script that forgets the pin fails
-//! here rather than at the next reviewer's confusing diff.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Directories holding the repo's own tooling. `tools/` is excluded: those are vendored or
-/// third-party harnesses, not scripts whose output the repo commits.
 const TOOLING_DIRS: &[&str] = &["scripts", "proofs", "docs"];
 
 fn shell_scripts(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -38,7 +19,6 @@ fn shell_scripts(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A line that actually invokes `sort`, not one that merely mentions it in prose.
 fn invokes_sort(src: &str) -> bool {
     src.lines()
         .filter(|l| {

@@ -1,23 +1,3 @@
-//! The host-op contract gate (#2739, #3302).
-//!
-//! `almide_mir::host_ops::HOST_OPS` admits a host op as an ORDINARY call: heap
-//! arguments borrowed, a heap result fresh and owned, its capabilities counted
-//! at the call site. This test holds the table to the sources that make that
-//! true, so it cannot drift from them:
-//!
-//! - the stdlib declaration: `@intrinsic("<symbol>")` sits on the row's
-//!   `intrinsic_fn` in `stdlib/<module>.almd`, a self-hosted wrapper's body
-//!   calls that function, and `returns_result` matches the declared return;
-//! - the native runtime body: `pub fn <symbol>(…)` in `runtime/rs/src/` takes
-//!   no `&mut` and no owned heap value outside the row's `by_value` copies
-//!   (each parameter is `&T`, a scalar, or a closure the callee invokes), and
-//!   returns no reference;
-//! - the MATRIX: every `@intrinsic` of every capability module is a host op,
-//!   pure, or walled — an unlisted capability-bearing intrinsic fails, the
-//!   shape the env clock reader / `datetime.now` had before #3302 (pinned negative
-//!   below) — and every stdlib module is either wholly pure or a capability
-//!   module.
-
 use std::path::{Path, PathBuf};
 
 use almide_mir::host_ops::HOST_OPS;
@@ -26,7 +6,6 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Every `.rs` file under `runtime/rs/src`, concatenated.
 fn runtime_source() -> String {
     let dir = root().join("runtime/rs/src");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -38,7 +17,6 @@ fn runtime_source() -> String {
     files.iter().map(|p| std::fs::read_to_string(p).expect("read runtime source")).collect::<Vec<_>>().join("\n")
 }
 
-/// Split `s` at commas that are not inside `<>`, `()` or `[]`.
 fn split_top_level(s: &str) -> Vec<String> {
     let (mut depth, mut cur, mut out) = (0i32, String::new(), Vec::new());
     for c in s.chars() {
@@ -57,15 +35,12 @@ fn split_top_level(s: &str) -> Vec<String> {
     out.into_iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
 }
 
-/// A runtime signature: its parameters, the generic parameters bound by a
-/// closure trait (`F: Fn(A, String) -> A`), and its return type.
 struct Sig {
     params: Vec<String>,
     closure_generics: Vec<String>,
     ret: Option<String>,
 }
 
-/// The text between `open` at `rest[0]` and its matching close.
 fn balanced(rest: &str, open: char, close: char) -> Option<&str> {
     let mut depth = 0i32;
     for (i, c) in rest.char_indices() {
@@ -81,7 +56,6 @@ fn balanced(rest: &str, open: char, close: char) -> Option<&str> {
     None
 }
 
-/// The signature of `pub fn <symbol>[<generics>](…) -> R [where …] {` in `src`.
 fn runtime_signature(src: &str, symbol: &str) -> Option<Sig> {
     let head = format!("pub fn {symbol}");
     let start = src.match_indices(&head).map(|(i, _)| i + head.len()).find(|&i| {
@@ -104,7 +78,6 @@ fn runtime_signature(src: &str, symbol: &str) -> Option<Sig> {
     Some(Sig { params: split_top_level(params_text), closure_generics, ret })
 }
 
-/// The names in a generics / where list bound by a closure trait (`F: Fn(..)`).
 fn closure_bound_names(list: &str) -> Vec<String> {
     split_top_level(list)
         .into_iter()
@@ -118,8 +91,6 @@ fn closure_bound_names(list: &str) -> Vec<String> {
 
 const SCALARS: &[&str] = &["i64", "f64", "bool", "i32", "u8", "u32", "u64"];
 
-/// Why parameter `param` breaks the borrow contract, if it does. `by_value`:
-/// the row declares this parameter handed over as a copy.
 fn param_breaks_borrow(param: &str, closure_generics: &[String], by_value: bool) -> Option<String> {
     let ty = param.split_once(':').map(|(_, t)| t.trim()).unwrap_or(param);
     if ty.starts_with("&mut") {
@@ -133,12 +104,10 @@ fn param_breaks_borrow(param: &str, closure_generics: &[String], by_value: bool)
     Some(format!("`{param}` takes an owned value — the caller's argument would be moved, not borrowed"))
 }
 
-/// The attribute lines directly above `fn <name>(` in `src` (doc comments skipped).
 fn attributes_of(src: &str, name: &str) -> Option<Vec<String>> {
     let lines: Vec<&str> = src.lines().collect();
     let decl = |l: &str| {
         let t = l.trim_start();
-        // A module-private leaf (`local`) is the same declaration (#4817).
         let t = t.strip_prefix("local ").unwrap_or(t);
         let t = t.strip_prefix("effect ").unwrap_or(t);
         t.starts_with(&format!("fn {name}(")) || t.starts_with(&format!("fn {name}["))
@@ -158,8 +127,6 @@ fn attributes_of(src: &str, name: &str) -> Option<Vec<String>> {
     Some(attrs)
 }
 
-/// The declared return type of `fn <name>(…) -> R = …` in `src` (the text
-/// between the parameter list's `->` and the body's `=`, across lines).
 fn declared_return(src: &str, name: &str) -> Option<String> {
     let head = format!("fn {name}");
     let at = src.match_indices(&head).map(|(i, _)| i).find(|&i| {
@@ -177,7 +144,6 @@ fn declared_return(src: &str, name: &str) -> Option<String> {
     after[..eq].trim().strip_prefix("->").map(|r| r.trim().to_string())
 }
 
-/// The text of `fn <name>`'s declaration up to the next top-level declaration.
 fn body_of<'a>(src: &'a str, name: &str) -> Option<&'a str> {
     let pos = src.find(&format!("fn {name}("))?;
     let rest = &src[pos..];
@@ -243,7 +209,6 @@ fn every_host_op_keeps_the_ordinary_call_contract() {
     assert!(faults.is_empty(), "host-op contract violations:\n  {}", faults.join("\n  "));
 }
 
-/// The gate's own negatives: the shapes it exists to refuse are refused.
 #[test]
 fn the_contract_check_refuses_what_it_should() {
     assert!(param_breaks_borrow("buf: &mut Vec<u8>", &[], false).is_some());
@@ -268,12 +233,9 @@ fn the_contract_check_refuses_what_it_should() {
     .expect("parses");
     assert_eq!(generic.closure_generics, vec!["F".to_string()]);
     assert_eq!(generic.params.len(), 3);
-    // A prefix of another symbol is not that symbol.
     assert!(runtime_signature("pub fn almide_xy(a: &str) {\n}", "almide_x").is_none());
 }
 
-/// The capability-module intrinsics of one module source that the matrix does
-/// not classify (`host_ops::classify` → `Unclassified`).
 fn matrix_faults(module: &str, src: &str) -> Vec<String> {
     let lines: Vec<&str> = src.lines().collect();
     let mut faults = Vec::new();
@@ -298,8 +260,6 @@ fn stdlib_source(module: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
-/// The runtime surface as a matrix (#3302): every `@intrinsic` of every
-/// capability module is a host op (capabilities counted), pure, or walled.
 #[test]
 fn every_capability_module_intrinsic_is_classified() {
     let faults: Vec<String> = almide_mir::host_ops::CAP_MODULES
@@ -309,31 +269,25 @@ fn every_capability_module_intrinsic_is_classified() {
     assert!(faults.is_empty(), "unclassified capability-bearing intrinsics:\n  {}", faults.join("\n  "));
 }
 
-/// The negative: a capability-bearing intrinsic the table does not list fails
-/// the matrix — the shape the env clock reader had before #3302.
 #[test]
 fn an_unlisted_capability_bearing_intrinsic_fails_the_matrix() {
     let src = "/// Reads the clock.\n@intrinsic(\"almide_rt_env_fake_clock\")\neffect fn fake_clock() -> Int = _\n";
     let faults = matrix_faults("env", src);
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(faults[0].starts_with("env.fake_clock"));
-    // A listed row in the same shape passes.
     let listed = "@intrinsic(\"almide_rt_env_sleep_ms\")\neffect fn sleep_ms(ms: Int) -> Unit = _\n";
     assert!(matrix_faults("env", listed).is_empty());
 }
 
-/// Every stdlib module is either wholly pure or a capability module, never both.
 #[test]
 fn stdlib_modules_partition_into_pure_and_capability() {
     use almide_lang::stdlib_info::{BUNDLED_MODULES, STDLIB_MODULES};
-    let pure = almide_mir::purity::PURE_MODULES;
     let cap = almide_mir::host_ops::CAP_MODULES;
     for m in STDLIB_MODULES.iter().chain(BUNDLED_MODULES).filter(|m| **m != "prim") {
-        assert!(pure.contains(m) != cap.contains(m), "module `{m}` must be in exactly one of PURE_MODULES / CAP_MODULES");
+        assert!(almide_mir::purity::is_pure_module(m) != cap.contains(m), "module `{m}` must be exactly one of pure / CAP_MODULES");
     }
 }
 
-/// A named WALLED cell names a real declaration (no stale rows).
 #[test]
 fn walled_cells_name_real_declarations() {
     for (module, func, _) in almide_mir::host_ops::WALLED.iter().filter(|(_, f, _)| *f != "*") {
@@ -342,9 +296,6 @@ fn walled_cells_name_real_declarations() {
     }
 }
 
-/// End to end (#3792): a function making testing.assert_aborts's two site
-/// calls is certified, not walled, and its caps witness names Process (10)
-/// for the child run and CliArgs (2) for the site selector.
 #[test]
 fn the_caps_witness_of_an_abort_site_caller_names_process_and_env() {
     let src = r#"import testing
@@ -361,9 +312,6 @@ effect fn main() -> Unit = {
     assert!(used.contains(&"2"), "CliArgs (2) missing from main's used caps: `{}`", main.caps);
 }
 
-/// End to end (#3302): the witness producer `almide verify` runs counts the
-/// clock reads of `datetime.now_ms` / `datetime.now` in the caps witness of the
-/// function that makes them — `<declared>|<used>`, Clock is id 5.
 #[test]
 fn the_caps_witness_of_a_clock_reader_names_the_clock() {
     let src = r#"import env
@@ -379,8 +327,6 @@ effect fn main() -> Unit = {
     assert!(used.split_whitespace().any(|id| id == "5"), "Clock (5) missing from main's used caps: `{}`", main.caps);
 }
 
-/// The whole socket/process primitive family travels through the declared
-/// floor. Adding a table row without a usable runtime closure is insufficient.
 #[test]
 fn process_and_socket_host_rows_have_a_native_runtime_closure() {
     let failures: Vec<_> = HOST_OPS.iter()

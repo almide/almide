@@ -1,17 +1,3 @@
-//! A bare type name declared in BOTH a package and its dependency (#1501).
-//!
-//! Each package compiles clean alone: inside the dependency, the checker's
-//! inferred expression types carry the BARE base name (`Node`) for the
-//! package's own `deplib.syntax.Node`. Standalone that is unambiguous and
-//! the codegen-entry repair completes it. The moment a DEPENDENT that
-//! declares its own `type Node` links the two, the global view has two
-//! qualified owners, the repair declined, and the #433 gate refused the
-//! build — reporting the dependency's own internal references as compiler
-//! bugs. The repair is now scope-aware: a bare reference inside module
-//! `deplib.engine` can only mean a declaration its own package could name
-//! bare (`deplib.*`), never the dependent's `parse.Node` — the checker's
-//! visibility rule replayed at repair time.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -46,8 +32,6 @@ fn scratch() -> std::path::PathBuf {
         &root.join("dep").join("src").join("syntax.almd"),
         "type Node =\n  | Leaf(Int)\n  | Pair(Int, Int)\n\nfn make(n: Int) -> Node = Leaf(n)\n\nfn weight(n: Node) -> Int = match n {\n  Leaf(k) => k,\n  Pair(a, b) => a + b,\n}\n",
     );
-    // The cross-module type annotations + match arms are what leave BARE
-    // `Node` in the dep's inferred expression types.
     write(
         &root.join("dep").join("src").join("engine.almd"),
         "import self.syntax\n\nfn total(asts: List[syntax.Node]) -> Int =\n  list.fold(asts, 0, (acc, ast) => acc + syntax.weight(ast))\n",

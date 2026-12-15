@@ -1,0 +1,72 @@
+// @contract: C-265
+// A `guard` in a callback returns from the CALLBACK. The wasm leg inlines a
+// literal callback into the enclosing fn, and a failing guard there returned
+// from that fn: `sum_past` answered 0 instead of 102, and `main` ended early
+// with exit 0 and no output. Every cell here runs on past the call.
+fn sum_past(xs: List[Int]) -> Int = {
+  let ys = list.map(xs, (x) => {
+    guard x > 1 else 0
+    x
+  })
+  list.sum(ys) + 100
+}
+
+fn half(n: Int) -> Int! = if n % 2 == 0 then ok(n / 2) else err("odd ${n}")
+
+effect fn main() -> Unit = {
+  println("sum ${sum_past([1, 2])}")
+  // heap values on both sides, and a local that dies at the guard
+  let pre = "p"
+  let named = list.map(
+    ["a", "bb", "ccc"],
+    (s) => {
+      let tag = "${s}${pre}"
+      guard s != "bb" else tag + "!"
+      tag
+    },
+  )
+  println("named ${named}")
+  let kept = list.filter(
+    [1, 2, 3, 4],
+    (x) => {
+      guard x > 1 else false
+      guard x != 3 else false
+      true
+    },
+  )
+  println("kept ${kept}")
+  let folded = list.fold(
+    [1, 2, 3],
+    "z",
+    (a, x) => {
+      guard x != 2 else a + "-"
+      a + "${x}"
+    },
+  )
+  println("folded ${folded}")
+  let picked = list.filter_map([1, 2], (x) => {
+    guard x > 1 else none
+    some(x)
+  })
+  println("picked ${picked}")
+  let sizes = map.map(
+    map.from_list([("a", 1), ("b", 2)]),
+    (v) => {
+      guard v > 1 else "small"
+      "big${v}"
+    },
+  )
+  println("sizes ${sizes}")
+  let opt = option.map(some(1), (v) => {
+    guard v > 1 else "one"
+    "more"
+  })
+  println("opt ${opt}")
+  // beside a `!` of the callback's own
+  let halves = list.map([4, 0, 6], (n) => {
+    guard n > 0 else -1
+    half(n)! + 1
+  })!
+  println("halves ${halves}")
+  println("end")
+}

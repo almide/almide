@@ -1,35 +1,11 @@
-// fs_scope (#4022): `[permissions] fs = ["./data", "/tmp"]` — the directories
-// a program may touch at all. ONE source for both legs: fs_scoped_core.rs
-// includes it, so it reaches the native runtime through runtime/rs/src/fs.rs
-// (the codegen build script inlines the include chain) and the embedded wasm
-// host as `almide_rt_core::fs_beneath_core`; the two admit the same paths and
-// refuse with the same bytes.
-//
-// Std only, every item prefixed `fs_scope_`: the runtime is emitted as one flat
-// module, where a bare helper name would collide with another file's.
-//
-// Resolution, not spelling: a path is admitted when the place the OS would
-// reach lies under a granted root. The longest existing prefix of the
-// absolute path is `canonicalize`d — every symlink and `..` along it resolved
-// by the OS itself — and the not-yet-existing rest is applied lexically (it
-// holds no symlink because it does not exist). A dangling symlink in that rest
-// is refused: a write through it would create its target, wherever that is.
-//
-// This resolution only DECIDES (which root, which segments under it); it is
-// not what the operation follows. The operation runs beneath a descriptor of
-// that root held since its first use (fs_scoped_core.rs, #4084), so a tree
-// rewritten between the decision and the call (a directory swapped for a
-// symlink) is refused by the call itself instead of escaping. The p3
-// component's preopens are resolved beneath their descriptor by the runtime
-// (cap-std) the same way.
-
 /// The refusal for a path outside every granted root, on every leg.
 pub fn fs_scope_refusal(path: &str) -> String {
+    let path = almide_rt_errtext_quote(path);
     match FS_SCOPE_WHY.with(|w| w.replace(FS_SCOPE_WHY_OUTSIDE)) {
-        FS_SCOPE_WHY_READ => format!("fs: \"{path}\" is outside [permissions] fs.read"),
-        FS_SCOPE_WHY_WRITE => format!("fs: \"{path}\" is outside [permissions] fs.write"),
-        FS_SCOPE_WHY_EXCEPTED => format!("fs: \"{path}\" is excepted by [permissions.except] fs"),
-        _ => format!("fs: \"{path}\" is outside [permissions] fs"),
+        FS_SCOPE_WHY_READ => format!("fs: {path} is outside [permissions] fs.read"),
+        FS_SCOPE_WHY_WRITE => format!("fs: {path} is outside [permissions] fs.write"),
+        FS_SCOPE_WHY_EXCEPTED => format!("fs: {path} is excepted by [permissions.except] fs"),
+        _ => format!("fs: {path} is outside [permissions] fs"),
     }
 }
 

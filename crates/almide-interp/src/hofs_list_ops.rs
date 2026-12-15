@@ -1,9 +1,4 @@
-// ── Interp-native container ops (non-HOF structural transforms) ──
-
 impl<'a> Interpreter<'a> {
-    /// Handle a non-HOF `(module, func)` container op. Returns `None` if this
-    /// op is not interp-native (the caller falls through to the bridge / an
-    /// almide-bodied fn).
     pub(crate) fn eval_container_op(
         &mut self,
         module: &str,
@@ -11,23 +6,6 @@ impl<'a> Interpreter<'a> {
         args: &[Value],
     ) -> Option<Flow> {
         let tys = self.container_arg_tys.take();
-        // In-place container MUTATION cannot be modeled from HERE: by the time
-        // args are values, the `var` binding identity of the receiver is gone,
-        // and these stdlib ops have a `mut` receiver that (mostly) returns Unit
-        // — the program reads the EFFECT on the variable, not a returned value
-        // (e.g. `for i in 0..100 { list.push(xs, ..) }` then indexes `xs`).
-        // Modeling them functionally (returning a fresh container the caller
-        // drops) is silently WRONG and would emit a misleading third vote into
-        // the cross-target oracle — strictly worse than an honest skip.
-        //
-        // `eval_module_call` therefore intercepts the whole family one step
-        // EARLIER, while the receiver is still an expression, and writes the
-        // mutation back into its binding (`inplace.rs`). Reaching this arm means
-        // the call arrived on a path with no receiver expression left to name —
-        // the residual-UFCS `Method` target, which evaluates its object first.
-        // That stays an honest skip. (The FUNCTIONAL siblings that return a new
-        // container — `list.set`, `list.insert`, `map.set`, `set.insert` — are
-        // NOT in the predicate and are handled below either way.)
         if is_inplace_mutating_op(module, func) {
             return Some(Flow::Unsupported(format!(
                 "in-place container mutation `{module}.{func}` reached through a \
@@ -35,24 +13,11 @@ impl<'a> Interpreter<'a> {
                  before dispatch, so its binding cannot be written back)"
             )));
         }
-        // ADDRESS-UNIFORM receivers stay in the pool tier (#1226): a live
-        // block address reaching a native container op means a POOL body is
-        // mid-flight (its values are addresses by design) — the native impls
-        // expect real containers and would abort. Falling through hands the
-        // call to the self-host body, which reads the SAME arena through the
-        // prim floor (`list_len` = handle + load32). First-arg only: every
-        // container op's receiver is its first argument, and a genuinely
-        // scalar first arg under a container module name never collides
-        // (fall-through is the pre-existing behavior for unknown ops anyway).
         if let Some(Value::Int(i)) = args.first() {
             if u32::try_from(*i).ok().and_then(|a| self.heap.kind(a)).is_some() {
                 return None;
             }
         }
-        // Per-module dispatch — grouping by `module` first (rather than one
-        // flat `(module, func)` match) is behavior-preserving because every
-        // arm was already keyed by a unique `(module, func)` literal pair, so
-        // regrouping by the first element changes nothing observable.
         type Op<'a> = fn(&mut Interpreter<'a>, &str, &[Value]) -> Option<Flow>;
         let op: Op<'a> = match module {
             "list" => Self::eval_container_op_list,
@@ -62,22 +27,11 @@ impl<'a> Interpreter<'a> {
             "result" => Self::eval_container_op_result,
             _ => return None,
         };
-        // The generic `list.sum` / `list.product` [A: Numeric] reached as an
-        // unmonomorphized `list.*` call: only the STATIC element type says
-        // which number type's fold answers it (a sized Int is a `Value::Int`
-        // too), so an element type outside Int / Float abstains.
         let op: Op<'a> = match (module, func) {
             ("list", "sum") => Self::numeric_list_fold(tys.as_deref())?,
             ("list", "product") => Self::numeric_list_fold(tys.as_deref())?,
             _ => op,
         };
-        // INSIDE the pool tier a heap value is its address, so a native op
-        // over a real container would store or compare an ARGUMENT's address
-        // (`map.set(acc, k, v)` with a String `k` a body just built): two
-        // blocks spelling the same key are two different Ints, and
-        // `http.query_params` kept both `q`s of `?q=a&q=c`. Every argument is
-        // read back under its STATIC type first, as `eval_hof` reads back its
-        // receiver; one with no faithful read-back abstains.
         if self.pool_depth > 0 {
             match self.sync_container_args(args, tys.as_deref()) {
                 Ok(Some(synced)) => return op(self, func, &synced),
@@ -88,10 +42,6 @@ impl<'a> Interpreter<'a> {
         op(self, func, args)
     }
 
-    /// The pool-tier read-back of a native container op's arguments under
-    /// their static types: `Ok(None)` when none held a block address.
-    /// Without the types (a caller that stashed none) nothing is read back —
-    /// the value alone cannot tell an address from an Int (#2311).
     fn sync_container_args(&self, args: &[Value], tys: Option<&[almide_lang::types::Ty]>) -> Result<Option<Vec<Value>>, String> {
         let Some(tys) = tys.filter(|t| t.len() == args.len()) else { return Ok(None) };
         let mut out = Vec::with_capacity(args.len());
@@ -108,10 +58,6 @@ impl<'a> Interpreter<'a> {
         Ok(any.then_some(out))
     }
 
-    // ── list ── each arm is a thin one-line dispatch to its own op method
-    // (mirroring the pre-existing list_get/list_sum/… style below), so the
-    // router itself stays a flat table instead of re-accumulating the
-    // combined cyclomatic weight of every op's internal branching.
     fn eval_container_op_list(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         match func {
             "len" | "length" => Some(self.list_len(args)),
@@ -121,54 +67,21 @@ impl<'a> Interpreter<'a> {
             "last" => Some(self.list_last(args)),
             "get" => Some(self.list_get(args)),
             "contains" => Some(self.list_contains(args)),
-            // First index of an equal element — `PartialEq` equality, the same
-            // relation `contains` uses (measured against native on the corpus;
-            // found abstaining via args.option's `list.index_of(args, long)`,
-            // #1217 — the gap predates the args work and was simply unexercised).
             "index_of" => Some(self.list_index_of(args)),
-            // `list.append` is the FUNCTIONAL append (returns a new list); the
-            // mutating `list.push` is intercepted by the in-place-mutation guard
-            // above and never reaches here.
             "append" => Some(self.list_append(args)),
-            // A fresh EMPTY list on every leg: native clamps and reserves
-            // (runtime/rs/src/list.rs::almide_rt_list_with_capacity) and the
-            // wasm self-host ignores `cap` outright (stdlib/list_make.almd) —
-            // the reservation is unobservable (C-034), so the cap value never
-            // matters here either. Without this arm the interp descended into
-            // the self-host body and abstained on `prim.alloc_list` (C-277's
-            // fixture, #1416).
             "with_capacity" => Some(Flow::val(Value::list(Vec::new()))),
             "concat" => Some(self.list_concat(args)),
-            // Structural, element-type-blind — served natively so a heap-element
-            // list never reaches the pool's Int-declared core impl (the
-            // wrong-impl guard walled chunk/window on List[String], #1226).
-            // Semantics mirror stdlib/list_chunk.almd EXACTLY: a size of 0
-            // or less aborts in the T6 form (#4147); windows past the length
-            // are none.
             "chunk" => Some(self.list_chunk(args)),
             "window" => Some(self.list_window(args)),
-            // Element-type-blind too: the registry core `list_repeat` is
-            // Int-declared, so a Float element reached its `prim.store64` as
-            // "a non-address" and every `list.repeat(0.0, n)` zero row left
-            // the oracle. `None` past the arena keeps the body's own abstain.
             "repeat" => Self::list_repeat(args),
-            // The aggregate/ordering ops are a second-tier sub-router — purely
-            // to keep this router's own arm count (and cyclomatic weight)
-            // under the per-function threshold; `func` still uniquely selects
-            // exactly one op either way.
             _ => self.eval_container_op_list_agg(func, args),
         }
     }
 
-    /// `list.chunk(xs, n)` — stdlib/list_chunk.almd's exact domain rules:
-    /// n == 0 aborts with v0's line, n < 0 is `chunks(huge usize)` = one
-    /// chunk holding everything, and the count is the overflow-proof
-    /// `total/n + (total % n != 0)`.
     fn list_chunk(&mut self, args: &[Value]) -> Flow {
         let (Some(Value::List(xs)), Some(Value::Int(n))) = (args.first(), args.get(1)) else {
             return Flow::Abort("internal: list.chunk bad args".into());
         };
-        // A size of 0 or less aborts: a negative size is 0 (#4147).
         if *n <= 0 {
             return Flow::Abort("chunk size must be positive".into());
         }
@@ -181,8 +94,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::list(out))
     }
 
-    /// `list.window(xs, n)` — n <= 0 aborts (#4147), n > len is the empty
-    /// list, else the len-n+1 overlapping sub-slices.
     fn list_window(&mut self, args: &[Value]) -> Flow {
         let (Some(Value::List(xs)), Some(Value::Int(n))) = (args.first(), args.get(1)) else {
             return Flow::Abort("internal: list.window bad args".into());
@@ -201,12 +112,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::list(out))
     }
 
-    /// `list.repeat(x, n)` — runtime/rs/src/list.rs::almide_rt_list_repeat
-    /// exactly: a count above ALMIDE_LIST_REPEAT_MAX_ELEMS (2^31 bytes of
-    /// 8-byte slots, C-169) aborts with its line, a negative count is the
-    /// empty list (C-054). A count the interp arena could not hold either
-    /// (over 2^30 bytes, the `prim.alloc_list` ceiling) answers `None`, so the
-    /// call falls through to the body and abstains under that body's reason.
     fn list_repeat(args: &[Value]) -> Option<Flow> {
         const MAX_ELEMS: i64 = (1 << 31) / 8;
         const ARENA_ELEMS: i64 = (1 << 30) / 8;
@@ -293,8 +198,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::list(r))
     }
 
-    /// The fold answering the generic `list.sum` / `list.product` for the
-    /// call's static element type, or none (abstain) outside Int / Float.
     #[allow(clippy::type_complexity)]
     fn numeric_list_fold(
         tys: Option<&[almide_lang::types::Ty]>,
@@ -306,8 +209,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `list.sum` / `list.product` over `List[Int]`: the Int instances
-    /// `int.__sum` / `int.__product` answer with (wrapping, C-056).
     fn eval_container_op_list_agg_int(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         match func {
             "sum" => Some(self.list_sum(args)),
@@ -315,9 +216,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `list.sum` / `list.product` over `List[Float]`: `float.__sum` /
-    /// `float.__product`'s left fold from 0.0 / 1.0 (an empty list is the
-    /// Float identity, never the Int 0 the untyped `list_sum` would answer).
     fn list_float_fold(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         let items = args.first().and_then(|v| v.as_iter_items())?;
         let (init, step): (f64, fn(f64, f64) -> f64) =
@@ -333,22 +231,15 @@ impl<'a> Interpreter<'a> {
     fn eval_container_op_list_agg(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         match func {
             "__sum_int" => Some(self.list_sum(args)),
-            // The `${xs}` repr cells (stdlib/list.almd `__to_string_*`): the
-            // compound repr the oracle already renders an interpolated list with.
             "__to_string_int" => list_repr_cell(args),
             "__to_string_float" => list_repr_cell(args),
             "__to_string_bool" => list_repr_cell(args),
             "__to_string_str" => list_repr_cell(args),
-            // The `==` cells (stdlib/list.almd `__eq_*`): the oracle's own `==`.
             "__eq_int" => list_eq_cell(args),
             "__eq_float" => list_eq_cell(args),
             "__eq_bool" => list_eq_cell(args),
             "__eq_str" => list_eq_cell(args),
             "__eq_any" => list_eq_cell(args),
-            // Structural, element-type-blind, mirroring the v0 runtime
-            // exactly (runtime/rs/src/list.rs): dedup drops CONSECUTIVE
-            // equals, unique keeps first occurrences, both under the same
-            // `PartialEq` the interp's `==` already models (f64 NaN != NaN).
             "dedup" => Some(self.list_dedup(args)),
             "unique" => Some(self.list_unique(args)),
             "flatten" => Some(self.list_flatten(args)),
@@ -358,11 +249,6 @@ impl<'a> Interpreter<'a> {
             "min" => Some(self.list_min_max(args, false)),
             "max" => Some(self.list_min_max(args, true)),
             "__join_string" => Some(self.list_join(args)),
-            // The generic `list.join[T: Text]` as an UNMONOMORPHIZED self-hosted
-            // body calls it: the stdlib pool lowers without mono, so there is no
-            // `list.join` body for String parts to reach — its String instance
-            // is the join above. A Bytes join (T = Bytes) falls through and
-            // abstains.
             "join" if matches!(args.get(1), Some(Value::Str(_))) => Some(self.list_join(args)),
             "sort" => Some(self.list_sort(args)),
             "enumerate" => Some(self.list_enumerate(args)),
@@ -370,29 +256,14 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// The SLICE / MODIFIER family — index-keyed structural ops that build a new
-    /// list. Added so the fixtures for C-034/C-155/C-163/C-164 evaluate on the
-    /// interp oracle instead of abstaining: an abstention is a hole in the
-    /// executable spec, and the ledger exists to make widening the glue the
-    /// preferred fix rather than recording the hole (see crates/almide-interp/CLAUDE.md).
-    ///
-    /// Every clamp below mirrors the C-034 rule the other two legs implement: an
-    /// UNSIGNED count saturates (a negative one is enormous as a `usize`, so
-    /// `take(-1)` is the whole list and `drop(-1)` is empty), and an INDEX is
-    /// unsigned too, so a negative or huge index takes the no-op path.
     fn eval_container_op_list_slice(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         self.eval_list_slice_a(func, args)
             .or_else(|| self.eval_list_slice_b(func, args))
     }
 
-    /// The first half of `eval_container_op_list_slice`'s arm table.
-    ///
-    /// Extracted from `eval_container_op_list_slice` (arm-table halving): arms verbatim and in
-    /// source order, so the router's order is the only ordering that matters.
     fn eval_list_slice_a(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         let items = args.first().and_then(|v| v.as_iter_items())?;
         let n = items.len();
-        // A count or range bound, clamped into [0, n]: a negative one is 0 (#4147).
         let count = |i: i64| -> usize { if i < 0 { 0 } else { (i as usize).min(n) } };
         let int_arg = |k: usize| -> Option<i64> {
             match args.get(k) { Some(Value::Int(i)) => Some(*i), _ => None }
@@ -407,16 +278,10 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// The second half of `eval_container_op_list_slice`'s arm table.
-    ///
-    /// Extracted from `eval_container_op_list_slice` (arm-table halving): arms verbatim and in
-    /// source order, so the router's order is the only ordering that matters.
     fn eval_list_slice_b(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         let items = args.first().and_then(|v| v.as_iter_items())?;
         let n = items.len();
-        // A count or range bound, clamped into [0, n]: a negative one is 0 (#4147).
         let count = |i: i64| -> usize { if i < 0 { 0 } else { (i as usize).min(n) } };
-        // An unsigned index; `None` when out of range (the no-op / default path).
         let index = |i: i64| -> Option<usize> {
             if i < 0 { None } else { let u = i as usize; (u < n).then_some(u) }
         };
@@ -441,7 +306,6 @@ impl<'a> Interpreter<'a> {
                 out(v)
             }
             "insert" => {
-                // v0 clamps the position to [0, n]; a negative one appends.
                 let raw = int_arg(1)?;
                 let at = if raw < 0 { n } else { (raw as usize).min(n) };
                 let mut v = items.clone();
@@ -452,7 +316,6 @@ impl<'a> Interpreter<'a> {
                 let mut v = items.clone();
                 match (index(int_arg(1)?), index(int_arg(2)?)) {
                     (Some(i), Some(j)) => v.swap(i, j),
-                    // An out-of-range index is a no-op, not an abort.
                     _ => {}
                 }
                 out(v)
@@ -461,18 +324,10 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // Read-only accessors borrow via `as_iter_slice` (no per-call clone of the
-    // whole container — see the doc there); the `as_iter_items` arm keeps the
-    // Range fallback byte-identical.
     fn list_len(&mut self, args: &[Value]) -> Flow {
         match args.first() {
             Some(v) => match v.as_iter_slice().map(<[Value]>::len).or_else(|| v.as_iter_items().map(|i| i.len())) {
                 Some(n) => Flow::val(Value::Int(n as i64)),
-                // A Range that as_iter_items refuses is the OVER-CAP span
-                // (C-197): both backends materialize and take the defined OOM
-                // abort. A span no machine can hold (`0...i64::MAX`, #4538)
-                // votes that abort; below that line a backend may still
-                // succeed, so any answer here is a wrong vote — abstain.
                 None if matches!(v, Value::Range { start, end, inclusive } if crate::value::range_beyond_any_machine(*start, *end, *inclusive)) => {
                     Flow::Abort("out of memory".to_string())
                 }
@@ -621,7 +476,6 @@ impl<'a> Interpreter<'a> {
     fn list_sum(&mut self, args: &[Value]) -> Flow {
         match args.first().and_then(|v| v.as_iter_items()) {
             Some(items) => {
-                // Int sum or Float sum depending on element kind.
                 if items.iter().all(|v| matches!(v, Value::Int(_))) {
                     let s: i64 = items
                         .iter()
@@ -644,13 +498,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `list.product` — two's-complement WRAPPING fold (identity 1), mirroring
-    /// the native `almide_rt_list_product` (`fold(1, wrapping_mul)`) and the
-    /// wasm `i64.mul` accumulator. The wrapping fold is the language's
-    /// integer-overflow law (C-056); std `.product()` would diverge under
-    /// debug overflow-checks. `list.product`'s stdlib type is `List[Int]`, so
-    /// the Float arm is unreachable in practice but kept symmetric with
-    /// `list_sum` for non-typed/error-recovery IR.
     fn list_product(&mut self, args: &[Value]) -> Flow {
         match args.first().and_then(|v| v.as_iter_items()) {
             Some(items) => {
@@ -690,14 +537,6 @@ impl<'a> Interpreter<'a> {
         match args.first().and_then(|v| v.as_iter_items()) {
             Some(mut items) => {
                 let mut ok = true;
-                // TOTAL order (C-055): Float compares by `total_cmp`, matching
-                // the backends' `List[Float]` totalOrder. `partial_cmp_val`
-                // would leave NaNs in place and break agreement with native ==
-                // wasm. Records and variants order through the same comparator
-                // — by field declaration order, by case order then payload
-                // (#2167).
-                // A record whose protocol defines its order orders by that
-                // `compare` (C-456, `protocol_order.rs`).
                 let sorted = self.with_total_order(|order| {
                     items.sort_by(|a, b| {
                         order.cmp(a, b).unwrap_or_else(|| {
@@ -718,11 +557,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `list.min` / `list.max` over a totally-ordered element list → Option[A].
-    /// Float uses totalOrder (`total_cmp_val`), so NaN is the max and `-0.0`
-    /// the lesser of the two zeros — agreeing with the backends' `_float`
-    /// runtime variants and the scalar-`float.min`/`max` asymmetry (those keep
-    /// C-049 NaN-ignoring). Empty → none. C-055.
     fn list_min_max(&mut self, args: &[Value], want_max: bool) -> Flow {
         match args.first().and_then(|v| v.as_iter_items()) {
             Some(items) => {
@@ -733,8 +567,6 @@ impl<'a> Interpreter<'a> {
                             None => true,
                             Some(b) => match order.cmp(&v, b) {
                                 Some(ord) => if want_max { ord.is_gt() } else { ord.is_lt() },
-                                // Non-comparable element: abstain rather than vote
-                                // wrong (a wrong third vote is worse than a skip).
                                 None => return Flow::Unsupported("list.min/max on non-comparable elements".into()),
                             },
                         };
@@ -749,31 +581,7 @@ impl<'a> Interpreter<'a> {
     }
 }
 
-/// The stdlib container ops with a `mut` receiver — they mutate the receiver
-/// IN PLACE and the program observes the effect on the bound `var`, not a
-/// returned value. They are intercepted BEFORE the eager argument evaluation, so
-/// the receiver is still an expression whose binding can be written back
-/// (`inplace.rs`); a receiver shape with no binding to write to reports
-/// `Unsupported`, so the 3-way oracle records an honest skip, never a wrong vote.
-///
-/// Source of truth: the receiver-mutating Unit/Option-returning functions in
-/// `stdlib/{list,map,string,bytes}.almd`. The FUNCTIONAL siblings (`list.set`,
-/// `list.insert`, `map.set`, `set.insert` — all `-> NewContainer`) are NOT
-/// listed and remain fully supported.
-///
-/// `bytes` is matched by PREFIX rather than by name. Only two of its mutators
-/// (`push`, `copy_within`) spell `mut` on the receiver; the ~30 in the
-/// `set_*` / `append_*` families do not — they are `@intrinsic`s whose
-/// mutation lives in the native signature (`&mut Vec<u8>`), invisible to the `.almd`
-/// declaration. So an enumerated list here had nothing to be checked against and
-/// silently fell behind: `bytes.put_f32_le` reported the generic "unknown
-/// capability" abstain instead of naming what it actually is, which is what the
-/// ledger gate caught on `mutable_global_bytes_arena`. Every `set_*`/`append_*`
-/// in `stdlib/bytes.almd` returns Unit and mutates in place, and the
-/// functional `bytes.set(b, i, v) -> Bytes` is excluded by the underscore — the
-/// prefix is the whole rule, and a new family member is covered on arrival.
 pub(crate) fn is_inplace_mutating_op(module: &str, func: &str) -> bool {
-    // `bytes.__set_*` is the width primitive under the checked `bytes.put_*`.
     let func = if module == "bytes" { func.strip_prefix("__").unwrap_or(func) } else { func };
     if module == "bytes"
         && (func.starts_with("set_")
@@ -800,7 +608,6 @@ pub(crate) fn is_inplace_mutating_op(module: &str, func: &str) -> bool {
     )
 }
 
-/// The element type of a call's first argument when it is statically a `List[T]`.
 fn list_elem_ty(tys: Option<&[almide_lang::types::Ty]>) -> Option<&almide_lang::types::Ty> {
     use almide_lang::types::constructor::TypeConstructorId as C;
     match tys?.first()? {
@@ -809,13 +616,10 @@ fn list_elem_ty(tys: Option<&[almide_lang::types::Ty]>) -> Option<&almide_lang::
     }
 }
 
-/// A list repr cell (`list.__to_string_*`): the compound repr the oracle
-/// renders an interpolated list with.
 fn list_repr_cell(args: &[Value]) -> Option<Flow> {
     args.first().map(|xs| Flow::val(Value::str(xs.almide_repr())))
 }
 
-/// A list `==` cell (`list.__eq_*`): the oracle's own `==`.
 fn list_eq_cell(args: &[Value]) -> Option<Flow> {
     match args {
         [a, b] => Some(Flow::val(Value::Bool(a == b))),

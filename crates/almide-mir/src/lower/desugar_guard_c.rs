@@ -1,10 +1,3 @@
-// ── tail of desugar_guard_b.rs, include!-spliced back at module level ──
-//
-// A pure code move: this file continues its parent verbatim. The split exists
-// only so the parent stays under the 800-line ceiling the codopsy gate holds
-// this crate to; there is no boundary of meaning here, and `include!` at module
-// level is the one splice Rust allows (an impl-item position rejects it).
-
 pub fn hoist_record_literal_args(program: &mut almide_ir::IrProgram) {
     let almide_ir::IrProgram { functions, modules, var_table, .. } = program;
     for func in functions
@@ -24,9 +17,6 @@ mod hoist_impl {
             || crate::lower::calls_p4_is_small_int(ty)
     }
 
-    /// Replace `slot` with a fresh `name`d Var and hand back the bind that gives
-    /// that Var whatever `slot` held. The two record hoists below differ only in
-    /// WHICH slots they pick, so the swap itself lives here once.
     fn hoist_to_bind(slot: &mut IrExpr, vt: &mut VarTable, name: &str) -> IrStmt {
         let ty = slot.ty.clone();
         let var = vt.alloc(almide_lang::intern::sym(name), ty.clone(), Mutability::Let, None);
@@ -40,10 +30,6 @@ mod hoist_impl {
         }
     }
 
-    /// Hoist every RECORD-literal ARGUMENT of a SCALAR-result named/module call to
-    /// its own `__rec_arg` bind. Anything else (a non-scalar result, a non-call, a
-    /// computed/method target) is left alone and falls through to the record-FIELD
-    /// hoist below.
     fn hoist_record_literal_call_args(
         value: &mut IrExpr,
         vt: &mut VarTable,
@@ -67,11 +53,6 @@ mod hoist_impl {
         }
     }
 
-    /// A record-literal BIND whose FIELD is a scalar CALL (`left: letlib.GAP` — a
-    /// call-initialized module top-let read reaches the IR as its init call): the
-    /// field-position call emitted a dst-less bare call (result on the stack —
-    /// invalid wasm). Hoist each such field to its own `__rec_fld` bind, declaration
-    /// order preserved (= v0's field evaluation order).
     fn hoist_scalar_call_record_fields(
         value: &mut IrExpr,
         vt: &mut VarTable,
@@ -85,20 +66,6 @@ mod hoist_impl {
         }
     }
 
-    /// #1581: a `!` PROPAGATION inline in a record-literal FIELD
-    /// (`Out { a: label(r)! }` — the fallible-DTO shape) walled whenever the
-    /// field is heap-typed and the literal is a Result carrier's Ok payload;
-    /// the hoisted `let` spelling always lowered. Mechanize that spelling:
-    /// hoist every field up to and including the LAST `!`-bearing field (the
-    /// `!` is the field or nested in it, [`bang_bearing`]) that is not a
-    /// trivially pure read (Var / literal) to its own `__rec_fld` bind —
-    /// evaluation order is preserved among the hoisted fields, later fields
-    /// stay inline and still evaluate after them, and the `!`'s early return
-    /// fires before the record materializes exactly as it did inline.
-    /// Descends through the ADR-0002 lifted tail's ctor (`ok(Out { … })`) to
-    /// the literal. The Unwrap/Try node carries the PAYLOAD type (the call
-    /// under it carries the carrier), so the hoisted bind is the proven C-222
-    /// bind-position unwrap verbatim.
     fn trivially_pure(e: &IrExpr) -> bool {
         matches!(
             e.kind,
@@ -111,8 +78,6 @@ mod hoist_impl {
         )
     }
 
-    /// The Record-arm rule shared by the direct and tuple-slot positions:
-    /// hoist every non-trivially-pure field up to `upto` (inclusive).
     fn hoist_record_fields_upto(
         fields: &mut [(almide_lang::intern::Sym, IrExpr)],
         upto: usize,
@@ -129,10 +94,6 @@ mod hoist_impl {
         }
     }
 
-    /// A field that propagates: a `!` / `?` as the field itself or nested in it
-    /// (`wrap(label(r)!)`, `"p" + label(r)! + "q"`, `"x${label(r)!}y"`), but not
-    /// one inside a lambda body, which the field only builds. The hoisted bind
-    /// then carries the nested `!`, which the call-argument unwrap lift places.
     fn bang_bearing(e: &IrExpr) -> bool {
         use almide_ir::visit::{walk_expr, IrVisitor};
         struct B(bool);
@@ -173,14 +134,6 @@ mod hoist_impl {
                 };
                 hoist_record_fields_upto(fields, last_bang, vt, hoists);
             }
-            // #1581 residual: the record literal sits in a TUPLE SLOT of the
-            // carrier's Ok payload (`fn f(r) -> (Row, Out)! = (r, Out { a:
-            // label(r)! })` — the functional-port `(state, dto)` pair). Hoist
-            // through the tuple layer: every non-trivially-pure slot (or, for
-            // a record slot, its non-trivially-pure fields) up to and
-            // including the LAST bang-bearing record slot, in evaluation
-            // order — earlier effectful slots hoist too, so nothing reorders
-            // across the `!`'s early return.
             IrExprKind::Tuple { elements } => {
                 let Some(last_slot) =
                     elements.iter().rposition(|e| record_last_bang(e).is_some())
@@ -223,11 +176,6 @@ mod hoist_impl {
             match &mut stmts[i].kind {
                 IrStmtKind::Bind { value, .. } | IrStmtKind::Assign { value, .. } => {
                     rewrite_expr(value, vt);
-                    // Guard-clause flattening of the former 2-deep nested-if wrapping this
-                    // `for` (no `else` anywhere: an unmet condition just skips the arg-hoist
-                    // below, falling through to the record-FIELD hoist pass after this block
-                    // — unchanged, since `break` exits the labeled block and resumes there).
-                    // No behavior change — see docs/roadmap/active/code-health-codopsy.md.
                     hoist_record_literal_call_args(value, vt, &mut hoists);
                     hoist_scalar_call_record_fields(value, vt, &mut hoists);
                     hoist_bang_record_fields(value, vt, &mut hoists);
@@ -239,11 +187,6 @@ mod hoist_impl {
             for (k, h) in hoists.into_iter().enumerate() {
                 stmts.insert(i + k, h);
             }
-            // Re-visit from the first inserted bind: a hoisted record-literal ARG
-            // bind may itself carry call FIELDS (`let __rec_arg = { left:
-            // default_gap() }` — the substituted #785 shape) that the field pass
-            // must hoist in turn. Already-rewritten stmts are no-ops on re-visit
-            // (their literals are Vars now), so this terminates.
             if !has_hoists {
                 i += 1;
             }
@@ -256,10 +199,6 @@ mod hoist_impl {
                 rewrite_block(stmts, vt);
                 if let Some(t) = expr.as_deref_mut() {
                     rewrite_expr(t, vt);
-                    // A TAIL-position record literal with a `!` field
-                    // (`fn f(r) = { …; Out { a: label(r)! } }` and the lifted
-                    // `ok(Out { … })` spelling — #1581): hoist the fields into
-                    // this block's own statements, right before the tail.
                     let mut hoists: Vec<IrStmt> = Vec::new();
                     hoist_bang_record_fields(t, vt, &mut hoists);
                     stmts.extend(hoists);
@@ -280,9 +219,6 @@ mod hoist_impl {
 
     pub(crate) fn rewrite_expr_entry(e: &mut IrExpr, vt: &mut VarTable) {
         rewrite_expr(e, vt);
-        // A NON-Block fn body (`fn f(r) = Out { a: label(r)! }` — the 5-line
-        // #1581 repro): there is no statement list to hoist into, so wrap the
-        // body in a Block carrying the hoisted binds ahead of the literal.
         let mut hoists: Vec<IrStmt> = Vec::new();
         hoist_bang_record_fields(e, vt, &mut hoists);
         if !hoists.is_empty() {
@@ -303,8 +239,6 @@ mod hoist_impl {
 
 pub(crate) use hoist_impl::rewrite_expr_entry as hoist_rewrite_expr;
 
-/// The small-int scalar classes, shared with the hoist above (calls_p4's
-/// int_eq_operand_ty is method-scoped; this free twin serves the desugar).
 pub(crate) fn calls_p4_is_small_int(ty: &almide_lang::types::Ty) -> bool {
     use almide_lang::types::Ty;
     matches!(

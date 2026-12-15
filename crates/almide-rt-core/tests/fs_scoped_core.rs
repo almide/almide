@@ -1,28 +1,8 @@
-//! `[permissions] fs` by descriptor (#4084, C-393): a call under the scope
-//! runs beneath the granted root's held descriptor, so a tree rewritten
-//! between the scope's decision and the call cannot steer the call out.
-//!
-//! What these prove, and what they do not:
-//! - `a_dir_swapped_for_a_symlink_after_the_decision_*` place the swap
-//!   exactly in the window the old guard left open: the scope decides
-//!   (`fs_scoped_admits`, the check every guard makes first, which keeps its
-//!   resolution for the call), then `data/sub` becomes a symlink to the
-//!   outside, then the call runs. The path-based call at that instant — the
-//!   pre-#4084 check-then-call — reaches the outside (asserted first, so the
-//!   window is real); every scoped call is refused instead, and nothing
-//!   outside is read, written, created, listed, renamed or removed.
-//! - The descriptor walk itself against swaps between its own steps is
-//!   tests/fs_beneath_core.rs; on Linux the walk is one openat2, exercised
-//!   when these run there (CI).
-//! - One test fn: the scope is process-wide, and cargo runs test fns on
-//!   parallel threads.
 #![cfg(unix)]
 
 use almide_rt_core::fs_beneath_core::*;
 use std::path::Path;
 
-/// `data/sub/{a.txt,d/x.txt}` = "inside", `outside/sub/{a.txt,d/x.txt}` =
-/// "outside"; the scope grants `data`.
 fn tree() -> (tempfile::TempDir, std::path::PathBuf) {
     let t = tempfile::tempdir().expect("test fixture setup");
     let base = std::fs::canonicalize(t.path()).expect("test fixture setup");
@@ -34,7 +14,6 @@ fn tree() -> (tempfile::TempDir, std::path::PathBuf) {
     (t, base)
 }
 
-/// Replace `data/sub` by a symlink to `outside/sub`.
 fn swap(base: &Path) {
     std::fs::rename(base.join("data/sub"), base.join("data/sub.orig")).expect("test fixture setup");
     std::os::unix::fs::symlink(base.join("outside/sub"), base.join("data/sub")).expect("test fixture setup");
@@ -44,7 +23,6 @@ fn refused<T: std::fmt::Debug>(r: std::io::Result<T>) -> bool {
     matches!(&r, Err(e) if fs_scoped_refused_in(&e.to_string()))
 }
 
-/// The outside tree is exactly as [`tree`] made it.
 fn outside_untouched(base: &Path) {
     let o = base.join("outside/sub");
     let mut names: Vec<_> = std::fs::read_dir(&o).expect("test fixture setup").map(|e| e.expect("test fixture setup").file_name()).collect();
@@ -56,9 +34,6 @@ fn outside_untouched(base: &Path) {
 
 #[test]
 fn a_dir_swapped_for_a_symlink_after_the_decision_is_never_followed() {
-    // Each call: the scope decides on the intact tree, the swap lands, the
-    // call runs. A fresh tree per call, so one call's refusal cannot hide
-    // another's escape.
     type Call = fn(&str, &str) -> std::io::Result<String>;
     let calls: &[(&str, &str, Call)] = &[
         ("read", "sub/a.txt", |p, _| almide_sfs::read_to_string(p)),
@@ -91,7 +66,6 @@ fn a_dir_swapped_for_a_symlink_after_the_decision_is_never_followed() {
         assert!(fs_scoped_admits(&path), "{name}: the intact tree is inside the scope");
         swap(&base2);
         if *rel == "sub/a.txt" {
-            // The window is real: a path-based read now reaches the outside.
             assert_eq!(std::fs::read_to_string(&path).expect("test fixture setup"), "outside");
         }
         let r = call(&path, &dst);
@@ -100,7 +74,6 @@ fn a_dir_swapped_for_a_symlink_after_the_decision_is_never_followed() {
         assert!(!base2.join("data/copied.txt").exists(), "{name}");
     }
 
-    // The predicates answer false, never the outside's answer.
     let (_t, base3) = tree();
     fs_scoped_install(Some(&[base3.join("data").to_str().expect("test fixture setup").to_string()]));
     let a = base3.join("data/sub/a.txt").to_str().expect("test fixture setup").to_string();
@@ -108,8 +81,6 @@ fn a_dir_swapped_for_a_symlink_after_the_decision_is_never_followed() {
     swap(&base3);
     assert!(!almide_sfs::exists(&a) && !almide_sfs::is_file(&a));
 
-    // Without a swap the scoped calls are the plain calls, symlinks inside
-    // the grant followed as the decision resolved them.
     let (_t, base4) = tree();
     fs_scoped_install(Some(&[base4.join("data").to_str().expect("test fixture setup").to_string()]));
     std::os::unix::fs::symlink(base4.join("data/sub"), base4.join("data/alias")).expect("test fixture setup");
@@ -125,12 +96,10 @@ fn a_dir_swapped_for_a_symlink_after_the_decision_is_never_followed() {
     almide_sfs::rename(q("sub/g"), q("sub/h")).expect("test fixture setup");
     assert!(almide_sfs::is_file(q("sub/h")) && !almide_sfs::exists(q("sub/g")));
     assert!(almide_sfs::is_symlink(q("alias")) && almide_sfs::is_dir(q("alias")));
-    // A no-follow call acts on the link itself.
     almide_sfs::remove_file(q("alias")).expect("test fixture setup");
     assert!(base4.join("data/sub/a.txt").exists() && !base4.join("data/alias").exists());
     almide_sfs::remove_dir_all(q("sub/n")).expect("test fixture setup");
     assert!(!base4.join("data/sub/n").exists());
-    // The plain call's own errors, byte for byte.
     let plain = std::fs::read_to_string(base4.join("data/none/x")).unwrap_err().to_string();
     assert_eq!(almide_sfs::read_to_string(q("none/x")).unwrap_err().to_string(), plain);
     let plain = std::fs::create_dir_all(base4.join("data/sub/a.txt")).unwrap_err().to_string();
@@ -139,7 +108,6 @@ fn a_dir_swapped_for_a_symlink_after_the_decision_is_never_followed() {
     assert_eq!(almide_sfs::create_dir_all(q("sub/a.txt/z")).unwrap_err().to_string(), plain);
     let plain = std::fs::read(base4.join("data/sub/a.txt/../a.txt")).unwrap_err().to_string();
     assert_eq!(almide_sfs::read(q("sub/a.txt/../a.txt")).unwrap_err().to_string(), plain);
-    // Outside every root: refused, nothing touched.
     assert!(refused(almide_sfs::read_to_string(base4.join("outside/sub/a.txt"))));
     assert!(refused(almide_sfs::write(base4.join("data/../outside/sub/new"), "x")));
     assert!(!base4.join("outside/sub/new").exists());

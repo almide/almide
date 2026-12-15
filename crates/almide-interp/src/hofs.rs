@@ -1,14 +1,3 @@
-//! In-interp higher-order functions and interp-native container ops.
-//!
-//! The HOFs (map/filter/fold/…) MUST be interpreted natively: an interp
-//! `Closure` cannot be coerced into the `Rc<dyn Fn>` a generic runtime HOF
-//! demands. Each iterates the receiver and calls `apply_closure` per element.
-//!
-//! The container ops (non-HOF list/map/set/option/result transforms) are also
-//! interp-native because they are generic — the runtime versions monomorphize
-//! and cannot take a dynamic `Value`. They reproduce the same structural
-//! transforms.
-
 use std::rc::Rc;
 
 use almide_base::intern::Sym;
@@ -28,8 +17,6 @@ macro_rules! val {
 }
 
 impl<'a> Interpreter<'a> {
-    /// Evaluate a higher-order `(module, func)` call. The closure argument is
-    /// applied per element via `apply_closure`.
     pub(crate) fn eval_hof(
         &mut self,
         module: Sym,
@@ -40,19 +27,10 @@ impl<'a> Interpreter<'a> {
         let m = module.as_str();
         let f = func.as_str();
 
-        // Evaluate all args (the receiver + the closure[s]) eagerly.
         let mut evaled = Vec::with_capacity(args.len());
         for a in args {
             evaled.push(val!(self.eval_expr(a, scope)));
         }
-        // INSIDE the pool tier a heap value is its address (`pool_depth`), so
-        // a VALUE-level body — an `m |> list.map(..)` composition —
-        // handed a block a HEAP-level body built (`matrix.__mul`'s, in the
-        // `matrix_fused` compositions) would iterate an Int. A HOF only
-        // reads its receiver, so it is read back under the receiver's STATIC
-        // type here, the same read-back the pool boundary performs; what the
-        // body then builds is a fresh value. A block no faithful read-back
-        // exists for abstains with the sync's own reason.
         if self.pool_depth > 0
             && let (Some(Value::Int(_)), Some(a0)) = (evaled.first(), args.first())
         {
@@ -63,11 +41,6 @@ impl<'a> Interpreter<'a> {
             }
         }
 
-        // Per-module dispatch — same behavior-preserving regrouping as
-        // `eval_container_op`: every arm was already keyed by a unique
-        // `(m, f)` literal pair, so splitting on `m` first changes nothing
-        // observable, and keeps each group under the per-function
-        // complexity threshold instead of one 30-armed match.
         match (m, f) {
             ("list", _) => self.eval_hof_list(f, &evaled),
             ("map", _) => self.eval_hof_map_mod(f, &evaled),
@@ -82,10 +55,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `fs.__fallible_fold_lines(path, init, (acc, line) => Result[A, E])` —
-    /// the carrier the checker rewrites a `fs.fold_lines` with a propagating
-    /// callback to (#1844). The first callback `err` short-circuits like every
-    /// `__fallible_*`; the lines and the read error are [`Self::fs_walker_lines`]'s.
     fn hof_fs_try_fold_lines(&mut self, args: &[Value]) -> Flow {
         let lines = match self.fs_walker_lines(args, "__fallible_fold_lines", "fs.fold_lines") {
             Ok(lines) => lines,
@@ -108,12 +77,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Result(Ok(Box::new(acc))))
     }
 
-    /// `fs.for_each_line(path, f)` and its fallible carrier
-    /// `fs.__fallible_for_each_line(path, (line) => Result[Unit, E])` (#3159):
-    /// the visitor twin of the fold above — `f` once per line, in order, for its
-    /// effects. The carrier stops at the first callback `err` and returns it; both
-    /// answer `ok(())` otherwise. Without these arms the call ran the wasm
-    /// self-host body, whose line blocks reached the callback as raw handles.
     fn hof_fs_for_each_line(&mut self, args: &[Value], fallible: bool) -> Flow {
         let carrier = if fallible { "__fallible_for_each_line" } else { "for_each_line" };
         let lines = match self.fs_walker_lines(args, carrier, "fs.for_each_line") {
@@ -136,13 +99,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Result(Ok(Box::new(Value::Unit))))
     }
 
-    /// The lines a streaming fs walker visits. They come from the sandboxed
-    /// overlay (then the read-only real fs) with exactly `BufRead::read_line`'s
-    /// split — the native walkers and the wasm self-host walk: `\n` stripped, a
-    /// preceding `\r` too (a bare final `\r` kept), a final unterminated line
-    /// still yielded, no trailing empty line. A read error is the native `io_err`
-    /// Display naming the user's call (`shown`) over the quoted path: the `Err`
-    /// flow is then the whole call's `err` value, before any callback runs.
     fn fs_walker_lines(&mut self, args: &[Value], carrier: &str, shown: &str) -> Result<Vec<String>, Flow> {
         let path = match args.first() {
             Some(v) => match self.coerce_block_str(v.clone()) {
@@ -161,8 +117,6 @@ impl<'a> Interpreter<'a> {
         let mut lines = Vec::new();
         let mut rest = text.as_str();
         while !rest.is_empty() {
-            // Only a TERMINATED line loses its '\r' — native pops a '\n' first and
-            // only then a '\r', so a final bare '\r' survives (#2813).
             let (line, tail) = match rest.find('\n') {
                 Some(i) => {
                     let l = &rest[..i];
@@ -176,12 +130,6 @@ impl<'a> Interpreter<'a> {
         Ok(lines)
     }
 
-    /// `bytes.map(b, f)` — every octet through `f` once, in order, the
-    /// result TRUNCATED to u8 (native `f(*x as i64) as u8`, the wasm twins'
-    /// `band(v, 255)`). The Bytes model is a list of octets, so this is
-    /// `hof_map` plus the truncation the #1505 lesson demands of every
-    /// byte store (an untruncated `-1` would vote `-1` where both targets
-    /// print `255`).
     fn hof_bytes_map(&mut self, args: &[Value]) -> Flow {
         let items = match Self::recv_items(args) {
             Ok(i) => i,
@@ -235,9 +183,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `list.group_by(xs, (x) -> K)` — a Map of first-occurrence-ordered keys
-    /// to the sub-lists in source order (runtime/rs/src/list.rs's
-    /// insert-or-append walk, verbatim).
     fn hof_group_by(&mut self, args: &[Value]) -> Flow {
         let xs = match args.first() {
             Some(Value::List(e)) => e.clone(),
@@ -263,17 +208,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Map(std::rc::Rc::new(out)))
     }
 
-    /// The `__fallible_*` carriers (ADR-0006): the fallibility-polymorphic form of
-    /// the HOFs above, instantiated when a callback propagates with `!`. Each
-    /// is its plain sibling plus FIRST-ERR SHORT-CIRCUIT — the callback yields
-    /// `Result[_, E]`, the first `err` becomes the whole call's `err` and stops
-    /// the traversal, and a full pass wraps its result in `ok`.
-    ///
-    /// These are almide-bodied (`stdlib/list.almd`) but cannot reach that body
-    /// here for the same reason the plain HOFs cannot: an interp `Closure` is
-    /// not the `Rc<dyn Fn>` the generic path wants. Without these arms the
-    /// whole family abstained, which silently removed the third oracle from
-    /// the idiom ADR-0006 makes the DEFAULT way to write a fallible traversal.
     fn eval_hof_list_try(&mut self, f: &str, evaled: &[Value]) -> Flow {
         match f {
             "__fallible_map" => self.hof_try_map(evaled),
@@ -288,11 +222,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// The Map-MODULE HOFs (Stage 2 BRIDGEABLE burn-down). The receiver is a
-    /// `Value::Map` of insertion-ordered `(k, v)` entries — the AlmideMap
-    /// determinism contract — so a sequential walk over the backing vec IS
-    /// the spec order. Remaining map HOFs on the `is_hof` allowlist keep the
-    /// explicit Unsupported abstain until a fixture exercises them.
     fn eval_hof_map_mod(&mut self, f: &str, evaled: &[Value]) -> Flow {
         match f {
             "fold" => self.hof_map_fold(evaled),
@@ -306,10 +235,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `map.upsert(m, key, init, (v) -> V)` — a PRESENT key's value rewritten
-    /// via `f` in place (position kept), an ABSENT key appended as `(key,
-    /// init)` — v0's `almide_rt_map_upsert` intrinsic behavior, and the
-    /// `map_upsert_str` self-host (contains → update, else set).
     fn hof_map_upsert(&mut self, args: &[Value]) -> Flow {
         let entries = match args.first() {
             Some(Value::Map(e)) => e.clone(),
@@ -341,9 +266,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Map(std::rc::Rc::new(out)))
     }
 
-    /// `map.update(m, key, (v) -> V)` — the value at `key` rewritten in
-    /// place (position kept), a missing key returns the map unchanged —
-    /// map_core's `__map_find_soft` + `__map_update_at` behavior.
     fn hof_map_update(&mut self, args: &[Value]) -> Flow {
         let entries = match args.first() {
             Some(Value::Map(e)) => e.clone(),
@@ -367,8 +289,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Map(std::rc::Rc::new(out)))
     }
 
-    /// `map.map(m, (v) -> B)` — VALUES rewritten, keys and entry order kept
-    /// (`stdlib/map.almd`'s 1-ary callback signature).
     fn hof_map_map(&mut self, args: &[Value]) -> Flow {
         let entries = match args.first() {
             Some(Value::Map(e)) => e.clone(),
@@ -386,8 +306,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Map(std::rc::Rc::new(out)))
     }
 
-    /// `map.filter(m, ((k, v)) -> Bool)` — entries kept in order where the
-    /// callback answers true for the entry as one `(k, v)` tuple (R-map-09).
     fn hof_map_filter(&mut self, args: &[Value]) -> Flow {
         let entries = match args.first() {
             Some(Value::Map(e)) => e.clone(),
@@ -407,8 +325,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Map(std::rc::Rc::new(out)))
     }
 
-    /// Sequential entry predicates, matching runtime/rs/src/map.rs:
-    /// any/all stop at the first decisive entry; count visits every entry.
     fn hof_map_predicate(&mut self, op: &str, args: &[Value]) -> Flow {
         let entries = match Self::recv_entries(args) { Ok(e) => e, Err(f) => return f };
         let clo = match Self::recv_closure(args, 1) { Ok(c) => c, Err(f) => return f };
@@ -425,8 +341,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(match op { "count" => Value::Int(count), "all" => Value::Bool(true), _ => Value::Bool(false) })
     }
 
-    /// `map.find(m, ((k, v)) -> Bool)` — first entry (insertion order) the
-    /// callback accepts, as `some((k, v))`; a full pass answers `none`.
     fn hof_map_find(&mut self, args: &[Value]) -> Flow {
         let entries = match args.first() {
             Some(Value::Map(e)) => e.clone(),
@@ -448,8 +362,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Option(None))
     }
 
-    /// `map.fold(m, init, (acc, (k, v)) -> acc)` — the accumulator and the
-    /// entry as one `(k, v)` tuple (R-map-09).
     fn hof_map_fold(&mut self, args: &[Value]) -> Flow {
         let entries = match args.first() {
             Some(Value::Map(e)) => e.clone(),
@@ -469,9 +381,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(acc)
     }
 
-    /// `list.update(xs, i, f)` — a copy with element `i` replaced by `f(xs[i])`;
-    /// an out-of-range index returns the list unchanged (the stdlib's total
-    /// contract — no abort channel in the signature).
     fn hof_list_update(&mut self, args: &[Value]) -> Flow {
         let mut items = match Self::recv_items(args) {
             Ok(i) => i,
@@ -516,7 +425,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // set HOFs operate on the ordered backing vec.
     fn eval_hof_set(&mut self, f: &str, evaled: &[Value]) -> Flow {
         match f {
             "map" => self.hof_set_map(evaled),
@@ -535,12 +443,6 @@ include!("hofs_list_ops.rs");
 include!("hofs_map_set_ops.rs");
 include!("hofs_fallible.rs");
 
-/// The arguments a map entry callback is applied to (R-map-09): the leading
-/// ones, then the entry as ONE `(k, v)` tuple — the surface's callback. A
-/// closure with one parameter more than that is the spread form
-/// `almide_ir::entry_split` adapts a callback to where the self-hosted body
-/// declares it (the IR a wasm-leg cut point hands this interpreter), and gets
-/// the key and the value separately.
 pub(crate) fn entry_args(clo: &crate::Closure, mut lead: Vec<Value>, k: &Value, v: &Value) -> Vec<Value> {
     if clo.params.len() == lead.len() + 2 {
         lead.push(k.clone());

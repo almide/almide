@@ -1,4 +1,3 @@
-//! Typed reads that reach rendering after the earlier scalar Result rewrite.
 use super::*;
 
 pub(super) fn render(

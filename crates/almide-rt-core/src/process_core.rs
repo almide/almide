@@ -1,20 +1,3 @@
-// process_core (#2589, ADR-0025): the subprocess family, ONE source for two
-// consumers —
-//
-// - runtime/rs/src/process.rs `include!`s this file verbatim, so the native
-//   `almide_rt_process_*` intrinsics are thin wrappers (stdout flush + the
-//   record type) over these functions;
-// - almide-wasm-run links this crate and calls the same functions when the
-//   embedded host serves `almide:process/spawn` (host_process.rs).
-//
-// So every observable a process call produces — the captured text, the exit
-// code, the err strings (#2090's `call(operand): host error` form, C-214's
-// timeout text) — is the same code on native and on the embedded host.
-//
-// Splice discipline (lib.rs): no `crate::` paths, no `mod`, no `use` lines,
-// no `unsafe` (the workspace forbids it; the native-only `waitpid` stop probe
-// stays in process.rs and is passed in as `poll`).
-
 /// `call(operand): host error` — #2090's form for a host call that fails at
 /// the syscall (the platform's text kept verbatim as the suffix).
 pub fn almide_proc_call_err(call: &str, args: &str, e: impl std::fmt::Display) -> String {
@@ -42,7 +25,6 @@ pub fn almide_proc_exec(cmd: &str, args: &[impl AsRef<str>]) -> Result<String, S
                 }
             }
         }
-        // The SPAWN failure (#2090): name the command, keep the errno text.
         Err(e) => Err(almide_proc_call_err("process.exec", &almide_proc_q(cmd), e)),
     }
 }
@@ -95,7 +77,6 @@ pub fn almide_proc_exec_status(cmd: &str, args: &[impl AsRef<str>]) -> Result<(i
             String::from_utf8_lossy(&out.stdout).to_string(),
             String::from_utf8_lossy(&out.stderr).to_string(),
         )),
-        // C-214: quote the command, omit arguments, retain the host error.
         Err(e) => Err(almide_proc_call_err("process.exec_status", &almide_proc_q(cmd), e)),
     }
 }
@@ -142,9 +123,6 @@ pub fn almide_proc_exec_status_timeout(
     let mut child = command
         .spawn()
         .map_err(|e| almide_proc_call_err("process.exec_status_timeout", &operand, e))?;
-    // #4918: `Builder::spawn` answers a refused thread as an err (it never
-    // is natively; wasm32-wasip1 refuses the Command spawn above first), so
-    // no path here aborts the way `thread::spawn`'s unwrap would.
     fn drain<R: std::io::Read + Send + 'static>(r: Option<R>) -> std::io::Result<std::thread::JoinHandle<std::vec::Vec<u8>>> {
         std::thread::Builder::new().spawn(move || {
             let mut buf = std::vec::Vec::new();
@@ -183,16 +161,11 @@ pub fn almide_proc_exec_status_timeout(
                 }
             }
         }
-        // #2065: child exit does not imply pipe EOF: descendants may still
-        // hold either pipe. The same deadline covers BOTH process and drains.
-        // (No let-chain: the native splice compiles under the generated
-        // crate's edition, not this one's.)
         if let (Some(status), true) = (exit_status, out_h.is_finished() && err_h.is_finished()) {
             break status;
         }
         if std::time::Instant::now() >= deadline {
             almide_proc_stop_tree(&mut child);
-            // Never join an unfinished reader on the error path.
             return Err(format!("exec timed out after {}ms", timeout_ms));
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -206,7 +179,6 @@ pub fn almide_proc_exec_status_timeout(
 pub fn almide_proc_stop_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
-        // An absolute tool path avoids depending on the executed command's PATH.
         let _ = std::process::Command::new("/bin/kill")
             .args(["-KILL", "--", &format!("-{}", child.id())])
             .stdout(std::process::Stdio::null())
@@ -289,8 +261,6 @@ pub fn almide_proc_kill(pid: i64, signal: i64, send: AlmideProcSignal) -> Result
     send(target, signal as i32).map_err(|errno| fail(&almide_proc_signal_errno_text(errno)))
 }
 
-// Keep target-specific signal state and its operations in one module. Both
-// native emitters carry the module whole; no host cfg arm is selected at emit.
 mod almide_proc_signal_state {
 /// The Windows `send` (no kill(2) there): signal 0 asks `tasklist`, any other
 /// signal ends the process with `taskkill /F`. Both by their absolute
@@ -320,12 +290,6 @@ pub fn almide_proc_signal_windows(pid: i32, sig: i32) -> Result<(), i32> {
     }
 }
 
-/// Windows has no signals: `taskkill /F` and `Child::kill` end a process
-/// with exit code 1, which reads as an ordinary exit. The pids this runtime
-/// ended are kept here, so a captured child's reported code is -1 — "a
-/// signal ended it" — as on unix, after `process.kill`, `stop` or a stopped
-/// tree. A pid leaves the set when its child is reported, or when a new
-/// child is started with it (a reused pid).
 #[cfg(windows)]
 static ALMIDE_PROC_KILLED: std::sync::Mutex<std::vec::Vec<u32>> = std::sync::Mutex::new(std::vec::Vec::new());
 
@@ -355,24 +319,12 @@ pub fn almide_proc_take_killed(pid: u32) -> bool {
 }
 pub use almide_proc_signal_state::*;
 
-/// A captured child's exit code: -1 when a signal (on Windows: this runtime's
-/// kill) ended it, or no status was read.
 fn almide_proc_child_code(pid: u32, status: Option<std::process::ExitStatus>) -> i64 {
     if almide_proc_take_killed(pid) {
         return -1;
     }
     status.and_then(|s| s.code()).unwrap_or(-1) as i64
 }
-
-// ── The ProcessCommand family (R-process-02, -03, -05, -07) ──
-//
-// One record of settings — the program, its arguments, the working directory
-// ("" keeps this one), the text for its stdin ("" = none) and a deadline in
-// ms (0 = none) — and three ways to run it: `output` (wait for it, capture
-// everything), the `start` handle (poll / wait / stop / read_new_* /
-// child_pid) and `run` (on this terminal). A captured child runs in its own
-// process group, so a deadline or `stop` takes its whole tree; a deadline's
-// err is C-214's `exec timed out after <ms>ms`.
 
 /// A captured child and what it has written so far.
 pub struct AlmideProcChild {
@@ -390,9 +342,6 @@ pub struct AlmideProcChild {
     operand: String,
 }
 
-/// Copy `r` into `buf` until it ends, on a thread of its own, so a chatty
-/// child never blocks on a full pipe while the parent waits. A refused thread
-/// is an err (#4918: `Builder::spawn`, never `thread::spawn`'s unwrap).
 fn almide_proc_pump<R: std::io::Read + Send + 'static>(
     r: Option<R>,
     buf: std::sync::Arc<std::sync::Mutex<std::vec::Vec<u8>>>,
@@ -438,7 +387,6 @@ impl AlmideProcChild {
         }
         let operand = if dir.is_empty() { almide_proc_q(cmd) } else { format!("{}, {}", almide_proc_q(dir), almide_proc_q(cmd)) };
         let mut child = command.spawn().map_err(|e| almide_proc_call_err(call, &operand, e))?;
-        // A pid an earlier child ended with is this new child's now.
         almide_proc_take_killed(child.id());
         let out = std::sync::Arc::new(std::sync::Mutex::new(std::vec::Vec::new()));
         let err = std::sync::Arc::new(std::sync::Mutex::new(std::vec::Vec::new()));
@@ -551,7 +499,6 @@ impl AlmideProcChild {
                 self.exited = self.child.try_wait().ok().flatten();
             }
         }
-        // Pipes a stray descendant still holds are not waited for past 1 s.
         let until = std::time::Instant::now() + std::time::Duration::from_millis(1000);
         while !self.pumps.iter().all(|p| p.is_finished()) && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -682,3 +629,7 @@ pub fn almide_proc_start(cmd: &str, args: &[impl AsRef<str>], dir: &str, stdin: 
     t.push(Some(c));
     Ok((t.len() - 1) as i64)
 }
+
+include!("process_bytes_core.rs");
+
+include!("proc_detach_sys.rs");

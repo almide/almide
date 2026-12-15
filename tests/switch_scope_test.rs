@@ -1,27 +1,3 @@
-//! Security row 25: the switch lock (#4129) holds exactly the switches whose
-//! DECLARED scope changes the build (`Scope::changes_the_build`). A switch
-//! declared `debug` / `tool` / `runtime` / `harness` / `ci` is let through the
-//! lock from any environment — so that declaration is a security claim, and
-//! this file checks it instead of trusting it.
-//!
-//! For every registered switch the lock lets through, the compiler is run with
-//! that switch ON (see `PROBES`) and must produce what it produces with no
-//! switch at all:
-//!   - `almide emit --target rust` — the classic Rust emission, byte for byte;
-//!   - `almide build --target wasm` — the module, byte for byte;
-//!   - `almide build` (native) — the program's stdout, stderr and exit status,
-//!     run with no `ALMIDE_*` in its own environment.
-//!
-//! A switch that changes any of them is declared in the wrong scope: re-declare
-//! it as one the lock holds (`instrument`, `ablation`, `route`, …).
-//!
-//! The control runs the other way: every `instrument` switch — declared to
-//! change the artifact — must change one of the three, so a comparison that
-//! cannot see a difference cannot pass.
-//!
-//! Negative control (2026-10-27): with `ALMIDE_ALLOC_COUNT` and the three wasm
-//! allocator switches back in `harness`, this test names all four.
-
 use almide_base::env::{Scope, Switch, SWITCHES};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -57,7 +33,6 @@ fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// A command with no inherited `ALMIDE_*`, so only the switch under test is set.
 fn clean(program: &Path) -> Command {
     let mut cmd = Command::new(program);
     for (k, _) in std::env::vars_os() {
@@ -85,8 +60,6 @@ fn show(o: &Output) -> String {
     )
 }
 
-/// Compile PROGRAM in a fresh directory with `switch` (if any) set on the
-/// compiler only. `Err` carries why a step failed.
 fn artifacts(tag: &str, switch: Option<(&str, &str)>) -> Result<Artifacts, String> {
     let dir: PathBuf = std::env::temp_dir().join(format!("almide-switch-scope-{}-{}", std::process::id(), tag));
     let _ = std::fs::remove_dir_all(&dir);
@@ -119,12 +92,6 @@ fn artifacts(tag: &str, switch: Option<(&str, &str)>) -> Result<Artifacts, Strin
     Ok(Artifacts { rust: rust.stdout, wasm, native_run: (run.status.code(), run.stdout, run.stderr) })
 }
 
-/// The values a switch under test is set to, in order: ON for a flag, a
-/// present value for a value switch, then a large number. A value that makes
-/// the build FAIL is not what the lock guards against (it builds nothing else
-/// and skips no check — `ALMIDE_COMPILER_STACK=1` is a one-byte stack), so the
-/// next probe is tried; the first probe the build accepts is compared, and a
-/// switch no probe lets build cannot be checked and is reported.
 const PROBES: [&str; 2] = ["1", "1073741824"];
 
 fn artifacts_under(tag: &str, name: &str) -> Result<Artifacts, String> {
@@ -138,7 +105,6 @@ fn artifacts_under(tag: &str, name: &str) -> Result<Artifacts, String> {
     Err(why.join("\n"))
 }
 
-/// Which of the three artifacts differ from `base`.
 fn differs(base: &Artifacts, got: &Artifacts) -> Vec<&'static str> {
     let mut d = Vec::new();
     if base.rust != got.rust {
@@ -153,7 +119,6 @@ fn differs(base: &Artifacts, got: &Artifacts) -> Vec<&'static str> {
     d
 }
 
-/// Run `f` over `items` on a few threads, keeping the input order.
 fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
     let chunk = items.len().div_ceil(n).max(1);

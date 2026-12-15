@@ -1,19 +1,3 @@
-//! Ownership certificate emission — the seam between the untrusted compiler and
-//! the KERNEL-PROVEN checker (proofs/, the v1 flight-grade spine).
-//!
-//! `ownership_certificate` projects a function's MIR ownership ops to the
-//! per-object refcount-event stream (certificate format v0): one line per
-//! reference-counted OBJECT, `i` = an ownership +1 (Alloc/Dup), `d` = a −1
-//! (Drop/Consume, and the move-out of a heap return). This is the SAME
-//! per-object accounting [`crate::verify_ownership`] enforces — but emitted as a
-//! portable certificate the proven Coq checker `check_all` re-verifies. So each
-//! build's memory-safety is re-checkable by a proven artifact, not just by the
-//! (untrusted) compiler's own pass.
-//!
-//! By construction the proven checker accepts `ownership_certificate(f)` iff
-//! `verify_ownership(f)` accepts (same invariant); the unit tests pin that
-//! correspondence, and `proofs/gate.sh` runs the actual proven binary on it.
-
 use crate::{CallArg, Capability, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,14 +23,6 @@ pub fn name_witness_string(func: &MirFunction) -> String {
     )
 }
 
-/// Serialize a witness id list SORTED and DEDUPED. The proven property is
-/// set-membership (`subset_prop` is permutation- and duplicate-invariant), so
-/// this changes no verdict — but the raw collectors push duplicates in bulk
-/// (the 2026-07-27 231KB names line was mostly repeats of a few thousand ids),
-/// and both checkers pay per BYTE: the extracted binary quadratically in the
-/// line, the kernel oracle ~10 constructor nodes per byte in the inlined
-/// literal. Sorted order is also what the O(n+m) merge fast path (arc
-/// v1-join-completeness, C3) verifies in one pass.
 fn sorted_dedup_ids(ids: impl Iterator<Item = u32>) -> String {
     let mut v: Vec<u32> = ids.collect();
     v.sort_unstable();
@@ -74,17 +50,11 @@ pub fn name_witness(func: &MirFunction) -> NameWitness {
 }
 
 impl NameWitness {
-    /// The value ids one op defines and uses.
-    ///
-    /// Split in two halves at the value/control seam: this one takes the ops
-    /// that PRODUCE a value, [`Self::record_control`] the markers and stores.
     fn record(&mut self, op: &Op) {
         match op {
             Op::Alloc { dst, .. } | Op::Const { dst } | Op::ConstInt { dst, .. } => {
                 self.define(*dst)
             }
-            // A function reference DEFINES its scalar slot value; it uses no MIR
-            // value (the referenced function name is resolved by the render).
             Op::FuncRef { dst, .. } => self.define(*dst),
             Op::Dup { dst, src } => {
                 self.define(*dst);
@@ -102,16 +72,12 @@ impl NameWitness {
                 self.define_opt(*dst);
                 self.use_many(args.iter().copied());
             }
-            // A CallImport defines its result and USES its (borrowed/scalar) args,
-            // exactly like a CallFn — its name is the host import, resolved
-            // structurally by the render.
             Op::Call { dst, args, .. }
             | Op::CallFn { dst, args, .. }
             | Op::CallImport { dst, args, .. } => {
                 self.define_opt(*dst);
                 self.use_call_args(args);
             }
-            // A closure call USES the table-index value (the closure) plus its args.
             Op::CallIndirect {
                 dst,
                 table_idx,
@@ -122,8 +88,6 @@ impl NameWitness {
                 self.use_one(*table_idx);
                 self.use_call_args(args);
             }
-            // The rung-4 list ops: a literal DEFINES its fresh list and USES the
-            // element values; get USEs the (borrowed) list handle + index.
             Op::ListLit { dst, elems } => {
                 self.define(*dst);
                 self.use_many(elems.iter().copied());
@@ -136,14 +100,9 @@ impl NameWitness {
         }
     }
 
-    /// The ops that define no value: the single-operand consumers, the
-    /// control-flow markers, and the stores.
     fn record_control(&mut self, op: &Op) {
         match op {
-            // Probe charge: no defined value ids (the dyn charge reads src but
-            // defines nothing).
             Op::Charge { .. } | Op::ChargeDyn { .. } => {}
-            // Loop markers bind nothing.
             Op::LoopStart | Op::LoopEnd => {}
             Op::Drop { v }
             | Op::DropListStr { v }
@@ -166,21 +125,14 @@ impl NameWitness {
             | Op::Consume { v }
             | Op::Borrow { v }
             | Op::MakeUnique { v }
-            // The break cond is USED.
             | Op::LoopBreakUnless { cond: v } => self.use_one(*v),
-            // The if-condition is USED; the result `dst` is DEFINED; the arm
-            // values are USED. (The arm OPS, flat between the markers,
-            // define/use as usual.)
             Op::IfThen { cond, dst } => {
                 self.use_one(*cond);
                 self.define_opt(*dst);
             }
-            // A `Return` USES its moved-out value, like an arm-result marker.
             Op::Else { val } | Op::EndIf { val } | Op::Return { val } => {
                 self.use_many(val.iter().copied())
             }
-            // A scalar reassignment USES the source value and the target local
-            // (already defined by its `var` bind — re-written, not newly defined).
             Op::SetLocal { local, src } => self.use_many([*local, *src]),
             Op::ListSetScalar { list, idx, val } => self.use_many([*list, *idx, *val]),
             _ => unreachable!("record_control reached a value-producing op"),
@@ -205,8 +157,6 @@ impl NameWitness {
         self.used.extend(vs);
     }
 
-    /// A call's args: only the handle/scalar forms name a MIR value (a label is
-    /// data, not a value).
     fn use_call_args(&mut self, args: &[CallArg]) {
         for a in args {
             if let CallArg::Handle(v) | CallArg::Scalar(v) = a {
@@ -226,14 +176,6 @@ pub struct CapWitness {
     pub used: Vec<Capability>,
 }
 
-/// Collect the (declared, used) capabilities of a function. Used capabilities
-/// are derived from the runtime calls in the body via [`crate::RtFn::capability`]
-/// (the single, exhaustive mapping). NOTE: capabilities reached transitively
-/// through [`Op::CallFn`] (user/runtime callees) are a later brick — this
-/// witness covers a function's DIRECT host effects.
-/// The lifted-function NAME a value denotes, if it was bound by an `Op::FuncRef` in this
-/// function — the closures caps fold reads this to follow a `CallIndirect` through a known
-/// lambda (MIR values are single-assignment, so the lookup is unambiguous).
 fn funcref_name(func: &MirFunction, v: ValueId) -> Option<&str> {
     func.ops.iter().find_map(|op| match op {
         Op::FuncRef { dst, name } if *dst == v => Some(name.as_str()),
@@ -242,12 +184,6 @@ fn funcref_name(func: &MirFunction, v: ValueId) -> Option<&str> {
 }
 
 pub fn cap_witness(func: &MirFunction) -> CapWitness {
-    // Fold-with-independent-accumulator-writes split (codopsy8 complexity sweep): each op is
-    // visited by 3 groups of INDEPENDENT `if let` checks (none of them are alternative
-    // branches of one `match` — the original code already ran them as a top-to-bottom
-    // sequence of separate `if let`s on the SAME `op`, so this is a pure text-move of that
-    // existing structure into named helpers, no logic change, no exhaustiveness guarantee
-    // lost — these were never an exhaustive `match Op { .. }` to begin with).
     let mut used: Vec<Capability> = Vec::new();
     for op in &func.ops {
         if let Op::CallImport { target, .. } = op {
@@ -264,18 +200,12 @@ pub fn cap_witness(func: &MirFunction) -> CapWitness {
     }
 }
 
-/// A `CallFn` to a host op (`crate::host_ops`, #2739/#3302) or one of its routed
-/// twins: the op's body is not in the program map for the transitive fold to reach,
-/// so its capabilities are counted HERE, at the call site. Without this the dotted
-/// name would read as capability-free.
 fn cap_witness_op_host_call(op: &Op, used: &mut Vec<Capability>) {
     if let Op::CallFn { name, .. } = op {
         used.extend_from_slice(crate::host_ops::host_op_capabilities(name));
     }
 }
 
-/// Extracted from `cap_witness` (codopsy8 complexity sweep, group 1 of 3): a direct runtime
-/// `Op::Call` that reaches a capability-bearing intrinsic. Verbatim.
 fn cap_witness_op_call(op: &Op, used: &mut Vec<Capability>) {
     if let Op::Call { func: rt, .. } = op {
         if let Some(cap) = rt.capability() {
@@ -284,12 +214,6 @@ fn cap_witness_op_call(op: &Op, used: &mut Vec<Capability>) {
     }
 }
 
-/// The host-effect FLOOR primitives: a self-hosted runtime fn using one of
-/// these must declare the matching capability, so the sandbox accounting stays
-/// complete. The transitive `reachable_caps` fold then follows the CallFn edge
-/// into the self-host body and carries the capability to every caller (so e.g.
-/// `pkcs1v15_pad` inherits `random.int`'s Entropy and is caps-verified against
-/// its own declared bound).
 fn cap_witness_op_prim_floor(op: &Op, used: &mut Vec<Capability>) {
     let Op::Prim { kind, .. } = op else { return };
     if let Some(cap) = prim_floor_capability(kind) {
@@ -297,44 +221,22 @@ fn cap_witness_op_prim_floor(op: &Op, used: &mut Vec<Capability>) {
     }
 }
 
-/// prim → the one capability it reaches. This IS the floor map; anything absent
-/// reaches no host effect of its own.
-///
-/// `EnvGet` joins the argv prims under `CliArgs`: argv and environ are the same
-/// process-initial-state class, and the profile map already binds
-/// `"Env" => CliArgs`.
 fn prim_floor_capability(kind: &crate::PrimKind) -> Option<Capability> {
     use crate::PrimKind as P;
     let cap = match kind {
-        // print_str's floor — reaching it is exactly a `PrintStr` runtime call.
         P::FdWrite => Capability::Stdout,
-        // random.int's floor.
         P::RandomGet => Capability::Entropy,
-        // env.args / env.get.
         P::ArgsGetList | P::EnvGet => Capability::CliArgs,
-        // fs.read_text / fs.list_dir / fs.exists / fs.stat / fs.is_symlink.
         P::ReadTextFile | P::ReadBytesFile | P::ReadDir | P::PathExists | P::PathFilestat
         | P::PathFilestatNoFollow => Capability::FsRead,
-        // fs.write_text / fs.make_dir / fs.remove_all / fs.rename.
         P::WriteTextFile | P::MakeDir | P::RemoveAll | P::Rename => Capability::FsWrite,
-        // datetime's clock read.
         P::ClockTimeGet => Capability::Clock,
-        // io.read_line / io.read_bytes.
         P::ReadLine | P::ReadNBytes => Capability::Stdin,
         _ => return None,
     };
     Some(cap)
 }
 
-/// Extracted from `cap_witness` (codopsy8 complexity sweep, group 3 of 3): SOUNDNESS CRUX — a
-/// CallIndirect invokes a closure that may reach ANY capability. When the table index
-/// resolves to a KNOWN lifted lambda (a `FuncRef` in THIS function), its REAL caps are
-/// folded transitively by `reachable_caps` (which follows the same `FuncRef` edge) — no
-/// conservative taint needed, so a non-printing closure stays caps-verified. Only a DYNAMIC
-/// closure (table_idx not a local `FuncRef` — e.g. a closure PARAMETER) is unanalyzable
-/// here, so it conservatively marks Stdout used: such a fn is caps-verified ONLY if it
-/// DECLARES it (a closure that secretly writes Stdout can never pass un-witnessed —
-/// accept-but-unsafe). Verbatim.
 fn cap_witness_op_call_indirect(func: &MirFunction, op: &Op, used: &mut Vec<Capability>) {
     if let Op::CallIndirect { table_idx, .. } = op {
         if funcref_name(func, *table_idx).is_none() {
@@ -374,23 +276,17 @@ pub fn reachable_caps(
 ) -> Vec<Capability> {
     let mut caps: Vec<Capability> = Vec::new();
     if !visited.insert(name.to_string()) {
-        return caps; // already folded in (cycle / diamond)
+        return caps;
     }
     let func = match program.get(name) {
         Some(f) => f,
         None => return caps,
     };
-    caps.extend(cap_witness(func).used); // direct caps
+    caps.extend(cap_witness(func).used);
     for op in &func.ops {
         if let Op::CallFn { name: callee, .. } = op {
             caps.extend(reachable_caps(callee, program, visited));
         }
-        // A FuncRef CREATES a closure to a known lifted lambda; fold that lambda's caps at
-        // CREATION. This accounts the closure's effects in this function regardless of HOW
-        // or WHETHER it is later invoked (a CallIndirect, a deferred call, an operand call,
-        // or never) — so there is NO call-site coverage requirement, which is what makes
-        // incremental lambda-lifting sound. Precise: a pure lambda folds ∅, a printing one
-        // folds Stdout. The same edge cap_witness trusts to drop the CallIndirect taint.
         if let Op::FuncRef { name: callee, .. } = op {
             caps.extend(reachable_caps(callee, program, visited));
         }
@@ -416,9 +312,6 @@ pub fn transitive_cap_witness_string(
     )
 }
 
-/// A capability id NO real [`Capability::id`] emits (the registry is Stdout=0 today). The
-/// sentinel UNIVERSE node of the call-graph witness directly "reaches" it, so any function
-/// that reaches an unanalyzable callee (routed to UNIVERSE) is rejected by the proven checker.
 const SENTINEL_CAP: u32 = 1_000_000;
 
 /// Emit the TRANSITIVE capability witness as a CALL GRAPH for the kernel-proven
@@ -447,7 +340,7 @@ pub fn program_cap_graph_witness(
         let func = &program[*name];
         let mut callees: Vec<usize> = Vec::new();
         if is_elided(name) {
-            callees.push(universe); // an elided call hides effects from the graph — taint
+            callees.push(universe);
         }
         for op in &func.ops {
             let callee = match op {
@@ -458,15 +351,10 @@ pub fn program_cap_graph_witness(
                 if let Some(&idx) = index_of.get(c) {
                     callees.push(idx);
                 } else if !is_known_free(c) {
-                    callees.push(universe); // unknown / cross-file callee — conservatively taint
+                    callees.push(universe);
                 }
-                // a known-effect-free out-of-program callee reaches nothing → omit
             }
         }
-        // Dedup matters doubly here: `fcallees` are the EDGES the proven
-        // `reaches` fold re-expands per depth (no memoization — its cost is
-        // Θ(b^F) in the branching factor), so repeated edges multiply the
-        // kernel's work, not just the bytes.
         let cs = sorted_dedup_ids(callees.iter().map(|i| *i as u32));
         fns.push(format!(
             "{}|{}|{}",
@@ -475,8 +363,6 @@ pub fn program_cap_graph_witness(
             cs
         ));
     }
-    // UNIVERSE: declares + directly uses the sentinel (so it passes its own check) and has no
-    // callees, so it taints any function reaching it without polluting the real graph.
     fns.push(format!("{}|{}|", SENTINEL_CAP, SENTINEL_CAP));
     fns.join(";")
 }
@@ -491,8 +377,6 @@ pub fn program_cap_graph_witness(
 /// (`Fan`) project to nothing: they cannot silently widen the bound.
 pub fn manifest_caps(allow: &[String]) -> Vec<Capability> {
     use almide_ir::effect::Effect;
-    // Each name grants ADR-0026 D2 leaves (a parent its leaves, #4155); each
-    // leaf projects to the registry capability its host ops reach.
     let mut caps: Vec<Capability> = Vec::new();
     for leaf in allow.iter().filter_map(|p| Effect::granted_by(p)).flatten() {
         if let Some(c) = leaf_capability(leaf).filter(|c| !caps.contains(c)) {
@@ -515,6 +399,8 @@ pub fn leaf_capability(leaf: almide_ir::effect::Effect) -> Option<Capability> {
         Effect::Rand => Some(Capability::Entropy),
         Effect::NetFetch | Effect::NetListen => Some(Capability::Net),
         Effect::Kv => Some(Capability::Kv),
+        Effect::Wasm => Some(Capability::Wasm),
+        Effect::System => Some(Capability::System),
         Effect::Fan | Effect::Abort => None,
     }
 }
@@ -528,9 +414,6 @@ pub fn leaf_capability(leaf: almide_ir::effect::Effect) -> Option<Capability> {
 /// never REJECT it — the manifest makes the sandbox promise non-vacuous.
 pub fn apply_manifest_caps(func: &mut MirFunction, allow: &[String]) {
     if func.declared_caps.contains(&Capability::Foreign) {
-        // Like the structural wasm projection, FOREIGN records a trusted
-        // boundary, not a host effect. Preserve it without widening a pure
-        // declaration; FOREIGN_EFFECT still requires manifest authority.
         let granted = manifest_caps(allow);
         func.declared_caps.retain(|cap| *cap == Capability::Foreign || granted.contains(cap));
     } else if !func.declared_caps.is_empty() {
@@ -538,13 +421,6 @@ pub fn apply_manifest_caps(func: &mut MirFunction, allow: &[String]) {
     }
 }
 
-/// The mode nat of a heap param / heap call arg in the CALL-MODE witness
-/// (proofs/CallModes.v: 0 = borrow, 1 = move). The v1 calling convention is
-/// borrow-only today ([`MirParam`]: the caller keeps its reference, the callee's
-/// cert seeds the param at 0; [`CallArg::Handle`]: live-checked, refcount
-/// unchanged) — so every emitted mode is `0`. When the lowering gains consuming
-/// (move) params, it flips the mode HERE and in the signature TOGETHER or the
-/// proven checker rejects the build: that agreement is the point of the witness.
 const MODE_BORROW: u32 = 0;
 
 /// Emit the CALL-MODE SIGNATURE witness for the kernel-proven `check_modes_cert`
@@ -584,15 +460,9 @@ pub fn call_modes_witness(
     program: &BTreeMap<String, MirFunction>,
     is_known_convention: &dyn Fn(&str) -> bool,
 ) -> String {
-    // Sequential-phase split (codopsy8 complexity sweep, helpers in certificate_c.rs to keep
-    // this file under the max-lines threshold): the 3 phases below each build ONE
-    // independent output collection; a later phase only READS an earlier phase's finished
-    // output (never interleaves writes) — the exact "linear waterfall" shape round7/round8
-    // established as safe to decompose (unlike a true state-threading rollback). Pure
-    // text-move, no logic change.
     let names: Vec<&str> = program.keys().map(|s| s.as_str()).collect();
     let index_of: BTreeMap<&str, usize> = names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
-    let unknown = names.len(); // out of range — the checker rejects any site naming it
+    let unknown = names.len();
     let sigs = call_modes_witness_sigs(program, &names);
     let (table_targets, table_unseeable) = call_modes_witness_func_table(program, &names);
     let sites = call_modes_witness_sites(
@@ -636,24 +506,22 @@ pub fn reaches_capability_or_unknown(
     visited: &mut std::collections::BTreeSet<String>,
 ) -> bool {
     if !visited.insert(name.to_string()) {
-        return false; // cycle / diamond: already accounted on the stack
+        return false;
     }
     let func = match program.get(name) {
         Some(f) => f,
         None => return !is_known_free(name),
     };
     if is_elided(name) {
-        return true; // an elided call hides effects from this fold — conservatively tainted
+        return true;
     }
     if !cap_witness(func).used.is_empty() {
-        return true; // a direct host effect (today: Stdout via an RtFn `Op::Call`)
+        return true;
     }
     func.ops.iter().any(|op| match op {
         Op::CallFn { name: callee, .. } => {
             reaches_capability_or_unknown(callee, program, is_known_free, is_elided, visited)
         }
-        // A FuncRef closure's effects reach this function at creation — fold like a callee
-        // (the boolean counterpart of the FuncRef edge in `reachable_caps_or_tainted`).
         Op::FuncRef { name: callee, .. } => {
             reaches_capability_or_unknown(callee, program, is_known_free, is_elided, visited)
         }
@@ -679,7 +547,7 @@ pub fn reachable_caps_or_tainted(
     visited: &mut std::collections::BTreeSet<String>,
 ) -> Option<Vec<Capability>> {
     if !visited.insert(name.to_string()) {
-        return Some(Vec::new()); // cycle / diamond: already folded on the stack
+        return Some(Vec::new());
     }
     let func = match program.get(name) {
         Some(f) => f,
@@ -692,21 +560,13 @@ pub fn reachable_caps_or_tainted(
         }
     };
     if is_elided(name) {
-        return None; // an elided call hides effects from this fold — unanalyzable
+        return None;
     }
     let mut caps = cap_witness(func).used;
     for op in &func.ops {
         if let Op::CallFn { name: callee, .. } = op {
             caps.extend(reachable_caps_or_tainted(callee, program, is_known_free, is_elided, visited)?);
         }
-        // A FuncRef CREATES a closure to a lifted lambda — fold its caps at CREATION,
-        // exactly as [`reachable_caps`] does. Coverage-free: the closure's effects reach
-        // this function however or whether it is later invoked (a CallIndirect, a deferred
-        // call, or never). WITHOUT this, a function holding a printing lifted lambda would
-        // be falsely caps-VERIFIED here (the lambda's Stdout unseen by the CallFn-only fold)
-        // the moment lambda-lifting emits FuncRef into the corpus — an accept-but-unsafe
-        // hole. The lambda is in `program` (the harness puts every lifted aux in the
-        // in-profile map); an unanalyzable/elided lambda taints (`None`) like any callee.
         if let Op::FuncRef { name: callee, .. } = op {
             caps.extend(reachable_caps_or_tainted(callee, program, is_known_free, is_elided, visited)?);
         }
@@ -714,20 +574,11 @@ pub fn reachable_caps_or_tainted(
     Some(caps)
 }
 
-/// One open `IfThen…Else…EndIf` region (format v4, brick 5a): per-object events
-/// collected PER ARM, so the flush at `EndIf` can decide — arms that each
-/// self-balance (net 0) for the object flush FLAT (byte-identical to the
-/// ungrouped emission: zero churn on every existing cert), arms that do NOT are
-/// grouped as `{then|else}` and the proven checker re-derives their AGREEMENT
-/// from the arm bodies themselves (`CBranch`). Cross-arm compensation — an `i`
-/// in one arm balanced by a `d` in the other, runtime-unsafe whichever way the
-/// branch goes yet flat-balanced — thereby becomes structurally rejected: the
-/// lowering's per-arm-balance promise is no longer a TRUSTED convention.
 #[derive(Default)]
 struct BranchFrame {
     then_ev: BTreeMap<ValueId, String>,
     else_ev: BTreeMap<ValueId, String>,
-    order: Vec<ValueId>, // objects in first-touch order (across both arms)
+    order: Vec<ValueId>,
     in_else: bool,
 }
 

@@ -1,6 +1,3 @@
-//! Declared native foreign calls. The MIR import retains the selected target
-//! and effect class; ownership is the existing borrowed-import contract.
-//! Host code and the author's purity declaration remain trusted.
 use almide_ir::{IrFunction, IrProgram};
 use almide_lang::{ast::ExternAttr, types::{Ty, TypeConstructorId as C, extern_abi::{NativeExtern, native_extern_kind, c_param_abi, c_return_abi, c_export_param_abi, c_export_return_abi, CAbi, CConv}}};
 use crate::{Capability, ImportTarget, MirFunction, Op, ValueId};
@@ -11,16 +8,12 @@ use std::{cell::RefCell, collections::BTreeMap, fmt::Write as _};
 thread_local! {
     static DECLS: RefCell<BTreeMap<String, Declaration>> = RefCell::new(BTreeMap::new());
     static ORIGINALS: RefCell<BTreeMap<String, IrFunction>> = RefCell::new(BTreeMap::new());
-    /// Does an `@export(c)` fn of the program take a Region (its adapter
-    /// lends a block over the caller's buffer, `native_foreign_exports.rs`)?
     static LENDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[derive(Clone)]
 struct Declaration { host: IrFunction, lowered_return: Ty }
 
-/// Original foreign signatures must survive the ordinary value write-back
-/// transformation. Scope them around preparation as well as MIR rendering.
 pub(crate) struct OriginalScope(BTreeMap<String, IrFunction>);
 impl OriginalScope {
     pub(crate) fn enter() -> Self {
@@ -35,8 +28,6 @@ pub(crate) fn prepare_mutable(ir: &mut IrProgram) {
     for f in &mut ir.functions {
         if selected(f).is_none() || !f.params.iter().any(|p| p.is_mut) { continue; }
         ORIGINALS.with(|d| { d.borrow_mut().entry(f.name.to_string()).or_insert_with(|| f.clone()); });
-        // A hole or portable fallback cannot describe what the selected host
-        // writes. Every declared mut parameter participates in write-back.
         f.mutated_params = f.params.iter().enumerate().filter_map(|(i, p)| p.is_mut.then_some(i)).collect();
     }
 }
@@ -66,7 +57,7 @@ pub(crate) fn selected(f: &IrFunction) -> Option<(NativeExtern, &ExternAttr)> {
 
 pub(crate) fn import_caps(target: ImportTarget) -> Vec<Capability> {
     match target {
-        ImportTarget::Wasm => Vec::new(), // The structural byte projector owns this leg.
+        ImportTarget::Wasm => Vec::new(),
         ImportTarget::Native { is_effect, .. } => {
             let mut caps = vec![Capability::Foreign];
             if is_effect { caps.push(Capability::ForeignEffect); }
@@ -93,16 +84,12 @@ pub(crate) fn check_decl(f: &IrFunction, kind: NativeExtern) -> Result<(), Lower
         if kind == NativeExtern::C {
             let abi = if param { c_param_abi(ty) } else { c_return_abi(ty) }
                 .ok_or_else(|| wall(format!("native: foreign C type {ty:?} has no declared ABI")))?;
-            // A Region parameter is lent as its block's `(ptr, len)`
-            // (`push_c`, the pair `push_rust` hands a Rust host); a Region
-            // return builds foreign storage this render has no form for.
             if abi.conv == CConv::Region && !param {
                 return Err(wall("native: foreign Region needs its loan/release adapter"));
             }
             if abi.conv == CConv::Region { continue; }
         }
         if param && kind == NativeExtern::Rust {
-            // A Region is lent as its block's `(ptr, len)` (`push_rust`).
             if almide_lang::types::extern_abi::is_region(ty) { continue; }
             if let Ty::Fn { params, ret, .. } = ty {
                 for p in params { check_value_type(p)?; }
@@ -177,9 +164,6 @@ pub(crate) fn render(
     Ok(true)
 }
 
-/// The host value the call's result converts from, and its checked type:
-/// the plain result, or the write-back tuple of the result and every `mut`
-/// argument (bound here).
 fn foreign_result<'d>(declaration: &'d Declaration, out: &mut String, pad: &str) -> (String, &'d Ty) {
     let decl = &declaration.host;
     let mut returned: Vec<String> = decl.params.iter().enumerate()
@@ -194,8 +178,6 @@ fn foreign_result<'d>(declaration: &'d Declaration, out: &mut String, pad: &str)
     ("&__foreign_writeback".to_string(), &declaration.lowered_return)
 }
 
-/// A foreign call's lowered arguments: the statements that run before it,
-/// the actual expressions, and a C target's declared parameters.
 #[derive(Default)]
 struct ForeignArgs {
     prelude: String,
@@ -204,7 +186,6 @@ struct ForeignArgs {
 }
 
 impl ForeignArgs {
-    /// Argument `j` (value `v` of kind `k`) of a Rust target.
     fn push_rust(&mut self, j: usize, v: ValueId, k: NTy, p: &almide_ir::IrParam) -> Result<(), LowerError> {
         if let Ty::Fn { params, ret, is_effect } = &p.ty {
             if p.is_mut { return Err(wall("native: mutable foreign callback slot needs an owned callback adapter")); }
@@ -220,6 +201,10 @@ impl ForeignArgs {
             self.actuals.push(format!("({r}.f{len}).max(0) as usize"));
             return Ok(());
         }
+        if let Some(lent) = lent(v, &p.ty, k).filter(|_| !p.is_mut) {
+            self.actuals.push(lent);
+            return Ok(());
+        }
         let value = convert(&format!("&{}", var(v)), &p.ty, k, true, 0)?;
         let borrowed = matches!(&p.ty, Ty::String | Ty::Bytes | Ty::Applied(C::List | C::Set | C::Map, _)) || crate::render_native_rec::is_matrix_ty(&p.ty);
         if p.is_mut {
@@ -231,12 +216,8 @@ impl ForeignArgs {
         Ok(())
     }
 
-    /// Argument `j` (value `v` of kind `k`) of a C target.
     fn push_c(&mut self, j: usize, v: ValueId, k: NTy, p: &almide_ir::IrParam) -> Result<(), LowerError> {
         if almide_lang::types::extern_abi::is_region(&p.ty) {
-            // ADR-0031 D2 on the C ABI: the caller's `(uint8_t*, size_t)`,
-            // the block's address at the view's offset and the view's length,
-            // lent for the call exactly as to a Rust host.
             if p.is_mut { return Err(wall("native: a foreign Region is lent, never written back")); }
             let (base, off, len) = lent_region(k)?;
             let r = var(v);
@@ -261,9 +242,16 @@ impl ForeignArgs {
     }
 }
 
-/// The slots of a Region value lent to a Rust host: its block, its offset and
-/// its length. The block must be the shared `AlmideFfiBlock` the Region pass
-/// gave it; a Region with any other storage has no address to lend.
+fn lent(v: ValueId, ty: &Ty, k: NTy) -> Option<String> {
+    let whole = match ty {
+        Ty::String => k == NTy::Str,
+        Ty::Bytes => crate::render_native_rec::is_bytes(k),
+        Ty::Applied(C::List, a) => k == NTy::Vec && matches!(a[..], [Ty::Int | Ty::Int64]),
+        _ => false,
+    };
+    whole.then(|| format!("&({})[..]", var(v)))
+}
+
 fn lent_region(k: NTy) -> Result<(usize, usize, usize), LowerError> {
     let (NTy::Rec(i) | NTy::RecRef(i)) = k else { return Err(wall("native: a foreign Region must be the ffi record")) };
     let (_, fields) = crate::render_native_rec::record_fields(i)
@@ -279,7 +267,6 @@ fn lent_region(k: NTy) -> Result<(usize, usize, usize), LowerError> {
 }
 
 impl ForeignArgs {
-    /// The call expression; a C target's declaration joins the prelude.
     fn call(&mut self, kind: NativeExtern, module: &str, name: &str, ret_ty: &Ty) -> Result<String, LowerError> {
         if kind == NativeExtern::Rust {
             return Ok(format!("{module}::{name}({})", self.actuals.join(", ")));
@@ -298,15 +285,11 @@ include!("native_foreign_values.rs");
 include!("native_foreign_callback.rs");
 include!("native_foreign_exports.rs");
 
-/// A foreign callback can mention a runtime value handle that the native
-/// body's own representation does not use (Bytes is a Vec there). Carry
-/// the actual host signature's type dependencies through the shared index.
 pub(crate) fn runtime_items() -> Result<Vec<&'static str>, LowerError> {
     let types = DECLS.with(|d| {
         let mut types = String::new();
         for decl in d.borrow().values() {
             for p in &decl.host.params {
-                // A lent Region's address comes from its block.
                 if almide_lang::types::extern_abi::is_region(&p.ty) {
                     types.push_str("almide_rt_ffi_block_ptr\n");
                 }

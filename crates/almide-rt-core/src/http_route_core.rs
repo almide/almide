@@ -1,22 +1,3 @@
-// The route of a client request (#2828 audit): URL parsing (#2821), the
-// request head and its injection checks (#2822, client half), proxies
-// (#2819), the no-limits dial and size cap (#2825) and TLS trust (#2820).
-// `include!`d by http_client_core.rs — the same splice discipline applies:
-// no `use` lines (the includer's `std::io::{Read, Write}` and
-// `std::net::TcpStream` are in scope), everything else fully qualified.
-
-// ── The request URL (#2821) ──
-//
-// Split the way curl, Go's net/url and the WHATWG URL standard split an
-// http(s) URL, and refuse what they refuse instead of guessing: the scheme
-// is case-insensitive and must be http or https (a missing one is an error,
-// never plain HTTP by default), the authority ends at the first `/`, `?` or
-// `#`, userinfo is everything before its LAST `@`, an IPv6 host is bracketed,
-// a port is 1..=65535 (an empty one means the default), an internationalised
-// host goes out as punycode, the fragment is never sent, and bytes a request
-// line cannot carry are percent-encoded. Every refusal names the URL and the
-// part that is wrong, before anything is dialled.
-
 /// A request URL as the wire needs it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AlmideHttpUrl {
@@ -66,9 +47,6 @@ fn http_url_error(url: &str, why: &str) -> String {
 /// dial its canonical form; and `.` / `..` path segments, `%2e` spellings
 /// included, are removed before the target is sent.
 pub fn http_parse_url(url: &str) -> Result<AlmideHttpUrl, String> {
-    // The exceptions are the last thing appended (`__place_with`), so they are
-    // split off from the end: a separator inside the URL stays in the URL,
-    // where it is a control character like any other.
     let (url, except) = match url.rsplit_once('\u{1e}') {
         Some((url, listed)) => (url, listed.split('\u{1f}').filter(|e| !e.is_empty()).map(str::to_string).collect()),
         None => (url, std::vec::Vec::new()),
@@ -95,9 +73,6 @@ pub fn http_parse_url(url: &str) -> Result<AlmideHttpUrl, String> {
     Ok(AlmideHttpUrl { https, host, port, authority, target, userinfo, url: url.to_string(), except })
 }
 
-/// url.parse's cleaning (C-402): strip leading and trailing C0 control or
-/// space, remove tab / LF / CR, then refuse a backslash or a control
-/// character that is left.
 fn http_url_clean(url: &str) -> Result<String, String> {
     let kept: String = url
         .trim_matches(|c: char| (c as u32) <= 0x20)
@@ -113,9 +88,6 @@ fn http_url_clean(url: &str) -> Result<String, String> {
     Ok(kept)
 }
 
-/// url.parse's numeric-host rule (C-402): a host whose last label (one
-/// trailing empty label dropped) is all digits or `0x` and hex digits must
-/// be four decimal labels 0..=255 without leading zeros.
 fn http_url_ipv4_ok(host: &str) -> bool {
     let mut labels: std::vec::Vec<&str> = host.split('.').collect();
     if labels.len() > 1 && labels.last() == Some(&"") {
@@ -133,10 +105,6 @@ fn http_url_ipv4_ok(host: &str) -> bool {
         && all.iter().all(|l| digits(l) && l.len() <= 3 && (l.len() == 1 || !l.starts_with('0')) && l.parse::<u16>().is_ok_and(|n| n <= 255))
 }
 
-/// url.parse's dot-segment rule (C-402): `.` and `%2e` are single-dot,
-/// `..`, `.%2e`, `%2e.` and `%2e%2e` double-dot (ASCII case-insensitive);
-/// a double-dot drops the segment before it, and either as the last segment
-/// leaves a trailing `/`.
 fn http_url_remove_dots(path: &str) -> String {
     let Some(body) = path.strip_prefix('/') else {
         return path.to_string();
@@ -168,8 +136,6 @@ fn http_url_remove_dots(path: &str) -> String {
     format!("/{}", out.join("/"))
 }
 
-/// The scheme (`true` for https) and what follows its `://`. `Err` is the
-/// reason, without the URL.
 fn http_url_scheme(url: &str) -> Result<(bool, &str), String> {
     let is_scheme = |s: &str| {
         s.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic())
@@ -195,8 +161,6 @@ fn http_url_scheme(url: &str) -> Result<(bool, &str), String> {
     }
 }
 
-/// The host (normalised, an IPv6 literal unbracketed) and the port text, if
-/// the authority names one.
 fn http_url_host(hostport: &str) -> Result<(String, Option<&str>), String> {
     let Some(v6) = hostport.strip_prefix('[') else {
         return match hostport.split_once(':') {
@@ -227,7 +191,6 @@ fn http_numeric_host_checked(host: String) -> Result<String, String> {
     }
 }
 
-/// The port: 1..=65535, or the scheme's default when absent or empty.
 fn http_url_port(port_text: Option<&str>, default_port: u16) -> Result<u16, String> {
     match port_text {
         None | Some("") => Ok(default_port),
@@ -241,8 +204,6 @@ fn http_url_port(port_text: Option<&str>, default_port: u16) -> Result<u16, Stri
     }
 }
 
-/// The origin-form target: the path (at least `/`) and the query,
-/// percent-encoded, the fragment dropped.
 fn http_url_target(tail: &str) -> String {
     let tail = tail.split('#').next().unwrap_or("");
     let (path, query) = match tail.split_once('?') {
@@ -257,9 +218,6 @@ fn http_url_target(tail: &str) -> String {
     target
 }
 
-/// A registered host name, lowercased; a non-ASCII label becomes its
-/// `xn--` punycode form (RFC 3492 — the IDNA mapping is the lowercasing only,
-/// not the full UTS #46 table).
 fn http_normalize_host(host: &str) -> Result<String, String> {
     if host.is_empty() {
         return Err("empty host".to_string());
@@ -269,7 +227,7 @@ fn http_normalize_host(host: &str) -> Result<String, String> {
     for (i, label) in labels.iter().enumerate() {
         if label.is_empty() {
             if i + 1 == labels.len() && i > 0 {
-                out.push(String::new()); // the trailing dot of a fully-qualified name
+                out.push(String::new());
                 continue;
             }
             return Err(format!("empty label in host {}", http_quote(host)));
@@ -288,7 +246,6 @@ fn http_normalize_host(host: &str) -> Result<String, String> {
     Ok(out.join("."))
 }
 
-/// RFC 3492 punycode of one label (without the `xn--` prefix).
 fn http_punycode(input: &[char]) -> Option<String> {
     const BASE: u32 = 36;
     const TMIN: u32 = 1;
@@ -345,9 +302,6 @@ fn http_punycode(input: &[char]) -> Option<String> {
     Some(out)
 }
 
-/// Percent-encode what a request target cannot carry: controls, space,
-/// non-ASCII and the WHATWG path (or query) percent-encode set. An existing
-/// `%XX` is kept as it is.
 fn http_percent_encode(s: &str, query: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {
@@ -415,14 +369,6 @@ fn http_basic_credentials(user: &[u8], pass: &[u8]) -> String {
     cred.extend_from_slice(pass);
     format!("{}{}", HTTP_BASIC_SCHEME, http_base64(&cred))
 }
-
-// ── The request head (#2822, client half) ──
-//
-// A header name must be an RFC 9110 token and a value may not hold CR, LF,
-// NUL or any other control but HTAB — what Go (httpguts), Node
-// (`ERR_INVALID_CHAR`) and Python (`Invalid header value`) refuse. The
-// method must be a token too. A refused request is an `Err` naming the part,
-// returned before anything is dialled: never sanitised and sent.
 
 fn http_is_tchar(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
@@ -523,18 +469,6 @@ pub fn http_request_bytes(
 
 include!("http_proxy_core.rs");
 
-// ── Limits (#2825) ──
-//
-// The calls that take no limits (get / request / *_status / *_bytes /
-// *_response / request_stream) bound the dial by the same
-// ALMIDE_HTTP_TIMEOUT_SECS that bounds their reads (default 30 s, Go's
-// Dialer default; 0 = none), and the buffered ones stop reading past
-// ALMIDE_HTTP_MAX_RESPONSE_BYTES (default 1 GiB of response as received;
-// 0 = no cap). A response head (every path, the call handle included) is
-// capped at 1 MiB, Go's MaxResponseHeaderBytes. There is no default total
-// deadline — none of curl, Go, Python, Node or reqwest sets one — `http.start`
-// with `total_ms` is the way to ask for one.
-
 /// The largest response head (status line + fields) any path accepts.
 pub const HTTP_MAX_HEAD_BYTES: usize = 1 << 20;
 
@@ -548,9 +482,6 @@ pub fn client_max_response_bytes() -> Option<usize> {
     }
 }
 
-/// A response head past `HTTP_MAX_HEAD_BYTES` is the protocol class: no
-/// server that means to be read sends one. Called by the splice's streaming
-/// client (runtime/rs/src/http.rs), which this crate does not compile.
 #[allow(dead_code)]
 fn http_head_too_large(url: &str) -> String {
     http_error_text(HttpErrorClass::Protocol, url)
@@ -580,10 +511,6 @@ fn http_dial_excepted(addr: &std::net::SocketAddr, except: &[String]) -> Option<
     })
 }
 
-/// Resolve and dial `host:port`, each address in turn, every attempt bounded
-/// by `timeout()` (asked afresh per address, so a wall clock can clip it).
-/// A name that resolves to nothing is `Resolve`; otherwise the last
-/// address's error.
 fn http_dial(
     host: &str,
     port: u16,
@@ -609,10 +536,6 @@ fn http_dial(
     Err(last.map(HttpDialError::Connect).unwrap_or(HttpDialError::Resolve))
 }
 
-/// The dial of every call that takes no limits: the proxy route, a connect
-/// timeout, and the read (and write) timeout `read_default_secs`, both
-/// overridable by ALMIDE_HTTP_TIMEOUT_SECS. A failed dial is `u`'s dns,
-/// timeout or connect text (a proxy's dial adds which proxy).
 fn http_client_open(u: &AlmideHttpUrl, read_default_secs: u64) -> Result<(std::net::TcpStream, AlmideHttpRoute), String> {
     let connect_timeout = client_read_timeout(30);
     let io_timeout = client_read_timeout(read_default_secs);
@@ -623,18 +546,6 @@ fn http_client_open(u: &AlmideHttpUrl, read_default_secs: u64) -> Result<(std::n
         Ok(s)
     })
 }
-
-// ── TLS trust (#2820) ──
-//
-// The roots are the bundled webpki set PLUS the platform's trust store, read
-// by rustls-native-certs — the crate reqwest's `rustls-tls-native-roots`,
-// hyper-rustls and ureq use: the macOS keychain, the Windows store, the
-// OpenSSL bundle / directory on Linux (openssl-probe) — or, when
-// SSL_CERT_FILE / SSL_CERT_DIR is set, the certificates those name instead
-// of the platform store (curl, Python and Go read the same variables). Read
-// once per process. A certificate or handshake failure is reported as the
-// tls class, not as the write it used to surface through; a trust store the
-// variables name but that does not load keeps its own `TLS error: …` text.
 
 #[cfg(not(target_arch = "wasm32"))]
 fn http_tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
@@ -650,8 +561,6 @@ fn http_tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
                 return Err(format!("TLS error: could not load the CA certificates {} names: {}", named.join(" / "), why));
             }
             roots.add_parsable_certificates(native.certs);
-            // What the handshake offers is the table in http_kx_core.rs, not
-            // the TLS library's defaults.
             https_client_config(roots)
                 .map(std::sync::Arc::new)
                 .map_err(|e| format!("TLS error: the client configuration was refused: {e}"))
@@ -659,10 +568,6 @@ fn http_tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
         .clone()
 }
 
-/// A failed handshake: the timeout class when the server went quiet, the
-/// tls class otherwise — a certificate the roots do not vouch for, a peer
-/// that does not speak TLS. A stock p3 host reports every such failure as
-/// one `TLS-protocol-error`, so the rustls reason is not part of the text.
 #[cfg(not(target_arch = "wasm32"))]
 fn http_tls_error(url: &str, e: &std::io::Error) -> String {
     if e.get_ref().is_none_or(|i| i.downcast_ref::<rustls::Error>().is_none())

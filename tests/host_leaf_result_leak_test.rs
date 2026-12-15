@@ -1,15 +1,3 @@
-//! A self-hosted stdlib body that calls a bodyless host-op leaf (`= _`,
-//! intercepted by name in the wasm emitter: `__http_framed_*`, `__proc_*`,
-//! `__http_call_*`, `__http_serve_*`) left blocks live on the embedded wasm
-//! lane (#3623):
-//! - the leaf's answer is built fresh at rc 1, but the ownership classifier
-//!   counted the call as borrowed, so returning it took a +1 and the Result
-//!   block and its payload were never freed (2 blocks per call);
-//! - a temporary argument handed straight to the leaf (`__http_frame(...)`)
-//!   was parked for release by a scope the intercept never opened (1 more).
-//!
-//! Every probe makes one call, matches the answer and prints the error, then
-//! asserts that nothing is live at exit.
 use std::process::Command;
 
 const URL: &str = "http://127.0.0.1:1/x";

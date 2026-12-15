@@ -1,21 +1,9 @@
-//! A `mut` buffer call that also returns a heap value is linear in bytes on the
-//! PRODUCT route (`almide run --target wasm`), at a rolled loop bound and at
-//! one >= 1024, which goes through the unrolled fast lane (unroll.rs) — a lane
-//! that once lowered its body statement by statement and skipped the block
-//! walk's move-in (tests/selfhost_rebind_move_cli_test.rs). The in-process
-//! gate is crates/almide-wasm/tests/mut_writeback_heap_return.rs.
-//!
-//! The write-back `let (r, s) = fill(out, …)` binds the call's result tuple and
-//! shares the returned buffer into `out`; the tuple kept its own credit on the
-//! buffer while its heap slot (`s`) was still read, so every next call met the
-//! buffer at rc 2 and copied it — Σ len over the calls.
 use std::process::Command;
 
 fn almide() -> Command {
     Command::new(env!("CARGO_BIN_EXE_almide"))
 }
 
-/// stdout and the bytes the module requested from `$alloc`; nothing live at exit.
 fn run_counted(src: &str) -> (String, u64) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("writeback.almd");
@@ -64,9 +52,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// Bytes per call over the zero-call program. 64 pushes a call into a
-/// doubling buffer is a few hundred bytes; a copy of the buffer per call is
-/// tens of kilobytes on average at these bounds.
 fn per_call(ret_ty: &str, ret: &str, bind: &str, calls: u32, want: &str) -> u64 {
     let (out0, base) = run_counted(&program(ret_ty, ret, bind, 0));
     assert_eq!(out0, "0 0\n");

@@ -1,8 +1,3 @@
-//! The interpolation DISPLAY engine: one recursive lowering over the
-//! type shape producing the oracle's exact repr forms (records, variants,
-//! tuples, sums, lists, Rust-Debug string quoting in nested positions).
-//! Split from calls.rs for the complexity budget.
-
 use wasm_encoder::BlockType;
 
 use crate::emitter::Emitter;
@@ -13,7 +8,6 @@ include!("display_map.rs");
 include!("display_depth.rs");
 
 impl Emitter<'_> {
-    /// Append a static fragment to the line buffer.
     fn append_lit(&mut self, text: &str) {
         let base = self.pool.intern(text);
         self.f
@@ -25,22 +19,12 @@ impl Emitter<'_> {
             .local_set(self.cursor_local);
     }
 
-    /// One `${part}` (or a nested position inside one): the value is on
-    /// the stack; append its ORACLE display form to the line buffer and
-    /// update the cursor local. `nested` = the Rust-Debug nesting rule
-    /// (strings quote+escape inside containers, bare at the top).
-    /// `ir` is the value's IR type when the caller has it: the slot type
-    /// cannot tell a Float32 from a Float (both ride the f64 slot), and a
-    /// Float32 — at the top or nested at any depth — prints its own shortest
-    /// binary32 digits (C-372, #3081).
     pub(crate) fn emit_display_value(
         &mut self,
         got: SliceTy,
         nested: bool,
         ir: Option<&Ty>,
     ) -> Result<(), EmitError> {
-        // The top level of a part: a runtime-backed value read straight out
-        // of a frame variable hands its repr a share of that variable.
         let src = self.display_src.take();
         if let Some(i) = self.declared_repr_fn(ir) {
             return self.emit_declared_repr(i, src);
@@ -48,10 +32,6 @@ impl Emitter<'_> {
         self.emit_display_at(got, nested, ir, &mut Vec::new())
     }
 
-    /// The float on the stack, appended through the linked compound printer
-    /// `key` names: `float.to_string_compound` for a Float, and for a
-    /// Float32 `float32.to_string_compound` — the f32 shortest form native's
-    /// f32 Display prints (#3079), which the widened f64 carrier would not.
     pub(crate) fn emit_float_display(&mut self, key: &str) -> Result<(), EmitError> {
         let Some(i) = self.resolve_qualified(key) else {
             return unsup("interp-part:Float-unlinked");
@@ -62,9 +42,6 @@ impl Emitter<'_> {
         }
         let idx = info.wasm_index;
         self.calls.insert(i);
-        // The formatted block this call hands over is copied into the line
-        // and released below (#2973): an owned temporary, born and released
-        // here (`id`).
         self.witness_discard();
         self.f
             .instructions()
@@ -80,18 +57,11 @@ impl Emitter<'_> {
             .i32_load(len_memarg())
             .call(F_APPEND_COPY)
             .local_set(self.cursor_local);
-        // #2973: the formatted text is this site's own block — the
-        // bytes are copied into the line, so its credit ends here.
         let dec = self.dec_fn_of(STR);
         self.f.instructions().local_get(self.tmp_i32_local).call(dec);
         Ok(())
     }
 
-    /// The i64 slot on the stack, appended as decimal digits. A `UInt64`
-    /// reads the slot UNSIGNED (C-179, #3187): a pattern in the upper half
-    /// (negative as an i64) prints as its `div_u 10` quotient — back in the
-    /// signed-safe band — then the `rem_u 10` digit, the one-split
-    /// `uint64.to_string` makes. Every other width prints the slot signed.
     fn emit_int_display(&mut self, unsigned: bool) {
         let (cur, x) = (self.cursor_local, self.scr_i64_local);
         let mut i = self.f.instructions();
@@ -105,8 +75,6 @@ impl Emitter<'_> {
         i.local_get(cur).local_get(x).call(F_APPEND_I64).local_set(cur);
     }
 
-    /// One inlined level of `got`'s display; components recurse through
-    /// `emit_display_at` (display_depth.rs), which may outline them.
     fn emit_display_level(
         &mut self,
         got: SliceTy,
@@ -114,10 +82,6 @@ impl Emitter<'_> {
         ir: Option<&Ty>,
         path: &mut Vec<u32>,
     ) -> Result<(), EmitError> {
-        // Emit-time recursion follows the TYPE SHAPE: a non-recursive
-        // shape is a finite DAG and inlines fully; a CYCLE (recursive
-        // Named type) is cut at the Named arm below with a call to the
-        // runtime-recursive per-type helper.
         match got {
             INT => self.emit_int_display(matches!(ir, Some(Ty::UInt64))),
             BOOL => {
@@ -130,8 +94,6 @@ impl Emitter<'_> {
                     .local_set(self.cursor_local);
             }
             FLOAT => {
-                // The SAME linked Schubfach compound form the oracle uses —
-                // at binary32 for a Float32 (C-372).
                 if matches!(ir, Some(Ty::Float32)) {
                     self.emit_float_display("float32.to_string_compound")?;
                 } else {
@@ -140,8 +102,6 @@ impl Emitter<'_> {
             }
             STR => {
                 if nested {
-                    // Rust-Debug quoting: the 5-escape repr walker (not
-                    // JSON's — #2802 gave only JSON the control escapes).
                     let frags = self.json_frags();
                     let q = self.work.helper(Helper::ReprQuote { frags });
                     self.f.instructions().local_set(self.tmp_i32_local);
@@ -270,10 +230,6 @@ impl Emitter<'_> {
             }
             SliceTy::Named(ti) => {
                 if path.contains(&ti) || self.display_outlines(ti, path) {
-                    // Recursive type (or one too deep for the hold pool):
-                    // cut it with the runtime helper `(block, cursor) ->
-                    // cursor`. A body that failed to build refuses THIS
-                    // caller too.
                     let irk = self.work.display_ir_key(ir);
                     if matches!(
                         self.work.display_bodies.borrow().get(&(ti, irk)),
@@ -289,22 +245,12 @@ impl Emitter<'_> {
                     path.pop();
                 }
             }
-            // A set displays as its constructor call over the element
-            // list (`set.from_list([3, 1, 2])`) — the set block IS the
-            // element array, so the list walk does the middle.
             SliceTy::Set(h) => {
                 self.append_lit("set.from_list(");
                 self.disp_off(|em| em.emit_display_at(SliceTy::List(h), nested, ir, path))?;
                 self.append_lit(")");
             }
-            // `["k": v, …]` in insertion order; empty is the literal
-            // `[:]` (the oracle's map repr).
             SliceTy::Map(kh, vh) => self.disp_off(|em| em.emit_display_map(kh, vh, ir, path))?,
-            // A Value displays as its compact JSON — the SAME serializer
-            // json.stringify uses (one repr, two spellings). The $vjson
-            // helper appends AT THE DISPLAY CURSOR in place — the
-            // stringify capture path scratches from G_LINE_CURSOR and
-            // would clobber the interpolation already in the buffer.
             SliceTy::Value => {
                 let Some(fi) = self.resolve_qualified("float.to_string") else {
                     return unsup("interp-part:Value-float-unlinked");
@@ -329,17 +275,10 @@ impl Emitter<'_> {
                     .local_set(self.cursor_local);
                 self.release_i32();
             }
-            // `${()}` / `ok(())`: the unit value (an i32 0) shows as `()`,
-            // native's Debug of the unit (#2747).
             SliceTy::Unit => {
                 self.f.instructions().drop();
                 self.append_lit("()");
             }
-            // A Bytes displays as the list of its byte values, `[97, 98]` —
-            // the oracle's form (a Bytes is a List of Ints there) and native's
-            // Debug of the byte vector. The block is byte-packed (len = byte
-            // count), so the walk is the List one at stride 1, each byte read
-            // unsigned and printed through the Int path.
             SliceTy::Scalar(Scalar::Bytes) => {
                 let hb = self.hold_i32()?;
                 let end = self.hold_i32()?;
@@ -391,12 +330,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Records: `Nm { f: v, g: w }`; variants: `Case(v)` / bare unit
-    /// names / record-shaped cases in the record form.
-    /// `ir` is the record's own IR type when the caller has it: an
-    /// ANONYMOUS record shape is interned by its slot types, so its fields
-    /// carry no IR type of their own, and a UInt64 / Float32 field reads its
-    /// digits from the enclosing `{ f: T }` type instead (#3187).
     pub(crate) fn emit_display_named(
         &mut self,
         ti: u32,
@@ -409,18 +342,11 @@ impl Emitter<'_> {
                 let hb = self.hold_i32()?;
                 self.f.instructions().local_set(hb);
                 let mut fields: Vec<_> = def.fields.clone();
-                // Each field's index in the layout, by its offset (the display
-                // order below may differ).
                 let layout_order: Vec<u32> = def.fields.iter().map(|f| f.offset).collect();
                 if name.is_empty() {
-                    // Anonymous record shape: "{ f: v }", fields in NAME
-                    // order (the oracle's structural display).
                     self.append_lit("{ ");
                     fields.sort_by(|a, b| a.name.cmp(&b.name));
                 } else {
-                    // Both the entry program's shadow of a stdlib-owned name
-                    // (`self.X`, #1828) and a module record (`m.Cfg`, #1836) show
-                    // the last segment the source declares.
                     self.append_lit(&format!("{} {{ ", almide_ir::declared_type_name(&name)));
                 }
                 let n = fields.len();
@@ -447,8 +373,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-
-    /// Variant display (split from emit_display_named for the complexity budget).
     fn display_variant(
         &mut self,
         v: &crate::types_table::VariantDef,
@@ -469,10 +393,6 @@ impl Emitter<'_> {
                             .i32_eq()
                             .if_(BlockType::Empty);
                     }
-                    // Tuple cases carry synthetic "0","1",… field names;
-                    // a real name means a RECORD-shaped case, which the
-                    // oracle displays in the record form (C-008:
-                    // `Rect { w: 3, h: 4 }`, not `Rect(3, 4)`).
                     let record_case =
                         c.fields.first().is_some_and(|f| f.name.parse::<usize>().is_err());
                     if c.fields.is_empty() {

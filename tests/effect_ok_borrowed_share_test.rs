@@ -1,12 +1,3 @@
-//! `ok(x)` where an effect fn's RAW type is expected is transparent: the
-//! value IS `x`, while every consumer reads the node as a fresh construction.
-//! Over a BORROWED `x` (a parameter, a local still read after) the node takes
-//! the share a construction would (data.rs `lower_err_raise`); without it the
-//! callee's epilogue released the parameter the caller received, and the
-//! wasm leg trapped (`unreachable`) once the block was reused (#4936). The node is
-//! certified: the share is the carrier's share-out, so the program runs
-//! without `--allow-incomplete-verification`.
-
 use std::process::Command;
 
 fn run(src: &std::path::Path, target: Option<&str>) -> (bool, String, String) {

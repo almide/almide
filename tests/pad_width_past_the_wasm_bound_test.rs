@@ -1,30 +1,3 @@
-//! A pad width past the wasm leg's i32 bound aborts rather than wrapping
-//! (#2385).
-//!
-//! `string.pad_start`/`pad_end` narrowed their `Int` width with a bare
-//! `i32_wrap_i64` in `Emitter::lower_string_pad`, so a width at or above 2^32
-//! was taken MOD 2^32 and the leg ANSWERED with the remainder:
-//!
-//!     string.pad_start("ab", 4294967301, "x")   // 2^32 + 5
-//!       native -> a string of 4294967301 characters
-//!       wasm   -> "xxxab"
-//!
-//! No abort, no diagnostic, a different string. C-054 states that every
-//! list/string op taking an `Int` count clamps on the FULL i64 BEFORE that
-//! narrowing; this pair did not, and C-054's string fixture exercises both
-//! functions but stops at width 5.
-//!
-//! WHY THIS IS A WASM-ONLY TEST AND NOT A CROSS-TARGET FIXTURE. The cell where
-//! the wrap shows is one native can SATISFY: `2^32 + 5` is a four-gigabyte
-//! string, which a machine with the room returns and a machine without it
-//! aborts on. Running both legs at that width therefore measures the machine,
-//! not the compiler. The wasm leg has no such freedom — its address space ends
-//! at 4 GiB and the guard fires before any allocation — so the assertion is
-//! deterministic on exactly one leg, and that is the leg the defect was on.
-//! The both-legs-abort cell (`i64::MAX`) is pinned separately by
-//! `spec/wasm_cross/string_pad_ceiling_oom.almd`, and the declared domain-edge
-//! rows live in `proofs/domain-edges.toml`.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -39,7 +12,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// (exit code, stdout, stderr) from the wasm leg.
 fn run_on_wasm(name: &str, src: &str) -> Option<(i32, String, String)> {
     if Command::new(almide_bin()).arg("--version").output().is_err() {
         eprintln!("skip: almide binary unavailable");
@@ -72,7 +44,6 @@ fn program(width: &str, f: &str) -> String {
 #[test]
 fn string_pad_width_past_the_i32_bound_aborts() {
     for f in ["pad_start", "pad_end"] {
-        // 2^32 + 5. The wrap made this five.
         let Some((code, out, err)) = run_on_wasm(&format!("wrap-{f}"), &program("4294967301", f))
         else {
             return;
@@ -89,11 +60,6 @@ fn string_pad_width_past_the_i32_bound_aborts() {
     }
 }
 
-/// 2^32 exactly wrapped to ZERO, which sized the block at nothing while the
-/// tail still copied the source into it — the returned string reported length
-/// 0 and had lost its own input. A separate cell from the one above because
-/// the wrapped width lands BELOW the char count rather than above it, which is
-/// the other side of this arm's `if`.
 #[test]
 fn a_width_that_wraps_below_the_char_count_aborts_too() {
     let Some((code, out, err)) = run_on_wasm("wrap-zero", &program("4294967296", "pad_start"))
@@ -105,9 +71,6 @@ fn a_width_that_wraps_below_the_char_count_aborts_too() {
     assert!(err.contains("Error: out of memory"), "not the defined line: {err:?}");
 }
 
-/// The guard must not cost the ordinary case. A width the leg can serve is
-/// still served, and one below the char count still returns the string
-/// unchanged — the branch the guard was added next to.
 #[test]
 fn widths_the_leg_can_serve_are_unchanged() {
     let Some((code, out, err)) = run_on_wasm("in-range", &program("5", "pad_start")) else {

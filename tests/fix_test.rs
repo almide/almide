@@ -1,9 +1,3 @@
-//! `almide fix` — MVP coverage. Auto-import + manual-fix reporting.
-//!
-//! The feature will grow as more `try:` snippets become mechanically
-//! applicable; these tests guard the current contract so Phase 3-1
-//! iterations don't silently regress the import-fix path.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -16,12 +10,8 @@ fn write_tmp(name: &str, body: &str) -> String {
     path
 }
 
-/// Isolated `almide run` project dir. Parallel `cargo test --all` calls
-/// race inside the shared `/tmp/almide-run/src/main.rs` otherwise.
 fn run_cmd() -> (Command, tempfile::TempDir) {
     let td = tempfile::TempDir::new().expect("tempdir");
-    // The run dir override must be closed to other writers (#4842); the
-    // tempdir follows the umask.
     #[cfg(unix)]
     std::fs::set_permissions(td.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("chmod 0700");
     let mut cmd = Command::new(almide());
@@ -62,8 +52,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn fix_reports_non_auto_fixable_diagnostics() {
-    // fn body ends with a `let` binding (E001 Unit-leak) — not auto-applicable
-    // by this MVP, but the try: snippet should be flagged as needing manual work.
     let path = write_tmp("fix_reports.almd", r#"
 fn clamp(x: Int) -> Int = {
     let abs_x = int.abs(x)
@@ -77,9 +65,6 @@ fn clamp(x: Int) -> Int = {
 
 #[test]
 fn fix_json_output_shape_is_stable() {
-    // dojo harness contract: --json emits a fixed-schema object that the
-    // retry loop can parse. Changing field names / types here is a
-    // breaking change — bump `schema_version` and notify downstream.
     let src = r#"
 effect fn main() -> Unit = {
     let v = json.from_int(42)
@@ -107,19 +92,12 @@ effect fn main() -> Unit = {
     assert_eq!(v["operator_rewrites"], 1);
     assert_eq!(v["changed"], true);
     assert_eq!(v["dry_run"], true);
-    // #1312 (additive, no schema bump): the structured-suggestion view.
     assert!(v["applied"].is_array(), "missing `applied` array");
     assert!(v["suggestions"].is_array(), "missing `suggestions` array");
 }
 
-// ---- #1312: the diagnostic-driven engine ----
-
 #[test]
 fn fix_applies_a_machine_applicable_fixit_it_was_never_taught() {
-    // `items.length` is not in any rewrite table in `fix.rs` — E013 states
-    // the span and the replacement, and the engine applies it because the
-    // diagnostic tagged it machine-applicable. This is the whole point of
-    // the migration: a fix the fixer never had to learn.
     let src = "fn count(items: List[Int]) -> Int = items.length\n";
     let path = write_tmp("fix_engine_e013.almd", src);
     let out = Command::new(almide())
@@ -133,7 +111,6 @@ fn fix_applies_a_machine_applicable_fixit_it_was_never_taught() {
     assert_eq!(applied[0]["applicability"], "machine-applicable");
     assert_eq!(applied[0]["replacement"], "list.len(items)");
 
-    // And it really lands.
     let out = Command::new(almide()).args(["fix", &path]).output().unwrap();
     assert!(out.status.success(), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
     let after = std::fs::read_to_string(&path).unwrap();
@@ -142,10 +119,6 @@ fn fix_applies_a_machine_applicable_fixit_it_was_never_taught() {
 
 #[test]
 fn fix_never_applies_a_suggestion_that_decides_for_the_author() {
-    // A "did you mean?" rename is span-exact and would compile — and is
-    // exactly the fix an unattended fixer must NOT make, because the edit
-    // distance picked the name, not the author. It is reported as a
-    // suggestion and the file is left alone.
     let src = "fn f(s: String) -> Int = string.lenn(s)\n";
     let path = write_tmp("fix_engine_suggestion.almd", src);
     let out = Command::new(almide())
@@ -164,9 +137,6 @@ fn fix_never_applies_a_suggestion_that_decides_for_the_author() {
 
 #[test]
 fn fix_is_idempotent() {
-    // Two runs, one result: the second pass must find nothing left to do.
-    // A fixer that keeps rewriting its own output is a fixer that will
-    // eventually rewrite something it shouldn't.
     let src = r#"
 fn main() -> Unit = {
   var s = 0
@@ -193,9 +163,6 @@ fn main() -> Unit = {
 
 #[test]
 fn fix_removes_return_keyword_iteratively() {
-    // dojo / LLM habit: writes `return expr` from Go/Rust/JS. Parser only
-    // surfaces the first `return` per file, so fix must iterate to sweep
-    // multiple occurrences in one invocation.
     let src = r#"
 fn is_positive(n: Int) -> Bool =
     if n > 0 then
@@ -239,7 +206,6 @@ fn clamp(x: Int) -> Int = {
     assert_eq!(d["code"], "E001");
     assert!(d["line"].is_number());
     assert!(d["message"].as_str().unwrap().contains("type mismatch"));
-    // `changed` is false because nothing was auto-applied.
     assert_eq!(v["changed"], false);
 }
 
@@ -251,34 +217,26 @@ fn add(a: Int, b: Int) -> Int = a + b
     let out = Command::new(almide()).args(["fix", &path]).output().unwrap();
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    // no auto-fixes, no manual pointers
     assert!(!stderr.contains("Added `import"));
     assert!(!stderr.contains("manual application"));
 }
 
 #[test]
 fn fix_exit_code_signals_manual_pending() {
-    // Harness contract: exit 0 when the file is clean after auto-fixes,
-    // exit 1 when manual work remains. Dry-run never exits dirty.
     let clean = write_tmp("fix_exit_clean.almd", "fn add(a: Int, b: Int) -> Int = a + b\n");
     let out = Command::new(almide()).args(["fix", &clean]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "clean file should exit 0");
 
-    // This file has an E001 Unit-leak that `almide fix` doesn't auto-apply.
     let dirty = write_tmp("fix_exit_dirty.almd", "fn f() -> Int = { let x = 1 }\n");
     let out = Command::new(almide()).args(["fix", &dirty]).output().unwrap();
     assert_eq!(out.status.code(), Some(1), "manual-pending file should exit 1");
 
-    // Dry-run on dirty stays at 0.
     let out = Command::new(almide()).args(["fix", &dirty, "--dry-run"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "--dry-run never exits dirty");
 }
 
 #[test]
 fn fix_rewrites_let_in_to_newline_chain() {
-    // dojo 70b sum-digits pattern: OCaml-style `let x = expr\n  in <body>`.
-    // After `almide fix`, the `in` keyword is gone and the body parses
-    // as a newline-chained continuation.
     let src = r#"
 fn sum_digits(n: Int) -> Int =
   let abs_n = int.abs(n)
@@ -300,7 +258,6 @@ effect fn main() -> Unit = {
     assert!(after.contains("let abs_n = int.abs(n)"), "body lost:\n{}", after);
     assert!(after.contains("else (abs_n % 10) + sum_digits"), "tail lost:\n{}", after);
 
-    // File must now type-check and run.
     let check = Command::new(almide()).args(["check", &path]).output().unwrap();
     assert!(check.status.success(),
         "check failed after fix:\n{}", String::from_utf8_lossy(&check.stderr));
@@ -313,9 +270,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn fix_rewrites_comparison_calls_to_operators() {
-    // dojo result-pipeline pattern: LLM writes `int.gt(n, 0)` expecting a
-    // function-style comparison. Auto-rewrite to `n > 0` — same for lt /
-    // gte / lte / eq / neq on int, float, string, bool.
     let src = r#"
 fn is_positive(n: Int) -> Bool = int.gt(n, 0)
 fn close_enough(a: Float, b: Float) -> Bool = float.lt(a, b)
@@ -342,7 +296,6 @@ effect fn main() -> Unit = {
     assert!(after.contains("a != b"), "neq not rewritten:\n{}", after);
     assert!(!after.contains("int.gt"), "int.gt residue:\n{}", after);
 
-    // File must now run.
     let (mut cmd, _td) = run_cmd();
     let run = cmd.args(["run", &path]).output().unwrap();
     assert!(run.status.success());
@@ -353,9 +306,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn fix_leaves_real_2arg_calls_alone() {
-    // Sanity: don't rewrite calls that look like 2-arg fns but are NOT on
-    // a known comparison-fn / module pair. A 2-arg list fn should be
-    // untouched.
     let src = r#"
 fn head_or_default(xs: List[Int], d: Int) -> Int = list.get(xs, 0) ?? d
 "#;
@@ -368,9 +318,6 @@ fn head_or_default(xs: List[Int], d: Int) -> Int = list.get(xs, 0) ?? d
 
 #[test]
 fn fix_does_not_touch_into_keyword_lookalike() {
-    // Sanity: the `in` word-boundary check must not clip `into`, `in_foo`,
-    // etc. This file has no let-in error but does have `into` as part of
-    // an identifier; the fix should leave it untouched.
     let src = r#"
 fn translate_into(n: Int) -> Int = n + 1
 
@@ -386,14 +333,8 @@ effect fn main() -> Unit = {
     assert!(after.contains("translate_into"), "`into` was clipped:\n{}", after);
 }
 
-// ---- the retired json.*/value.* aliases are GONE (see #1078) ----
-
 #[test]
 fn retired_aliases_no_longer_resolve() {
-    // The E040 deprecation window closed (#1078): the aliases, the table, the
-    // warning, and the `almide fix` rewrite were dropped together. Calling one
-    // is now an ordinary undefined-function ERROR, not a warning — and the
-    // survivor spelling still checks clean.
     let path = write_tmp("retired_alias_gone.almd", r#"import json
 
 fn main() -> Unit = {
@@ -420,9 +361,6 @@ fn main() -> Unit = {
 
 #[test]
 fn fix_never_formats_a_parse_error_file_from_the_recovered_ast() {
-    // #1077: parser recovery DROPS broken regions; formatting that AST and
-    // writing it back deletes the user's code. AST-level fixes must wait
-    // for a clean parse — the broken decl survives verbatim.
     let src = r#"import json
 
 fn helper(x: Int) -> Int = x + )broken(
@@ -436,15 +374,9 @@ fn main() -> Unit = {
     let after = std::fs::read_to_string(&path).unwrap();
     assert!(after.contains(")broken("), "broken region deleted:\n{}", after);
     assert!(after.contains("fn helper"), "helper decl deleted:\n{}", after);
-    // the deprecated call is intentionally NOT migrated while the parse is broken
     assert!(after.contains("json.null()"), "AST rewrite ran on a broken parse:\n{}", after);
 }
 
-/// #1263 guard: a string literal reprints its own SOURCE text, and an
-/// interpolated string's cached text spans its `${…}` holes. A rewrite that
-/// lands inside a hole must still reach the file — measured: without
-/// `strip_literal_raw`, `fix` reported "Rewrote 1 comparison" and wrote back
-/// `int.gt(a, b)` unchanged.
 #[test]
 fn fix_rewrite_inside_an_interpolation_hole_reaches_the_file() {
     let src = r#"
@@ -464,8 +396,6 @@ fn main() -> Unit = {
 
 #[test]
 fn fix_rewrites_eager_unwrap_or_to_the_operator() {
-    // ADR-0005 D4: both call shapes of the deprecated eager fallback become
-    // `a ?? d` — the direct call and the pipe stage, option and result alike.
     let path = write_tmp("fix_unwrap_or.almd", r#"
 fn f(x: Int) -> Int? = some(x)
 
@@ -483,7 +413,6 @@ fn main() -> Unit = {
     assert!(!after.contains("unwrap_or("), "eager call left behind:\n{after}");
     assert!(after.contains("let a = f(1) ?? 0"), "{after}");
     assert!(after.contains("let b = f(2) ?? 9"), "{after}");
-    // The pipe binds looser than `??`'s left operand (#4319).
     assert!(after.contains("([1, 2] |> list.get(0)) ?? 7"), "{after}");
     assert!(after.contains("${r ?? 0}"), "{after}");
     let run = Command::new(almide()).args(["run", &path]).output().unwrap();
@@ -495,8 +424,6 @@ fn main() -> Unit = {
 
 #[test]
 fn fix_parenthesizes_the_operator_where_the_call_was_a_primary() {
-    // `??` is infix: as the object of `.0` or the left side of another `??`
-    // the rewritten node needs the grouping the call form never did.
     let path = write_tmp("fix_unwrap_or_paren.almd", r#"
 fn main() -> Unit = {
   let o2: (String, Int)? = some(("a", 1))
@@ -515,12 +442,6 @@ fn main() -> Unit = {
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "a\nd");
 }
 
-/// #4319: a call argument lands next to an operator, and the call itself
-/// may sit where only a tighter form re-parses. An operand that binds looser
-/// than its slot is grouped — on either side of `??`, on either side of a
-/// comparison, and under a prefix `not` — and the rewritten program computes
-/// what the original did. Before the fix `option.unwrap_or(i, 0 - 1)` became
-/// `i ?? 0 - 1`, i.e. `(i ?? 0) - 1`: every found index off by one.
 #[test]
 fn fix_groups_an_operand_that_binds_looser_than_its_operator() {
     let src = r#"
@@ -560,8 +481,6 @@ fn main() -> Unit = {
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), expected, "the rewrite changed a value:\n{after}");
 }
 
-/// #4319, the sibling rewrite: `bool.eq(a or b, c)` is `(a or b) == c`, not
-/// `a or b == c` (= `a or (b == c)`), and `not int.gt(x, y)` is `not (x > y)`.
 #[test]
 fn fix_groups_comparison_operands_and_the_comparison_itself() {
     let src = r#"
@@ -586,13 +505,6 @@ fn main() -> Unit = {
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "false false true false", "{after}");
 }
 
-/// #3063: E041 on `x = f()`, `s.f = f()` and `xs[i] = f()` each carries the
-/// `!` fix-it at an exact position. Like every E041 it is a SUGGESTION, not
-/// machine-applicable (#1312: `!` is one of several legal consumptions, so
-/// `almide fix` does not choose for the author). Applying the three
-/// suggestions, as an IDE or model harness does, gives a file that checks
-/// clean. Before #3063 the field and index forms had no diagnostic at all,
-/// and the var form had no positioned fix.
 #[test]
 fn every_assignment_target_offers_the_positioned_bang_fix() {
     let src = r#"type Acc = { total: Int }
@@ -618,7 +530,6 @@ effect fn main() -> Unit = {
     assert!(sugg.iter().all(|a| a["replacement"] == "!" && a["col"] == a["end_col"]), "{v}");
     assert!(v["applied"].as_array().expect("applied").is_empty(), "E041 is never auto-applied (#1312): {v}");
 
-    // Apply the suggestions (1-based line/col insertion points).
     let mut lines: Vec<String> = src.lines().map(str::to_string).collect();
     for a in &sugg {
         let (line, col) = (a["line"].as_u64().unwrap() as usize, a["col"].as_u64().unwrap() as usize);
@@ -633,12 +544,6 @@ effect fn main() -> Unit = {
     assert!(check.status.success(), "the fixed file must check clean:\n{}\n{fixed}", String::from_utf8_lossy(&check.stderr));
 }
 
-/// #3085: every deprecated stdlib synonym is rewritten by `almide fix` in all
-/// three call spellings — the direct call, the pipe stage and the method form
-/// — including for a Tier-1 module used without an import (`matrix`). Before
-/// this, the fix engine (which canonicalizes with no stdlib modules
-/// registered) saw no `@deprecated` marker on any stdlib fn, so even #1735's
-/// `string.length` rewrite never applied.
 #[test]
 fn fix_rewrites_every_deprecated_stdlib_synonym_in_every_call_form() {
     let path = write_tmp("fix_stdlib_synonyms_3085.almd", r#"fn main() -> Unit = {
@@ -671,8 +576,6 @@ fn fix_rewrites_every_deprecated_stdlib_synonym_in_every_call_form() {
     assert!(check.status.success() && !stderr.contains("E052"), "still warns after fix:\n{stderr}");
 }
 
-/// A project `app` depending by path on a package `deplib` whose
-/// `src/common.almd` is `common_src`. Returns the app dir.
 fn dep_project(name: &str, common_src: &str, main: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("almide-fix-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -690,11 +593,6 @@ fn dep_project(name: &str, common_src: &str, main: &str) -> std::path::PathBuf {
     app
 }
 
-/// #4318: a selective import of a package submodule whose names are called
-/// bare is USED. E060 must not fire on it, and `almide fix` must not delete
-/// it — before the fix both lines went, and every bare call became E002.
-/// The plain `import deplib.common` beside it is unused and may go; the
-/// selective one alone must keep the program checking and running.
 #[test]
 fn fix_keeps_a_selective_import_whose_names_are_called() {
     let common = "fn items() -> Int = 1\nfn sep() -> Int = 2\n";
@@ -712,7 +610,6 @@ fn fix_keeps_a_selective_import_whose_names_are_called() {
         let check = Command::new(almide()).args(["check", "main.almd"]).current_dir(&app).output().unwrap();
         let check_text = format!("{}{}", String::from_utf8_lossy(&check.stdout), String::from_utf8_lossy(&check.stderr));
         assert!(check.status.success(), "{label}: before fix:\n{check_text}");
-        // With the selective import alone, nothing is unused.
         if label != "pair" {
             assert!(!check_text.contains("E060"), "{label}: E060 on a used selective import:\n{check_text}");
         }
@@ -735,15 +632,8 @@ fn fix_keeps_a_selective_import_whose_names_are_called() {
     }
 }
 
-/// Every character E101 refuses raw, spelled as an escape, in plain and
-/// interpolated literals — the payload the #4320 property below carries
-/// through each fix shape.
 const HIDDEN_ESCAPES: &str = r#"\x1b[2m|\u{7f}|\u{85}|\u{200b}|\u{202e}|\u{2028}|\u{e0041}|\r|\t|\\|\${x}|\x1b[0m"#;
 
-/// Every string literal's decoded value, sorted, via the compiler's own
-/// lexer + parser. A recovered parse (the E031 shape before its fix) still
-/// decodes every literal; whether the text parses CLEANLY is asserted by
-/// the caller on the fixed side.
 fn literal_values(src: &str) -> Vec<String> {
     use almide::ast::{ExprKind, StringPart};
     let mut parser = almide::parser::Parser::new(almide::lexer::Lexer::tokenize(src));
@@ -764,13 +654,6 @@ fn literal_values(src: &str) -> Vec<String> {
     out
 }
 
-/// #4320, as a property over the fix shapes: whichever fix `almide fix`
-/// applies — an engine fix-it (E060 import removal, E031 range migration) or
-/// an AST re-render (`option.unwrap_or` → `??`, `int.gt` → `>`) — the
-/// output (1) holds no raw character E101 refuses, (2) re-checks clean, and
-/// (3) decodes every string literal to the bytes it decoded to before. The
-/// re-render case is the one that wrote a raw ESC: it dropped every
-/// literal's spelling and printed the decoded value back verbatim.
 #[test]
 fn fix_output_rechecks_clean_and_preserves_string_literal_bytes() {
     let payload = HIDDEN_ESCAPES;
@@ -799,8 +682,6 @@ fn fix_output_rechecks_clean_and_preserves_string_literal_bytes() {
     }
 }
 
-/// #4320, the reported shape end to end: the rewritten file runs and prints
-/// the same bytes as the original, and a plain literal keeps its spelling.
 #[test]
 fn fix_keeps_escaped_control_characters_escaped() {
     let src = "import json\n\neffect fn main() -> Unit = {\n  let d = \"x\"\n  println(\"\\x1b[1mbold\\x1b[0m\")\n  println(\"\\x1b[2m  sub: ${option.unwrap_or(some(d), \"y\")}\\x1b[0m\")\n}\n";
@@ -822,9 +703,6 @@ fn fix_keeps_escaped_control_characters_escaped() {
     assert_eq!(run.stdout, before.stdout, "the fixed program prints different bytes:\n{after}");
 }
 
-/// The #4589 layout: a package `app` with a path dependency `dep`, and a self
-/// import read only through `<alias>.<top-level let>`. Returns the repo root
-/// (the directory ABOVE both packages).
 fn self_alias_project(label: &str, main: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("almide-fix-4589-{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -845,11 +723,6 @@ fn self_alias_project(label: &str, main: &str) -> std::path::PathBuf {
     root
 }
 
-/// #4589: run from OUTSIDE the package directory, the path dependency does
-/// not resolve, the program is checked without its modules, and the E060
-/// fix-it used to delete `import self.table as t` although `t.CODES` is read.
-/// Checked without its modules, no import may be judged unused: the fix
-/// leaves the import, and the file still checks from the package directory.
 #[test]
 fn fix_from_outside_the_package_keeps_a_used_self_alias_import() {
     let main = "import dep\nimport self.table as t\n\neffect fn main() -> Unit = {\n  println(\"${dep.twice(string.len(t.CODES))}\")\n}\n";
@@ -867,9 +740,6 @@ fn fix_from_outside_the_package_keeps_a_used_self_alias_import() {
     assert!(!text.contains("E060"), "a used import is reported unused from its package:\n{text}");
 }
 
-/// The control for the test above: inside the package directory the imports
-/// resolve, and a self import nothing reads is still unused — reported and
-/// removed by `almide fix` — while the one read through `t.CODES` stays.
 #[test]
 fn fix_inside_the_package_still_removes_an_unused_self_import() {
     let main = "import dep\nimport self.table as t\nimport self.other as unread\n\neffect fn main() -> Unit = {\n  println(\"${dep.twice(string.len(t.CODES))}\")\n}\n";
@@ -884,11 +754,6 @@ fn fix_inside_the_package_still_removes_an_unused_self_import() {
     assert!(check.status.success(), "fixed file does not check:\n{}\n{after}", String::from_utf8_lossy(&check.stderr));
 }
 
-/// #4608: the E060 fix-it deletes each unused import's whole line, newline
-/// included, so the fixed file is what `almide fmt` writes. Two adjacent
-/// unused imports used to leave two empty lines behind, and `fmt --check`
-/// failed straight after `fix`. The negative half: a kept import's blank
-/// line, the author's, survives the fix.
 #[test]
 fn fix_deletes_the_lines_of_adjacent_unused_imports() {
     let td = tempfile::TempDir::new().expect("tempdir");
@@ -909,8 +774,6 @@ fn fix_deletes_the_lines_of_adjacent_unused_imports() {
     assert!(fix.status.success(), "fix failed:\n{}\n{after}", String::from_utf8_lossy(&fix.stderr));
     assert_eq!(after, "import json\n\nfn main() -> Unit = println(json.stringify(value.int(1)))\n", "the kept import's blank line went");
 
-    // Every import unused: the blank line that separated the block from the
-    // code would start the file, which `almide fmt` never writes.
     let none_used = "import json\nimport regex\n\nfn main() -> Unit = println(\"hi\")\n";
     std::fs::write(&path, none_used).unwrap();
     let fix = Command::new(almide()).args(["fix", "main.almd"]).current_dir(td.path()).output().unwrap();

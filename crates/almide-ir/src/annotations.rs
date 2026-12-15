@@ -12,8 +12,6 @@ pub enum VarStorage {
     /// Local `var` of non-Copy type → `RcCow<T>` (Swift-style COW).
     RcCow,
 }
-// Module-global storage (Cell / RcRefCell / Const / Lazy) lives in
-// `top_let_storage::TopLetStorage` since §4 — VarStorage is LOCALS-ONLY.
 
 /// How a package fn's host face (the `pub fn` native code calls back, in the
 /// host's std spelling) hands one param to the fn it wraps. Decided by
@@ -214,6 +212,9 @@ pub struct CodegenAnnotations {
     /// containing a fn-carrying type still derived Debug and rustc refused
     /// the generated Rust.
     pub fn_blocked_types: HashSet<String>,
+    /// Some module `var`'s type has room for a closure, so any fn may run one
+    /// it was never handed.
+    pub var_global_holds_fn: bool,
     /// User-defined record/enum names that transitively contain an
     /// `Rc`-backed value — a closure, or a `Bytes` / `Matrix` (`AlmideRcCow`).
     /// A value of one is neither `Send` nor `Sync`, so a top-level `let` of it

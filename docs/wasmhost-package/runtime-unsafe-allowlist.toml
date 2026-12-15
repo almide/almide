@@ -1,0 +1,14 @@
+# The runtime `unsafe` rows of wasmhost, which left the standard library on
+# 2026-12-12 and returns as an ordinary package. Copied verbatim from
+# proofs/runtime-unsafe-allowlist.toml as it stood at almide/almide 678184cf97
+# (kept on the branch archive/wasmhost-in-stdlib), with the owner's ruling of
+# 2026-12-10 on the code loader in wasmhost_code_sys.rs. The package carries
+# this row and its ruling forward under its own unsafe ledger; nothing in this
+# repository reads this file. linux added no unsafe of its own (its system
+# calls were rustix's), so it has no row here.
+
+[[file]]
+path = "crates/almide-rt-core/src/wasmhost_code_sys.rs"
+count = 1
+class = "c-call"
+reason = "2026-12-10 (#5198; owner ruling 2026-12-10: compiled code is kept in a directory and loaded by this one-line loader of our own, not by wasmtime's built-in cache): loading the code wasmtime compiled a wasmhost guest to, kept from an earlier program (Component / Module::deserialize_file, which have no safe form: the file is native code). Reached only with a Checked file, which wasmhost_code_core.rs makes of one that is this user's own in a directory of this user's own, neither writable by anyone else nor a link, its content unchanged since it was written. The line is paid for by fs_beneath_sys.rs's second openat call site, folded into the first."

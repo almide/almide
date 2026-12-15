@@ -1,3 +1,5 @@
+// @module(description = "boolean parsing and comparison", effects = "pure")
+//
 // bool — the Bool module (R-bool-01..03): parse, compare, to_string.
 // Auto-imported. The v1 self-host of `bool.to_string` (the body the string
 // interpolation desugar `"${b}"` links on the self-host legs) lives in

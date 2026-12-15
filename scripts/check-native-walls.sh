@@ -10,20 +10,34 @@ LIMIT="${NATIVE_WALLS_LIMIT:-600}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 WRITE=0; [ "${1:-}" = "--write" ] && WRITE=1
 
+cli_walls() {
+  [ -f "$1" ] || return 0
+  awk -F'\t' '$1 == "wall" { t = $5; sub(/-[0-9a-f]+$/, "", t); if (t == "") t = "(no caller)"; if (!seen[t, $3]++) n[t]++ } END { for (t in n) print "cli-walls\t" n[t] "\t" t }' "$1" | sort -t "$(printf '\t')" -k3,3
+}
+
+if [ "${1:-}" = "--cli-rows" ]; then
+  cli_walls "${2:?--cli-rows needs the log file}"
+  exit 0
+fi
+
 if [ "${1:-}" = "--cli-log" ]; then
   LOG="${2:?--cli-log needs the log file}"
-  ceiling="$(awk -F'\t' '$1 == "cli-walls" { print $2 }' "$EXPECTED")"
-  [ -n "$ceiling" ] || { echo "::error::native-walls: $EXPECTED has no cli-walls ceiling"; exit 2; }
-  n=0; [ -f "$LOG" ] && n="$(awk -F'\t' '$1 == "wall" { print $3 }' "$LOG" | sort -u | wc -l | tr -d ' ')"
-  echo "native-walls (CLI test programs): $n walled program(s), ceiling $ceiling"
-  if [ "$n" -gt "$ceiling" ]; then
-    awk -F'\t' '$1 == "wall" { print "  " $5 ": " $4 " (" $3 ")" }' "$LOG" | sort | uniq -c | sort -rn | head -40
-    echo "::error::native-walls: a CLI test program walls on the verified native render (a new wall is a regression, never a raised ceiling)"
+  grep -q '^cli-walls	' "$EXPECTED" || { echo "::error::native-walls: $EXPECTED has no cli-walls rows"; exit 2; }
+  rows="$(cli_walls "$LOG")"
+  over="$(printf '%s\n' "$rows" | awk -F'\t' 'NR == FNR { if ($1 == "cli-walls") max[$3] = $2; next } $1 == "cli-walls" && $2 > max[$3] + 0 { print $3 "\t" $2 "\t" max[$3] + 0 }' "$EXPECTED" -)"
+  echo "native-walls (CLI test programs): $(printf '%s\n' "$rows" | awk -F'\t' '{ n += $2 } END { print n + 0 }') walled program(s) in $(printf '%s\n' "$rows" | grep -c .) test target(s), each held to its own row"
+  if [ -n "$over" ]; then
+    while IFS=$'\t' read -r t n max; do
+      echo "FAIL $t: $n walled program(s), its row allows $max"
+      awk -F'\t' -v t="$t" '$1 == "wall" { c = $5; sub(/-[0-9a-f]+$/, "", c); if (c == "") c = "(no caller)"; if (c == t) print "  " $4 " (" $3 ")" }' "$LOG" | sort | uniq -c
+    done <<< "$over"
+    echo "::error::native-walls: a CLI test program walls on the verified native render (a new wall is a regression, never a raised row)"
     exit 1
   fi
   exit 0
 fi
 
+command -v timeout >/dev/null || { echo "::error::native-walls: no \`timeout\` command on PATH (macOS: brew install coreutils), so no program can be judged"; exit 2; }
 "$BIN" --version >/dev/null || { echo "::error::native-walls: $BIN does not run"; exit 2; }
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
@@ -58,6 +72,13 @@ xargs -P "$JOBS" -I{} bash -c 'judge_one "$@"' _ {} < "$WORK/main.txt" | sort -t
 total=$(wc -l < "$WORK/main.txt" | tr -d ' ')
 count() { awk -F'\t' -v c="$1" '$1 == c' "$WORK/rows.tsv" | wc -l | tr -d ' '; }
 echo "native-walls: $total programs — ok $(count ok), wall $(count wall), reject $(count reject), front $(count front), hang $(count hang)"
+
+# A sweep that judged nothing is not a pass: every program lands in `front`
+# when the tool itself fails to start.
+if [ "$(count ok)" -eq 0 ]; then
+  echo "::error::native-walls: none of the $total programs was accepted, so this run judged nothing"
+  exit 2
+fi
 
 if [ "$WRITE" -eq 1 ]; then
   awk -F'\t' '$1 == "wall" || $1 == "reject" { print $1 "\t" $2 }' "$WORK/rows.tsv"

@@ -1,3 +1,5 @@
+// @module(description = "hexadecimal encoding and decoding", effects = "pure")
+//
 // hex — bundled-Almide stdlib module (Stdlib Declarative Unification Stage 2b).
 //
 // Hexadecimal encoding for binary data: 1 byte → 2 chars. Lowercase

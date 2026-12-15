@@ -1,13 +1,3 @@
-//! The wasm link loads the self-host helper a natively lowered `value.*`
-//! surface calls, from the surface alone.
-//!
-//! The emitter lowers value.object / merge / pick / omit itself and calls a
-//! helper of stdlib/value_utils.almd by name (`__vu_merge_pairs`, ...) that no
-//! IR names. Once the link scanned only the fns a program reaches (#4317), a
-//! program whose only `value.*` call was `value.merge` never loaded
-//! value_utils and walled `value:unlinked:__vu_merge_pairs` on every wasm leg.
-//! Each program here calls ONE surface, so nothing else can load the helper by
-//! accident; wasm must run it and print what native prints.
 use std::process::Command;
 
 fn run(src: &str, target: Option<&str>) -> String {

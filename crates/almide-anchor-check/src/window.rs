@@ -1,51 +1,19 @@
-//! Guarded-access WINDOWS: the cutter for `proofs/GuardWindow.v`.
-//!
-//! A window is a straight-line run of one function's shipped instructions
-//! that ends in a load or a store: the compare, its aborting arm, the
-//! address arithmetic and the access, with nothing in between that writes
-//! memory, calls, or branches (an arm `if ... unreachable end` aside). The
-//! proof script decodes a window's bytes itself, runs them symbolically and
-//! accepts when the access is `base + 12 + idx * S + o` under a compare that
-//! left `idx <u len(base) / S`; its theorem (`window_sound`) then puts the
-//! access inside that block's payload in every run, with the machine's own
-//! 32- and 64-bit wrap-around. No witness and no anchor is read: the sweep
-//! below visits EVERY load and store of the module.
-//!
-//! This file only CUTS. It is a search, not a judge: [`propose`] runs the
-//! same symbolic reading to find where a window may start, so that the
-//! kernel is asked about windows that have a chance and not about a quarter
-//! of a million that have none, and the verdict on each is the kernel's
-//! (`proofs/check-shipped-windows.sh`). A window proposed here and refused
-//! there fails the gate, so the two readings cannot drift apart silently.
-//!
-//! TRUSTED of this file: that the bytes it prints for a window are the
-//! bytes `[lo, hi)` of the module, and that `lo` and `hi` are instruction
-//! boundaries of ONE function body at one control depth (the offsets are
-//! wasmparser's, the depth this crate's decoder's). What the window's
-//! instructions mean is the proof script's business, not this file's.
-
 use std::collections::HashMap;
 
 use wasmparser::{BlockType, Operator as Op};
 
 use crate::decode::{arm_branches_out, store_width, Body};
 
-/// A value as an expression in what the window found on entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Tm {
-    /// A local's value when the window is entered.
     L(u32),
-    /// A global's value (nothing in a window sets one).
     G(u32),
     K(i128),
-    /// A load `.0` at `.2 + .1` (memory does not change inside a window).
     M(&'static str, u64, Box<Tm>),
     U(&'static str, Box<Tm>),
     B(&'static str, Box<Tm>, Box<Tm>),
 }
 
-/// The instructions the proof script gives a meaning, by the name the
-/// recognizer below matches on.
 fn modelled(op: &Op<'_>) -> Option<(usize, &'static str)> {
     Some(match op {
         Op::I64ExtendI32U => (1, "ext_u"),
@@ -66,9 +34,6 @@ fn name(op: &Op<'_>) -> String {
     s.split([' ', '{', '(']).next().unwrap_or("?").to_string()
 }
 
-/// Any other numeric instruction of the one-byte opcode space (0x45..0xc4):
-/// some function of its operands, by arity. The proof script gives these no
-/// meaning, so the name only has to tell two of them apart.
 fn opaque(op: &Op<'_>) -> Option<(usize, &'static str)> {
     let n = name(op);
     let numeric = ["I32", "I64", "F32", "F64"].iter().any(|p| n.starts_with(p));
@@ -85,7 +50,6 @@ fn opaque(op: &Op<'_>) -> Option<(usize, &'static str)> {
     Some((arity, Box::leak(n.into_boxed_str())))
 }
 
-/// A load's name, width in bytes and memarg offset.
 fn load(op: &Op<'_>) -> Option<(&'static str, u32, u64)> {
     Some(match op {
         Op::I32Load { memarg } => ("i32", 4, memarg.offset),
@@ -106,16 +70,12 @@ fn load(op: &Op<'_>) -> Option<(&'static str, u32, u64)> {
     })
 }
 
-/// Whether `op` reads or writes memory at an address operand (bulk copies
-/// and fills are not windows).
 pub(crate) fn is_access(op: &Op<'_>) -> bool {
     load(op).is_some() || store_width(op).is_some_and(|(w, _)| w <= 8)
 }
 
 enum Stop {
-    /// The window starts too late: an instruction pops what it did not push.
     Underflow,
-    /// An instruction no window may hold, wherever it starts.
     Blocked,
 }
 
@@ -130,10 +90,6 @@ fn pop(stack: &mut Vec<Tm>) -> Result<Tm, Stop> {
     stack.pop().ok_or(Stop::Underflow)
 }
 
-/// Run `ops[s..=acc]` from an empty stack; `acc` is the access. With
-/// `exits`, a conditional branch is read as the proof script reads it: an
-/// exit, past which its condition was zero (loops.rs cuts by this; a window
-/// holds none).
 fn run(b: &Body<'_>, s: usize, acc: usize, exits: bool) -> Result<Run, Stop> {
     let d = b.depth[acc];
     let mut stack: Vec<Tm> = Vec::new();
@@ -146,8 +102,6 @@ fn run(b: &Body<'_>, s: usize, acc: usize, exits: bool) -> Result<Run, Stop> {
             return Err(Stop::Blocked);
         }
         if let Op::If { blockty } = op {
-            // The aborting arm: no result, no `else`, ends in `unreachable`,
-            // and nothing in it branches out. Past it the condition was zero.
             if !matches!(blockty, BlockType::Empty) {
                 return Err(Stop::Blocked);
             }
@@ -155,10 +109,6 @@ fn run(b: &Body<'_>, s: usize, acc: usize, exits: bool) -> Result<Run, Stop> {
             if !matches!(b.ops[end], Op::End) || end >= acc || !matches!(b.ops[end - 1], Op::Unreachable) || arm_branches_out(&b.ops, &b.depth, j, end).is_some() {
                 return Err(Stop::Blocked);
             }
-            // What the proof script's arm reader takes before the abort:
-            // constants, local and global reads and writes, calls, drops,
-            // numeric instructions, loads and stores. Nothing that opens a
-            // block, branches or returns.
             let plain = |o: &Op<'_>| {
                 matches!(
                     o,
@@ -235,7 +185,6 @@ fn run(b: &Body<'_>, s: usize, acc: usize, exits: bool) -> Result<Run, Stop> {
     Err(Stop::Blocked)
 }
 
-/// An i32 sum's addends that are not constants, and the sum of those that are.
 fn flat(t: &Tm, atoms: &mut Vec<Tm>, c: &mut i128) {
     match t {
         Tm::B("add32", a, b) => {
@@ -247,12 +196,10 @@ fn flat(t: &Tm, atoms: &mut Vec<Tm>, c: &mut i128) {
     }
 }
 
-/// `t` is the length word of the block at `base`: an `i32.load` at `base + 4`.
 fn is_len(t: &Tm, base: &Tm) -> bool {
     matches!(t, Tm::M("i32", 4, a) if **a == *base)
 }
 
-/// `t` is the block's count of slots of `s` bytes, as the emitter writes it.
 fn is_count(t: &Tm, base: &Tm, s: i128) -> bool {
     if s == 1 && is_len(t, base) {
         return true;
@@ -264,8 +211,6 @@ fn is_count(t: &Tm, base: &Tm, s: i128) -> bool {
     }
 }
 
-/// A term the window found zero that leaves the i32 index `ix` below the
-/// count of `base` at stride `s`.
 fn bounded(facts: &[Tm], ix: &Tm, base: &Tm, s: i128) -> bool {
     facts.iter().any(|f| match f {
         Tm::B("geu32", y, cnt) => **y == *ix && is_count(cnt, base, s),
@@ -278,7 +223,6 @@ fn bounded(facts: &[Tm], ix: &Tm, base: &Tm, s: i128) -> bool {
     })
 }
 
-/// The addend `t` as an index times a stride.
 fn scaled(t: &Tm) -> (Tm, i128) {
     if let Tm::B(op, a, k) = t {
         if let Tm::K(n) = **k {
@@ -293,21 +237,14 @@ fn scaled(t: &Tm) -> (Tm, i128) {
     (t.clone(), 1)
 }
 
-/// Whether `ops[s..=acc]` is a run the proof script's window language reads
-/// from an empty stack, whatever its address is (fresh.rs cuts its tails by
-/// this).
 pub(crate) fn reads(b: &Body<'_>, s: usize, acc: usize) -> bool {
     run(b, s, acc, false).is_ok()
 }
 
-/// [`reads`], with conditional branches read as exits (loops.rs cuts the run
-/// from a loop's exit test to its access by this).
 pub(crate) fn reads_past_exits(b: &Body<'_>, s: usize, acc: usize) -> bool {
     run(b, s, acc, true).is_ok()
 }
 
-/// The proof script's `recog`, as a search test: the address is a base, an
-/// index part and constants, and a compare bounds the index.
 fn recognised(r: &Run) -> bool {
     let (mut atoms, mut c) = (Vec::new(), 0i128);
     flat(&r.addr, &mut atoms, &mut c);
@@ -320,9 +257,6 @@ fn recognised(r: &Run) -> bool {
     pair(x, y) || pair(y, x)
 }
 
-/// Where a window that proves the access at `acc` starts, if one does: the
-/// latest start from which the instructions up to the access run on their
-/// own and the address is recognised.
 fn propose(b: &Body<'_>, acc: usize) -> Option<usize> {
     let d = b.depth[acc];
     let lo = acc.saturating_sub(160);

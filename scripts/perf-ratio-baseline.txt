@@ -249,3 +249,10 @@ ablation/fib 12.000
 # ~190x natively (4.03 s for 1500 frames).
 globalread-native 1.470
 globalread-wasm 0.920
+# HTTP SERVE (#5139): requests a second of http.serve_with_limits / hyper's
+# HTTP/1.1 server, one echo, a new connection for each request, at 1 and 8
+# connections. The gate fails on HTTPSERVE_FLOOR in check-perf-ratio.sh, never
+# on these values. Four CPUs of a GCE VM (9 rounds of 1 s): n2 1.23 / 1.17,
+# t2a 1.39 / 1.14; before the fix n2 0.53 / 0.39, t2a 0.54 / 0.45.
+httpserve-close-1 1.23
+httpserve-close-8 1.17

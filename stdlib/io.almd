@@ -1,3 +1,5 @@
+// @module(description = "input/output", effects = "all IO.stdin")
+//
 // io — the standard streams and the I/O protocols (R-L0-44, R-io-05).
 //
 // `Read`, `Write` and `Close` are built-in protocols: a handle that can be

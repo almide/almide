@@ -1,23 +1,3 @@
-//! #3103 ruling (A): a `mut` argument is copied in and written back, so a
-//! callee that reads the module-level `var` its argument is rooted at sees
-//! the global's PRE-call value — on every leg. Native and the interpreter
-//! pass a copy. The structural leg hands the callee the global's own block
-//! (in place, no copy), so a callee reading the global mid-call saw its own
-//! in-progress writes.
-//!
-//! The copy is paid only where it is observable: when the callee can REACH
-//! that global — its body, or anything it calls transitively, reads or
-//! writes it. Reach is a compile-time over-approximation over the program's
-//! call graph: a call through a closure or fn value (a `Computed` or
-//! `Method` target, or a fn reference that does not resolve) reaches every
-//! global, and a lambda's body counts toward the fn that holds it. A callee
-//! that cannot reach the global keeps the in-place, zero-copy call.
-//!
-//! The copy itself ([`Emitter::detach_global_mut_arg`]) runs after the
-//! argument is read: the global is repointed at a fresh copy of the place
-//! (the pre-call value), and the block the argument holds is the callee's
-//! alone. The C-132 write-back stores the returned buffer into the place.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
@@ -26,10 +6,8 @@ use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrStmt, IrStmtKind, 
 use crate::emitter::Emitter;
 use crate::*;
 
-/// The globals a fn can reach; `None` = any (an unresolvable call).
 pub(crate) type Reach = Option<HashSet<GVar>>;
 
-/// Per table index: the globals the fn reaches, transitively.
 pub(crate) fn global_reach(
     program_fns: &[(&IrFunction, Option<String>, u32)],
     table: &FnTable,
@@ -68,7 +46,24 @@ pub(crate) fn global_reach(
     }
 }
 
-/// `into ∪= from`; true when `into` grew.
+pub(crate) fn runs_kept_closures(
+    ir: &almide_ir::IrProgram,
+    reach: &[Reach],
+    globals: &HashMap<GVar, (u32, SliceTy)>,
+    types: &crate::types_table::TypeTable,
+) -> Vec<bool> {
+    let spaces = std::iter::once((0, &ir.top_lets)).chain(ir.modules.iter().enumerate().map(|(i, m)| (i as u32 + 1, &m.top_lets)));
+    let slots: HashSet<u32> = spaces
+        .flat_map(|(space, lets)| lets.iter().map(move |t| (space, t)))
+        .filter(|(_, t)| t.mutable)
+        .filter_map(|(space, t)| globals.get(&(space, t.var)))
+        .filter(|&&(_, ty)| types.holds_closure(ty))
+        .map(|&(slot, _)| slot)
+        .collect();
+    let keeps = |g: &GVar| globals.get(g).is_some_and(|(slot, _)| slots.contains(slot));
+    reach.iter().map(|r| !slots.is_empty() && r.as_ref().is_none_or(|set| set.iter().any(keeps))).collect()
+}
+
 fn merge(into: &mut Reach, from: Reach) -> bool {
     match (into.as_mut(), from) {
         (None, _) => false,
@@ -103,9 +98,6 @@ impl Scan<'_> {
         }
     }
 
-    /// Every table fn a name may denote, as the emitter resolves it (the
-    /// current module, the entry program, a qualified or `Type.method`
-    /// suffix key) — over-approximated: more edges only cost a copy.
     fn named(&mut self, name: &str) -> bool {
         let before = self.callees.len();
         let suffix = format!(".{name}");
@@ -126,7 +118,6 @@ impl IrVisitor for Scan<'_> {
         match &e.kind {
             IrExprKind::Var { id } => self.global(*id),
             IrExprKind::Call { target, .. } | IrExprKind::TailCall { target, .. } => match target {
-                // An unresolved bare name is a builtin or a constructor.
                 CallTarget::Named { name } => {
                     self.named(name.as_str());
                 }
@@ -160,15 +151,12 @@ impl IrVisitor for Scan<'_> {
 }
 
 impl Emitter<'_> {
-    /// After a `mut` argument rooted at a module-level `var` was read for
-    /// a call to table fn `callee`: when the callee can reach that global,
-    /// repoint the global at a fresh copy of the place, so the callee's
-    /// in-place writes land in the block the argument holds and a read of
-    /// the global inside the call sees the pre-call value. Only an OWNED
-    /// argument position is detached (a `mut` param always is): the site's
-    /// share keeps the argument's block alive when the global lets go of it.
-    /// A place with a tuple step keeps the in-place call.
-    pub(crate) fn detach_global_mut_arg(&mut self, arg: &IrExpr, callee: usize) -> Result<(), EmitError> {
+    pub(crate) fn call_runs_closures(&self, callee: usize) -> bool {
+        self.work.runs_kept_closures.get(callee) != Some(&false)
+            || self.table.infos[callee].params.iter().any(|&p| self.types.holds_closure(p))
+    }
+
+    pub(crate) fn detach_shared_mut_arg(&mut self, arg: &IrExpr, callee: usize) -> Result<(), EmitError> {
         let mut path: Vec<almide_base::intern::Sym> = Vec::new();
         let mut cur = arg;
         let id = loop {
@@ -181,41 +169,37 @@ impl Emitter<'_> {
                 _ => return Ok(()),
             }
         };
-        let g = (self.var_space, id);
-        let Some(&(gidx, gty)) = self.globals.get(&g) else { return Ok(()) };
-        if self.locals.contains_key(&id) {
-            return Ok(());
-        }
-        let reaches = match self.work.global_reach.borrow().get(callee) {
-            Some(None) => true,
-            Some(Some(set)) => set.contains(&g),
-            None => true,
+        let Some((idx, ty, global)) = self.mut_var(&id) else { return Ok(()) };
+        let reaches = if global {
+            let g = (self.var_space, id);
+            !matches!(self.work.global_reach.borrow().get(callee), Some(Some(set)) if !set.contains(&g))
+        } else {
+            self.cells.contains(&id) && self.call_runs_closures(callee)
         };
         if !reaches {
             return Ok(());
         }
         path.reverse();
         if path.is_empty() {
-            if !self.rc_droppable(gty) {
+            if !self.rc_droppable(ty) || matches!(ty, SliceTy::Fn(_)) {
                 return Ok(());
             }
-            let (copy, dec) = (self.copy_fn_of(gty), self.dec_fn_of(gty));
+            let (copy, dec) = (self.copy_fn_of(ty), self.dec_fn_of(ty));
             let h = self.hold_i32()?;
-            let mut i = self.f.instructions();
-            i.global_get(gidx).call(copy).local_set(h);
-            i.global_get(gidx).call(dec);
-            i.local_get(h).global_set(gidx);
+            self.emit_read_mut_var(&id, idx, ty, global);
+            self.f.instructions().call(copy).local_set(h);
+            self.emit_read_mut_var(&id, idx, ty, global);
+            self.f.instructions().call(dec).local_get(h);
+            self.emit_store_mut_var(id, idx, ty, global)?;
             self.release_i32();
-            // The global's old block released, the copy its new credit: a
-            // rebind of the global holder (`o`, witness_mut.rs).
-            self.witness_mut_rebind(id, true);
+            self.witness_mut_rebind(id, global);
             return Ok(());
         }
-        let mut leaf = gty;
+        let mut leaf = ty;
         for field in &path {
             leaf = self.record_field_slot(leaf, field)?.0;
         }
-        if !self.rc_droppable(leaf) {
+        if !self.rc_droppable(leaf) || matches!(leaf, SliceTy::Fn(_)) {
             return Ok(());
         }
         self.field_assign_with(&id, &path, false, |s, fty| {

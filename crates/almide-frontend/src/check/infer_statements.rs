@@ -1,7 +1,3 @@
-// Statement checking, pattern binding, and the `+`-operator inference rule —
-// extracted from `infer.rs` to keep each file under the 1000-line ceiling.
-// `include!`d into `infer.rs`, so imports come from there.
-
 impl Checker {
     pub(crate) fn check_stmt(&mut self, stmt: &mut ast::Stmt) {
         match stmt {
@@ -19,23 +15,7 @@ impl Checker {
             ast::Stmt::GuardLet { .. } => self.check_stmt_guard_let(stmt),
             ast::Stmt::Expr { expr, .. } => {
                 let t = self.infer_expr(expr);
-                // ADR-0008 D2 (#1123 N+1): a discarded Result in statement
-                // position is the must-use error E042 — in EVERY fn kind, not
-                // only the old auto-? contexts. Queue unconditionally;
-                // post-solve keeps only Result-typed sites. The `!` insertion
-                // hint stays mechanical for a plain call, but only where `!`
-                // is legal (effect fn body / test block, the E022 predicate)
-                // — in a pure fn the applied fix could never compile, and a
-                // span fix that cannot compile is worse than no span fix
-                // (#1528: the e042-in-pure-fn fixture pins this).
-                // Queued at the statement's TAIL LEAVES (#2182): a `match`
-                // whose arms are effect calls typed as their stripped join,
-                // and an `if` whose `else` carries the Result, discarded the
-                // value with no report — the leaf is where the `!` goes.
                 self.queue_implicit_prop_leaves(expr, "of this statement's result", true);
-                // #662: a discarded expression statement whose type carries an
-                // unconstrained phantom slot (e.g. a bare `result.or_else(r0,
-                // (e) => ok(0))`) is undecidable — re-check post-solve.
                 self.deferred_unresolved_binding_checks.push(super::UnresolvedBindingSite {
                     ty: resolve_ty(&t, &self.uf), name: None, span: expr.span,
                 });
@@ -44,23 +24,20 @@ impl Checker {
         }
     }
 
-    /// `guard cond else E` — the condition is a Bool and the else IS the early
-    /// return, so its value must fit the fn's return channel.
     fn check_stmt_guard(&mut self, cond: &mut ast::Expr, else_: &mut ast::Expr) {
         let cty = self.infer_expr(cond);
         self.constrain(Ty::Bool, cty, "guard condition");
         let ety = self.infer_expr(else_);
-        // ADR-0021: inside a lambda the else returns into the lambda's channel.
         self.record_lambda_returned_err(&ety, matches!(else_.kind, ast::ExprKind::Ok { .. }), else_.span);
-        // #1118: the else type used to be unconstrained, and
-        // `guard x > 0 else "nope"` in a `-> Int` fn passed check then died as
-        // rustc E0308 behind the codegen wall. Exempt: loop control
-        // (continue/break), a diverging Never else (process.exit), and lambda
-        // bodies (the lambda's own return type is not tracked in current_ret).
-        // #3115: a block else that ENDS in continue/break leaves the loop the
-        // same way the bare jump does; typing it against the fn's return
-        // refused `guard c else { log(); continue }` in any non-Unit fn.
-        if ends_in_loop_ctl(else_) || self.env.lambda_depth != 0 {
+        self.check_else_fits_return(else_, ety, true);
+    }
+
+    fn check_else_fits_return(&mut self, else_: &mut ast::Expr, ety: Ty, report_implicit_prop: bool) {
+        if ends_in_loop_ctl(else_) {
+            return;
+        }
+        if self.env.lambda_depth != 0 {
+            self.record_lambda_else(ety);
             return;
         }
         let Some(ret) = self.env.current_ret.clone() else { return };
@@ -68,9 +45,7 @@ impl Checker {
         if er == Ty::Never {
             return;
         }
-        // #2182: the else value flows out through the fn's lifted channel
-        // exactly like a tail value — the same explicit-`!` rule applies.
-        if self.env.auto_unwrap {
+        if report_implicit_prop && self.env.auto_unwrap {
             if ret.is_result() {
                 self.unqueue_implicit_prop_leaves(else_);
             } else {
@@ -81,11 +56,6 @@ impl Checker {
         self.constrain_guard_else(ret, ety, er);
     }
 
-    /// Constrain a guard's `else` value against the fn's return channel.
-    ///
-    /// An effect fn with an UNLIFTED return type may return through the lifted
-    /// Result channel (`else err(..)`) or with a plain value — the same rule
-    /// `constrain_effect_body` applies. Every other fn constrains directly.
     fn constrain_guard_else(&mut self, ret: Ty, ety: Ty, er: Ty) {
         let lifted_effect = self.env.can_call_effect
             && !matches!(ret, Ty::Applied(crate::types::TypeConstructorId::Result, _));
@@ -94,10 +64,6 @@ impl Checker {
             return;
         }
         match er {
-            // #4654: the else returns through the lifted channel, so its error
-            // slot is that channel's (`String`), not only its Ok slot — an
-            // `err([..])` else passed check, then failed rustc and the wasm
-            // emitter.
             Ty::Applied(crate::types::TypeConstructorId::Result, ref args) if args.len() == 2 => {
                 match self.bang_channel_err_ty() {
                     Some(e) => self.constrain(Ty::result(ret, e), er.clone(), "guard else".to_string()),
@@ -107,20 +73,11 @@ impl Checker {
             Ty::Applied(crate::types::TypeConstructorId::Result, ref args) if !args.is_empty() => {
                 self.constrain(ret, args[0].clone(), "guard else".to_string())
             }
-            // An empty-arg Result carries nothing to constrain.
             Ty::Applied(crate::types::TypeConstructorId::Result, _) => {}
-            // A Unit else is a plain value like any other: it returns `()`
-            // from the fn, so it fits only a Unit return (#3042 — `guard c
-            // else ()` in a `-> Int` effect fn passed check, then died as
-            // rustc E0308; a pure fn already rejected it here).
             _ => self.constrain(ret, ety, "guard else".to_string()),
         }
     }
 
-    /// `ast::Stmt::Let` arm of [`Self::check_stmt`]. Verbatim text move.
-    /// #2653: an annotated binding whose value is a CALL carries the call's
-    /// span, so a `Result[T, _]` vs `T` mismatch can name the missing `!` and
-    /// place it — the guidance E005 gives `f(g())` and E041 gives `let x = g()`.
     fn let_call_fix_hint(&self, value: &ast::Expr) -> Option<super::types::FixHint> {
         let ast::ExprKind::Call { .. } = &value.kind else { return None };
         Some(super::types::FixHint::LetCallValue {
@@ -131,10 +88,6 @@ impl Checker {
 
     fn check_stmt_let(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::Let { name, ty, value, span } = stmt else { unreachable!() };
-        // #2704: `let f: effect (A) -> B = (x) => …` is an effect slot like a
-        // call argument or a declared return (#1055 / #2588): the lambda gets
-        // effect-fn body ergonomics. Only the effect form is armed, so a
-        // pure annotated lambda infers exactly as before.
         if let Some(te) = ty.as_ref() {
             let declared = self.resolve_type_expr(te);
             if matches!(resolve_ty(&declared, &self.uf), Ty::Fn { is_effect: true, .. }) {
@@ -144,20 +97,14 @@ impl Checker {
             self.expect_annotated_value(&declared);
         }
         let val_ty = self.infer_expr(value);
-        // #4928: a function bound to a local is what a later use passes or calls.
         self.record_purity_binding(name.as_str(), value);
-        // #3274: resolved BEFORE `define_var`, so `let g = g` reads the outer `g`.
         let effect_target = self.effect_alias_target(value, ty.as_ref());
         let final_ty = if let Some(te) = ty {
             let declared = self.resolve_type_expr(te);
-            // E029: an undeclared Named in the annotation compiles to a
-            // nonexistent Rust type after `check` accepted (fuzz index 940).
             self.deferred_unknown_type_checks.push((
                 declared.clone(), *span, format!("let '{}'", name),
             ));
             self.record_int_literal_context(value, &declared);
-            // #867: the numeric-width direction of this annotation is
-            // re-checked post-solve (the solver joins widths symmetrically).
             self.deferred_numeric_narrowing_checks.push(super::NumericNarrowingSite {
                 expected: declared.clone(), actual: val_ty.clone(),
                 context: format!("let '{}'", name), span: value.span,
@@ -166,24 +113,12 @@ impl Checker {
             self.constrain_with_hint(declared.clone(), val_ty, format!("let {}", name), call_hint);
             declared
         } else if let Some(deferred) = self.deferred_record_literal(&val_ty) {
-            // #3290: an un-annotated binding of an anonymous record literal
-            // keeps the literal's deferred type, so the nominal record a later
-            // use unifies it with (a return, an argument, an element) is the
-            // binding's type and every use's.
             deferred
         } else {
-            let t = resolve_ty(&val_ty, &self.uf);
-            // ADR-0008 (#1123 N+1): a Result on an un-annotated binding is an
-            // E041 error unless the binding legitimately KEEPS the Result —
-            // matched on ok/err later, a ctor-shaped RHS, or the sanctioned
-            // discard `let _ = f()` (D2's second spelling: the Result binds
-            // dead, nothing propagates, no error).
+            let t = self.unannotated_binding_ty(&val_ty);
             let unwrapped = self.effect_unwrap_rhs_warned(t, value, "of this binding's value", matches!(value.kind, ast::ExprKind::Call { .. }), name == "_"
                 || self.env.skip_auto_unwrap_for.contains(&sym(name))
                 || Self::rhs_keeps_result_shape(value));
-            // #662: an un-annotated binding whose value type carries an
-            // unconstrained phantom slot (only an un-exercised branch
-            // could pin it) is undecidable — re-check post-solve.
             self.deferred_unresolved_binding_checks.push(super::UnresolvedBindingSite {
                 ty: unwrapped.clone(), name: Some(name.to_string()), span: value.span,
             });
@@ -194,8 +129,6 @@ impl Checker {
         }
         self.check_collection_element_types(&final_ty);
         self.env.define_var(name, final_ty);
-        // #2097: after `define_var` — it clears the origin of any binding it
-        // shadows, and the `let`'s own value span goes in on top of that.
         if let Some(vs) = value.span {
             self.env.record_let_origin(name, vs);
         }
@@ -204,18 +137,10 @@ impl Checker {
         }
     }
 
-    /// #3777: an annotated `let` / `var` value is a tail position whose type
-    /// is stated — its `if` branches and `match` arms join against the
-    /// annotation (a `Result[..]` one keeps a Result branch as the value). Not
-    /// an effect body: the binding has no lift and no strip of its own.
     fn expect_annotated_value(&mut self, declared: &Ty) {
         self.tail_expect = Some(super::types::TailExpect { ty: declared.clone(), effect_body: false });
     }
 
-    /// #3274: the effect fn a `let`/`var` binds when its value is a bare
-    /// effect fn reference — unless the annotation is itself an
-    /// `effect (A) -> B` type, whose bit the binding's type already carries
-    /// (calls of it are E006-checked by `call_fn_typed_local`).
     pub(crate) fn effect_alias_target(&mut self, value: &ast::Expr, ty: Option<&ast::TypeExpr>) -> Option<Sym> {
         let target = self.effect_fn_value_target(value)?;
         let declared_effect = ty.is_some_and(|te| {
@@ -225,10 +150,6 @@ impl Checker {
         if declared_effect { None } else { Some(target) }
     }
 
-    /// #3274: fill `top_effect_aliases` for this program's top-level `let`s
-    /// before any body is checked (a fn may sit above the `let` it calls
-    /// through), returning the map it replaces. Iterated to a fixed point so
-    /// `let b = a` resolves whichever of `a`/`b` is declared first.
     pub(crate) fn collect_top_effect_aliases(&mut self, decls: &[ast::Decl]) -> std::collections::HashMap<Sym, Sym> {
         let saved = std::mem::take(&mut self.env.top_effect_aliases);
         loop {
@@ -248,7 +169,6 @@ impl Checker {
         }
     }
 
-    /// `ast::Stmt::Var` arm of [`Self::check_stmt`]. Verbatim text move.
     fn check_stmt_var(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::Var { name, ty, value, span } = stmt else { unreachable!() };
         if let Some(te) = ty.as_ref() {
@@ -256,17 +176,14 @@ impl Checker {
             self.expect_annotated_value(&declared);
         }
         let val_ty = self.infer_expr(value);
-        // #4928: a function bound to a local is what a later use passes or calls.
         self.record_purity_binding(name.as_str(), value);
         let effect_target = self.effect_alias_target(value, ty.as_ref());
         let final_ty = if let Some(te) = ty {
             let declared = self.resolve_type_expr(te);
-            // E029: same undeclared-Named annotation check as Let.
             self.deferred_unknown_type_checks.push((
                 declared.clone(), *span, format!("var '{}'", name),
             ));
             self.record_int_literal_context(value, &declared);
-            // #867: same directional annotation re-check as Let.
             self.deferred_numeric_narrowing_checks.push(super::NumericNarrowingSite {
                 expected: declared.clone(), actual: val_ty.clone(),
                 context: format!("var '{}'", name), span: value.span,
@@ -275,12 +192,10 @@ impl Checker {
             self.constrain_with_hint(declared.clone(), val_ty, format!("let {}", name), call_hint);
             declared
         } else {
-            let t = resolve_ty(&val_ty, &self.uf);
-            // Same rule as Let, including the usage-skip and the `_` discard.
+            let t = self.unannotated_binding_ty(&val_ty);
             let unwrapped = self.effect_unwrap_rhs_warned(t, value, "of this binding's value", matches!(value.kind, ast::ExprKind::Call { .. }), name == "_"
                 || self.env.skip_auto_unwrap_for.contains(&sym(name))
                 || Self::rhs_keeps_result_shape(value));
-            // #662: same undecidable-phantom-slot re-check as Let.
             self.deferred_unresolved_binding_checks.push(super::UnresolvedBindingSite {
                 ty: unwrapped.clone(), name: Some(name.to_string()), span: value.span,
             });
@@ -298,16 +213,10 @@ impl Checker {
         }
     }
 
-    /// `ast::Stmt::Assign` arm of [`Self::check_stmt`]: the Unit-mutator
-    /// misuse diagnostic (E001), value/target unification, the
-    /// immutable-binding reassignment diagnostic (E009), and the
-    /// pure-fn-closure escape-analysis diagnostic (E011). Verbatim text move.
     fn check_stmt_assign(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::Assign { name, value, .. } = stmt else { unreachable!() };
         let val_ty = self.infer_expr(value);
-        // #4928: a function bound to a local is what a later use passes or calls.
         self.record_purity_binding(name.as_str(), value);
-        // #3274: `var g = pure_fn; g = rd` — the var now may hold `rd`.
         if let Some(target) = self.effect_fn_value_target(value)
             && self.env.lookup_var(name).is_some_and(|t| !matches!(resolve_ty(t, &self.uf), Ty::Fn { is_effect: true, .. }))
         {
@@ -318,44 +227,23 @@ impl Checker {
         self.check_closure_escape(name.as_str(), format!("{} = ...", name));
     }
 
-    /// A mut-receiver stdlib mutator (`list.push`, `bytes.put_u8`,
-    /// `string.push`, …) returns Unit and mutates in place. Writing
-    /// `b = list.push(b, x)` therefore assigns Unit to a non-Unit
-    /// binding. Native catches this at rustc (E0308 "expected Vec,
-    /// found ()"); WASM erases Unit and silently RUNS the program —
-    /// a cross-target asymmetry (compiles on one target, not the
-    /// other). Reject it in the checker so BOTH targets agree (E001), with
-    /// the fix spelled out: drop the assignment (the call already
-    /// mutates) or rebuild a fresh value. Otherwise, unify the assigned
-    /// value's type with the variable's declared type. Verbatim text move
-    /// out of [`Self::check_stmt_assign`].
     fn check_stmt_assign_unify(&mut self, name: &Sym, val_ty: &Ty, value: &ast::Expr) {
         if let Some(var_ty) = self.assign_target_ty(name) {
             self.unify_assigned_value(name.as_str(), var_ty, val_ty, value);
         }
     }
 
-    /// The declared type of an assignment target: a local binding
-    /// (`lookup_var`) OR a module-level `var` (`top_lets`) — both are valid
-    /// assignment targets and both carry a concrete declared type to flow
-    /// into the value.
     fn assign_target_ty(&self, name: &Sym) -> Option<Ty> {
         self.env.lookup_var(name).cloned()
             .or_else(|| self.env.top_lets.get(&sym(name)).cloned())
     }
 
-    /// The type of the record or container a nested target writes into:
-    /// the root binding's type walked through `path`'s fields (#3064 —
-    /// `o.inner.xs = v` writes into `o.inner`). `None` when the root is not
-    /// a binding or a step names no field of its record.
     fn place_ty(&mut self, target: &Sym, path: &[Sym]) -> Option<Ty> {
         let (mut ty, path) = match self.module_place(target, path.first()) {
             Some(key) => (self.env.top_lets.get(&key)?.clone(), &path[1..]),
             None => (self.assign_target_ty(target)?, path),
         };
         for step in path {
-            // A write that goes through a field uses the record's shape, as a
-            // read of the field does: an opaque record's is its module's (E033).
             self.reject_foreign_opaque_record(&resolve_ty(&ty, &self.uf), &format!("write through field '{}' of", step));
             let next = self.resolve_field_type(&ty, step.as_str());
             if matches!(resolve_ty(&next, &self.uf), Ty::Unknown) {
@@ -367,9 +255,6 @@ impl Checker {
         Some(ty)
     }
 
-    /// E013 for an assignment through a field a closed record does not have
-    /// (`s.nope = v`, `o.nope.xs = v`) — the read `s.nope` was already E013;
-    /// the write passed check and failed in codegen.
     fn report_assign_missing_field(&mut self, obj_ty: &Ty, field: &Sym) {
         let concrete = resolve_ty(obj_ty, &self.uf);
         let Ty::Record { fields } = self.env.resolve_named(&concrete) else { return };
@@ -385,7 +270,6 @@ impl Checker {
         ).with_code("E013"));
     }
 
-    /// `(.p)*` spelled for a diagnostic label.
     fn place_label(target: &Sym, path: &[Sym]) -> String {
         std::iter::once(target.as_str().to_string())
             .chain(path.iter().map(|p| p.as_str().to_string()))
@@ -393,16 +277,10 @@ impl Checker {
             .join(".")
     }
 
-    /// `s.f = v` (#3051): the field's declared type is the expected type of
-    /// the value, exactly as a variable's is for `x = v` and an annotation's
-    /// for `let x: T = v`. Before, the value was inferred with no context, so
-    /// `s.xs = []` was an undecidable empty literal (E018) and a mismatched
-    /// value (`s.n = "x"`) passed check and failed as rustc E0308 natively.
     fn check_stmt_field_assign(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::FieldAssign { target, path, field, value, .. } = stmt else { unreachable!() };
         let val_ty = self.infer_expr(value);
         let shape = format!("{}.{} = ...", Self::place_label(target, path), field);
-        // `m.x = v`: the whole of another module's top-level binding (#3312).
         if path.is_empty() && let Some(key) = self.module_place(target, Some(field)) {
             self.check_module_place_mutable(target, field, key, shape);
             if let Some(var_ty) = self.env.top_lets.get(&key).cloned() {
@@ -412,10 +290,6 @@ impl Checker {
         }
         self.check_place_root_mutable(target, path, shape);
         let Some(obj_ty) = self.place_ty(target, path) else { return };
-        // An opaque record's field is its module's to write, as it is to read
-        // (E033, #4107). Without this a handle could be rewritten in place:
-        // `s.at = "…"` on a `KvStore` made a handle `kv` never issued, to
-        // another package's store or to a secret store read as a plain one.
         self.reject_foreign_opaque_record(&resolve_ty(&obj_ty, &self.uf), &format!("assign field '{}' of", field));
         let field_ty = self.resolve_field_type(&obj_ty, field.as_str());
         if matches!(resolve_ty(&field_ty, &self.uf), Ty::Unknown) {
@@ -426,9 +300,6 @@ impl Checker {
         self.unify_assigned_value(&label, field_ty, &val_ty, value);
     }
 
-    /// `xs[i] = v` / `m[k] = v` (#3051): the container's element type is the
-    /// expected type of the value, and a Map's key type that of the index.
-    /// `key` and `val` are each an expression with its inferred type.
     fn unify_index_assign(&mut self, target: &Sym, path: &[Sym], key: (&ast::Expr, Ty), val: (&ast::Expr, &Ty)) {
         let ((index, idx_ty), (value, val_ty)) = (key, val);
         let Some(container) = self.place_ty(target, path) else { return };
@@ -439,7 +310,6 @@ impl Checker {
                 self.unify_assigned_value(&label, args[0].clone(), val_ty, value);
             }
             Ty::Applied(TypeConstructorId::Map, args) if args.len() == 2 => {
-                // #3185: the key is a value position of the key type too.
                 self.record_int_literal_context(index, &args[0]);
                 self.constrain(args[0].clone(), idx_ty, format!("key of {}", label));
                 self.unify_assigned_value(&label, args[1].clone(), val_ty, value);
@@ -448,25 +318,12 @@ impl Checker {
         }
     }
 
-    /// Flow an assignment target's type (`var_ty`) into the assigned value.
-    /// `name` spells the target in diagnostics (`x`, `s.f`, `xs[...]`).
-    /// One rule for every target (#3063): an un-banged fallible call on the
-    /// right is E041 whether the target is `x`, `s.f` or `xs[i]` — ADR-0008's
-    /// explicit propagation, which the untyped field and index positions had
-    /// silently escaped.
     fn unify_assigned_value(&mut self, name: &str, var_ty: Ty, val_ty: &Ty, value: &ast::Expr) {
         let var_ty = &var_ty;
-        // #3185: the target's type narrows the value's literals in lowering,
-        // so they face its range check — `v = 1000` into a `UInt8` (local,
-        // module `var`, field or element) was accepted and printed 1000.
         self.record_int_literal_context(value, var_ty);
         let val_resolved = resolve_ty(val_ty, &self.uf);
         let var_resolved = self.env.resolve_named(var_ty);
         if matches!(val_resolved, Ty::Unit) && !matches!(var_resolved, Ty::Unit | Ty::Unknown) {
-            // Rebuild form is type-directed: a List concatenates a
-            // singleton, a String appends a suffix string. Other
-            // collections (Map/Set/Bytes) have no `+` rebuild, so we
-            // steer toward the statement form only.
             let rebuild = match &var_resolved {
                 Ty::Applied(TypeConstructorId::List, _) => Some(format!("{0} = {0} + [<item>]", name)),
                 Ty::String => Some(format!("{0} = {0} + \"<suffix>\"", name)),
@@ -501,23 +358,6 @@ impl Checker {
                 format!("{} = ...", name),
             ).with_code("E001").with_try(snippet));
         } else {
-            // Unify the assigned value's type with the variable's
-            // declared type. The variable already carries a concrete
-            // type from its `var`/`let` declaration; flowing it into
-            // the value pins an otherwise-unconstrained element — e.g.
-            // `items = []` for `var items: List[Int]` resolves `[]`'s
-            // element to `Int` (it is the source of truth, exactly as
-            // a typed `let` binding is). Without this, an empty literal
-            // assigned to a typed var stays undecidable (E018).
-            //
-            // #485: apply the same effect-fn auto-unwrap rule as
-            // let/var first — `x = step(x)` with x: Int unwraps the
-            // lifted Result[Int, E]; a Result-typed target keeps it.
-            // Only substitute when the unwrap actually fires, so an
-            // unresolved TypeVar RHS keeps flowing through inference.
-            // The `!` insertion is machine-applicable for a plain call — the
-            // same rule `let x = f()` follows — so `almide fix` migrates
-            // `x = f()`, `s.f = f()` and `xs[i] = f()` alike (#3063).
             let mechanical = matches!(value.kind, ast::ExprKind::Call { .. });
             let unwrapped = self.effect_unwrap_rhs_warned(val_resolved.clone(), value, "of this assignment's value", mechanical, var_resolved.is_result());
             let constrain_val = if unwrapped != val_resolved { unwrapped } else { val_ty.clone() };
@@ -525,18 +365,12 @@ impl Checker {
         }
     }
 
-    /// E009: reassigning an immutable `let` binding (or a function
-    /// parameter). Verbatim text move out of [`Self::check_stmt_assign`].
     fn check_stmt_assign_immutable(&mut self, name: &Sym) {
         let known_top_let = self.env.top_lets.contains_key(&sym(name))
             || self
                 .current_module_prefix
                 .as_deref()
                 .is_some_and(|pfx| self.env.top_lets.contains_key(&sym(&format!("{}.{}", pfx, name))));
-        // A MODULE-LEVEL `let` lives in env.top_lets, not the var scopes, so
-        // the local lookup below never saw it and reassignment from a fn body
-        // passed silently (diagnostic sweep 2026-08-18; a `var` top-let is in
-        // mutable_vars via check_decl_top_let and stays assignable).
         if self.env.lookup_var(name).is_none()
             && known_top_let
             && !self.env.mutable_vars.contains(&sym(name))
@@ -552,10 +386,6 @@ impl Checker {
             self.emit(diag);
             return;
         }
-        // No binding at all: the target is neither a local nor a top-let.
-        // Silent before (and the lowering's error-recovery VarId(0) would
-        // alias the first allocated local), reachable for any spelling now
-        // that uppercase targets parse as assignments.
         if self.env.lookup_var(name).is_none() && !known_top_let {
             let hint = if self.env.types.contains_key(&sym(name)) {
                 format!("'{}' names a TYPE — a type is not an assignable binding. Declare a variable: `var {0}_v = ...`", name)
@@ -591,14 +421,6 @@ impl Checker {
         }
     }
 
-    /// `ast::Stmt::IndexAssign` arm of [`Self::check_stmt`]. Verbatim text move.
-    /// E009: a place write (`xs[i] = v`, `s.f = v`, `o.inner.xs = v`)
-    /// mutates its ROOT binding, which must be a `var` (or a `mut` param).
-    /// A module-level `let g` is immutable just like a local `let` —
-    /// `lookup_var` only sees locals, so without the `top_lets` arm a global
-    /// `let g; g[2]=…` slipped past this check and only failed later as
-    /// opaque rustc `E0425`. A field write on a `let` passed check the same
-    /// way and failed natively as rustc E0594 (#3064).
     fn check_place_root_mutable(&mut self, target: &Sym, path: &[Sym], shape: String) {
         if let Some(first) = path.first()
             && let Some(key) = self.module_place(target, Some(first))
@@ -629,14 +451,6 @@ impl Checker {
         self.check_place_root_mutable(target, path, shape);
     }
 
-    /// The else of a `guard let` leaves the fn through its return channel
-    /// (ALS-ST6). In an effect fn whose declared return is not a Result that
-    /// channel is the lifted `Result[ret, String]`, which `open_result_slot`
-    /// does not see: an `err(e)` ending a block else kept its ok side open
-    /// (`Result[?, String]`), and the native build refused the unresolved
-    /// type (#4655). Each spelled `ok` / `err` the else's value comes from
-    /// takes the lifted channel for a slot nothing else fills — a default
-    /// like #2599's, so it cannot contradict what the program says.
     fn default_else_slots_to_lifted_channel(&mut self, else_: &ast::Expr) {
         if self.env.lambda_depth != 0 || !self.env.can_call_effect {
             return;
@@ -657,15 +471,8 @@ impl Checker {
         }
     }
 
-    /// `ast::Stmt::GuardLet` arm of [`Self::check_stmt`]: Swift-style
-    /// `guard let` binding of the Option/Result payload for the rest of
-    /// the block. Verbatim text move.
     fn check_stmt_guard_let(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::GuardLet { name, scrutinee, else_, mutable, shorthand, fail, span } = stmt else { unreachable!() };
-        // Swift-style: bind `name` to the value inside the scrutinee's
-        // Option/Result for the REST of the block (define_var in the current
-        // block scope persists across the following stmts). The else branch
-        // diverges; lowering desugars the block tail into a Some/Ok match.
         let kw = if *mutable { "guard var" } else { "guard let" };
         let scrut_ty = self.infer_expr(scrutinee);
         let resolved = resolve_ty(&scrut_ty, &self.uf);
@@ -677,7 +484,6 @@ impl Checker {
                 args[0].clone()
             }
             Ty::Unknown => Ty::Unknown,
-            // #4543: the shorthand rebinds a name, so the refusal names it.
             other if *shorthand => {
                 self.emit(super::err(
                     format!("`{kw} {name} else …` needs `{name}` to be an Option or Result, found `{}`", other.display()),
@@ -695,9 +501,6 @@ impl Checker {
                 Ty::Unknown
             }
         };
-        // #4543: `else err(e) => …` binds the Result's error for the else
-        // only; `else none => …` is the Option's plain else. The arm must name
-        // the failure side of the scrutinee's own type.
         if let Some(pat) = fail.as_ref() {
             self.env.push_scope();
             let wrong_side = match (&resolved, pat) {
@@ -719,10 +522,9 @@ impl Checker {
             self.env.pop_scope();
         }
         self.default_else_slots_to_lifted_channel(else_);
-        // ADR-0021: inside a lambda the else returns into the lambda's channel.
         self.record_lambda_returned_err(&ety, matches!(else_.kind, ast::ExprKind::Ok { .. }), else_.span);
+        self.check_else_fits_return(else_, ety, false);
         self.env.define_var(name, bound_ty);
-        // #4543: `guard var` — the binding is a `var` for the rest of the block.
         if *mutable {
             if let Some(s) = span {
                 self.env.var_decl_locs.insert(sym(name), (s.line, s.col));
@@ -739,9 +541,6 @@ include!("infer_module_place.rs");
 include!("infer_closure_escape.rs");
 include!("infer_plus_op.rs");
 
-/// Does this guard else leave the enclosing LOOP — a bare `continue` /
-/// `break`, or a block whose last step is one (#3115)? Such an else is not
-/// the fn's return value, so it is not typed against the return type.
 fn ends_in_loop_ctl(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Break | ast::ExprKind::Continue => true,

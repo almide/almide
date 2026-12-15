@@ -1,17 +1,3 @@
-//! The JS-host export switch for the STRUCTURAL leg (#2265, the twin of
-//! `almide_mir::host_exports`): `almide build --target wasm --host js`
-//! needs two things a stock module does not export — the allocator, so the
-//! host can build a `String` block the guest will own, and the flat release,
-//! so the host can drop a `String` the guest handed back — and the callee's
-//! ownership of each exported function's params, so the host knows whether
-//! the credit it passed comes back. Off (the default) the module's bytes are
-//! byte-identical to a build without the switch, so no size ledger moves.
-//!
-//! THREAD-LOCAL with a scoped guard, for the same cross-test hygiene the
-//! heap-cap knob documents. The ownership notes are a side channel of the
-//! same scope: the emitter records them while the guard is set and the CLI
-//! takes them after the build.
-
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
@@ -92,8 +78,6 @@ pub enum ExportRet {
     RegionAddress,
 }
 
-/// Records nest at most this deep on the boundary; a deeper (or recursive)
-/// type is `Other`, a refusal rather than an unbounded walk.
 const MAX_DEPTH: u32 = 16;
 
 fn abi_shape(t: crate::SliceTy, types: &crate::types_table::TypeTable, depth: u32) -> AbiShape {
@@ -125,12 +109,10 @@ fn abi_shape(t: crate::SliceTy, types: &crate::types_table::TypeTable, depth: u3
     }
 }
 
-/// The host-facing form of an export's emitted parameter types.
 pub(crate) fn export_params(params: &[crate::SliceTy], types: &crate::types_table::TypeTable) -> Vec<AbiShape> {
     params.iter().map(|t| abi_shape(*t, types, 0)).collect()
 }
 
-/// The host-facing form of an export's emitted return type.
 pub(crate) fn export_ret(ret: Option<crate::SliceTy>, types: &crate::types_table::TypeTable) -> ExportRet {
     match ret {
         None => ExportRet::Void,
@@ -139,8 +121,6 @@ pub(crate) fn export_ret(ret: Option<crate::SliceTy>, types: &crate::types_table
     }
 }
 
-/// The host-facing form of a scalar effect fn's adapter return (#4376): the
-/// ok shape of the wrapper's `Result`.
 pub(crate) fn export_ok_value(ret: Option<crate::SliceTy>, types: &crate::types_table::TypeTable) -> ExportRet {
     match ret {
         Some(crate::SliceTy::Result(ok, _)) => ExportRet::OkValue(abi_shape(types.el(ok), types, 0)),
@@ -193,8 +173,6 @@ pub fn is_reserved_export(name: &str) -> bool {
     matches!(name, "memory" | "main" | START_EXPORT | REALLOC_EXPORT) || name.starts_with("__")
 }
 
-/// Record which params of an exported function the CALLEE owns (releases
-/// at its exit plan) — `false` means borrowed, the caller keeps its credit.
 pub(crate) fn note_export(name: &str, param_owned: Vec<bool>, params: Vec<AbiShape>, ret: ExportRet) {
     if js_host() {
         EXPORT_PARAMS.with(|m| { m.borrow_mut().insert(name.to_string(), params); });
@@ -213,10 +191,6 @@ pub fn export_rets() -> BTreeMap<String, ExportRet> {
     EXPORT_RET.with(|m| m.borrow().clone())
 }
 
-/// Record the return ABI of a declared `@extern(wasm, module, name)` import
-/// (#3356): a `Result` there means the host answers with a Result block.
-/// `promise`: the extern is marked `returns: promise` (#3371), so a fan over
-/// it may overlap its waits (#3383).
 pub(crate) fn note_import(module: &str, name: &str, ret: ExportRet, promise: bool) {
     if js_host() {
         let key = (module.to_string(), name.to_string());
@@ -227,7 +201,6 @@ pub(crate) fn note_import(module: &str, name: &str, ret: ExportRet, promise: boo
     }
 }
 
-/// Is `module.name` an async hook noted under the guard (#3383)?
 pub(crate) fn is_async_import(module: &str, name: &str) -> bool {
     ASYNC_IMPORTS.with(|m| m.borrow().contains(&(module.to_string(), name.to_string())))
 }

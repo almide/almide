@@ -1,5 +1,3 @@
-// result extern — Rust native implementations
-
 pub fn almide_rt_result_map<T: Clone, U, E: Clone>(r: Result<T, E>, f: std::rc::Rc<dyn Fn(T) -> U>) -> Result<U, E> {
     let f = move |a| f(a);
     r.map(f)

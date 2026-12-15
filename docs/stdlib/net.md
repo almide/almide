@@ -30,7 +30,7 @@ sockets — and prints the grant it needs. Run it with the network granted
 (`wasmtime run -S inherit-network -S allow-ip-name-lookup app.wasm`), or each
 bind and connect reads `<call>(<host>:<port>): permission denied`. A program
 with no socket call still builds the preview 1 module it built before.
-`parse_ip`, `ip_to_string` and `is_loopback` are pure and run everywhere.
+`parse_ip`, `ip_to_string`, `is_loopback` and the address ranges are pure and run everywhere.
 
 ## TCP client
 
@@ -213,9 +213,62 @@ effect fn main() -> Unit = {
 loopback
 ```
 
+## Address ranges
+
+`IpRange` is an address and its prefix length: `10.0.0.0/8` is the address
+`V4(10, 0, 0, 0)` with its first 8 bits fixed. These are plain `fn`s too.
+
+### `net.parse_range(s: String) -> Result[IpRange, String]`
+
+The range `s` spells: an address as `parse_ip` reads it, `/`, and a prefix
+length in decimal (0 to 32 for IPv4, 0 to 128 for IPv6, no leading zero). A
+bit set after the prefix (`10.0.0.1/8`) is an `err`, not a range rounded down,
+and so is a missing prefix length (`10.0.0.0`). Each err starts
+`net.parse_range:` and quotes `s`.
+
+### `net.range_holds(r: IpRange, ip: IpAddr) -> Bool`
+
+`true` when the first `r.bits` bits of `ip` are those of `r.addr`. An IPv4
+address and its IPv4-mapped IPv6 form (`::ffff:10.0.0.1`) are the same
+address here, both ways: `10.0.0.0/8` holds `::ffff:10.0.0.1`, and
+`::ffff:0:0/96` holds `10.0.0.1`. Any other IPv6 address is never in an IPv4
+range. A prefix length written outside the address's width (an `IpRange`
+built by hand) counts as the nearest of 0 and the width.
+
+### `net.range_to_string(r: IpRange) -> String`
+
+`r` as text: its address as `ip_to_string` writes it, `/`, and its prefix
+length. `parse_range` reads it back.
+
+### `net.canonical(ip: IpAddr) -> IpAddr`
+
+The address `ip` reaches: an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is
+its IPv4 address, and every other address is itself.
+
+```almd run
+import net
+
+effect fn main() -> Unit = {
+  let private = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"] |> list.filter_map((s) => net.parse_range(s)?)
+  for text in ["10.1.2.3", "::ffff:192.168.0.9", "8.8.8.8", "fd00::1"] {
+    let ip = net.parse_ip(text)!
+    let inside = private |> list.any((r) => net.range_holds(r, ip))
+    println("${net.ip_to_string(net.canonical(ip))} ${if inside then "private" else "public"}")
+  }
+  println(net.range_to_string(net.parse_range("FC00::/7")!))
+}
+```
+```output
+10.1.2.3 private
+192.168.0.9 private
+8.8.8.8 public
+fd00::1 private
+fc00::/7
+```
+
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (16 functions)
+## Signature index (20 functions)
 
 ```
 // A stream connected to host:port; err if refused.
@@ -281,9 +334,25 @@ net.ip_to_string(ip: IpAddr) -> String
 // True for 127.0.0.0/8 and ::1.
 // @since unreleased
 net.is_loopback(ip: IpAddr) -> Bool
+
+// The range s spells: an address, `/`, and its prefix length (0..=32 for IPv4, 0..=128 for IPv6); err if a bit after the prefix is set.
+// @since unreleased
+net.parse_range(s: String) -> Result[IpRange, String]
+
+// True when ip is in r. An IPv4 address and its IPv4-mapped IPv6 form (`::ffff:10.0.0.1`) are the same address here.
+// @since unreleased
+net.range_holds(r: IpRange, ip: IpAddr) -> Bool
+
+// r as text: its address as ip_to_string writes it, `/`, and its prefix length.
+// @since unreleased
+net.range_to_string(r: IpRange) -> String
+
+// The address ip reaches: an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is its IPv4 address; every other address is itself.
+// @since unreleased
+net.canonical(ip: IpAddr) -> IpAddr
 ```
 
-## Type index (2 types)
+## Type index (3 types)
 
 ```
 // One received datagram and where it came from.
@@ -293,6 +362,10 @@ type net.UdpPacket = { data: Bytes, host: String, port: Int }
 // An IP address: four octets, or eight 16-bit groups.
 // @since unreleased
 type net.IpAddr = V4(Int, Int, Int, Int) | V6(List[Int])
+
+// An address range: the first `bits` bits of `addr` are fixed and the rest are free (`10.0.0.0/8` is V4(10, 0, 0, 0) and 8).
+// @since unreleased
+type net.IpRange = { addr: IpAddr, bits: Int }
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->

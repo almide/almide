@@ -268,6 +268,22 @@ how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"
 
 [[fn]]
+id = "process.current_exe"
+how = "validates"
+why = "the path is std::env::current_exe read with to_string_lossy, which repairs bytes that are not UTF-8; the err text is a Rust String (runtime/rs/src/process.rs); native only, declared @targets(native)"
+evidence = "tests/process_current_exe_lossy_test.rs::current_exe_repairs_a_path_that_is_not_utf8"
+
+[[fn]]
+id = "process.output_bytes"
+how = "host"
+ops = [162]
+
+[[fn]]
+id = "process.spawn_detached"
+how = "host"
+ops = [163]
+
+[[fn]]
 id = "set.group_by"
 how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"
@@ -518,6 +534,17 @@ ops = [4, 63, 15]
 id = "fs.append_text"
 how = "host"
 ops = [16]
+
+[[fn]]
+id = "fs.append_text_private"
+how = "construction"
+why = "answers Unit; an err is the call's own name, the caller's path and an io::Error's Display, all Rust Strings (runtime/rs/src/fs.rs); native only, declared @targets(native) (#5200)"
+evidence = "spec/stdlib/fs_append_private_test.almd::append_text_private texts stay valid"
+
+[[fn]]
+id = "fs.append_text_synced"
+how = "host"
+ops = [164]
 
 [[fn]]
 id = "fs.copy"
@@ -855,6 +882,11 @@ how = "host"
 ops = [70, 71, 72, 75]
 
 [[fn]]
+id = "http.serve_keep_alive"
+how = "host"
+ops = [70, 71, 72, 75]
+
+[[fn]]
 id = "http.serve_limits"
 how = "construction"
 evidence = "spec/stdlib/utf8_http_producers_test.almd::serve limits hold a valid host, the default and one built from invalid bytes"
@@ -1141,6 +1173,16 @@ ops = [93]
 id = "net.parse_ip"
 how = "construction"
 evidence = "spec/stdlib/utf8_format_producers_test.almd::ip text and the os name stay valid"
+
+[[fn]]
+id = "net.parse_range"
+how = "construction"
+evidence = "spec/stdlib/utf8_format_producers_test.almd::address range text stays valid"
+
+[[fn]]
+id = "net.range_to_string"
+how = "construction"
+evidence = "spec/stdlib/utf8_format_producers_test.almd::address range text stays valid"
 
 [[fn]]
 id = "net.tcp_accept"
@@ -1691,6 +1733,12 @@ how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::character iteration hands out whole characters"
 
 [[fn]]
+id = "toml.parse"
+how = "validates"
+why = "the \\u and \\U escapes are Unicode scalar values or err, and every string and key is made by bytes.to_string, which refuses invalid bytes (stdlib/toml.almd)"
+evidence = "spec/stdlib/utf8_text_producers_test.almd::toml.parse refuses escapes that are not scalar values and passes valid text"
+
+[[fn]]
 id = "uint16.parse"
 how = "construction"
 evidence = "spec/stdlib/utf8_format_producers_test.almd::sized int formatting and parsing stay valid"
@@ -2007,6 +2055,12 @@ evidence = "spec/stdlib/utf8_text_producers_test.almd::value builders and reader
 id = "value.string"
 how = "construction"
 evidence = "spec/stdlib/utf8_text_producers_test.almd::value builders and readers stay valid"
+
+[[fn]]
+id = "wasm.surface"
+how = "validates"
+why = "every name is made by bytes.to_string, which refuses invalid bytes; the kind and the err texts are ASCII and int.to_string (stdlib/wasm.almd)"
+evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasm.surface reads names as UTF-8 or refuses them"
 
 [[fn]]
 id = "zlib.compress"
@@ -2608,6 +2662,14 @@ embedded = "message"
 p1 = "message"
 component = "message"
 why = "op 16's append under its own name (#4382): the embedded host's fs_dispatch_w append arm, the p1 fs service's op_append (spliced into the component); answers Unit, an Int record or Bytes; err texts are Rust Strings (io::Error Display, format!), the guest's own path quoted (embedded), err texts are the static errno table (almide_base::fs_errno) and the guest's own path (p1 and the component, which splices the same service)"
+
+[[op]]
+id = 164
+name = "fs.append_text_synced"
+embedded = "message"
+p1 = "message"
+component = "message"
+why = "op 16's append then a data sync under its own name (#5132): the embedded host's fs_dispatch_w append arm with sync_data, the p1 fs service's op_append_synced (spliced into the component); answers Unit; err texts are Rust Strings (io::Error Display, format!), the guest's own path quoted (embedded), err texts are the static errno table (almide_base::fs_errno) and the guest's own path (p1 and the component, which splices the same service)"
 
 [[op]]
 id = 70
@@ -4177,3 +4239,19 @@ how = "construction"
 why = "character-index cuts"
 reached_by = ["string.slice"]
 evidence = ["spec/stdlib/utf8_string_producers_test.almd::index cuts land on character boundaries"]
+
+[[op]]
+id = 162
+name = "process.output_bytes"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "the answer is a frame of Bytes (the exit code, the cut flag, stdout and stderr), which the program keeps as Bytes; err texts are Rust Strings over the quoted command and the host error (process_core.rs almide_proc_output_bytes); declared @targets(native, embedded), so no stock artifact carries the op"
+
+[[op]]
+id = 163
+name = "process.spawn_detached"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "the answer is the pid as an eight-byte integer; err texts are Rust Strings over the quoted command and log and the host error (process_core.rs almide_proc_spawn_detached); declared @targets(native, embedded), so no stock artifact carries the op"

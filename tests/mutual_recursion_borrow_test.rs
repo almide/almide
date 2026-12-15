@@ -1,14 +1,3 @@
-//! A read-only heap parameter of a MUTUALLY recursive group is borrowed
-//! (#2040). Self-recursive fns already took `xs: &[T]` (#647); a group
-//! `rec_a ↔ rec_b` fell to `Vec<T>` + `.clone()` at every call because the
-//! first fixed-point round met the partner before its signature existed
-//! and seeded the slot as Own, which no later round could undo — a
-//! recursive-descent parser threading its grammar and token list through
-//! five helpers spent 140× its runtime deep-copying them.
-//!
-//! Emit-shape tests in the mold of `codec_decode_borrows_input_test.rs`.
-//! Skips cleanly when the `almide` binary is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -42,8 +31,6 @@ fn emitted(source: &str, tag: &str) -> String {
     rust
 }
 
-/// The issue's repro: a self-recursive reader, a mutually recursive pair
-/// of readers, and a pair whose second member CONSUMES the list.
 const SRC: &str = "type T = { k: String, v: Int }\n\
     fn rec_self(xs: List[T], i: Int) -> Int =\n\
       if i >= 100 then 0 else { let a = rec_self(xs, i + 1); a + (option.map(list.get(xs, i), (t) => t.v) ?? 0) }\n\
@@ -80,8 +67,6 @@ fn a_mutually_recursive_reader_group_borrows_its_list() {
 fn a_group_that_consumes_the_list_stays_owned() {
     if !tool_available() { eprintln!("skipping: almide binary not available"); return; }
     let rust = emitted(SRC, "consumers");
-    // keep_b returns `xs + [..]` (consumes) and keep_a returns xs itself:
-    // the optimistic first round must be corrected by the next one.
     assert!(rust.contains("pub fn keep_b(xs: AlmideList<T>"), "a member that consumes the list owns it:\n{}", grep(&rust, "pub fn keep_"));
     assert!(rust.contains("pub fn keep_a(xs: AlmideList<T>"), "its partner, which returns the list, owns it too:\n{}", grep(&rust, "pub fn keep_"));
 }

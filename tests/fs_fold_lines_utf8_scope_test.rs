@@ -1,15 +1,3 @@
-//! #3758: the streaming family validates UTF-8 per line READ, not per file.
-//! Native's walkers are `BufRead::read_line` loops, so a byte is checked only
-//! when a line holding it is read: a range whose lines are valid answers ok
-//! however broken the rest of the file is, an empty range reads nothing, and
-//! a mid-file invalid line errs AFTER the callbacks for the lines before it
-//! ran (C-220). The wasm leg read the whole file as one UTF-8 text first, so
-//! any invalid byte anywhere failed the call before a single callback.
-//!
-//! The matrix: every walker of the family × {invalid byte inside the walked
-//! part, outside it, in a range's discarded prefix, a binary file with an
-//! empty range}, with callbacks that print each line they see, on both legs
-//! one binary drives — byte-identical to one pinned expectation (native's).
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -93,15 +81,10 @@ fn probe_dir() -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("mkdir");
     std::fs::write(d.join("probe.almd"), PROBE).expect("write probe");
-    // invalid line in the middle
     std::fs::write(d.join("mix.txt"), b"a\nb\n\xff\xfe\nc\n").expect("write");
-    // the inspection fuzzer's sandbox file
     std::fs::write(d.join("bin.dat"), [0u8, 1, 2, 127, 128, 254, 255, 10, 13, 0]).expect("write");
-    // invalid byte in the line a range starting at 4 discards
     std::fs::write(d.join("inner.txt"), b"ab\nc\xffd\ne\n").expect("write");
-    // invalid final, unterminated line
     std::fs::write(d.join("tail.txt"), b"a\nb\nc\nd\n\xff").expect("write");
-    // valid UTF-8 whose 2-byte character a range boundary can split
     std::fs::write(d.join("split.txt"), "\u{e9}\nx\n").expect("write");
     d
 }
@@ -178,9 +161,6 @@ fn utf8_is_validated_per_line_read_on_every_walker_and_leg() {
         let got = run_leg(&dir, args);
         assert_eq!(got, want, "the {label} leg: UTF-8 must be validated per line read (#3758, C-220)");
     }
-    // The stock-runtime artifact: the same host ops answered by the spliced
-    // p1 fs service (crates/almide-wasi/src/fs_service.wat), not the
-    // embedded host — a second implementation of ops 51/52/61.
     if Command::new("wasmtime").arg("--version").output().is_ok() {
         let built = Command::new(almide_bin())
             .args(["build", "probe.almd", "--target", "wasm", "-o", "probe.wasm"])

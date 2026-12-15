@@ -1,10 +1,3 @@
-//! #1308 — a stray character no lexer rule matches must be a loud parse
-//! error, never a silent truncation. The old lexer turned unknown chars into
-//! EOF-typed placeholder tokens, so the parser stopped at the first stray
-//! non-ASCII character and dropped the rest of the file with every gate
-//! green (`almide check` clean, `almide run` degrading to "running 0 tests",
-//! exit 0 throughout).
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -50,8 +43,6 @@ fn leading_garbage_is_an_error_not_a_truncated_empty_program() {
 
 #[test]
 fn midfile_garbage_is_an_error_not_a_dropped_second_half() {
-    // The worst old case: everything after the stray char — including test
-    // blocks — vanished while check/test/run all stayed green.
     let dir = tempfile::tempdir().expect("tempdir");
     let (out, ok) = check(
         dir.path(),

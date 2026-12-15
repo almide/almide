@@ -1,17 +1,3 @@
-// The T18 abort form, shared by the prelude asserts (C-153), the snapshot
-// assert (C-339) and the `testing.assert_*` library asserts (C-381).
-// `include!`d by calls.rs (the 800-line file budget); it shares that
-// module's scope and imports.
-
-/// Bind every operand to a `__assert_<i>` temp, in order, so each is
-/// evaluated exactly once: the failure block re-references the temps and
-/// never re-runs the operand expressions.
-///
-/// A literal is evaluated in place: reading it twice reads the same value.
-/// A variable operand is read in place too: a temp would be a second owner,
-/// and the native leg cloned the whole value into it on every call. It is
-/// read in place only when no operand can write it between the reads — the
-/// binding is a `let`, or every operand is a variable or a literal.
 fn bind_assert_operands(
     ctx: &mut LowerCtx,
     ir_args: Vec<IrExpr>,
@@ -46,17 +32,6 @@ fn bind_assert_operands(
     (stmts, vars)
 }
 
-/// An assert operand as its failure text shows it (#4262): the ALS-R2
-/// rendering (through a declared repr where one exists) passed through C-418's
-/// escaper `string.__err_text`, so a control or bidi character of the
-/// program's data reads `\n` / `\u{1b}` / `\u{202e}` and a newline cannot
-/// forge a line of the block. One rule on every lane and route: the program's
-/// own abort, both test lanes, both legs.
-///
-/// A top-level `Bytes` or `Unit` operand has no string form of its own
-/// (E089 refuses `"${b}"`), so it is shown as it prints inside a container
-/// (#4323): the octets `[1, 2]` and `()`. Interpolated bare, native met
-/// `{}` on a `Vec<u8>` / `()` and rustc refused the generated Rust (E0277).
 fn assert_shown(ctx: &mut LowerCtx, operand: IrExpr, span: Option<ast::Span>) -> IrExpr {
     let rendered = match operand.ty {
         Ty::Bytes => {
@@ -91,9 +66,6 @@ fn assert_shown(ctx: &mut LowerCtx, operand: IrExpr, span: Option<ast::Span>) ->
     ctx.mk(call, Ty::String, span)
 }
 
-/// `{ eprintln("<parts>"); process.exit(1) }` — the failure arm every T18
-/// desugar shares, so every consumer (native, both wasm legs, the interp)
-/// inherits the same bytes.
 fn t18_abort_block(ctx: &mut LowerCtx, parts: Vec<IrStringPart>, span: Option<ast::Span>) -> IrExpr {
     let msg = ctx.mk(IrExprKind::StringInterp { parts }, Ty::String, span);
     let eprint = ctx.mk(
@@ -132,16 +104,11 @@ fn t18_abort_block(ctx: &mut LowerCtx, parts: Vec<IrStringPart>, span: Option<as
     )
 }
 
-/// How a `testing.assert_*` decides pass.
 enum TestingVerdict {
-    /// A Bool condition over the bound operands.
     Cond(IrExpr),
-    /// The first operand matches this pattern.
     Arm(IrPattern),
 }
 
-/// The arity of a `testing` assert this desugar owns, or None. One name
-/// per arm: this is each function's own lowering, chosen by its name.
 fn testing_assert_arity(func: &str) -> Option<usize> {
     match func {
         "assert_some" => Some(1),
@@ -156,18 +123,6 @@ fn testing_assert_arity(func: &str) -> Option<usize> {
     }
 }
 
-/// `testing.assert_gt` / `assert_lt` / `assert_approx` / `assert_contains` /
-/// `assert_some` / `assert_none` / `assert_ok` / `assert_err` OUTSIDE a test
-/// block (#3747) desugar to the T18 abort
-/// form, the same way `assert_eq` does (C-153), so every target prints
-/// one block and exits 1:
-/// ```text
-/// Error: assertion failed
-///   at: line <N>
-///   expected: <the relation, e.g. `> 2`, `contains "x"`, `ok(_)`>
-///   found: <the operand>
-/// ```
-/// Inside a test block the call stays a call: the harness reports it.
 fn desugar_testing_assert_outside_test(
     ctx: &mut LowerCtx,
     target: &CallTarget,
@@ -198,8 +153,6 @@ fn desugar_testing_assert_outside_test(
             let cond = testing_binop(ctx, BinOp::Lt, &v[0], &v[1], span);
             (vec![head("< "), val(1), found(), val(0)], TestingVerdict::Cond(cond))
         }
-        // `abs(a - b) < tolerance`, strict, as `a - b < t and b - a < t`:
-        // IEEE subtraction negates exactly, and a NaN fails both halves.
         "assert_approx" => {
             let ab = testing_binop(ctx, BinOp::SubFloat, &v[0], &v[1], span);
             let ba = testing_binop(ctx, BinOp::SubFloat, &v[1], &v[0], span);
@@ -251,12 +204,10 @@ fn desugar_testing_assert_outside_test(
     };
     let guard = ctx.mk(guard, Ty::Unit, span);
     stmts.push(IrStmt { kind: IrStmtKind::Expr { expr: guard }, span: None });
-    // A Unit tail, as `desugar_assert_abort`'s: the call may be a `let` value.
     let unit = ctx.mk(IrExprKind::Unit, Ty::Unit, span);
     Some(ctx.mk(IrExprKind::Block { stmts, expr: Some(Box::new(unit)) }, Ty::Unit, span))
 }
 
-/// `l <op> r` typed by the operator (Bool for comparisons, Float for `SubFloat`).
 fn testing_binop(ctx: &LowerCtx, op: BinOp, l: &IrExpr, r: &IrExpr, span: Option<ast::Span>) -> IrExpr {
     let ty = op.result_ty().unwrap_or(Ty::Bool);
     ctx.mk(IrExprKind::BinOp { op, left: Box::new(l.clone()), right: Box::new(r.clone()) }, ty, span)

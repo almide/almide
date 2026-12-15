@@ -1,8 +1,3 @@
-//! A string concat whose operand no call-argument form lowers (a `??` over a
-//! `fan.bounded` inside a call) lowers on v1 by binding its operands first, as
-//! the same body written with a `let` already did.
-//! `spec/wasm_cross/fuel_interp_uncharged.almd :: main` walled on this shape.
-
 fn lowered(src: &str) -> Vec<almide_mir::MirFunction> {
     almide_mir::pipeline::lowered_functions(src).expect("reaches the MIR lowering")
 }

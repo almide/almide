@@ -1,16 +1,6 @@
-//! ADR-0040 D2 (C-469, ALS-R12): a `kv` store belongs to the package whose
-//! source names it.
-//!
-//! The same literal in a dependency and in the application names two stores,
-//! every module of the application names one, and a dependency reaches the
-//! application's store only through a handle it was handed. Measured on
-//! native and on the embedded wasm host, which must print the same lines.
-
 use std::path::Path;
 use std::process::Command;
 
-/// `ALMIDE_BIN` lets the cells run against another build; the default is this
-/// workspace's binary.
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
@@ -81,7 +71,7 @@ fn project(root: &Path) -> std::path::PathBuf {
     let app = root.join("app");
     write(&dep.join("almide.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n");
     write(&dep.join("src").join("mod.almd"), DEP);
-    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\nkv = []\n\n[permissions.of.dep]\nallow = [\"KV\"]\nkv = []\n");
+    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\nkv = [\"counts\"]\n\n[permissions.of.dep]\nallow = [\"KV\"]\nkv = [\"counts\"]\n");
     write(&app.join("src").join("other.almd"), OTHER);
     write(&app.join("src").join("main.almd"), MAIN);
     app
@@ -103,10 +93,6 @@ fn the_same_store_name_in_a_dependency_is_another_store_on_the_embedded_wasm_hos
     assert_eq!(out, EXPECTED);
 }
 
-/// The negative control of the two cells above: a dependency that builds the
-/// application's store id for itself is refused, so the separation they
-/// measure is not one a package can undo. `kv.__store_of` is what `kv.store`
-/// is lowered to, with the calling package first.
 #[test]
 fn a_dependency_cannot_name_the_applications_store() {
     let root = tempfile::tempdir().expect("tempdir");

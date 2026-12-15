@@ -1,52 +1,17 @@
-// Included in render_native_rec.rs: the release of a recursive type's value
-// on a bounded stack (#4676).
-//
-// A derived drop releases a value's fields by calling itself: one native
-// stack frame per level. `type T = { v: Int, kids: List[T] }` built 200,000
-// deep through its list, and every other value that reaches itself through a
-// list, an `Option` or a boxed variant, overflowed the stack when it was
-// released.
-//
-// Here every struct and enum of such a cycle implements `Drop`: before its
-// fields are released it DETACHES the values of its own type cycle it holds
-// — a non-empty list of them, an `Option`'s payload, a boxed variant other
-// than its field-less placeholder case — moving each onto one work list,
-// whose values are detached in turn, in a loop. Each value is then released
-// with nothing of the cycle left in it, so its own release recurses no
-// deeper than one level. A field reached through a box that cannot be emptied
-// (a struct, or an enum with no field-less case) is not moved: its own fields
-// are detached in place. The values released and the order of the program's
-// effects are unchanged (a release has none); only the stack depth is.
-//
-// A cycle is left to the derived drop when one of its fields reaches it back
-// through any other holder (a map, a set, a tuple, a `Result`), when it holds
-// a region twin, or when a cycle of it runs through in-place edges only.
-//
-// A struct with `Drop` cannot be moved out of field by field, so a field read
-// that moves the value out of such a struct takes it instead, leaving the
-// field's `Default` ([`has_deep_drop`]).
-
-/// How a field of a cycle's type reaches the next value of the cycle.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum DeepEdge {
-    /// A list of them: detached whole when not empty.
     List(u16),
-    /// An `Option` of one: its payload detached.
     Opt(u16),
-    /// One in a box, an enum with a field-less case: detached, the case left.
     Boxed(u16, u32),
-    /// One in a box that cannot be emptied: its own fields detached in place.
     InPlace(u16),
 }
 
-/// A struct or an enum (not an alias of a builtin or a carrier).
 fn deep_node(d: &RecDecl) -> bool {
     d.alias.is_none() && d.cell_of.is_none() && d.map_of.is_none() && d.option_of.is_none() && d.set_of.is_none()
         && d.result_of.is_none() && d.list_of.is_none() && d.closure_of.is_none()
         && (d.cases.is_some() || !d.fields.is_empty())
 }
 
-/// Every generated type `d` holds directly, through any holder.
 fn deep_parts(d: &RecDecl) -> Vec<u16> {
     let mut ks: Vec<NTy> = d.fields.clone();
     if let Some(cs) = &d.cases {
@@ -65,7 +30,6 @@ fn deep_parts(d: &RecDecl) -> Vec<u16> {
     }).collect()
 }
 
-/// The types reachable from `from` (itself excluded unless on a cycle).
 fn deep_reach(r: &[RecDecl], from: u16) -> std::collections::BTreeSet<u16> {
     let mut seen = std::collections::BTreeSet::new();
     let mut stack: Vec<u16> = r.get(from as usize).map(deep_parts).unwrap_or_default();
@@ -77,8 +41,6 @@ fn deep_reach(r: &[RecDecl], from: u16) -> std::collections::BTreeSet<u16> {
     seen
 }
 
-/// The edge field `f` of type `i` makes into the cycle `scc`, `Err(())` when
-/// the field reaches the cycle another way, `Ok(None)` when it does not.
 fn deep_edge(r: &[RecDecl], scc: &std::collections::BTreeSet<u16>, i: u16, f: NTy) -> Result<Option<DeepEdge>, ()> {
     let NTy::Rec(j) = f else { return Ok(None) };
     let into = |k: u16| scc.contains(&k);
@@ -103,11 +65,9 @@ fn deep_edge(r: &[RecDecl], scc: &std::collections::BTreeSet<u16>, i: u16, f: NT
 }
 
 thread_local! {
-    /// The plan of the type table it was made from (keyed by the table's text).
     static DEEP_PLAN: RefCell<Option<(u64, std::rc::Rc<DeepPlan>)>> = const { RefCell::new(None) };
 }
 
-/// The plan of the current type table, made once per table.
 fn current_deep_plan() -> std::rc::Rc<DeepPlan> {
     use std::hash::{Hash, Hasher};
     RECS.with(|r| {
@@ -126,13 +86,10 @@ fn current_deep_plan() -> std::rc::Rc<DeepPlan> {
     })
 }
 
-/// Generated type `i` releases its cycle iteratively: a field must not be
-/// moved out of it, only taken.
 pub(crate) fn has_deep_drop(i: u16) -> bool {
     current_deep_plan().contains_key(&i)
 }
 
-/// Each type of a supported cycle, with its edges per case (`None`: a struct).
 type DeepPlan = std::collections::BTreeMap<u16, Vec<(Option<u32>, Vec<(usize, DeepEdge)>)>>;
 
 fn deep_plan(r: &[RecDecl]) -> DeepPlan {
@@ -143,7 +100,6 @@ fn deep_plan(r: &[RecDecl]) -> DeepPlan {
         if done.contains(&i) || !deep_node(d) || !deep_reach(r, i).contains(&i) {
             continue;
         }
-        // The cycle of `i`: the types it reaches that reach it back.
         let scc: std::collections::BTreeSet<u16> = deep_reach(r, i).into_iter()
             .filter(|k| r.get(*k as usize).is_some_and(deep_node) && deep_reach(r, *k).contains(&i))
             .collect();
@@ -175,7 +131,6 @@ fn deep_plan(r: &[RecDecl]) -> DeepPlan {
             part.insert(k, rows);
             true
         });
-        // A cycle of in-place edges alone would never move anything.
         let in_place: std::collections::BTreeMap<u16, Vec<u16>> = part.iter().map(|(k, rows)| {
             (*k, rows.iter().flat_map(|(_, es)| es.iter().filter_map(|(_, e)| match e {
                 DeepEdge::InPlace(j) => Some(*j),
@@ -202,9 +157,6 @@ fn deep_plan(r: &[RecDecl]) -> DeepPlan {
     plan
 }
 
-/// The statements detaching edge `e` of the field at the place `p`: only a
-/// value that itself holds more of the cycle leaves; a bare one is released
-/// where it is, one level down.
 fn deep_detach(p: &str, e: DeepEdge) -> String {
     let deep = deep_shallow(&format!("(&{p})"), e);
     match e {
@@ -218,8 +170,6 @@ fn deep_detach(p: &str, e: DeepEdge) -> String {
     }
 }
 
-/// The value(s) edge `e` of the field `p` (a reference) holds are bare:
-/// releasing them recurses one level and no further.
 fn deep_shallow(p: &str, e: DeepEdge) -> String {
     match e {
         DeepEdge::List(_) => format!("{p}.iter().all(|x| x.__almd_bare())"),
@@ -229,7 +179,6 @@ fn deep_shallow(p: &str, e: DeepEdge) -> String {
     }
 }
 
-/// Edge `e` of the field at the place `p` holds nothing of the cycle.
 fn deep_bare(p: &str, e: DeepEdge) -> String {
     match e {
         DeepEdge::List(_) => format!("{p}.is_empty()"),
@@ -239,12 +188,8 @@ fn deep_bare(p: &str, e: DeepEdge) -> String {
     }
 }
 
-/// The work list's inline capacity: a value whose release detaches no more
-/// than this many at once at any point is released without an allocation.
 const DEEP_NEAR: usize = 8;
 
-/// The iterative `Drop` of every supported cycle of the program, or "" when
-/// it has none (so a render without one is byte-identical to before).
 pub(crate) fn deep_drop_impls() -> String {
     let plan = current_deep_plan();
     if plan.is_empty() {
@@ -298,8 +243,6 @@ pub(crate) fn deep_drop_impls() -> String {
     let arms = items.iter().map(|it| {
         let (v, _) = it.split_once('(').unwrap_or((it, ""));
         if v.starts_with('V') {
-            // ADR-0037: a list block another owner still holds is only
-            // released (its count drops); its elements are not ours to detach.
             format!("            __AlmdDeep::{v}(mut v) => if v.is_unique() {{ for x in v.iter_mut() {{ x.__almd_detach(w) }} }},\n")
         } else {
             format!("            __AlmdDeep::{v}(mut x) => x.__almd_detach(w),\n")
@@ -316,7 +259,6 @@ pub(crate) fn deep_drop_impls() -> String {
     out
 }
 
-/// The number of fields of case `t` of enum `k`.
 fn r_case_width(k: u16, t: u32) -> usize {
     enum_cases(k).and_then(|cs| cs.into_iter().find(|(c, _)| *c == t).map(|(_, fs)| fs.len())).unwrap_or(0)
 }

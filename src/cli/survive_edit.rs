@@ -1,7 +1,3 @@
-//! The proposed edit of `almide survive` / `almide apply` (#2147): read it,
-//! decide whether it is a unified diff or the file's full new text, and turn it
-//! into the after-text. Pure string work — nothing here touches the tree.
-
 /// How `--with` content is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
@@ -69,19 +65,13 @@ pub fn after_text(before: &str, content: &str, kind: EditKind) -> Result<String,
     }
 }
 
-/// One `@@` hunk: where it claims to start (1-based old line) and its lines.
 struct Hunk {
     old_start: usize,
-    /// Context and removed lines, in order — what must be found in `before`.
     old: Vec<String>,
-    /// Context and added lines, in order — what replaces it.
     new: Vec<String>,
-    /// `\ No newline at end of file` followed the last new-side line.
     new_no_eol: bool,
 }
 
-/// `@@ -12,3 +12,4 @@ section` → (old start, old count, new count); a count
-/// left out is 1.
 fn parse_hunk_header(line: &str) -> Option<(usize, usize, usize)> {
     let rest = line.strip_prefix("@@ -")?;
     let mut parts = rest.split_whitespace();
@@ -99,11 +89,7 @@ fn parse_hunk_header(line: &str) -> Option<(usize, usize, usize)> {
 fn parse_hunks(patch: &str) -> Result<Vec<Hunk>, String> {
     let mut hunks: Vec<Hunk> = Vec::new();
     let mut files_named = 0usize;
-    // What the previous body line was, for the `\ No newline` marker.
     let mut last_side: Option<char> = None;
-    // Body lines still owed by the open hunk (old side, new side). While any
-    // are owed, a line is body even when it reads like a header — removing a
-    // line `-- x` spells `--- x`.
     let (mut owe_old, mut owe_new) = (0usize, 0usize);
     for line in patch.lines() {
         if line.starts_with('\\') {
@@ -128,7 +114,6 @@ fn parse_hunks(patch: &str) -> Result<Vec<Hunk>, String> {
                 last_side = None;
                 continue;
             }
-            // Preamble (`diff`, `index`, `---`) or trailing text between hunks.
             if line.trim().is_empty() || line.starts_with("--- ") || line.starts_with("diff ") || line.starts_with("index ") || hunks.is_empty() {
                 continue;
             }
@@ -137,7 +122,6 @@ fn parse_hunks(patch: &str) -> Result<Vec<Hunk>, String> {
         let Some(h) = hunks.last_mut() else { continue };
         let (tag, body) = match line.chars().next() {
             Some(c @ (' ' | '-' | '+')) => (c, &line[1..]),
-            // Some tools drop the lone space of an empty context line.
             None => (' ', ""),
             Some(_) => return Err(format!("unrecognised patch line (expected ' ', '-', '+' or '@@'): {:?}", line)),
         };
@@ -168,8 +152,6 @@ fn parse_hunks(patch: &str) -> Result<Vec<Hunk>, String> {
     Ok(hunks)
 }
 
-/// Where `needle` occurs in `hay` nearest to `hint` (0-based), at or after
-/// `floor` (hunks apply in order and never overlap).
 fn locate(hay: &[String], needle: &[String], hint: usize, floor: usize) -> Option<usize> {
     if needle.is_empty() {
         return Some(hint.clamp(floor, hay.len()));
@@ -248,7 +230,6 @@ mod tests {
 
     #[test]
     fn a_shifted_hunk_is_found_by_its_context() {
-        // Claims line 1, but the context sits at line 4.
         let p = "@@ -1,2 +1,2 @@\n d\n-e\n+E\n";
         assert_eq!(apply_patch(BEFORE, p).unwrap(), "a\nb\nc\nd\nE\n");
     }

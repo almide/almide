@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 52 stdlib modules, 1339 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 54 stdlib modules, 1351 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -22,12 +22,12 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [float](#float) | 26 | 0 |
 | [float32](#float32) | 24 | 0 |
 | [float64](#float64) | 24 | 0 |
-| [fs](#fs) | 37 | 1 |
+| [fs](#fs) | 39 | 1 |
 | [hash](#hash) | 11 | 0 |
 | [heap](#heap) | 16 | 0 |
 | [hex](#hex) | 3 | 0 |
 | [html](#html) | 8 | 0 |
-| [http](#http) | 38 | 5 |
+| [http](#http) | 39 | 5 |
 | [int](#int) | 45 | 0 |
 | [int16](#int16) | 37 | 0 |
 | [int32](#int32) | 37 | 0 |
@@ -40,10 +40,10 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [map](#map) | 37 | 0 |
 | [math](#math) | 27 | 0 |
 | [matrix](#matrix) | 27 | 0 |
-| [net](#net) | 16 | 2 |
+| [net](#net) | 20 | 3 |
 | [option](#option) | 14 | 0 |
 | [path](#path) | 11 | 0 |
-| [process](#process) | 14 | 2 |
+| [process](#process) | 17 | 3 |
 | [random](#random) | 10 | 0 |
 | [regex](#regex) | 15 | 1 |
 | [result](#result) | 15 | 0 |
@@ -51,6 +51,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [set](#set) | 42 | 0 |
 | [string](#string) | 87 | 0 |
 | [testing](#testing) | 10 | 0 |
+| [toml](#toml) | 1 | 0 |
 | [uint16](#uint16) | 35 | 0 |
 | [uint32](#uint32) | 35 | 0 |
 | [uint64](#uint64) | 35 | 0 |
@@ -59,6 +60,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [url](#url) | 9 | 1 |
 | [uuid](#uuid) | 7 | 0 |
 | [value](#value) | 29 | 0 |
+| [wasm](#wasm) | 1 | 2 |
 | [zlib](#zlib) | 11 | 0 |
 
 ## args
@@ -536,6 +538,8 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect fs.write_bytes(path: String, data: Bytes) -> Unit` — Writes data verbatim, replacing the file.
 - `effect fs.append_text(path: String, content: String) -> Unit` — Appends content; creates the file if missing.
 - `effect fs.append_bytes(path: String, data: Bytes) -> Unit` — Appends data verbatim; creates the file if missing.
+- `effect fs.append_text_synced(path: String, content: String) -> Unit` — Appends content as append_text does and returns once the data is on disk.
+- `effect fs.append_text_private(path: String, content: String) -> Unit` — Appends content to a file only its owner can read (made so if missing); err at a symlink.
 - `effect fs.mkdir_p(path: String) -> Unit` — Creates dir and parents; ok if it exists.
 - `effect fs.exists(path: String) -> Bool` — False if missing or a dangling symlink.
 - `effect fs.read_lines(path: String) -> List[String]` — CRLF-aware lines of a regular file <= 1 GiB; a final newline adds no line.
@@ -555,7 +559,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect fs.walk(dir: String) -> List[String]` — Sorted paths below dir; links listed, not followed.
 - `effect fs.remove_all(path: String) -> Unit` — Deletes a tree or file; err if missing.
 - `effect fs.temp_dir() -> String` — Host temp dir; a location, not a safe name.
-- `effect fs.stat(path: String) -> FileStat` — Size, kind and mtime; err if missing.
+- `effect fs.stat(path: String) -> FileStat` — Size, kind, times and identity; err if missing.
 - `effect fs.glob(pattern: String) -> List[String]` — Sorted * and ** matches; links not followed.
 - `effect fs.create_temp_file(prefix: String) -> String` — New private file, random name; its path.
 - `effect fs.create_temp_dir(prefix: String) -> String` — New private dir, random name; its path.
@@ -633,6 +637,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect http.serve(port: Int, handler: HttpHandler) -> Unit` — Serves 0.0.0.0:port until a stop signal; handler err is a 500.
 - `http.serve_limits() -> ServeLimits` — What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
 - `effect http.serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit` — `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
+- `effect http.serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit` — `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.
 - `http.response(status: Int, body: B) -> HttpResponse` — Reply with body; its type gives the Content-Type (String: text/plain; charset=utf-8).
 - `http.json(status: Int, body: String) -> HttpResponse` — Reply with Content-Type application/json; body is JSON text.
 - `http.with_headers(status: Int, body: B, headers: List[(String, String)]) -> HttpResponse` — Reply with body and these headers in order after its Content-Type; a repeated name keeps its first spelling and last value.
@@ -1138,6 +1143,10 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `net.parse_ip(s: String) -> Result[IpAddr, String]` — The IP address s spells: dotted IPv4, or IPv6 (`::` and an IPv4 tail allowed).
 - `net.ip_to_string(ip: IpAddr) -> String` — ip as text: dotted IPv4, or the RFC 5952 short IPv6 form.
 - `net.is_loopback(ip: IpAddr) -> Bool` — True for 127.0.0.0/8 and ::1.
+- `net.parse_range(s: String) -> Result[IpRange, String]` — The range s spells: an address, `/`, and its prefix length (0..=32 for IPv4, 0..=128 for IPv6); err if a bit after the prefix is set.
+- `net.range_holds(r: IpRange, ip: IpAddr) -> Bool` — True when ip is in r.
+- `net.range_to_string(r: IpRange) -> String` — r as text: its address as ip_to_string writes it, `/`, and its prefix length.
+- `net.canonical(ip: IpAddr) -> IpAddr` — The address ip reaches: an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is its IPv4 address; every other address is itself.
 
 ## option
 
@@ -1192,6 +1201,9 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect process.kill(pid: Int, signal: Int) -> Unit` — Sends signal (0..=31) to pid (> 0) by kill(2); err names why.
 - `effect process.exit(code: Int) -> Never` — Ends with code 0..=255; others abort, exit 1.
 - `effect process.pid() -> Int` — OS process ID of this program.
+- `effect process.output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> ProcessBytes` — Runs c to its end as output does, with stdin given as bytes (c.stdin is not read; empty bytes give it none).
+- `effect process.spawn_detached(c: ProcessCommand, log: String) -> Int` — Starts c detached and returns its pid at once: the child runs in a session of its own with no controlling terminal (a Ctrl-C or hangup at this terminal does not reach it), is reparented to init (no zombie is left here), has an empty stdin, and its stdout and stderr appended to the file log, made if missing.
+- `effect process.current_exe() -> String` — The path of the executable file this program runs from.
 
 ## random
 
@@ -1408,6 +1420,12 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `testing.assert_none(o: Option[A]) -> Unit` — Fails when o is some.
 - `testing.assert_err(r: Result[A, B]) -> Unit` — Fails when r is ok.
 - `testing.assert_snapshot(actual: String, expected: String) -> Unit` — Fails unless actual == expected; --update-snapshots rewrites.
+
+## toml
+
+[toml.md](toml.md)
+
+- `toml.parse(text: String) -> Result[Value, String]` — The TOML 1.0.0 document `text` as a Value; err names what is wrong, and the line and column.
 
 ## uint16
 
@@ -1643,6 +1661,12 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `value.get_path(v: Value, p: Path) -> Option[Value]` — Value at p, or none if a step misses.
 - `value.set_path(v: Value, p: Path, x: Value) -> Result[Value, String]` — v with x at p; missing keys are created, a missed index leaves v as is; err when the result would nest past 1000.
 - `value.remove_path(v: Value, p: Path) -> Value` — v minus the entry at p; unchanged if absent; null for the root.
+
+## wasm
+
+[wasm.md](wasm.md)
+
+- `wasm.surface(b: Bytes) -> Result[WasmSurface, String]` — The surface of the WebAssembly binary `b`; err says what is wrong and at which byte.
 
 ## zlib
 

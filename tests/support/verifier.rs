@@ -1,10 +1,3 @@
-//! The real `almide-verify` for a test that drives `almide verify`, which
-//! delegates to it and has no linked fallback (#2152). The workspace's
-//! default members build it next to almide; a run that did not (a CI test
-//! shard, `cargo test -p almide`) builds it into a private target directory —
-//! never the one the test process runs from, whose lock the outer cargo may
-//! hold.
-
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;

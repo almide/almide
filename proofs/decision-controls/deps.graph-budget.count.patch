@@ -3,7 +3,7 @@
 diff --git a/src/project_fetch.rs b/src/project_fetch.rs
 --- a/src/project_fetch.rs
 +++ b/src/project_fetch.rs
-@@ -1002,7 +1002,7 @@
+@@ -974,7 +974,7 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String],
          let (count, depth) = (visited.len() as u64, chain.len() as u64);
          budget::observe(BudgetId::DependencyCount, count);
          budget::observe(BudgetId::DependencyDepth, depth);

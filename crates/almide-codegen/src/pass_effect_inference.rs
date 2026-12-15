@@ -1,36 +1,8 @@
-//! EffectInferencePass: auto-infer capability requirements from stdlib usage.
-//!
-//! Analyzes which stdlib modules each function calls (directly and transitively)
-//! and maps them to effect categories (IO, Net, Env, Time, Rand, Fan — the
-//! `almide_ir::effect::Effect` enum; there is no `Log` category). The
-//! module table is `almide_ir::effect::STDLIB_MODULE_EFFECTS`; an `@extern`
-//! fn is every category (⊤).
-//!
-//! This is the foundation for Security Layer 2-3:
-//! - Layer 2: Package declares allowed capabilities in almide.toml
-//! - Layer 3: Consumer restricts dependency capabilities
-//!
-//! Design principle: "User writes `effect fn`. Compiler infers the rest."
-//!
-//! Results are stored in `IrProgram.effect_map`; `almide check --effects`
-//! prints them and `[permissions].allow` in almide.toml is checked on them.
-//! The sets are solved by `crate::effect_flow` (ADR-0026 D1): a category set
-//! rides the fn value, so a function that calls a closure it is handed is
-//! charged with that closure's set at the call site that hands it over.
-
 use almide_ir::*;
 use super::pass::{NanoPass, PassResult, Target};
 
-// Re-export from almide-ir
 pub use almide_ir::effect::{Effect, FunctionEffects, EffectMap};
 
-/// The category of a source-level stdlib call `module.func` — the one table
-/// in `almide_ir::effect::STDLIB_MODULE_EFFECTS` (#3246). With
-/// [`runtime_name_to_effect`], the only per-operation input of
-/// `crate::effect_flow`.
-///
-/// A monomorphised instance (`list.__almd_mono4_join__String`, on a route
-/// judged after mono) is classified as the generic it instantiates.
 pub(crate) fn module_to_effect(module: &str, func: &str) -> Vec<Effect> {
     let func = almide_ir::mono_name::mono_instance_base(func).unwrap_or(func);
     if almide_ir::effect::stdlib_fn_judges_a_place(module, func) {
@@ -39,7 +11,6 @@ pub(crate) fn module_to_effect(module: &str, func: &str) -> Vec<Effect> {
     almide_ir::effect::stdlib_call_effect(module, func)
 }
 
-/// The category of a runtime call (`almide_rt_<module>_<fn>`).
 pub(crate) fn runtime_name_to_effect(name: &str) -> Vec<Effect> {
     almide_ir::effect::runtime_symbol_effect(name)
 }
@@ -60,14 +31,10 @@ pub(crate) fn foreign_code(func: &IrFunction, in_stdlib: bool) -> ForeignCode {
     }
 }
 
-/// Does `func` carry an `@inline_rust` template?
 pub(crate) fn has_inline_rust(func: &IrFunction) -> bool {
     func.attrs.iter().any(|a| a.name.as_str() == "inline_rust")
 }
 
-/// Is `module` the stdlib's own: a stdlib module name lowered without a
-/// package identity? A dependency package always carries its versioned
-/// name, so one named like a stdlib module is not mistaken for it.
 pub(crate) fn is_stdlib_module(module: &IrModule) -> bool {
     module.package.is_none() && module.versioned_name.is_none() && almide_lang::stdlib_info::is_any_stdlib(module.name.as_str())
 }
@@ -77,9 +44,8 @@ pub struct EffectInferencePass;
 
 impl NanoPass for EffectInferencePass {
     fn name(&self) -> &str { "EffectInference" }
-    fn targets(&self) -> Option<Vec<Target>> { None } // All targets
+    fn targets(&self) -> Option<Vec<Target>> { None }
 
-    /// An analysis over Module calls, taken before the lowerings replace them.
     fn run_before(&self) -> Vec<&'static str> { vec!["StdlibLowering", "ResultPropagation"] }
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
@@ -92,8 +58,6 @@ impl NanoPass for EffectInferencePass {
     }
 }
 
-/// `ALMIDE_DEBUG_EFFECTS` debug-output phase of `EffectInferencePass::run`,
-/// extracted verbatim (cog>30 decomposition).
 fn debug_print_effects(effect_map: &EffectMap) {
     let mut entries: Vec<_> = effect_map.functions.iter().collect();
     entries.sort_by_key(|(name, _)| (*name).clone());
@@ -107,7 +71,6 @@ fn debug_print_effects(effect_map: &EffectMap) {
             );
         }
     }
-    // Summary
     let (pure, dependent, effects) = EffectMap::summary_counts(entries.iter().map(|(_, fe)| *fe));
     eprintln!(
         "[EffectInference] {} functions analyzed: {} pure, {} callback-dependent, {} with effects",
@@ -147,8 +110,6 @@ mod tests {
         assert_eq!(runtime_name_to_effect("almide_rt_datetime_now"), vec![Effect::Time]);
         assert_eq!(runtime_name_to_effect("almide_rt_random_float"), vec![Effect::Rand]);
         assert!(runtime_name_to_effect("almide_rt_list_map").is_empty());
-        // Not a runtime symbol: unknown, every category (the scan asks only
-        // about the symbols it classifies, after the builtins).
         assert_eq!(runtime_name_to_effect("println"), Effect::ALL.to_vec());
     }
 

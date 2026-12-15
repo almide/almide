@@ -1,23 +1,3 @@
-//! The DECLARATION table of each emission pass (#2759) — what the name and
-//! capability witnesses need that the bytes do not carry.
-//!
-//! A wasm function index says nothing about the source function it came
-//! from, and the capability witness bounds each function by what its SOURCE
-//! declares (`effect fn` or not). While a witness sweep collects, every
-//! emission pass records, beside its finished module bytes:
-//!
-//! - each program function's and `main`'s index, name and declared class
-//!   (pure / effect), and each lifted lambda's index and name;
-//! - per function, how many of its clock reads are the fuel meter's
-//!   (`DeclFn::meter_clock_reads`, the #3041 ruling);
-//! - the `@extern(wasm, ..)` stub indices `imports::declare` turned into
-//!   imports, so the projector can renumber the table into the index space
-//!   of the bytes (the declare map, [`crate::imports::remap_index`]).
-//!
-//! Indices are recorded in the PRE-declare space the emitter assigned; the
-//! projector (cert_project.rs) renumbers them. A caller picks the pass whose
-//! `bytes` equal the module `emit_program` returned — the shipped pass.
-
 use std::sync::Mutex;
 
 /// What a function's source signature declares about host effects.
@@ -73,6 +53,11 @@ pub struct PassDecls {
     /// capability witness charges a closure's reach to its creator, not to a
     /// fn that only calls it as an argument (cert_project.rs).
     pub creations: Vec<(u32, u32)>,
+    /// The closures of `creations` whose type answers `Result[_, String]`, as
+    /// an `effect (..) -> T` slot does once lowered (the frontend's
+    /// `norm_effect_fn`): the ones a plain fn may make without being charged
+    /// with what they do (cert_project.rs).
+    pub carrier_closures: Vec<u32>,
     /// The pass's finished module (post-declare, pre-`to_wasi`).
     pub bytes: Vec<u8>,
     /// The same module BEFORE the `imports::declare` post-pass, when it
@@ -114,18 +99,12 @@ pub fn take_for(shipped: &[u8]) -> Option<PassDecls> {
 
 #[cfg(test)]
 mod tests {
-    //! The declaration table as the emitter records it (emit.rs
-    //! `record_decls`) and as the name / capability projector reads it
-    //! (cert_project.rs) — driven through real programs, accept and refuse.
     use super::*;
     use crate::cert_project::{self, cap};
     use std::sync::Mutex;
 
-    /// The sinks are process-wide: these tests arm them one at a time.
     static ARMED: Mutex<()> = Mutex::new(());
 
-    /// Lower and emit `src` with the witness sinks armed; the shipped
-    /// module and the declaration table of the pass that produced it.
     fn emit_recorded(name: &str, src: &str) -> (Vec<u8>, PassDecls) {
         let ir = almide_spine::s5::lower_to_ir(name, src).expect("front");
         crate::witness::start_collecting();
@@ -165,13 +144,11 @@ effect fn main() -> Unit = {
         assert_eq!(by_name(&d, "greet").declared, Some(Declared::Effect));
         assert_eq!(by_name(&d, "main").declared, Some(Declared::Effect));
         assert!(d.fns.iter().any(|f| f.name.starts_with("<lambda#") && f.declared.is_none()), "{:?}", d.fns);
-        // Every witness the projector builds from them is accepted.
         let names = cert_project::names(&bytes, &|i| format!("f{i}")).expect("names");
         assert!(names.iter().all(|(_, w)| accepts(almide_verify::Property::Names, w)), "{names:?}");
         let (flat, graph) = cert_project::caps(&d).expect("caps");
         assert!(flat.iter().all(|(_, w)| accepts(almide_verify::Property::Caps, w)), "{flat:?}");
         assert!(accepts(almide_verify::Property::CapsTransitive, &graph), "{graph}");
-        // The declared names land on real indices of the module.
         let named = cert_project::decl_names(&d).expect("decl names");
         assert!(named.values().any(|n| n == "greet"));
     }
@@ -184,7 +161,6 @@ effect fn main() -> Unit = {
         let impls: Vec<&DeclFn> = d.fns.iter().filter(|f| f.name.starts_with("__selfhost_")).collect();
         assert!(!impls.is_empty(), "random.int links a self-host body: {:?}", d.fns);
         assert!(impls.iter().all(|f| f.declared.is_none()));
-        // Its entropy draw is within main's `effect` bound, not the body's own `fn`.
         let (flat, graph) = cert_project::caps(&d).expect("caps");
         let main = flat.iter().find(|(n, _)| n == "main").expect("main's caps witness");
         assert!(main.1.split('|').nth(1).is_some_and(|u| u.split(' ').any(|c| c == cap::ENTROPY.to_string())), "{main:?}");
@@ -199,14 +175,10 @@ effect fn main() -> Unit = {
         let (_, d) = emit_recorded("extern.almd", src);
         assert_eq!(d.stubs.len(), 1, "one @extern stub: {:?}", d.stubs);
         assert_eq!(d.stub_declared, [Declared::Pure], "js_add is a plain fn extern");
-        // The stub became an import: its name no longer lands on a body.
         let named = cert_project::decl_names(&d).expect("decl names");
         let imports = cert_project::function_imports(&d.bytes).expect("imports");
         let stub_at = named.iter().find(|(_, n)| *n == "js_add").map(|(i, _)| *i).expect("js_add renumbered");
         assert!(stub_at < imports, "js_add is an import now (index {stub_at} of {imports})");
-        // A plain fn reaching a pure-declared foreign function: FOREIGN is
-        // recorded, never hidden, and it is inside the plain fn's bound —
-        // the checker admits the call, and so does the certificate.
         let (flat, graph) = cert_project::caps(&d).expect("caps");
         let sum = flat.iter().find(|(n, _)| n == "sum").expect("sum's caps witness");
         let reach: Vec<&str> = sum.1.split('|').nth(1).unwrap_or("").split(' ').collect();
@@ -216,11 +188,6 @@ effect fn main() -> Unit = {
         assert!(accepts(almide_verify::Property::CapsTransitive, &graph), "{graph}");
     }
 
-    /// The negative control: an `effect fn` extern carries FOREIGN_EFFECT,
-    /// which no plain fn's bound admits. The checker refuses a plain fn
-    /// calling one (it is an effect call), so the control re-declares the
-    /// effect caller as plain in the table — the producer bug the certificate
-    /// exists to catch.
     #[test]
     fn a_plain_caller_of_an_effect_extern_is_refused() {
         let _g = ARMED.lock().unwrap_or_else(|e| e.into_inner());
@@ -241,8 +208,6 @@ effect fn main() -> Unit = {
         assert!(!accepts(almide_verify::Property::CapsTransitive, &graph), "{graph}");
     }
 
-    /// `relay` and `use_it` only call the closure they are handed; `make`
-    /// builds it and reads the file inside it.
     const CLOSURE_ARG: &str = "import fs\n\neffect fn make() -> (String) -> String = (p) => fs.read_text(p) ?? \"\"\n\nfn use_it(f: (String) -> String) -> String = f(\"notes.txt\")\n\nfn relay(f: (String) -> String) -> String = use_it(f)\n\neffect fn main() -> Unit = {\n  let f = make()!\n  println(relay(f))\n}\n";
 
     fn reach_of(flat: &[(String, String)], name: &str) -> Vec<u32> {
@@ -250,10 +215,6 @@ effect fn main() -> Unit = {
         w.trim().split('|').nth(1).unwrap_or("").split(' ').filter_map(|c| c.parse().ok()).collect()
     }
 
-    /// Effect polymorphism: a closure argument's capabilities are its
-    /// creator's. Two plain fns pass and call an FS-reading closure and are
-    /// accepted, each reporting the PARAMETRIC reach rather than nothing;
-    /// the creator `make` is charged the read.
     #[test]
     fn a_closure_argument_is_charged_to_its_creator_and_its_callers_reach_parametric() {
         let _g = ARMED.lock().unwrap_or_else(|e| e.into_inner());
@@ -272,10 +233,6 @@ effect fn main() -> Unit = {
         assert!(accepts(almide_verify::Property::CapsTransitive, &graph), "{graph}");
     }
 
-    /// The negative controls. The checker refuses both shapes in source, so
-    /// each re-declares an effect fn plain in the table: the producer bug the
-    /// certificate exists to catch. (i) A plain fn whose OWN body reads a
-    /// file; (ii) a plain fn that creates the FS-reading closure.
     #[test]
     fn a_plain_reader_and_a_plain_creator_of_a_reading_closure_are_refused() {
         let _g = ARMED.lock().unwrap_or_else(|e| e.into_inner());
@@ -293,9 +250,40 @@ effect fn main() -> Unit = {
         }
     }
 
-    /// A plain `main` calling the pure intrinsic env.os is admitted: its op
-    /// reaches nothing. The control: an effect intrinsic (env.cwd) in a fn
-    /// re-declared plain is still refused.
+    #[test]
+    fn an_effect_closure_a_plain_fn_makes_is_charged_to_the_effect_fn_that_holds_it() {
+        let _g = ARMED.lock().unwrap_or_else(|e| e.into_inner());
+        let src = "import fs\n\ntype Reader = { read: effect (String) -> String }\n\nfn reader() -> Reader = Reader { read: (p) => fs.read_text(p)! }\n\nfn relay() -> Reader = reader()\n\neffect fn main() -> Unit = {\n  let r = relay()\n  println(r.read(\"x\")!)\n}\n";
+        let (_, d) = emit_recorded("effect_closure.almd", src);
+        assert!(!d.carrier_closures.is_empty(), "the lambda is recorded as a carrier closure: {:?}", d.creations);
+        let (flat, graph) = cert_project::caps(&d).expect("caps");
+        for f in ["reader", "relay"] {
+            assert!(!reach_of(&flat, f).contains(&cap::FS_READ), "{f} performs nothing: {flat:?}");
+        }
+        assert!(reach_of(&flat, "main").contains(&cap::FS_READ), "main holds the closure: {flat:?}");
+        assert!(flat.iter().all(|(_, w)| accepts(almide_verify::Property::Caps, w)), "{flat:?}");
+        assert!(accepts(almide_verify::Property::CapsTransitive, &graph), "{graph}");
+        let (flat, graph) = cert_project::caps_allowed(&d, Some(&["IO.stdout".to_string()])).expect("caps");
+        let main = &flat.iter().find(|(n, _)| n == "main").expect("main's witness").1;
+        assert!(!accepts(almide_verify::Property::Caps, main), "a manifest without FS.read refuses main: {main}");
+        assert!(!accepts(almide_verify::Property::CapsTransitive, &graph), "{graph}");
+    }
+
+    #[test]
+    fn a_plain_fn_that_calls_an_effect_closure_it_was_handed_is_refused() {
+        let _g = ARMED.lock().unwrap_or_else(|e| e.into_inner());
+        for call in ["reader()(\"x\")!", "use_it(reader())!"] {
+            let src = format!("import fs\n\nfn reader() -> effect (String) -> String = (p) => fs.read_text(p)!\n\neffect fn use_it(f: effect (String) -> String) -> String = f(\"x\")!\n\neffect fn lau() -> String = {call}\n\neffect fn main() -> Unit = println(lau()!)\n");
+            let (_, mut d) = emit_recorded("effect_closure_neg.almd", &src);
+            let (_, graph) = cert_project::caps(&d).expect("caps");
+            assert!(accepts(almide_verify::Property::CapsTransitive, &graph), "the control is accepted as declared: {graph}");
+            d.fns.iter_mut().filter(|f| f.name == "lau" || f.name == "use_it").for_each(|f| f.declared = Some(Declared::Pure));
+            let (flat, graph) = cert_project::caps(&d).expect("caps");
+            assert!(reach_of(&flat, "lau").contains(&cap::FS_READ), "{call}: {flat:?}");
+            assert!(!accepts(almide_verify::Property::CapsTransitive, &graph), "{call}: {graph}");
+        }
+    }
+
     #[test]
     fn a_pure_intrinsic_is_admitted_in_a_plain_fn_and_an_effect_one_is_not() {
         let _g = ARMED.lock().unwrap_or_else(|e| e.into_inner());

@@ -46,6 +46,6 @@ program computes the intended answer, nor a whole-artifact memory-safety
 guarantee**. Coverage gaps and trusted components remain; cross-target tests,
 mutation tests and the reference interpreter provide complementary evidence.
 See [proven vs trusted](./contracts/proven-vs-trusted.md) and the
-[memory-safety gap table](./design/MEMORY-SAFETY.md#the-gap-table-2026-10-24-4011)
+[memory-safety gap table](./design/MEMORY-SAFETY.md#the-gap-table-2026-11-30-4011)
 for the current boundary, and [TRUST-SPINE.md](./TRUST-SPINE.md) for the
 architecture and receipts.

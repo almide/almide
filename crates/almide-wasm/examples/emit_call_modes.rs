@@ -1,13 +1,3 @@
-//! Print the structural leg's CALL-MODE witness (#2758) for one fixture —
-//! the gate.sh feeder for the extracted `call-modes` checker.
-//!
-//! Usage: emit_call_modes <fixture-rel-path>
-//!
-//! Lowers the fixture through the product front, emits the whole program
-//! with the witness sink armed, and prints the first emission pass's
-//! `<signatures>|<sites>` stream (every pass's is judged by the witness
-//! floor test). Exit 2 if nothing was recorded.
-
 use std::io::Write;
 
 fn fail(msg: &str) -> ! {

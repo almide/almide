@@ -1,10 +1,3 @@
-//! Run a child under a wall-clock cap. A cross-target sweep that waits on a
-//! program forever hides a hang as a cancelled CI job (#3679: a tcp fixture
-//! held `Test Rust` for 45 minutes and the release-only job for 30). Here a
-//! run that outlives its cap kills its whole process group (`almide run`, the
-//! program it built, wasmtime) and comes back as an err naming the cap and
-//! the output it had produced — a failed test, never a silent stall.
-
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};

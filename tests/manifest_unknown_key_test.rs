@@ -1,22 +1,9 @@
-//! A key `almide.toml` writes outside its section's declaration is refused
-//! (#3382 made it a warning; dialect epoch 17 makes it an error). It used to
-//! be dropped, so `brnach = "main"` or `tags = "v0.1.0"` built from the
-//! default ref instead of the one written, and `[permission]` left every
-//! capability granted. The refusal names the line, the key, the keys that
-//! section declares, and the key one edit away.
-//!
-//! The declared-key lists live in `src/project.rs` beside the readers and are
-//! bound to their sections by `MANIFEST_SCHEMA`. The
-//! `every_accepted_key_changes_the_parse` matrix pins them to the readers:
-//! a listed key the reader does not read fails it, and a key the reader
-//! reads without listing it trips the reader's `debug_assert!`.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use almide::diagnostic::Diagnostic;
 use almide::project::{
-    check_manifest, manifest_warnings, parse_toml, SectionAt, DEPENDENCY_KEYS, EXCEPT_KEYS, FS_PLACE_KEYS, MANIFEST_SCHEMA, PACKAGE_GRANT_KEYS, PACKAGE_KEYS,
+    check_manifest, manifest_warnings, parse_toml, SectionAt, BUILD_KEYS, DEPENDENCY_KEYS, EXCEPT_KEYS, FS_PLACE_KEYS, MANIFEST_SCHEMA, PACKAGE_GRANT_KEYS, PACKAGE_KEYS,
     PACKAGE_METADATA_KEYS,
     PERMISSION_KEYS, TARGET_PLATFORM_KEYS, TEST_GRANT_KEYS, TOP_LEVEL_KEYS, TRUST_KEYS,
 };
@@ -35,12 +22,10 @@ fn warnings(text: &str) -> Vec<Diagnostic> {
     manifest_warnings(Path::new("almide.toml"), text)
 }
 
-/// `(line, message, hint)` of each warning.
 fn shown(text: &str) -> Vec<(usize, String, String)> {
     warnings(text).into_iter().map(|d| (d.line.expect("a line"), d.message, d.hint)).collect()
 }
 
-/// `(line, message, hint)` of each refusal `check_manifest` gives, in order.
 fn refused(text: &str) -> Vec<(usize, String, String)> {
     let dir = scratch(&novel::ident("refused"));
     let path = dir.join("almide.toml");
@@ -64,13 +49,11 @@ fn parsed(tag: &str, text: &str) -> String {
     std::fs::write(&path, text).expect("write manifest");
     let p = parse_toml(&path).unwrap_or_else(|e| panic!("{tag}: {e}"));
     let _ = std::fs::remove_dir_all(&dir);
-    // `root` and each `declared_at` name the scratch directory, which differs
-    // per tag; only what the keys say is compared.
     let grants: Vec<_> = p.package_grants.iter().map(|g| (&g.entry, &g.allow, &g.native, &g.places)).collect();
     format!(
-        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         p.package, p.dependencies, p.permissions, p.proc_allow, p.fs_allow, p.native_grants, p.trust_owners, p.media_grants, p.native_deps, grants, p.test_allow,
-        p.places, p.except, p.test_places
+        p.places, p.except, p.test_places, p.allocator
     )
     .replace(&dir.display().to_string(), "<dir>")
 }
@@ -167,10 +150,6 @@ fn package_permissions_and_top_level_tables_are_refused_in_file_order() {
     assert!(w[4].2.starts_with("did you mean `target`?"), "{}", w[4].2);
 }
 
-/// Every section of the schema is judged: a fresh key (one no list can have
-/// named) written in each declared section is refused, with that section's
-/// keys in the hint. The control: the same manifest without the fresh key is
-/// accepted.
 #[test]
 fn novel_a_fresh_key_in_every_declared_section_is_refused() {
     let pkg = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
@@ -181,6 +160,7 @@ fn novel_a_fresh_key_in_every_declared_section_is_refused() {
             SectionAt::Table("package") => (format!("{pkg}{key} = \"x\"\n"), pkg.to_string()),
             SectionAt::Table("permissions") => (format!("{pkg}\n[permissions]\nallow = [\"IO\"]\n{key} = []\n"), format!("{pkg}\n[permissions]\nallow = [\"IO\"]\n")),
             SectionAt::Table("trust") => (format!("{pkg}\n[trust]\nowners = [\"github.com/alice\"]\n{key} = []\n"), format!("{pkg}\n[trust]\nowners = [\"github.com/alice\"]\n")),
+            SectionAt::Table("build") => (format!("{pkg}\n[build]\nallocator = \"mimalloc\"\n{key} = \"x\"\n"), format!("{pkg}\n[build]\nallocator = \"mimalloc\"\n")),
             SectionAt::Table(other) => panic!("section [{other}] has no case here — add one"),
             SectionAt::DependencyEntry => (
                 format!("{pkg}\n[dependencies]\nd = {{ path = \"../d\", {key} = \"x\" }}\n"),
@@ -220,10 +200,6 @@ fn novel_a_fresh_key_in_every_declared_section_is_refused() {
     }
 }
 
-/// The same refusal on every command that reads the manifest: a fresh key in a
-/// `[dependencies]` entry (not one of the security tables #4851 covered) stops
-/// check, check --json, run, build, test, bench and emit before the program
-/// runs; the control without it runs.
 #[test]
 fn novel_a_fresh_dependency_key_is_refused_on_every_route() {
     let key = novel::ident("depkey");
@@ -261,10 +237,6 @@ fn novel_a_fresh_dependency_key_is_refused_on_every_route() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The drift guard: each listed key changes what `parse_toml` returns, so a
-/// list that names a key the reader ignores fails here. A key the reader
-/// reads without listing it panics in the reader's `debug_assert!` (this
-/// test runs every reader).
 #[test]
 fn every_accepted_key_changes_the_parse() {
     let pkg = "[package]\nname = \"app\"\n";
@@ -346,14 +318,20 @@ fn every_accepted_key_changes_the_parse() {
         );
     }
     for key in TRUST_KEYS {
-        // `media` is a table from a package source to its media types
-        // (ADR-0032 D7); `owners` a list of owners.
         let value = match *key {
             "media" => "{ \"github.com/almide/svg\" = [\"image/svg+xml\"] }",
             _ => "[\"github.com/alice\"]",
         };
         let text = format!("{pkg}[trust]\n{key} = {value}\n");
         assert_ne!(parsed(&format!("trust-{key}"), &text), base, "[trust].{key} is listed but changes nothing");
+    }
+    for key in BUILD_KEYS {
+        let value = match *key {
+            "allocator" => "\"mimalloc\"",
+            other => panic!("[build] key `{other}` has no case here — add one that sets it"),
+        };
+        let text = format!("{pkg}[build]\n{key} = {value}\n");
+        assert_ne!(parsed(&format!("build-{key}"), &text), base, "[build].{key} is listed but changes nothing");
     }
     for key in TARGET_PLATFORM_KEYS {
         let text = format!("{pkg}[target.'cfg(unix)'.{key}]\nlibc = \"0.2\"\n");
@@ -367,6 +345,7 @@ fn every_accepted_key_changes_the_parse() {
             "permissions" => format!("{pkg}[permissions]\nallow = [\"IO\"]\n"),
             "target" => format!("{pkg}[target.'cfg(unix)'.native-deps]\nlibc = \"0.2\"\n"),
             "trust" => format!("{pkg}[trust]\nowners = [\"github.com/alice\"]\n"),
+            "build" => format!("{pkg}[build]\nallocator = \"mimalloc\"\n"),
             other => panic!("top-level table `{other}` has no case here — add one that sets it"),
         };
         assert_ne!(parsed(&format!("top-{key}"), &text), base, "[{key}] is listed but changes nothing");
@@ -377,8 +356,6 @@ fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// The CLI refuses a stray `[package]` key once, on stderr, naming the line
-/// and the near key, and exits non-zero; the program does not run.
 #[test]
 fn the_cli_refuses_once_and_exits_non_zero() {
     let dir = scratch("cli");
@@ -396,9 +373,6 @@ fn the_cli_refuses_once_and_exits_non_zero() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// #4851: in the tables that restrict the program an unknown key, or a
-/// top-level table one edit from one, is refused on every command — a
-/// misspelled bound used to warn and grant every capability.
 #[test]
 fn a_misspelled_security_key_or_table_is_refused() {
     let pkg = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n";

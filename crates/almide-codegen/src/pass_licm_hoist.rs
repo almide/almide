@@ -1,10 +1,3 @@
-/// Bundles the five values threaded unchanged through every recursive call
-/// in `extract_invariants_from_stmt` / `try_hoist_expr` and their arm
-/// helpers, so each fn stays at or under the `max-params` limit (2 params:
-/// the node being visited, plus `&mut HoistCtx`). `loop_defined` is
-/// per-scope — a `ForIn`/`While` arm rebuilds a fresh `HoistCtx` with an
-/// extended set (reborrowing `vt`/`hoisted`/`pure_fns`/`mm`) before
-/// descending into the loop body.
 struct HoistCtx<'a> {
     loop_defined: &'a HashSet<VarId>,
     vt: &'a mut VarTable,
@@ -13,8 +6,6 @@ struct HoistCtx<'a> {
     mm: &'a MutationMap,
 }
 
-/// Try to extract invariant sub-expressions from a statement's value.
-/// If the value of a Bind or Expr statement is loop-invariant, hoist it.
 fn extract_invariants_from_stmt(
     stmt: &mut IrStmt,
     loop_defined: &HashSet<VarId>,
@@ -31,25 +22,12 @@ fn extract_invariants_from_stmt(
         IrStmtKind::Expr { expr } => {
             try_hoist_expr(expr, &mut ctx);
         }
-        // Don't hoist the whole RHS of assignments — the assignment itself
-        // is a side effect (mutates a var). Only recurse into sub-expressions
-        // if the RHS is complex enough to have hoistable sub-parts.
         IrStmtKind::Assign { value, .. } => {
-            // The assignment itself stays in the loop, but sub-expressions of
-            // the RHS may be hoistable (e.g., total = total + square(n) → hoist square(n)).
             try_hoist_expr(value, &mut ctx);
         }
         IrStmtKind::Guard { cond, .. } => {
             try_hoist_expr(cond, &mut ctx);
-            // Do NOT hoist guard else — it's a control flow value (break/return),
-            // not a computed expression. Hoisting ok(()) out of a guard makes
-            // the hoisted binding's type (Result<(),_>) incompatible with
-            // non-effect function return type (()).
         }
-        // Explicit-preserve: only Bind / Expr / Assign / Guard values are
-        // examined for invariant sub-expressions. The remaining statement
-        // kinds carry no hoistable RHS in this analysis. Listing each one
-        // makes a new IrStmtKind a compile error, not a silent skip.
         IrStmtKind::BindDestructure { .. } | IrStmtKind::FieldAssign { .. }
         | IrStmtKind::IndexAssign { .. } | IrStmtKind::MapInsert { .. }
         | IrStmtKind::ListSwap { .. } | IrStmtKind::ListReverse { .. }
@@ -59,18 +37,9 @@ fn extract_invariants_from_stmt(
     }
 }
 
-/// If `expr` is loop-invariant and non-trivial, replace it with a Var reference
-/// and push the original expression as a hoisted `let` binding.
-/// Also recurses into sub-expressions to find hoistable parts.
 fn try_hoist_expr(expr: &mut IrExpr, ctx: &mut HoistCtx) {
-    // Check if the whole expression is hoistable
     if is_hoistable(expr, ctx.loop_defined, ctx.pure_fns) {
         let ty = expr.ty.clone();
-        // Suffix each __licm with the next VarId so multiple hoists from the
-        // same loop (especially nested loops that emit several bindings at
-        // the same scope) don't shadow each other. Rust shadowing with
-        // differing types silently breaks later uses — tracked down while
-        // fixing the extract_q1_0_tensor inner loop regression.
         let var_name = almide_base::intern::sym(&format!("__licm_{}", ctx.vt.len()));
         let var = ctx.vt.alloc(var_name, ty.clone(), Mutability::Let, None);
         let original = std::mem::replace(expr, IrExpr {
@@ -90,16 +59,12 @@ fn try_hoist_expr(expr: &mut IrExpr, ctx: &mut HoistCtx) {
         return;
     }
 
-    // Otherwise, recurse into sub-expressions to find hoistable parts.
-    // Grouped by child shape; the shapes with their own scoping delegate.
     match &mut expr.kind {
-        // ── One child ──
         IrExprKind::UnOp { operand: e, .. }
         | IrExprKind::Member { object: e, .. } | IrExprKind::OptionalChain { expr: e, .. }
         | IrExprKind::OptionSome { expr: e } | IrExprKind::ResultOk { expr: e }
         | IrExprKind::ResultErr { expr: e } => try_hoist_expr(e, ctx),
 
-        // ── Two children, left to right ──
         IrExprKind::BinOp { left: a, right: b, .. }
         | IrExprKind::IndexAccess { object: a, index: b }
         | IrExprKind::MapAccess { object: a, key: b }
@@ -108,14 +73,12 @@ fn try_hoist_expr(expr: &mut IrExpr, ctx: &mut HoistCtx) {
             try_hoist_expr(b, ctx);
         }
 
-        // ── Three children ──
         IrExprKind::If { cond, then, else_ } => {
             try_hoist_expr(cond, ctx);
             try_hoist_expr(then, ctx);
             try_hoist_expr(else_, ctx);
         }
 
-        // ── A flat sequence of children ──
         IrExprKind::List { elements: xs } | IrExprKind::Tuple { elements: xs }
         | IrExprKind::RuntimeCall { args: xs, .. } => {
             for e in xs {
@@ -123,36 +86,19 @@ fn try_hoist_expr(expr: &mut IrExpr, ctx: &mut HoistCtx) {
             }
         }
 
-        // ── Name-tagged children ──
         IrExprKind::Record { fields, .. } => {
             for (_, v) in fields {
                 try_hoist_expr(v, ctx);
             }
         }
 
-        // ── Shapes with their own traversal or scoping ──
         IrExprKind::Call { target, args, .. } => try_hoist_call(target, args, ctx),
         IrExprKind::StringInterp { parts } => try_hoist_string_interp(parts, ctx),
-        // Nested loops: descend into the body so an expression that is
-        // invariant w.r.t. BOTH the outer and inner loops (e.g. a struct
-        // field read from a function parameter) can be hoisted all the
-        // way out to the outer pre-loop region. Without this, a 248 MB
-        // `file.clone().raw` sitting inside a doubly-nested decode loop
-        // is rebuilt on every inner iteration.
-        //
-        // `loop_defined` is extended with the nested loop's variables so
-        // we never hoist an expression that genuinely depends on the
-        // inner loop (e.g. `byte_idx = bits_start + i / 8`).
         IrExprKind::ForIn { var, var_tuple, iterable, body } => {
             try_hoist_for_in(*var, var_tuple, iterable, body, ctx)
         }
         IrExprKind::While { cond, body } => try_hoist_while(cond, body, ctx),
 
-        // Everything else: the whole-expression hoist check above already
-        // decided these nodes are not worth recursing into for sub-part
-        // hoisting — they are leaves, control flow with their own scoping, or
-        // wrappers handled by the whole-expr path. Explicit-preserve
-        // (traversal-totality): listed verbatim as the `_ => {}` it replaces.
         IrExprKind::Var { .. } | IrExprKind::TailCall { .. }
         | IrExprKind::Block { .. } | IrExprKind::Match { .. }
         | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
@@ -175,7 +121,6 @@ fn try_hoist_expr(expr: &mut IrExpr, ctx: &mut HoistCtx) {
     }
 }
 
-/// `Call { target, args, .. }` arm of [`try_hoist_expr`].
 fn try_hoist_call(target: &mut CallTarget, args: &mut [IrExpr], ctx: &mut HoistCtx) {
     match target {
         CallTarget::Method { object, .. } => try_hoist_expr(object, ctx),
@@ -187,7 +132,6 @@ fn try_hoist_call(target: &mut CallTarget, args: &mut [IrExpr], ctx: &mut HoistC
     }
 }
 
-/// `StringInterp { parts }` arm of [`try_hoist_expr`].
 fn try_hoist_string_interp(parts: &mut [IrStringPart], ctx: &mut HoistCtx) {
     for part in parts {
         if let IrStringPart::Expr { expr: e } = part {
@@ -196,12 +140,6 @@ fn try_hoist_string_interp(parts: &mut [IrStringPart], ctx: &mut HoistCtx) {
     }
 }
 
-/// `ForIn { var, var_tuple, iterable, body }` arm of [`try_hoist_expr`].
-/// Descends into the body so an expression that is invariant w.r.t. BOTH
-/// the outer and inner loops (e.g. a struct field read from a function
-/// parameter) can be hoisted all the way out to the outer pre-loop region.
-/// `loop_defined` is extended with the nested loop's variables so we never
-/// hoist an expression that genuinely depends on the inner loop.
 fn try_hoist_for_in(var: VarId, var_tuple: &mut Option<Vec<VarId>>, iterable: &mut IrExpr, body: &mut [IrStmt], ctx: &mut HoistCtx) {
     try_hoist_expr(iterable, ctx);
     let mut nested_defined = ctx.loop_defined.clone();
@@ -215,8 +153,6 @@ fn try_hoist_for_in(var: VarId, var_tuple: &mut Option<Vec<VarId>>, iterable: &m
     }
 }
 
-/// `While { cond, body }` arm of [`try_hoist_expr`]. See [`try_hoist_for_in`]
-/// for why the loop body is descended into with an extended `loop_defined`.
 fn try_hoist_while(cond: &mut IrExpr, body: &mut [IrStmt], ctx: &mut HoistCtx) {
     let mut nested_defined = ctx.loop_defined.clone();
     collect_call_written_vars(cond, &mut nested_defined, ctx.mm);
@@ -227,14 +163,6 @@ fn try_hoist_while(cond: &mut IrExpr, body: &mut [IrStmt], ctx: &mut HoistCtx) {
     }
 }
 
-/// An expression is hoistable if:
-/// 1. All referenced variables are defined OUTSIDE the loop (not in `loop_defined`)
-/// 2. It is speculation-safe: no effects AND no possibly-trapping ops
-///    (indexing, non-literal integer div/mod) — hoisting executes it even
-///    when the loop is zero-trip, so a hoisted trap is a new observable
-///    behavior (almide#1424)
-/// 3. It is not trivially cheap (skip Var, Lit*, Unit)
-/// 4. It contains no control flow (loops, continue, break, return)
 fn is_hoistable(expr: &IrExpr, loop_defined: &HashSet<VarId>, pure_fns: &HashSet<Sym>) -> bool {
     if is_trivial(expr) {
         return false;
@@ -248,22 +176,12 @@ fn is_hoistable(expr: &IrExpr, loop_defined: &HashSet<VarId>, pure_fns: &HashSet
     if has_assignment(expr) {
         return false;
     }
-    // Never hoist a HEAP-typed result out of a loop (#696). Hoisting an
-    // allocation (`var merged: List[Int] = []` → `__licm = []` before the
-    // loop, `merged = __licm` inside) makes every iteration ALIAS one shared
-    // buffer, so per-iteration value semantics survive only because the
-    // AliasCow guard then clones on every in-place mutation — the quadratic
-    // blow-up that OOM'd the merge sort (each `list.push` re-copied the whole
-    // container). The hoist saves one allocation per iteration; the
-    // correctness structure it demands costs O(n²). Scalars keep hoisting.
     if is_heap_aliasable(&expr.ty) {
         return false;
     }
     refs_are_outside_loop(expr, loop_defined)
 }
 
-/// Returns true if the expression contains variable assignments.
-/// Assignments are side effects that must not be hoisted out of loops.
 fn has_assignment(expr: &IrExpr) -> bool {
     match &expr.kind {
         IrExprKind::Block { stmts, expr: tail } => {
@@ -272,10 +190,6 @@ fn has_assignment(expr: &IrExpr) -> bool {
         }
         IrExprKind::If { cond, then, else_ } => has_assignment(cond) || has_assignment(then) || has_assignment(else_),
         IrExprKind::Match { subject, arms } => has_assignment(subject) || arms.iter().any(|a| has_assignment(&a.body)),
-        // Explicit-preserve: only Block/If/Match are scanned for nested
-        // assignments here; an Assign reachable through any other node kind
-        // would not be hoistable for other reasons (impurity / control flow).
-        // Listing each variant makes a new IrExprKind a compile error.
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
         | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. }
         | IrExprKind::Unit | IrExprKind::Var { .. } | IrExprKind::FnRef { .. }
@@ -310,9 +224,6 @@ fn has_assignment_stmt(stmt: &IrStmt) -> bool {
         IrStmtKind::Assign { .. } | IrStmtKind::FieldAssign { .. } | IrStmtKind::IndexAssign { .. } => true,
         IrStmtKind::Expr { expr } => has_assignment(expr),
         IrStmtKind::Bind { value, .. } => has_assignment(value),
-        // Explicit-preserve: remaining statement kinds carry no nested
-        // expression that could hide a hoistable assignment here. Listing
-        // each one makes a new IrStmtKind a compile error.
         IrStmtKind::BindDestructure { .. } | IrStmtKind::MapInsert { .. }
         | IrStmtKind::ListSwap { .. } | IrStmtKind::ListReverse { .. }
         | IrStmtKind::ListRotateLeft { .. } | IrStmtKind::ListCopySlice { .. }
@@ -321,8 +232,6 @@ fn has_assignment_stmt(stmt: &IrStmt) -> bool {
     }
 }
 
-/// Returns true if the expression contains loops, continue, break, or return.
-/// These must never be hoisted out of their enclosing scope.
 fn has_control_flow(expr: &IrExpr) -> bool {
     match &expr.kind {
         IrExprKind::ForIn { .. } | IrExprKind::While { .. } => true,
@@ -362,11 +271,6 @@ fn has_control_flow(expr: &IrExpr) -> bool {
         IrExprKind::UnwrapOr { expr: e, fallback: f } => {
             has_control_flow(e) || has_control_flow(f)
         }
-        // Explicit-preserve: these node kinds are treated as control-flow-free
-        // for hoisting (Match/Lambda are conservatively reported as false here
-        // because their bodies have their own scoping). Preserving the prior
-        // `false` for every remaining variant makes a new IrExprKind a compile
-        // error, not a silent miss.
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
         | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. }
         | IrExprKind::Unit | IrExprKind::Var { .. } | IrExprKind::FnRef { .. }
@@ -393,9 +297,6 @@ fn has_control_flow_stmt(stmt: &IrStmt) -> bool {
         | IrStmtKind::FieldAssign { value, .. } => has_control_flow(value),
         IrStmtKind::Expr { expr } => has_control_flow(expr),
         IrStmtKind::Guard { cond, else_ } => has_control_flow(cond) || has_control_flow(else_),
-        // Explicit-preserve: remaining statement kinds carry no expression
-        // whose control flow would block hoisting here. Listing each one makes
-        // a new IrStmtKind a compile error.
         IrStmtKind::BindDestructure { .. } | IrStmtKind::IndexAssign { .. }
         | IrStmtKind::MapInsert { .. } | IrStmtKind::ListSwap { .. }
         | IrStmtKind::ListReverse { .. } | IrStmtKind::ListRotateLeft { .. }
@@ -404,14 +305,6 @@ fn has_control_flow_stmt(stmt: &IrStmt) -> bool {
     }
 }
 
-/// Returns true if the expression is trivially cheap or should not be hoisted.
-/// Lambda is included because closures rely on call-site context for type
-/// inference in Rust — hoisting them to a standalone `let` binding strips
-/// that context and causes `rustc` type annotation errors.
-/// Range is included because a hoisted range becomes a `Vec::collect()`
-/// bound outside the loop and then `clone()`d per outer iteration when
-/// the inner for-loop consumes it; rendering the range inline lets
-/// `expressions.rs::render ForIn` emit the bare `start..end` form.
 fn is_trivial(expr: &IrExpr) -> bool {
     matches!(
         &expr.kind,
@@ -428,9 +321,6 @@ fn is_trivial(expr: &IrExpr) -> bool {
     )
 }
 
-/// Heap types whose value can be ALIASED by a bind — the hoist-safety question.
-/// Moved here from the retired wasm-only alias-cow pass (#930): this file is
-/// its only live consumer.
 pub(crate) fn is_heap_aliasable(ty: &almide_lang::types::Ty) -> bool {
     use almide_lang::types::Ty;
     use almide_lang::types::TypeConstructorId;

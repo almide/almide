@@ -1,10 +1,3 @@
-//! #1624: the convention-method UFCS path (`m.put(k)` → `Mem.put(m, k)`)
-//! validates its `mut self` receiver like every other call path. The gap
-//! had two faces: an immutable receiver type-checked (native then died in
-//! rustc E0596 while wasm RAN and mutated the `let` — a leg split, the
-//! #1027 class), and the un-consumed `last_mut_params` fired E032 on the
-//! NEXT call (`println("${...}")` accused of a mut param it never had).
-
 use std::path::Path;
 use std::process::Command;
 

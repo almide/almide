@@ -215,7 +215,6 @@ call:ffi.read
 call:ffi.region
 call:ffi.slice
 call:ffi.write
-call:float.__almd_mono4_from__Float
 call:float.__almd_mono4_from__Float32
 call:float.__almd_mono4_from__Float64
 call:float.__almd_mono4_from__Int
@@ -327,7 +326,6 @@ call:http.set_status
 call:int.__almd_mono12_from_checked__Float
 call:int.__almd_mono12_from_checked__UInt64
 call:int.__almd_mono15_from_saturating__Float
-call:int.__almd_mono4_from__Int
 call:int.__almd_mono4_from__Int16
 call:int.__almd_mono4_from__Int32
 call:int.__almd_mono4_from__Int64
@@ -755,6 +753,7 @@ call:string.to_upper
 call:string.trim
 call:string.trim_end
 call:string.trim_start
+call:toml.parse
 call:uint16.__almd_mono12_from_checked__Float
 call:uint16.__almd_mono13_from_wrapping__Int
 call:uint16.max_value
@@ -818,6 +817,7 @@ call:value.remove_path
 call:value.root
 call:value.set_path
 call:value.string
+call:wasm.surface
 call:zlib.compress
 call:zlib.compress_level
 call:zlib.decompress

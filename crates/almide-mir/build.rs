@@ -1,5 +1,3 @@
-// Run the same conservative scanner used by the verification tests once at
-// compiler build time, rather than once per user compilation.
 #![allow(dead_code)]
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
@@ -14,7 +12,6 @@ include!("src/native_floor_scan.rs");
 include!("src/native_floor_host.rs");
 
 fn main() {
-    // Cargo also tracks the codegen build dependency and its embedded runtime.
     for file in ["build.rs", "src/render_native_str.rs", "src/native_floor_header.rs", "src/native_io_header.rs",
         "src/native_floor_index.rs", "src/native_floor_build.rs", "src/native_floor_scan.rs", "src/native_floor_host.rs", "src/native_floor_cfg.rs"] {
         println!("cargo:rerun-if-changed={file}");
@@ -23,8 +20,6 @@ fn main() {
     let mut out = String::from("{\nlet mut items = HashMap::new();\nlet mut host = std::collections::BTreeMap::new();\n");
     let sorted: BTreeMap<_, _> = index.items.iter().collect();
     for (name, item) in sorted {
-        // Preserve module slices: fs provenance and callers' slice identity
-        // checks must still refer to the embedded source after deserialization.
         let slice = almide_codegen::generated::rust_runtime::RUST_RUNTIME_MODULES.iter()
             .enumerate().find_map(|(i, (_, src))| {
                 let start = item.text.as_ptr() as usize;

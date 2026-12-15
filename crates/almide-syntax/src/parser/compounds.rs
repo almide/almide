@@ -9,10 +9,6 @@ impl Parser {
         let span = Some(self.current_span());
         self.expect(TokenType::If)?;
         self.skip_newlines();
-        // `if let name = scrutinee { then } else { else_ }` — Swift-style implicit
-        // unwrap (the frontend desugars to a Some/Ok match). The scrutinee is parsed
-        // with `parse_or` so a trailing `{` opens the then-block (not a record), the
-        // same trick `match` uses for its subject.
         if self.check(TokenType::Let) {
             self.expect(TokenType::Let)?;
             self.skip_newlines();
@@ -37,14 +33,10 @@ impl Parser {
         self.parse_if_rest(span)
     }
 
-    /// The condition, the branches and the `else` chain after `if`.
     fn parse_if_rest(&mut self, span: Option<crate::ast::Span>) -> Result<Expr, String> {
         let cond = self.parse_expr()?;
         let branch_on_next_line = self.check(TokenType::Newline);
         self.skip_newlines();
-        // `if (c) { a } else { b }` (C / Rust / JS): one error naming `then`,
-        // and the braces parse as the branches — stopping here lost the parse
-        // at `else` and failed the enclosing fn's type as well.
         if self.check(TokenType::LBrace) {
             let diag = self.diag_error(
                 "if requires 'then', not a brace block",
@@ -53,8 +45,6 @@ impl Parser {
             ).with_try("if x > 0 then 1 else 2");
             self.errors.push(diag);
         } else if branch_on_next_line && !self.check(TokenType::Then) {
-            // `if c` with the branch on the next line (Python / Ruby): one
-            // error, and the branch parses as the `then` it means.
             let diag = self.diag_error(
                 "if requires 'then' before its branch",
                 "Write `if cond then a else b`; the branch may go on the next line after `then`.",
@@ -72,16 +62,13 @@ impl Parser {
             self.skip_newlines();
             self.parse_if_branch()?
         } else if let Some(guide) = self.elif_guide() {
-            // `elif` / `elsif` / `elseif` (Python / Ruby / PHP): one error
-            // naming `else if`, and the chain goes on as the `else if` it
-            // means — stopping here lost the parse and the fn's type with it.
             let diag = self.diag_error(guide.message.unwrap_or_default(), guide.hint, "if")
                 .with_try("if x > 0 then 1 else if x < 0 then 2 else 3");
             self.errors.push(diag);
             let elif_span = Some(self.current_span());
             self.advance();
             self.skip_newlines();
-            self.parse_if_rest(elif_span)?
+            self.nested(|p| p.parse_if_rest(elif_span))?
         } else {
             Expr::new(self.next_id(), span.clone(), ExprKind::Unit)
         };
@@ -90,7 +77,6 @@ impl Parser {
         }))
     }
 
-    /// The syntax guide's diagnosis of an `elif` / `elsif` / `elseif` here.
     fn elif_guide(&self) -> Option<super::hints::HintResult> {
         let tok = self.current();
         if tok.token_type != TokenType::Ident || !matches!(tok.value.as_str(), "elif" | "elsif" | "elseif") {
@@ -99,15 +85,6 @@ impl Parser {
         super::hints::syntax_guide::check_rejected_ident(tok.value.as_str())
     }
 
-    /// A `then` / `else` branch: an expression, or — unbraced — any
-    /// assignment a statement takes (#3757). The branch defers to the
-    /// statement parser's own target recognition (`x = v`, and every place
-    /// target `try_parse_place_assign` accepts: `xs[i] = v`, `o.ui.dirty = v`,
-    /// `o.ui.xs[i] = v`) instead of a shorter lookahead of its own, which
-    /// knew only the one-level forms and sent a nested target down the
-    /// expression path to die as "Assignments return Unit". A place prefix
-    /// that turns out not to be assigned (`xs[i]`, `o.f(x)`) backtracks and
-    /// parses as the expression it is.
     fn parse_if_branch(&mut self) -> Result<Expr, String> {
         let named = self.check(TokenType::Ident) || self.check(TokenType::TypeName);
         let place = matches!(
@@ -130,8 +107,6 @@ impl Parser {
         self.skip_newlines();
         let subject = self.parse_block_head(|p| p.parse_or())?;
         self.skip_newlines();
-        // `match x with | p -> e` (OCaml / F#). Named here: "Expected LBrace
-        // (got Ident 'with')" sends the reader to count delimiters.
         if self.check_ident("with") {
             let tok = self.current().clone();
             let diag = self.diag_error(
@@ -168,7 +143,6 @@ impl Parser {
         self.skip_leading_bar();
         self.skip_case_prefix();
         let pattern = self.parse_pattern()?;
-        // #1461: or-pattern alternatives — `a | b | c => body`.
         let pattern = if self.check(TokenType::Pipe) {
             let mut alts = vec![pattern];
             while self.check(TokenType::Pipe) {
@@ -192,10 +166,6 @@ impl Parser {
         Ok(MatchArm { pattern, guard, body, comments: Vec::new() })
     }
 
-    /// `| p => e` (OCaml / Haskell / F#): one error, and the arm parses
-    /// without the leading bar. No pattern starts with `|`, so nothing valid
-    /// is taken away; the alternatives of ONE arm (`a | b => e`) are read
-    /// after its first pattern.
     fn skip_leading_bar(&mut self) {
         if !self.check(TokenType::Pipe) { return; }
         let diag = self.diag_error(
@@ -207,9 +177,6 @@ impl Parser {
         self.advance();
     }
 
-    /// `case p => e` (Scala / Swift): one error, and the arm parses without
-    /// the `case`. A pattern that binds the name `case` (`case => …`) is not
-    /// a prefix and stays.
     fn skip_case_prefix(&mut self) {
         if !self.check_ident("case") { return; }
         let binds_case = self.peek_at(1).is_some_and(|t| matches!(t.token_type,
@@ -224,12 +191,7 @@ impl Parser {
         self.advance();
     }
 
-    /// The arm's `=>`. `->` (Haskell / OCaml / Kotlin) and `:` (Python dicts)
-    /// are one error each, and the arm goes on as `=>` — stopping here lost
-    /// the parse and failed the fn's type too.
     fn expect_arm_arrow(&mut self) -> Result<(), String> {
-        // `head :: tail` (a Haskell / OCaml cons pattern) is its own hint,
-        // not an arm arrow.
         let cons = self.peek_at(1).is_some_and(|t| t.token_type == TokenType::Colon);
         let got = match self.current().token_type {
             TokenType::Arrow => "->",
@@ -300,7 +262,6 @@ impl Parser {
             return self.parse_fan_record_fields(span, open);
         }
         while !self.check(TokenType::RBrace) && !self.check(TokenType::EOF) {
-            // fan blocks only allow expressions — reject statements
             let tok = self.current().clone();
             match tok.token_type {
                 TokenType::Let | TokenType::Var => {
@@ -314,8 +275,6 @@ impl Parser {
             let expr = self.parse_expr()?;
             exprs.push(expr);
             self.skip_newlines();
-            // Same separator rule as every fan arm block: `,`/newline between
-            // parallel siblings; `;` is a targeted error (it means sequencing).
             if self.check(TokenType::Semicolon) {
                 return Err(self.fan_arm_semicolon_error("fan block"));
             }
@@ -334,18 +293,11 @@ impl Parser {
         }))
     }
 
-    /// `name:` — a record field head (the field name may be a soft keyword,
-    /// as in the record literal: `{ ok: … }`).
     fn at_record_field_head(&self) -> bool {
         (self.check(TokenType::Ident) || self.is_soft_keyword_name())
             && self.peek_at(1).map(|t| &t.token_type) == Some(&TokenType::Colon)
     }
 
-    /// The record form `fan { name: expr, … }` (#1388), entered after `{` when
-    /// the first arm is a field head. Every arm must be a field — the form is
-    /// the record literal's, minus punning (`fan { x }` is the one-arm tuple
-    /// form) — and a name may appear once. Same separators and statement ban
-    /// as the tuple form.
     fn parse_fan_record_fields(&mut self, span: Option<Span>, open: crate::lexer::Token) -> Result<Expr, String> {
         let mut exprs = Vec::new();
         let mut names: Vec<crate::intern::Sym> = Vec::new();

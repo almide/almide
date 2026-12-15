@@ -1,3 +1,4 @@
+// @module(description = "64-bit signed integer conversions", effects = "pure")
 /// Decimal digits, with - when negative.
 fn to_string(x: Int64) -> String = int.to_string(int.__from_int64(x))
 

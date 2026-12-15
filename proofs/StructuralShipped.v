@@ -581,6 +581,11 @@ Fixpoint sadecode_go (fuel : nat) (bs : list Z)
                 (AStore (if off =? 0 then a else AAdd a (AC off)) v :: acc) ro | _ :: _ => None end)
           | _ => None
           end
+      | 65 :: 0 :: 40 :: 2 :: 12 :: 33 :: 7 :: _ =>
+          match stk, sldecode_go f bs [] [] (a_heap ro) with
+          | [], Some (ss, [], 5, r2, hs) => Some (rev (SLTake ss :: acc), 5 :: r2, with_heap ro hs)
+          | _, _ => None
+          end
       | 65 :: r =>
           match sleb_dec r with
           | Some (z, r') => sadecode_go f r' (AC z :: stk) acc ro
@@ -675,7 +680,7 @@ Proof. reflexivity. Qed.
    StructuralDecode.v's decoder fixes, and the probe address. *)
 Theorem alloc_bytes_sadecode :
   sadecode alloc_bytes
-  = Some (alloc_body 48, mkARoles [1;1;1;1] [6;6;6] [2;2;2] [] [0;0;0]).
+  = Some (alloc_body 48, mkARoles [1;1;1;1;1;1] [6;6;6] [2;2;2] [] [0;0;0]).
 Proof. reflexivity. Qed.
 
 (* `$alloc` around its three dies and its bump frontier's global: the
@@ -694,7 +699,18 @@ Definition alloc_form (d : list Z) (h : Z) : list Z :=
        32;4;65;16;32;2;65;48;107;65;2;118;116;65;12;107;54;2;8;
        32;4;15;11;
      65;28;32;3;65;1;107;103;107;33;2;
-     65;16;32;2;116;33;3;5;
+     65;16;32;2;116;33;3;
+     65;0;40;2;12;33;7;2;64;3;64;32;7;65;0;71;32;7;
+     40;2;4;32;3;73;113;69;13;1;32;6;33;5;32;7;33;6;
+     32;7;40;2;12;33;7;12;0;11;11;32;7;65;0;71;4;64;
+     32;7;40;2;4;33;8;32;8;32;3;107;65;128;128;4;79;4;
+     64;32;7;32;3;106;33;9;32;9;65;0;54;2;0;32;9;32;
+     8;32;3;107;54;2;4;32;9;32;7;40;2;12;54;2;12;32;
+     6;32;9;54;2;12;32;3;33;8;5;32;6;32;7;40;2;12;
+     54;2;12;11;32;7;65;1;54;2;0;32;7;32;0;54;2;4;
+     32;7;32;8;65;12;107;54;2;8;32;7;15;11;32;6;32;6;
+     40;2;4;106;35;h;70;4;64;32;5;65;0;54;2;12;32;6;
+     36;h;11;5;
      65;0;40;2;12;33;7;2;64;3;64;32;7;65;0;71;32;7;
      40;2;4;32;3;73;113;69;13;1;32;6;33;5;32;7;33;6;
      32;7;40;2;12;33;7;12;0;11;11;32;7;65;0;71;4;64;
@@ -738,13 +754,13 @@ Proof. reflexivity. Qed.
 Theorem alloc_emitted_decodes_at_1024 : forall fe fx h,
   sadecode (alloc_form (die_emitted [128;8] fe fx) h)
   = Some (alloc_body 48,
-          mkARoles [h;h;h;h] [fe;fe;fe] [fx;fx;fx] [] [1024;1024;1024]).
+          mkARoles [h;h;h;h;h;h] [fe;fe;fe] [fx;fx;fx] [] [1024;1024;1024]).
 Proof. intros fe fx h. reflexivity. Qed.
 
 Theorem alloc_shipped_decodes_at_1024 : forall fe fx px h,
   sadecode (alloc_form (die_shipped [128;8] fe fx px) h)
   = Some (alloc_body 48,
-          mkARoles [h;h;h;h] [fe;fe;fe] [fx;fx;fx] [px;px;px] [1024;1024;1024]).
+          mkARoles [h;h;h;h;h;h] [fe;fe;fe] [fx;fx;fx] [px;px;px] [1024;1024;1024]).
 Proof. intros fe fx px h. reflexivity. Qed.
 
 (* The first decoder, on a body whose message is not at 0: it reads it now
@@ -815,7 +831,7 @@ Proof. reflexivity. Qed.
 
 Theorem alloc_shipped_verdict :
   alloc_verdict 1 (alloc_form (die_shipped [128;8] 7 1 1) 0)
-  = Some (alloc_body 48, [0;0;0;0], true).
+  = Some (alloc_body 48, [0;0;0;0;0;0], true).
 Proof. reflexivity. Qed.
 
 (* Indices of two bytes, as larger modules ship them: `$dec_flat` freeing
@@ -835,7 +851,7 @@ Proof. reflexivity. Qed.
 Theorem alloc_with_a_wide_callee_verdict :
   alloc_verdict 1
     (alloc_form [65;240;2;16;3;65;1;16;195;1;65;1;16;1;0] 1)
-  = Some (alloc_body 48, [1;1;1;1], true).
+  = Some (alloc_body 48, [1;1;1;1;1;1], true).
 Proof. reflexivity. Qed.
 
 (* Controls: what the shipped-form decoders still refuse. A changed

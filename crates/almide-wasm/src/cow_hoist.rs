@@ -1,142 +1,25 @@
-//! #2150: the copy-on-write JUDGE an element store runs (`xs[i] = v` →
-//! `call $cow(xs)`) is idempotent while nothing can share the list, so a
-//! loop that only reads and writes a list's ELEMENTS runs it once per loop
-//! entry instead of once per store.
-//!
-//! The judge returns its argument when the block is uniquely held (or not
-//! heap-counted), and otherwise copies it, releases one source reference and
-//! returns the fresh, uniquely-held copy. Either way the list is uniquely
-//! held afterwards, and the ONLY way to make it shared again is to hand its
-//! handle to something: a `Var` read of the list as a value (a bind, an
-//! argument, a return, a capture), a rebinding, an explicit `RcInc`, or a
-//! peephole list statement that takes the handle. An element READ (`xs[j]`)
-//! or an element STORE does neither. So when the scan below proves that,
-//! inside the loop (condition + body), the list is reached ONLY as the object
-//! of `xs[j]` and the target of `xs[i] = v`, the first store's judge result
-//! holds for every later store of that loop entry.
-//!
-//! The emitted shape is a per-loop-entry flag: cleared before the loop, and
-//! each store runs `if !flag { xs = cow(xs); flag = 1 }` — a register test in
-//! place of a call, a global compare and a load of the reference count.
-//! fft's butterfly loop stores four times per iteration; per-store judging
-//! was the bulk of its wasm/native gap (4.5x on the butterfly phase alone).
-//!
-//! The flag is not hoisted to an unconditional judge before the loop: a loop
-//! that never stores would then copy a shared list it never writes, which is
-//! an allocation the program did not have (the alloc ledgers may only go
-//! down).
-//!
-//! THE PRE-JUDGE (#2980). The flag still leaves the judge's CALL inside the
-//! loop body, cold but present: Cranelift has to keep every value live across
-//! a call site that clobbers the caller-saved registers, and fft's butterfly
-//! paid 2.4x for four never-taken `if !flag { call }` arms (measured by
-//! deleting them from the emitted module: 60 -> 25 ms, native 20). So a
-//! counting `for` loop whose body CERTAINLY stores into the list on its first
-//! iteration — the store is a top-level statement and nothing before it (or
-//! in it) can leave the body: no break / continue / `!` / guard / tail call —
-//! judges once in the loop's PREHEADER, guarded by "the range is non-empty",
-//! and its stores emit no judge at all. That moves the one judge the first
-//! store would have run to just before the iteration it runs in: the same
-//! copy, or none, on every run that does not abort, so the alloc ledgers do
-//! not move. Reads before that first store see the same contents either way.
-//!
-//! THE `while` PRE-JUDGE (#3345). A `while` loop has no range to test, so
-//! its preheader guard is the loop CONDITION itself, evaluated once more —
-//! allowed only for an INERT condition ([`inert_cond`]): scalar variables,
-//! literals, non-trapping scalar arithmetic and comparisons. Such a
-//! condition has no effect, cannot trap, allocates nothing, charges no meter
-//! and reads only scalar locals, so the extra evaluation is unobservable and
-//! returns exactly what the loop's first check returns (nothing runs between
-//! them but the judge, which touches only the list). The unrolled fast lane
-//! (unroll.rs) enters its body only under `i < LIT-(K-1)`, which implies the
-//! condition, so it too runs after the judge. fannkuchredux's flip loop
-//! (`while lo < hi { let t = perm[lo]; perm[lo] = perm[hi]; perm[hi] = t; … }`)
-//! kept a cold judge call in its hottest loop without this.
-//!
-//! BYTE BUFFERS (#3345 on `Bytes`). The same argument holds for a `Bytes`
-//! local, whose in-place scalar stores are `b[i] = v` and the typed writers
-//! (`bytes.__set_*(b, pos, x)`, what `bytes.put_*` is once its checked
-//! wrapper is inlined: `if room then bytes.__set_*(b, ..) else
-//! out_of_range(.., b, ..)`). None of them changes which block `b` names
-//! once it is uniquely held, so the flag and the pre-judge apply as they do
-//! to a list. The byte scan ([`byte_only_writes`]) differs from the list
-//! scan in what it lets a loop do with the buffer besides storing:
-//!
-//! - `bytes.len(b)`, the room test and the scalar position reads take the
-//!   buffer by borrow and answer a scalar (`bytes_rw::is_scalar_buffer_read`),
-//!   so they share nothing;
-//! - a call control does not come back from (`panic`, `process.exit`, a fn
-//!   whose every path ends in one — diverge.rs) may be handed the buffer: no
-//!   store runs after it. Its operands must be inert (variables, literals,
-//!   scalar arithmetic), so nothing stores between the buffer's read and the
-//!   call either. This is the checked writer's out-of-range arm.
-//!
-//! - the WINDOW stores (a fn declared `@writes_within` its receiver: a copy
-//!   into it, a copy inside it, a fill; `bytes_rw::is_window_store`) write the
-//!   block their receiver holds once the judge made it unique, exactly as a
-//!   scalar store does, and a buffer a fn is declared to `@reads_only` (a
-//!   window copy's source) is only borrowed (`bytes_rw::borrows_buffer`). A
-//!   decoder's loop is these two and nothing else.
-//!
-//! Lists keep their own scan, unchanged, so no list loop's bytes move.
-//!
-//! THE FRAME PRE-JUDGE (#5013). A fn that writes a `mut` parameter in a
-//! straight line — a header's three fields and a window copy, say — judged
-//! it at every one of those stores, on every call. The loop argument holds
-//! for the whole frame: when the body reaches the parameter ONLY through its
-//! in-place stores, the borrowing reads and the reads its value leaves the
-//! frame through ([`exit_reads`]: the result leaves and the `guard` exits,
-//! after which no store of this frame runs), the first store's judge result
-//! holds until the frame ends. And when the body's own statement list
-//! certainly stores before anything can leave it ([`first_iteration_stores`]
-//! over the body), that one judge runs at the frame's ENTRY and no store
-//! emits one — the same copy, or none, on every run that does not abort. It
-//! applies only where it removes a judge: two store sites or more.
-//!
-//! WHAT THE SCAN REFUSES, conservatively: every candidate when the loop holds
-//! a lambda, a closure, a fan, an iterator chain or an inline-Rust node (each
-//! can reach variables by id rather than through a `Var` read); a candidate
-//! the loop binds, assigns, RC-adjusts, or hands to a map/field/peephole
-//! statement; a list read through a cell or held in a global (the emitter
-//! side, below).
-
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
 
-// #3345's other loop-body companions (file budget of lib.rs): repeated
-// bounds checks dropped, and the per-loop payload pointer.
 #[path = "bounds_facts.rs"]
 mod bounds_facts;
 #[path = "payload_ptr.rs"]
 pub(crate) mod payload_ptr;
 
-/// At most this many flags per loop, and only while the i32 hold pool keeps
-/// this much headroom for the body — a flag must never be what pushes a body
-/// into the `hold-depth-i32` wall.
 const MAX_FLAGS_PER_LOOP: usize = 2;
 const HOLD_HEADROOM: u32 = crate::emitter::HOLD_I32_POOL / 2;
 
-/// Does control come back from a call to this target? (`false` = it does.)
 pub(crate) type NeverReturns<'a> = &'a dyn Fn(&CallTarget) -> bool;
 
 #[derive(Default)]
 struct Scan<'a> {
-    /// Targets of `v[i] = …` — the candidates.
     written: BTreeSet<VarId>,
-    /// How many store sites each candidate has.
     sites: BTreeMap<VarId, usize>,
-    /// `Var` reads (by address) that are not escapes: the frame scan's exit
-    /// reads ([`exit_reads`]). Empty for a loop.
     exits: HashSet<usize>,
-    /// Vars the loop reaches as a value, rebinds, or RC-adjusts.
     escaped: BTreeSet<VarId>,
-    /// A node that can reach a variable without a `Var` read.
     opaque: bool,
-    /// The byte scan (module header): `Some` also reads the typed in-place
-    /// stores as stores and lets the borrowing reads and a never-returning
-    /// call go by. `None` is the list scan, as it always was.
     bytes: Option<NeverReturns<'a>>,
 }
 
@@ -150,7 +33,6 @@ impl Scan<'_> {
         *self.sites.entry(v).or_default() += 1;
     }
 
-    /// The byte scan's own reading of a call; `true` = handled, do not walk.
     fn byte_call(&mut self, target: &CallTarget, args: &[IrExpr]) -> bool {
         let Some(never_returns) = self.bytes else { return false };
         if let (CallTarget::Module { module, func, .. }, Some(IrExprKind::Var { id })) =
@@ -163,8 +45,6 @@ impl Scan<'_> {
                     self.store(*id);
                 }
                 for (k, a) in args.iter().enumerate().skip(1) {
-                    // A buffer the op only borrows (a window copy's source)
-                    // is read, not shared.
                     let lent = matches!(a.kind, IrExprKind::Var { .. }) && crate::bytes_rw::borrows_buffer(m, f, k);
                     if !lent {
                         self.visit_expr(a);
@@ -177,8 +57,6 @@ impl Scan<'_> {
     }
 }
 
-/// An operand that runs nothing: a variable, a literal, or inert scalar
-/// arithmetic ([`inert_cond`]).
 fn inert_operand(e: &IrExpr) -> bool {
     matches!(e.kind, IrExprKind::Var { .. } | IrExprKind::LitStr { .. }) || inert_cond(e)
 }
@@ -204,7 +82,6 @@ impl IrVisitor for Scan<'_> {
             return;
         }
         match &expr.kind {
-            // An element read shares nothing: walk the index only.
             IrExprKind::IndexAccess { object, index } if matches!(object.kind, IrExprKind::Var { .. }) => {
                 self.visit_expr(index);
                 return;
@@ -250,8 +127,6 @@ impl IrVisitor for Scan<'_> {
     }
 }
 
-/// A node that can leave the loop body before the statements after it run
-/// (an abort ends the run, so it is not one: no later state is observable).
 #[derive(Default)]
 struct Exits(bool);
 
@@ -264,7 +139,6 @@ impl IrVisitor for Exits {
                 | IrExprKind::Try { .. }
                 | IrExprKind::Unwrap { .. }
                 | IrExprKind::TailCall { .. }
-                // #3463: a fan block's err returns from a non-main frame.
                 | IrExprKind::Fan { .. }
         ) {
             self.0 = true;
@@ -282,10 +156,6 @@ impl IrVisitor for Exits {
     }
 }
 
-/// The lists every iteration of this body stores into before anything can
-/// leave it: top-level `v[i] = x` statements up to the first statement that
-/// might exit (that statement's own store is not certain, so it stops the
-/// scan before counting). VarId order, for deterministic bytes.
 pub(crate) fn first_iteration_stores(body: &[IrStmt], never_returns: NeverReturns<'_>) -> Vec<VarId> {
     let mut out = BTreeSet::new();
     for st in body {
@@ -305,11 +175,6 @@ pub(crate) fn first_iteration_stores(body: &[IrStmt], never_returns: NeverReturn
     out.into_iter().collect()
 }
 
-/// The byte buffer this statement certainly stores into, on every run that
-/// goes on: a typed in-place store or a window store on a bare variable (its
-/// judge runs before its own room test, so it always runs), or the checked writer's `if room
-/// then <that store> else <a call control does not come back from>` — under
-/// the argument binds the inliner may put in front of it.
 fn certain_byte_store(e: &IrExpr, never_returns: NeverReturns<'_>) -> Option<VarId> {
     match &e.kind {
         IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
@@ -343,10 +208,6 @@ fn certain_byte_store(e: &IrExpr, never_returns: NeverReturns<'_>) -> Option<Var
     }
 }
 
-/// A loop condition the `while` pre-judge may evaluate one extra time: no
-/// effect, no trap, no allocation, no call — scalar `Var`s and literals
-/// under wrapping `+ - *` and comparisons (`and`/`or` short-circuit into
-/// control flow, `/` and `%` can trap: both refused).
 pub(crate) fn inert_cond(e: &IrExpr) -> bool {
     use almide_ir::BinOp as B;
     let scalar = matches!(e.ty, almide_types::types::Ty::Int | almide_types::types::Ty::Float | almide_types::types::Ty::Bool);
@@ -366,8 +227,6 @@ pub(crate) fn inert_cond(e: &IrExpr) -> bool {
         }
 }
 
-/// The lists a loop (its condition and body) stores into and otherwise
-/// reaches only through element reads, in VarId order (deterministic bytes).
 pub(crate) fn element_only_writes(cond: Option<&IrExpr>, body: &[IrStmt]) -> Vec<VarId> {
     let mut scan = Scan::default();
     if let Some(c) = cond {
@@ -382,8 +241,6 @@ pub(crate) fn element_only_writes(cond: Option<&IrExpr>, body: &[IrStmt]) -> Vec
     scan.written.difference(&scan.escaped).copied().collect()
 }
 
-/// The byte buffers a loop (its condition and body) stores into in place and
-/// otherwise only borrows (module header), in VarId order.
 pub(crate) fn byte_only_writes(
     cond: Option<&IrExpr>,
     body: &[IrStmt],
@@ -413,8 +270,6 @@ pub(crate) fn exit_leaves(e: &IrExpr, out: &mut HashSet<usize>) {
             exit_leaves(else_, out);
         }
         IrExprKind::Match { arms, .. } => arms.iter().for_each(|a| exit_leaves(&a.body, out)),
-        // A half is an exit only when nothing is evaluated after it: in
-        // `(p, { p[0] = 1; 2 })` the store runs with `p` already shared.
         IrExprKind::Tuple { elements } => {
             elements.iter().rev().take_while(|x| matches!(x.kind, IrExprKind::Var { .. })).for_each(|x| exit_leaves(x, out));
         }
@@ -422,10 +277,6 @@ pub(crate) fn exit_leaves(e: &IrExpr, out: &mut HashSet<usize>) {
     }
 }
 
-/// The reads a frame's value leaves through: a variable at a result leaf of
-/// the body (its tail, the arms of a tail `if` / `match`, the trailing
-/// variable halves of a tail tuple) or of a `guard`'s exit value. The frame ends with that read, so no
-/// store of this frame runs after it. A lambda's guards are the lambda's.
 fn exit_reads(body: &IrExpr) -> HashSet<usize> {
     use exit_leaves as leaf;
     struct Guards(HashSet<usize>);
@@ -448,12 +299,6 @@ fn exit_reads(body: &IrExpr) -> HashSet<usize> {
     guards.0
 }
 
-/// [`first_iteration_stores`] for a FRAME. The move-mode forms hold the
-/// fn's own statements in a value block (`{ let r = { … }; (r, p) }`,
-/// `{ { … }; p }`), whose statements run in order as part of the statement
-/// that holds them, so the walk goes through such a block and then through
-/// its value. `false`: something before the end may leave the frame, and the
-/// stores collected so far are the certain ones.
 fn frame_certain_stores(stmts: &[IrStmt], never_returns: NeverReturns<'_>, out: &mut BTreeSet<VarId>) -> bool {
     for st in stmts {
         let held = match &st.kind {
@@ -491,10 +336,6 @@ fn frame_certain_stores(stmts: &[IrStmt], never_returns: NeverReturns<'_>, out: 
     true
 }
 
-/// The buffers a whole frame stores into in place at two sites or more and
-/// otherwise only borrows or hands back (module header, the frame
-/// pre-judge), in VarId order. One scan for lists and byte buffers: the byte
-/// scan's extra allowances are byte ops, which no list reaches.
 pub(crate) fn frame_only_writes(body: &IrExpr, never_returns: NeverReturns<'_>) -> Vec<VarId> {
     let mut scan = Scan { bytes: Some(never_returns), exits: exit_reads(body), ..Scan::default() };
     scan.visit_expr(body);
@@ -522,9 +363,6 @@ impl IrVisitor for Reaching<'_, '_> {
 }
 
 impl crate::emitter::Emitter<'_> {
-    /// The frame pre-judge (module header, #5013): judge each `mut` param
-    /// the body certainly stores into, and reaches no other way, once at
-    /// entry — and mark it so its stores skip the judge for the whole frame.
     pub(crate) fn prejudge_frame_stores(&mut self, body: &IrExpr) {
         let IrExprKind::Block { stmts, .. } = &body.kind else { return };
         let mut certain = BTreeSet::new();
@@ -548,16 +386,12 @@ impl crate::emitter::Emitter<'_> {
         self.table.infos.iter().find(|i| i.wasm_index == own).is_some_and(|i| i.param_mut.contains(&true) && i.param_mut == i.param_mut_decl)
     }
 
-    /// Clear one judged-flag per element-only list of this loop, before the
-    /// loop. Returns the vars it added, for `drop_cow_flags`.
     pub(crate) fn hoist_cow_flags(
         &mut self,
         cond: Option<&IrExpr>,
         body: &[IrStmt],
     ) -> Result<Vec<VarId>, crate::EmitError> {
         let mut added = Vec::new();
-        // Lists first, by their own scan, so a list loop's flags are the
-        // ones it always had; byte buffers take what room is left.
         let lists = element_only_writes(cond, body);
         let bytes = byte_only_writes(cond, body, &|t| self.never_returns(t));
         for (v, is_bytes) in lists.into_iter().map(|v| (v, false)).chain(bytes.into_iter().map(|v| (v, true))) {
@@ -565,15 +399,15 @@ impl crate::emitter::Emitter<'_> {
                 break;
             }
             if self.cow_flags.contains_key(&v) || self.cells.contains(&v) {
-                continue; // an enclosing loop's flag already covers it / a cell
+                continue;
             }
             if self.rc_frame_params.contains(&self.locals.get(&v).map_or(u32::MAX, |l| l.0)) && self.cow_prejudged.contains(&v) {
-                continue; // the frame's entry judged it (the frame pre-judge)
+                continue;
             }
             let admitted = match self.locals.get(&v) {
                 Some(&(_, crate::SliceTy::List(_))) => !is_bytes,
                 Some(&(_, ty)) => is_bytes && ty == crate::bytes::BYTES,
-                None => false, // a global
+                None => false,
             };
             if !admitted {
                 continue;
@@ -586,10 +420,6 @@ impl crate::emitter::Emitter<'_> {
         Ok(added)
     }
 
-    /// Control does not come back from a call to `t`: the builtin aborts, or
-    /// a program fn whose every path ends in one (diverge.rs) — except a
-    /// callee answering a Result block, which comes back with an err a `!`
-    /// inside it propagated (`witness_diverged` draws the same line).
     pub(crate) fn never_returns(&self, t: &CallTarget) -> bool {
         if crate::emitter::diverge::is_diverging_call(t) {
             return true;
@@ -605,19 +435,10 @@ impl crate::emitter::Emitter<'_> {
         })
     }
 
-    /// Is a judge of local `v` hoisted out of the store being emitted — by a
-    /// flag of an enclosing loop, or by that loop's pre-judge?
     pub(crate) fn cow_hoisted(&self, v: VarId) -> bool {
         self.cow_prejudged.contains(&v) || self.cow_flags.contains_key(&v)
     }
 
-    /// The pre-judge (module header, #2980; `while`, #3345): judge each list
-    /// its body certainly stores into on the first iteration once, before
-    /// the loop, when `emit_runs` (which pushes an i32: the loop runs at
-    /// least once) holds — and mark it so the loop's stores skip the judge.
-    /// An enclosing loop's flag is honoured and set, so that loop's other
-    /// stores stay consistent. Returns the vars it marked, for
-    /// `drop_prejudged`.
     pub(crate) fn prejudge_first_stores(
         &mut self,
         cond: Option<&IrExpr>,
@@ -696,14 +517,12 @@ impl crate::emitter::Emitter<'_> {
         self.witness_mut_rebind(id, true);
     }
 
-    /// Unmark one loop's pre-judged lists.
     pub(crate) fn drop_prejudged(&mut self, added: Vec<VarId>) {
         for v in added {
             self.cow_prejudged.remove(&v);
         }
     }
 
-    /// Release one loop's flags, innermost hold first.
     pub(crate) fn drop_cow_flags(&mut self, added: Vec<VarId>) {
         for v in added.into_iter().rev() {
             self.cow_flags.remove(&v);
@@ -711,7 +530,6 @@ impl crate::emitter::Emitter<'_> {
         }
     }
 
-    /// The judged-flag of `v`, when an enclosing loop hoisted one.
     pub(crate) fn cow_flag_of(&self, v: VarId) -> Option<u32> {
         self.cow_flags.get(&v).copied()
     }

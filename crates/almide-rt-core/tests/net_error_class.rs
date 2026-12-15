@@ -1,8 +1,3 @@
-//! The tcp error classifier answers the `wasi:sockets` case the stock WASI
-//! 0.3 host answers for the same failure (wasmtime-wasi 47
-//! `p3/sockets/conv.rs`), so a failure reads the same on every leg. One row
-//! per `ErrorKind` the host's table names, plus the kinds a socket call
-//! produces that it reaches through the errno instead.
 use almide_rt_core::net_core::{net_class_text, net_classify, net_io_error_text, NetErrorClass as C};
 use std::io::{Error, ErrorKind as K};
 
@@ -36,7 +31,6 @@ fn every_kind_the_host_names_maps_to_its_case() {
 #[cfg(unix)]
 #[test]
 fn errnos_without_a_kind_classify_as_the_host_does() {
-    // EISCONN and EAFNOSUPPORT carry no ErrorKind of their own.
     #[cfg(target_os = "linux")]
     let (eisconn, eafnosupport) = (106, 97);
     #[cfg(target_vendor = "apple")]
@@ -46,7 +40,6 @@ fn errnos_without_a_kind_classify_as_the_host_does() {
         assert_eq!(net_classify(&Error::from_raw_os_error(eisconn)), C::InvalidState);
         assert_eq!(net_classify(&Error::from_raw_os_error(eafnosupport)), C::NotSupported);
     }
-    // An errno std maps to a kind follows the kind: ECONNREFUSED.
     #[cfg(target_os = "linux")]
     let econnrefused = 111;
     #[cfg(target_vendor = "apple")]

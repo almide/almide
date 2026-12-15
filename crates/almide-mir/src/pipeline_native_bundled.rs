@@ -1,9 +1,3 @@
-//! Link reached primary stdlib bodies into the native proof pipeline.
-//!
-//! These are ordinary checked Almide functions, not additions to the trusted
-//! native runtime floor. Keep module calls through monomorphization, then
-//! unify VarIds and namespace definitions before the shared MIR preparation.
-
 use super::{LowerError, Checker};
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrVisitor, IrMutVisitor};
 use almide_lang::{ast::{Decl, Program}, intern::sym};
@@ -12,9 +6,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 #[path = "native_global_aliases.rs"]
 mod global_aliases;
 
-/// Use the shared, typed list-pattern expansion before MIR ownership lowering.
-/// User functions and linked stdlib bodies must see the same length guards,
-/// element bindings and rest slices, including heap element types.
 pub(super) fn lower_list_patterns(ir: IrProgram) -> IrProgram {
     use almide_codegen::pass::NanoPass;
     almide_codegen::pass_list_pattern::ListPatternLoweringPass
@@ -84,9 +75,6 @@ fn errors_since(checker: &Checker, start: usize, module: &str) -> Result<(), Low
 }
 
 fn lower_module(checker: &mut Checker, name: &str, mut program: Program) -> Result<almide_ir::IrModule, LowerError> {
-    // A primary stdlib source may qualify calls through its own public
-    // module name without importing itself. Give checking and lowering the
-    // same explicit scope; no diagnostic is discarded for being bundled.
     if !program.imports.iter().any(|d| matches!(d, Decl::Import { path, alias: None, .. }
         if path.len() == 1 && path[0].as_str() == name)) {
         program.imports.push(Decl::Import { path: vec![sym(name)], names: None, alias: None, span: None });
@@ -112,9 +100,6 @@ fn lower_module(checker: &mut Checker, name: &str, mut program: Program) -> Resu
     Ok(module)
 }
 
-/// Load only bodies demanded by typed calls. A growing demand rechecks that
-/// module from its source; dependencies discovered in its IR join the next
-/// round. Intrinsics stay declared for checking, but never become proof bodies.
 fn load(ir: &mut IrProgram, checker: &mut Checker, extra: &Demands) -> Result<(), LowerError> {
     let mut loaded: BTreeMap<String, HashSet<String>> = ir.modules.iter().map(|m| (
         m.name.to_string(), m.functions.iter().map(|f| f.name.to_string()).collect(),
@@ -143,8 +128,6 @@ fn load(ir: &mut IrProgram, checker: &mut Checker, extra: &Demands) -> Result<()
             if !sources.contains_key(&name) {
                 let src = almide_lang::stdlib_info::bundled_source(&name)
                     .ok_or_else(|| LowerError::at(demands.1.get(&name).copied().flatten(), format!("native: missing module {name}")))?;
-                // The recovery parser may return a partial AST. Reject every
-                // diagnostic just as for user source, before reach pruning.
                 sources.insert(name.clone(), super::parse_or_wall(src)?);
             }
             let source = &sources[&name];
@@ -169,11 +152,6 @@ fn load(ir: &mut IrProgram, checker: &mut Checker, extra: &Demands) -> Result<()
     }
 }
 
-/// Specialization can reveal a protocol implementation not named before
-/// mono (`T.__int_exact` becomes `float.__int_exact`). Discover those calls
-/// on the linked copy, load their checked source into the pre-link IR, and
-/// replay the canonical driver. Never optimize an already optimized body a
-/// second time, and never replace a specialized function with its template.
 pub(super) fn link(ir: &mut IrProgram, checker: &mut Checker) -> Result<(), LowerError> {
     let mut extra = Demands::default();
     loop {
@@ -206,9 +184,6 @@ pub(super) fn link(ir: &mut IrProgram, checker: &mut Checker) -> Result<(), Lowe
     }
 }
 
-/// Loading a primary module registers explicit convention methods that the
-/// initial surface-only environment did not yet know. Supply those facts to
-/// the shared post-monomorphization renderer rule before specializing calls.
 fn refresh_declared_reprs(ir: &mut IrProgram, checker: &Checker) {
     use almide_frontend::canonicalize::registration::{declared_convention_key, convention_emit_key};
     for &name in ir.declared_reprs.shapes.keys() {
@@ -223,21 +198,10 @@ fn refresh_declared_reprs(ir: &mut IrProgram, checker: &Checker) {
     }
 }
 
-/// Native runtime mutators need an owned local, never a mutable reference to
-/// the caller's borrowed parameter. Bind a real copy before any branch and
-/// leave the existing move-mode return/write-back and MIR ownership checks
-/// to account for it. The move-parameter pass may transfer ownership instead
-/// when every call site can prove that transfer.
-/// The same explicit write-back convention serves user and linked bodies.
-/// Call sites and signatures change together before MIR ownership lowering.
 pub(super) fn prepare_mutable_values(ir: &mut IrProgram) {
     crate::native_foreign::prepare_mutable(ir);
-    // The in-out fns (`crate::native_inout`) keep their signatures; the
-    // move-mode rewrite takes the rest.
-    // The `mut`-place operand hoist reads `mutated_params`, which the
-    // selection clears: run it first (it is idempotent; the rewrite runs it
-    // again).
     almide_ir::call_writes::hoist_operands_before_mut_places(ir);
+    snapshot_matched_vars(ir);
     crate::native_inout::select(ir);
     almide_ir::mut_param::lower_mut_params_move_mode(ir);
     crate::native_propagation::expand(ir);
@@ -263,7 +227,6 @@ pub(super) fn own_written_params(ir: &mut IrProgram) {
         fn visit_expr(&mut self, e: &IrExpr) {
             if let IrExprKind::Call { target: CallTarget::Named { name }, args, .. } = &e.kind {
                 self.3.insert(*name);
-                // A var lent to an in-out param is written through it.
                 for (k, a) in args.iter().enumerate() {
                     if crate::native_inout::is_inout_position(name.as_str(), k) {
                         if let Some(v) = almide_ir::mut_args::place_root(a) { self.0.insert(v); }
@@ -288,10 +251,7 @@ pub(super) fn own_written_params(ir: &mut IrProgram) {
         let mut bindings = Vec::new();
         let inout = crate::native_inout::positions(f.name.as_str()).unwrap_or_default();
         for (k, p) in f.params.iter_mut().enumerate() {
-            // An in-out param is the body's own slot (`crate::native_inout`).
             if inout.contains(&k) { continue; }
-            // The self-tail-call rewrite already creates owned carry slots.
-            // Renaming its reassigned parameter first hides that recurrence.
             let assigned_local = writes.1.contains(&p.var) && !writes.3.contains(&f.name);
             let runtime_mutated_heap = (writes.0.contains(&p.var) || assigned_local)
                 && crate::lower::is_heap_ty(&p.ty);
@@ -318,10 +278,6 @@ pub(super) fn own_written_params(ir: &mut IrProgram) {
     }
 }
 
-/// Snapshot a read that aliases a runtime mutator's place before taking the
-/// mutable borrow. These are IR bindings, so the real MIR Dup and release
-/// appear in ownership witnesses. Evaluate all non-place operands in their
-/// source order, then resolve the current mut places (C-132 / C-258).
 pub(super) fn snapshot_mut_reads(ir: &mut IrProgram) {
     use almide_ir::{IrStmt, IrStmtKind, Mutability, VarTable};
     struct Snapshot<'a>(&'a mut VarTable);
@@ -358,6 +314,7 @@ pub(super) fn snapshot_mut_reads(ir: &mut IrProgram) {
 }
 
 include!("pipeline_native_loop_snapshots.rs");
+include!("pipeline_native_match_snapshots.rs");
 
 struct Resolve<'a> {
     bodies: &'a HashMap<String, HashSet<String>>,
@@ -365,18 +322,12 @@ struct Resolve<'a> {
     identities: &'a HashMap<String, String>,
     root_functions: &'a HashSet<String>,
     owner: Option<&'a str>,
-    /// Each minted call symbol with the module fn it names
-    /// (`CodegenAnnotations::minted_call_symbols`): the fan pass asks that
-    /// fn's declaration (`@ordered`), never the symbol's spelling (#4893).
     minted: std::cell::RefCell<Vec<(almide_base::intern::Sym, (almide_base::intern::Sym, almide_base::intern::Sym))>>,
 }
 
 impl Resolve<'_> {
     fn qualified(&self, m: &str, f: &str) -> Option<String> {
         let names = self.bodies.get(m)?;
-        // Generated conventions use the canonical qualified type name even
-        // inside their owning module (reprlib.Pt.repr); explicit methods use
-        // the local spelling. Preserve the actual definition when mangling.
         let canonical = format!("{m}.{f}");
         let defined = if names.contains(f) { f }
             else if names.contains(&canonical) { canonical.as_str() }
@@ -393,9 +344,6 @@ impl Resolve<'_> {
         if let Some((m, f)) = name.rsplit_once('.') {
             if let Some(n) = self.qualified(m, f) { return Some(n); }
         }
-        // Monomorphization may spell an imported convention as Type.method.
-        // Keep the existing user-module resolution rule: a root definition
-        // wins; otherwise exactly one user owner must define that full name.
         if self.root_functions.contains(name) { return None; }
         let mut owners = self.bodies.iter().filter(|(m, names)|
             !almide_lang::stdlib_info::is_any_stdlib(m)
@@ -418,10 +366,6 @@ impl IrMutVisitor for Resolve<'_> {
                 };
                 if let Some(name) = resolved { *target = CallTarget::Named { name: sym(&name) }; }
                 else if let (Some(owner), CallTarget::Named { name }) = (self.owner, &*target) {
-                    // A generic forwarding helper can be served by the native
-                    // floor and have its specialized body removed above. Its
-                    // call must use the source declaration, just as the body
-                    // selection did, rather than an undefined mono symbol.
                     let base = almide_ir::mono_base_or_self(name.as_str());
                     if self.declarations.get(owner).is_some_and(|names| names.contains(base)) {
                         *target = CallTarget::Module { module: sym(owner), func: sym(base), def_id: None };
@@ -450,22 +394,9 @@ impl IrVisitor for References {
     }
 }
 
-/// All user functions remain roots, even unused ones. Only unreached library
-/// definitions/templates are pruned. Every retained body takes the same native
-/// signature, MIR ownership and artifact checks as a user function.
 pub(super) fn flatten(mut ir: IrProgram, user_modules: &HashSet<almide_lang::intern::Sym>) -> Result<IrProgram, LowerError> {
     if ir.modules.is_empty() { return Ok(ir); }
     let bodies: HashMap<String, HashSet<String>> = ir.modules.iter().map(|m| {
-        // These primary bodies were loaded and checked for this native leg.
-        // The shared registry filter is for the self-host representation:
-        // applying it here drops bodies while retaining their nominal type
-        // declarations (e.g. Path's tuple steps versus self-host String steps).
-        // A package module's native extern is the same declared import the
-        // entry module's is: it links under its module name and lowers to
-        // the checked foreign call (`native_foreign`).
-        // A package module named like a library module is still the
-        // program's own (#4640): its bodies are the ones its calls resolved
-        // to, never the runtime's entry of the same spelling.
         let user = user_modules.contains(&m.name) || !almide_lang::stdlib_info::is_any_stdlib(m.name.as_str());
         let names = m.functions.iter()
             .filter(|f| super::is_pure_almide_fn(f) || (user && crate::native_foreign::selected(f).is_some()))
@@ -519,19 +450,11 @@ pub(super) fn flatten(mut ir: IrProgram, user_modules: &HashSet<almide_lang::int
     Ok(ir)
 }
 
-/// [`flatten`]'s bare type names: a linked record or variant declared under a
-/// module-qualified name keeps the bare name its references still spell,
-/// where that name is unambiguous and no root declaration owns it.
 fn bare_type_aliases(ir: &IrProgram) -> std::collections::HashMap<String, almide_lang::intern::Sym> {
-    // Lowering already resolves unambiguous imported record references via
-    // this registry. Carry the same identity into lambda signatures and
-    // nested container types before deriving native representations.
     let layouts = crate::lower::build_record_layouts(&ir.type_decls);
     let mut type_aliases = std::collections::HashMap::new();
     for name in layouts.keys() {
         let Some((_, bare)) = name.rsplit_once('.') else { continue };
-        // A root alias or variant also owns its bare name, even though the
-        // record registry alone would not contain that declaration.
         if ir.type_decls.iter().any(|d| d.name.as_str() == bare) { continue; }
         if let Some(canonical) = crate::lower::canonical_record_key(&layouts, bare) {
             if canonical != bare {
@@ -539,9 +462,6 @@ fn bare_type_aliases(ir: &IrProgram) -> std::collections::HashMap<String, almide
             }
         }
     }
-    // Imported variants can also retain bare references in checked match
-    // binders. Preserve their declaration identity in payload metadata, not
-    // just in the subject's layout. Never choose between homonymous types.
     let variants = crate::lower::build_variant_layouts(&ir.type_decls);
     for name in variants.by_type.keys() {
         let Some((_, bare)) = name.rsplit_once('.') else { continue };
@@ -554,18 +474,12 @@ fn bare_type_aliases(ir: &IrProgram) -> std::collections::HashMap<String, almide
     type_aliases
 }
 
-/// [`flatten`]'s reachability: keep the functions the roots (the entry
-/// module's own, test entries, host callbacks, C exports, top-level values and
-/// defaults) reach through calls.
 fn retain_reached(ir: &mut IrProgram, roots: HashSet<String>) {
     let mut refs = References(roots);
     refs.0.extend(ir.functions.iter().filter(|f| crate::native_test_harness::is_entry(f.name.as_str()))
         .map(|f| f.name.to_string()));
-    // A module function the package's native code calls is reached from
-    // outside the Almide call graph.
     refs.0.extend(ir.functions.iter().filter(|f| crate::native_callbacks::is_root(f.name.as_str()))
         .map(|f| f.name.to_string()));
-    // So is a function a C caller links by its exported symbol.
     refs.0.extend(ir.functions.iter().filter(|f| crate::native_foreign::is_c_export(f)).map(|f| f.name.to_string()));
     for t in &ir.top_lets { refs.visit_expr(&t.value); }
     defaults(&mut ir.type_decls, |e| refs.visit_expr(e));

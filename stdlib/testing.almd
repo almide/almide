@@ -1,3 +1,8 @@
+// @module(description = "test assertion utilities", effects = "effect fns")
+// Assertion helpers: a failing one aborts through the builtins it calls,
+// which carry `Abort` themselves. The two abort-site leaves are effect
+// fns with their own `@category` (a child process, the selected site).
+//
 // testing — bundled-Almide stdlib module.
 //
 // Pure assertion helpers dispatched via `@intrinsic`. On WASM the

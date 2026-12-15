@@ -68,6 +68,11 @@ breaks = [
   "a local fn whose name collides with a selectively-imported fn is E050 — rename one, or drop the selective import",
   "two cases with the same name in one module are E019 at registration — previously the later registration silently won",
 ]
+# Late enforcement of an existing break, not a new epoch. The ledger is
+# append-only; this note adds to epoch 3 without changing what it means.
+notes = [
+  "2026-12-13, after 0.71.2 (#5341): a literal in a pattern is held to the type of the value it is matched against, like a literal anywhere else. `match x { 1 => … }` on a `Float` passed `check`, took the wrong arm on native and did not lower on wasm; it is E001, and the fix is to write `1.0`. The same holds for every other pairing of Int, Float, String, Bool and their sized forms, at any depth of a pattern, and a literal outside the value's width (`300` on an `Int8`) is E024 as it is in a `let`. Measured impact: 0 of the 6,176 tracked .almd files.",
+]
 
 [[epoch]]
 n = 4
@@ -98,6 +103,7 @@ breaks = [
 # append-only; these notes add to epoch 5 without changing what it means.
 notes = [
   "2026-10-22, 0.68.0 (#3966): the break now covers `bytes.as_mut_ptr`, the writer whose writes go through the RawPtr it returns. It declares its receiver with `@mutating` rather than `mut b`, and the checker read only `mut b`, so a `let` binding or a plain parameter passed to it escaped E032 — and a write through the pointer changed the caller's `let` binding on native but not on wasm. Same repair: a `var` buffer, or a `mut b: Bytes` parameter.",
+  "2026-12-13, after 0.71.1 (#5302): a binding is mutable by its own declaration. A `let`, a parameter, a pattern or a loop variable that hides a `var` of the same name (a module `var`, a `var` of a block that has ended, or an imported module's `var`) passed E032 and E009 as if it were that `var`, and its writes went through, or for a scalar were dropped without a word. Same repair: declare it `var`, or rename it when the hidden `var` was meant. Measured impact: 0 of the 6,174 tracked .almd files.",
 ]
 
 [[epoch]]
@@ -867,6 +873,17 @@ breaks = [
   "a table lists exactly the kinds that are reached (ADR-0041 D14): a kind in `[permissions].allow` that the program does not reach, in a dependency's table that the program and its tests do not reach in that dependency, or in `[permissions.test].allow` that no test reaches (or that `allow` already holds for the program), is refused on every command with `<leaf> is in [<table>].allow and … so remove it`; a parent (`FS`, `IO`, `Net`, `Env`) is refused in every table, every leaf of it reached or not (the review), and the refusal writes the leaves that are reached; a place list whose kind is not granted is refused with it; a kind only tests reach moves to `[permissions.test]`. The refusal ends with the table as it should read, and `almide grant` removes as it adds",
   "`almide.lock` names every package the walk fetches from git, a package required through another one included, keyed by its source `(git, ref, subdir)` (#5060): a lock written before is rewritten with the added entries on the next run, and under `--locked` a walked package the lock does not name is refused before it is fetched, with `--locked: not in almide.lock: <name> (...), required through <chain>`",
   "a lock entry with no `sum` (a lock written before tree sums) is not read on any command (#5060, decision K of #5057), where it pinned a commit only: the run is refused with `lock entry '<name>' has no \\`sum\\``, and `almide update --sums` writes the sum of each such entry from the commit it pins (fetched and re-hashed; nothing moves)",
+]
+
+[[epoch]]
+n = 19
+since = "0.72.0"
+name = "one-place-one-mut-argument"
+summary = "One call writes a place through at most one `mut` parameter (#5303). Each `mut` argument is copied in and written back, so two arguments naming the same place, or a place and a part of it, kept only the last write-back and dropped the other writes with no error. Measured impact: 1 call across spec/, examples/, stdlib/, research/ and the almide, almide-graphics and Aid-On checkouts, a test added in this cycle that pinned the last write-back; it passes two variables now."
+breaks = [
+  "a call that passes the same `var` or field to two `mut` parameters (`f(x, x)`, `x |> f(x)`, `x.f(x)`), or a value and a part of it (`f(r, r.xs)`), is E125: pass a separate `var` for one of them, or give the function one `mut` parameter. Two different fields (`f(r.xs, r.ys)`) and a `mut` beside a plain parameter (`g(x, x)`) are accepted as before",
+  "a pipe into a `mut` parameter is checked as the direct call is (#5301): `xs |> list.push(5)` with a `let`, a parameter that is not `mut` or a temporary on the left is E032, where it changed the binding in place; declare it with `var`",
+  "a protocol method that declares `mut` is checked through a type-parameter bound as the direct call is: `fn go[T: Counter](t: T) = t.bump(1)` with `fn bump(mut self, ..)` is E032, where the write was lost; declare the parameter `mut t: T`",
 ]
 
 # DEPRECATIONS — spellings accepted for a window, with the epoch that removes them

@@ -1,9 +1,3 @@
-//! Unary minus on a sized signed integer wraps at the type's width (#4163,
-//! C-180). `-MIN` is MIN on Int8, Int16 and Int32. Before the fix, the wasm
-//! leg lowered `-x` as `0 - x` with no re-wrap, so an Int8 held 128. The
-//! constant folder negated at i64 width and emitted `128i8`, which rustc
-//! refuses, so the native build failed. Run-time and constant operands are
-//! both covered, on both targets.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn n8(x: Int8) -> Int8 = -x

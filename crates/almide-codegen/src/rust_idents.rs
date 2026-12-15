@@ -1,22 +1,3 @@
-//! The identifiers of generated Rust source, read token by token (#3486).
-//!
-//! Several build decisions ask "does the generated crate use runtime module
-//! `m`?" — which modules to splice, which crates.io crates the manifest
-//! declares, whether the rlib fast path applies. They used to answer it with
-//! `code.contains("almide_rt_<m>_")`, and a user STRING LITERAL is emitted into
-//! that text verbatim: `println("AlmideHttpRequest almide_rt_zlib_")` spliced
-//! the http and zlib modules and pulled rustls/flate2 into a program that uses
-//! neither. A literal is not a reference. This module lexes the source just
-//! far enough to tell them apart — string, byte-string, raw-string, C-string
-//! and char literals and comments are skipped whole — and yields only the
-//! identifier tokens, so a decision keyed on an identifier cannot be flipped
-//! by text the user wrote inside quotes.
-//!
-//! The identifiers that can carry a runtime spelling are then the compiler's:
-//! a user fn spelled `almide_rt_…` reaches Rust escaped (#3487,
-//! `almide_ir::is_reserved_fn_name`), and a user type spelled `Almide…` is
-//! qualified and mangled (`is_rust_reserved_type_name`).
-
 /// The runtime modules the rendered user code references by an identifier,
 /// beyond the IR's call-driven `used_stdlib_modules`:
 ///
@@ -54,10 +35,6 @@ pub fn referenced_runtime_modules(user_code: &str) -> Vec<&'static str> {
     out
 }
 
-/// `Almide*` type name → the runtime module whose source defines it at top
-/// level (`pub struct` / `pub enum` / `pub type` / `pub trait`), derived once
-/// from the embedded runtime sources. A name defined by more than one module
-/// is left out: naming it does not say which module to splice.
 fn runtime_type_owners() -> &'static std::collections::HashMap<&'static str, &'static str> {
     static CELL: std::sync::OnceLock<std::collections::HashMap<&'static str, &'static str>> =
         std::sync::OnceLock::new();
@@ -93,10 +70,6 @@ pub fn identifiers(code: &str) -> Identifiers<'_> {
     Identifiers { src: code, bytes: code.as_bytes(), pos: 0, punct: false }
 }
 
-/// Every identifier AND every ASCII punctuation byte of `code`, each with its
-/// byte offset, in order, outside literals and comments (#4345: the item
-/// scanner of `runtime_namespace` needs the braces, `;` and `#` around the
-/// identifiers). Use [`Identifiers::next_token`].
 pub(crate) fn tokens(code: &str) -> Identifiers<'_> {
     Identifiers { src: code, bytes: code.as_bytes(), pos: 0, punct: true }
 }
@@ -133,7 +106,6 @@ impl<'a> Identifiers<'a> {
         self.bytes.get(self.pos + off).copied()
     }
 
-    /// Skip a `"…"` body; `pos` is on the opening quote.
     fn skip_quoted(&mut self) {
         self.pos += 1;
         while let Some(b) = self.peek(0) {
@@ -146,14 +118,12 @@ impl<'a> Identifiers<'a> {
         }
     }
 
-    /// Skip a raw string; `pos` is on the first `#` or the `"`.
     fn skip_raw(&mut self) {
         let mut hashes = 0;
         while self.peek(0) == Some(b'#') {
             hashes += 1;
             self.pos += 1;
         }
-        // On the opening quote.
         self.pos += 1;
         while self.pos < self.bytes.len() {
             let tail = &self.bytes[self.pos + 1..];
@@ -165,8 +135,6 @@ impl<'a> Identifiers<'a> {
         }
     }
 
-    /// `pos` is on a `'`: skip a char literal, or step over a lifetime's
-    /// quote (its name is then lexed as an ordinary identifier).
     fn skip_quote(&mut self) {
         match self.peek(1) {
             Some(b'\\') => {
@@ -179,7 +147,6 @@ impl<'a> Identifiers<'a> {
                 }
             }
             Some(_) => {
-                // One char (possibly multi-byte), then a closing quote = char literal.
                 let ch_len = self.src[self.pos + 1..].chars().next().map_or(1, char::len_utf8);
                 if self.peek(1 + ch_len) == Some(b'\'') {
                     self.pos += 2 + ch_len;
@@ -191,7 +158,6 @@ impl<'a> Identifiers<'a> {
         }
     }
 
-    /// Skip a (nestable) block comment; `pos` is on `/*`.
     fn skip_block_comment(&mut self) {
         let mut depth = 0usize;
         while self.pos < self.bytes.len() {
@@ -210,8 +176,6 @@ impl<'a> Identifiers<'a> {
         }
     }
 
-    /// After an identifier-shaped word `w`: is it a literal prefix (`r"`,
-    /// `b"`, `br#"`, `c"`, `b'`, …)? If so, skip the literal and say so.
     fn skip_prefixed_literal(&mut self, word: &str) -> bool {
         match (word, self.peek(0)) {
             ("b" | "c", Some(b'"')) => {
@@ -252,9 +216,6 @@ impl<'a> Iterator for Identifiers<'a> {
 }
 
 impl<'a> Identifiers<'a> {
-    /// The next token and its byte offset: an identifier, or (built by
-    /// [`tokens`]) one ASCII punctuation byte. Whitespace, numbers,
-    /// literals and comments are never tokens.
     pub(crate) fn next_token(&mut self) -> Option<(usize, &'a str)> {
         while let Some(b) = self.peek(0) {
             match b {
@@ -278,7 +239,6 @@ impl<'a> Identifiers<'a> {
                     if self.skip_prefixed_literal(word) {
                         continue;
                     }
-                    // Raw identifier `r#name`.
                     if word == "r" && self.peek(0) == Some(b'#') && self.peek(1).is_some_and(is_ident_start) {
                         self.pos += 1;
                         let s = self.pos;
@@ -290,7 +250,6 @@ impl<'a> Identifiers<'a> {
                     return Some((start, word));
                 }
                 b if b.is_ascii_digit() => {
-                    // A number, suffix included (`1u8`, `0x_ff`): not an identifier.
                     while self.peek(0).is_some_and(is_ident_continue) {
                         self.pos += 1;
                     }

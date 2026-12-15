@@ -1,79 +1,8 @@
-//! The certificate bundle — every witness one program's build produced, in
-//! one file, so a single `almide-verify bundle` run judges the whole program.
-//!
-//! Format (version 1), line-oriented, byte-exact:
-//!
-//! ```text
-//! almide-certificate-bundle 1
-//! producer <free text>                      metadata, before the first record
-//! source <free text>
-//! witness <property> <byte-length> <function>
-//! <exactly byte-length bytes — the witness, newlines included>
-//! uncertified <function> <reason…>
-//! ```
-//!
-//! Version 2 (#2760) is version 1 plus at most one record naming the BYTES
-//! the witnesses describe:
-//!
-//! ```text
-//! almide-certificate-bundle 2
-//! artifact sha256 <64 lowercase hex digits> <path>
-//! ```
-//!
-//! The verifier reads the file at `<path>` (relative to the bundle's own
-//! directory unless absolute), recomputes its SHA-256 and REJECTS the bundle
-//! on a mismatch, so a verdict names a shipped file, not a build. Unlike the
-//! metadata, the artifact record is checked, never echoed on trust.
-//!
-//! Version 3 (#4278) is version 2 whose `ownership` witnesses may carry the
-//! arm share-out `s` (certificate format v7, `ShareOut` in
-//! proofs/OwnershipChecker.v). Format v6 skipped an `s` byte as noise, so a
-//! version-1 or -2 bundle whose ownership witness holds one is REFUSED, never
-//! read with the new meaning; and a reader that predates version 3 refuses the
-//! magic, never folds a share-out as a skipped byte.
-//!
-//! Version 4 (#4278, B1) is version 3 that may carry `rc-sig` records: a
-//! runtime helper's own certificate — its declared per-parameter modes and
-//! its body's lines (proofs/HelperSig.v). An `rc-sig` record in a bundle
-//! before version 4 is refused.
-//!
-//! Version 5 (#4006, class P) is version 4 that may carry one `native-calls`
-//! record: the whole natively rendered program's call binding — per function
-//! its heap-parameter modes, its call sites, the line of every argument a
-//! site moves, and its ownership lines (proofs/NativeCalls.v). A
-//! `native-calls` record in a bundle before version 5 is refused.
-//!
-//! Version 6 (#1961) is version 5 whose `ownership` (and `rc-sig`) lines may
-//! carry the region reclaim `w` (certificate format v9, `Reclaim` in
-//! proofs/OwnershipChecker.v): the parked temporary of a region window,
-//! discharged by the window's restore. Format v8 skipped a `w` byte as
-//! noise, so a bundle before version 6 carrying one is refused.
-//!
-//! Version 7 is version 6 whose `ownership` (and `rc-sig`) lines may carry a
-//! NESTED branch — a `{…|…}` arm holding `{…|…}` of its own (certificate
-//! format v10, `CNest` in proofs/OwnershipChecker.v). Every earlier checker
-//! poisoned a nested brace, so a bundle before version 7 carrying one is
-//! refused rather than read either way.
-//!
-//! Version 8 is version 7 plus one `coverage` record (crates/almide-verify/
-//! src/coverage.rs): per defined body of the shipped wasm module, the
-//! function it is. A bundle over a wasm module without one certifies no
-//! coverage and is refused by [`crate::coverage::judge`].
-//!
-//! A `witness` record's bytes are followed by exactly one `\n`. The length
-//! prefix, not a delimiter, ends the witness, so no witness byte can be
-//! mistaken for framing. Metadata is echoed and never trusted: nothing a
-//! producer writes outside a witness can change a verdict. Anything a
-//! version does not understand — an unknown metadata key, an unknown
-//! property, a short read, an `artifact` record in version 1 — is a
-//! malformed bundle, never a silent accept.
-
 use crate::{check, Property};
 
 /// The first line of a version-1 bundle.
 pub const MAGIC: &str = "almide-certificate-bundle 1";
-/// The first line of a version-2 bundle (version 1 + the `artifact` record).
-pub const MAGIC_V2: &str = "almide-certificate-bundle 2";
+pub(crate) const MAGIC_V2: &str = "almide-certificate-bundle 2";
 /// The first line of a version-3 bundle (version 2 + the share-out `s`).
 pub const MAGIC_V3: &str = "almide-certificate-bundle 3";
 /// The first line of a version-4 bundle (version 3 + `rc-sig` records).
@@ -84,7 +13,6 @@ pub const MAGIC_V5: &str = "almide-certificate-bundle 5";
 pub const MAGIC_V6: &str = "almide-certificate-bundle 6";
 /// The first line of a version-7 bundle (version 6 + nested branches).
 pub const MAGIC_V7: &str = "almide-certificate-bundle 7";
-/// The first line of a version-8 bundle (version 7 + the `coverage` record).
 pub(crate) const MAGIC_V8: &str = "almide-certificate-bundle 8";
 
 /// Does an ownership line nest a `{…}` inside another (format v10)?
@@ -110,7 +38,6 @@ pub struct Artifact {
     pub path: String,
 }
 
-/// The metadata keys version 1 defines.
 const METADATA_KEYS: &[&str] = &["producer", "source"];
 
 /// One witness to judge.
@@ -140,7 +67,6 @@ pub fn artifact_matches(artifact: &Artifact, bytes: &[u8]) -> bool {
     crate::sha256::hex(bytes) == artifact.sha256
 }
 
-/// `artifact sha256 <hex> <path>` → the record, or why it is malformed.
 fn artifact_record(r: &Reader, rest: &str) -> Result<Artifact, BundleError> {
     let mut parts = rest.splitn(3, ' ');
     let (algo, digest, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
@@ -230,7 +156,6 @@ pub fn verify(bundle: &Bundle) -> (Vec<Verdict>, Outcome) {
     (verdicts, outcome)
 }
 
-/// A cursor over the bundle bytes that counts lines for error messages.
 struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -242,8 +167,6 @@ impl<'a> Reader<'a> {
         BundleError { line: self.line, message: message.into() }
     }
 
-    /// The next `\n`-terminated line (without the `\n`), or `None` at end of
-    /// input. A final line without its `\n` is malformed.
     fn next_line(&mut self) -> Result<Option<&'a str>, BundleError> {
         if self.pos >= self.bytes.len() {
             return Ok(None);
@@ -255,7 +178,6 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(&rest[..end]).map(Some).map_err(|_| self.err("a framing line is not UTF-8"))
     }
 
-    /// Exactly `len` witness bytes followed by one `\n`.
     fn take_witness(&mut self, len: usize) -> Result<Vec<u8>, BundleError> {
         let end = self.pos.checked_add(len).filter(|&e| e < self.bytes.len());
         let end = end.ok_or_else(|| self.err(format!("the witness declares {len} bytes but the bundle ends first")))?;
@@ -269,7 +191,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// `witness <property> <byte-length> <function>` → (property, length, function).
 fn witness_header(r: &Reader, rest: &str) -> Result<(Property, usize, String), BundleError> {
     let mut parts = rest.splitn(3, ' ');
     let (prop, len, function) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
@@ -327,7 +248,6 @@ pub fn parse(bytes: &[u8]) -> Result<Bundle, BundleError> {
     Ok(bundle)
 }
 
-/// The bundle format version its magic line names.
 fn bundle_version(r: &mut Reader) -> Result<i32, BundleError> {
     Ok(match r.next_line()? {
         Some(MAGIC) => 1,
@@ -347,8 +267,6 @@ fn bundle_version(r: &mut Reader) -> Result<i32, BundleError> {
     })
 }
 
-/// A witness record's property against the bundle's version: each event and
-/// record kind is refused in a bundle older than the version that brought it.
 fn version_admits(r: &Reader, version: i32, property: Property, bytes: &[u8]) -> Result<(), BundleError> {
     if version < 3 && property == Property::Ownership && bytes.iter().any(|b| b.eq_ignore_ascii_case(&b's')) {
         return Err(r.err("a share-out `s` in an ownership witness of a bundle before version 3"));
@@ -356,19 +274,12 @@ fn version_admits(r: &Reader, version: i32, property: Property, bytes: &[u8]) ->
     if version < 4 && property == Property::RcSig {
         return Err(r.err("an `rc-sig` record in a bundle before version 4"));
     }
-    // Version 6 (#1961): a region reclaim `w` on an ownership line
-    // (certificate format v9). Every earlier checker skipped `w`
-    // as noise — a line `w` balanced there — so an earlier
-    // bundle carrying one is refused, never read either way.
     if version < 6
         && matches!(property, Property::Ownership | Property::RcSig)
         && bytes.iter().any(|b| b.eq_ignore_ascii_case(&b'w'))
     {
         return Err(r.err("a region reclaim `w` in an ownership line of a bundle before version 6"));
     }
-    // Version 7 (format v10): a nested branch. Every earlier
-    // checker poisoned it; an earlier bundle carrying one is
-    // refused, never read either way.
     if version < 7 && matches!(property, Property::Ownership | Property::RcSig) && nests_branches(bytes) {
         return Err(r.err("a nested branch in an ownership line of a bundle before version 7"));
     }
@@ -378,8 +289,6 @@ fn version_admits(r: &Reader, version: i32, property: Property, bytes: &[u8]) ->
     Ok(())
 }
 
-/// A `coverage` record: its positions and unshipped functions, read off the
-/// lines after its header.
 fn coverage_record(r: &mut Reader, rest: &str) -> Result<crate::coverage::Coverage, BundleError> {
     let (n, m) = crate::coverage::header(rest).ok_or_else(|| r.err(format!("`{rest}` is not two counts")))?;
     let mut cov = crate::coverage::Coverage::default();
@@ -450,23 +359,18 @@ mod tests {
 
     #[test]
     fn a_share_out_is_read_only_in_a_version_three_bundle() {
-        // #4278: format v6 skipped `s`; a v1 / v2 bundle carrying one is
-        // refused, never read with the share-out meaning.
         assert!(parse(&bundle("witness ownership 4 main\ns\nid\n")).is_err());
         assert!(parse(format!("{MAGIC_V2}\nwitness ownership 1 main\nS\n").as_bytes()).is_err());
         let b = parse(format!("{MAGIC_V3}\nwitness ownership 4 main\ns\nid\n").as_bytes()).expect("a v3 bundle carries `s`");
         assert_eq!(verify(&b).1, Outcome::Certified);
-        // Only an ownership witness: another property's `s` is its own byte.
         assert!(parse(&bundle("witness names 3 main\n1|1\n")).is_ok());
     }
 
     #[test]
     fn a_helper_signature_is_read_only_in_a_version_four_bundle() {
-        // #4278 B1: an `rc-sig` record needs version 4.
         assert!(parse(format!("{MAGIC_V3}\nwitness rc-sig 2 $1\n0|\n").as_bytes()).is_err());
         let b = parse(format!("{MAGIC_V4}\nwitness rc-sig 2 $1\n0|\n").as_bytes()).expect("a v4 bundle carries rc-sig");
         assert_eq!(verify(&b).1, Outcome::Certified);
-        // #4006 class P: a `native-calls` record needs version 5.
         assert!(parse(format!("{MAGIC_V4}\nwitness native-calls 3 program\n||\n\n").as_bytes()).is_err());
         let b = parse(format!("{MAGIC_V5}\nwitness native-calls 3 program\n||\n\n").as_bytes())
             .expect("a v5 bundle carries native-calls");
@@ -475,28 +379,22 @@ mod tests {
 
     #[test]
     fn a_region_reclaim_is_read_only_in_a_version_six_bundle() {
-        // #1961: format v8 skipped `w`, where a lone `w` line balanced; a
-        // bundle before version 6 carrying one is refused, either case.
         assert!(parse(format!("{MAGIC_V5}\nwitness ownership 2 main\niw\n").as_bytes()).is_err());
         assert!(parse(&bundle("witness ownership 2 main\nIW\n")).is_err());
         let b = parse(format!("{}\n{}", MAGIC_V6, "witness ownership 2 main\niw\n").as_bytes()).expect("a v6 bundle carries `w`");
         assert_eq!(verify(&b).1, Outcome::Certified);
         let b = parse(format!("{}\n{}", MAGIC_V6, "witness ownership 1 main\nw\n").as_bytes()).expect("well-formed");
         assert_ne!(verify(&b).1, Outcome::Certified);
-        // Another property's `w` is its own byte.
         assert!(parse(&bundle("witness names 3 main\nw|1\n")).is_ok());
     }
 
     #[test]
     fn a_nested_branch_is_read_only_in_a_version_seven_bundle() {
-        // Format v10: every reader before version 7 poisoned a nested brace;
-        // a bundle before version 7 carrying one is refused.
         assert!(parse(format!("{}\n{}", MAGIC_V6, "witness ownership 11 main\ni{a{d|m}|}d\n").as_bytes()).is_err());
         let b = parse(format!("{}\n{}", MAGIC_V7, "witness ownership 11 main\ni{a{d|m}|}d\n").as_bytes()).expect("a v7 bundle nests");
         assert_eq!(verify(&b).1, Outcome::Certified);
         let b = parse(format!("{}\n{}", MAGIC_V7, "witness ownership 10 main\ni{{dd|}|}d\n").as_bytes()).expect("well-formed");
         assert_ne!(verify(&b).1, Outcome::Certified);
-        // Two flat branches in a row are not nested.
         assert!(parse(format!("{}\n{}", MAGIC_V6, "witness ownership 12 main\ni{a|a}{d|d}d\n").as_bytes()).is_ok());
     }
 

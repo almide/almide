@@ -39,7 +39,8 @@ fn __et_char(c: String, n: Int) -> String = match n {
   _ => if __et_escaped(n) then "\\u{" + int.to_hex(n) + "}" else c,
 }
 
+// One pass, reading `s` once: its characters are split once and each one
+// is mapped (a kept character maps to itself), so the split's loop over the
+// string's bytes is the only read of `s`.
 @implements("string.__err_text")
-fn err_text_escape(s: String) -> String =
-  if string.to_list(s) |> list.any((c) => __et_escaped(string.to_codepoint(c) ?? 0)) then string.to_list(s) |> list.map((c) => __et_char(c, string.to_codepoint(c) ?? 0)) |> list.join("")
-  else s
+fn err_text_escape(s: String) -> String = string.to_list(s) |> list.map((c) => __et_char(c, string.to_codepoint(c) ?? 0)) |> list.join("")

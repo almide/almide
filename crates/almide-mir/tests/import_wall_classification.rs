@@ -1,14 +1,3 @@
-//! The #1052 import-wall taxonomy gate.
-//!
-//! A program the real checker accepts must never wall under "type errors" —
-//! that bucket is the one the walled-real ledgers audit as empty-by-
-//! construction. The native rung passes no resolved siblings, so an
-//! `import self.*` (or dependency) program used to fail its front-end check
-//! with a cascade of "undefined function" messages misfiled as type errors.
-//! It must instead wall as the FEATURE gap it is: one line, before inference,
-//! naming the import. (Adjacent but distinct from #943, the linking-stage
-//! wall: that one HAS the module and fails to link it.)
-
 #[test]
 fn unresolved_package_sibling_walls_as_feature_not_type_errors() {
     let src = r#"import self.otel

@@ -1,14 +1,14 @@
 diff --git a/crates/almide-wasm/src/list_order.rs b/crates/almide-wasm/src/list_order.rs
-index cfdfb9062..36d8647aa 100644
+index d56f940..5d3b3ee 100644
 --- a/crates/almide-wasm/src/list_order.rs
 +++ b/crates/almide-wasm/src/list_order.rs
-@@ -533,8 +533,8 @@ impl Emitter<'_> {
-                 // wraps for a huge n (n = i64::MAX gives -stride, which
-                 // compared below len and allocated a wrapped byte count,
-                 // #2685).
-+                i.local_get(hn).i64_const(stride as i64).i64_mul().i32_wrap_i64(); // [MUTANT: min select inverted]
-                 i.local_get(hb).i32_load(len_memarg());
--                i.local_get(hn).i64_const(stride as i64).i64_mul().i32_wrap_i64();
+@@ -441,8 +441,8 @@ impl Emitter<'_> {
+                 let mut i = self.f.instructions();
+                 i.local_set(hn);
+                 i.local_get(hn).i64_const(0).local_get(hn).i64_const(0).i64_gt_s().select().local_set(hn);
+-                i.local_get(hb).i32_load(len_memarg());
+                 i.local_get(hn).i64_const(stride as i64).i64_mul().i32_wrap_i64();
++                i.local_get(hb).i32_load(len_memarg());
                  i.local_get(hn).i64_const(0).i64_lt_s();
                  i.local_get(hn);
                  i.local_get(hb).i32_load(len_memarg()).i32_const(stride).i32_div_u().i64_extend_i32_u();

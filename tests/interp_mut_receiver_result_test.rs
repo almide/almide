@@ -1,22 +1,8 @@
-//! A stdlib mutator over a `mut` receiver answers its OWN result in the
-//! interpreter, as both backends do, whether or not the move-mode rewrite
-//! (almide-ir `mut_param`) reached the call site (#4400). `bytes.pop(b)` on a
-//! `var` answered `(some(7), [2])` — the `(result, buffer)` pair only a
-//! rewritten site takes apart — under the fuzz ladder's reference-oracle
-//! pipeline, which lowers without the rewrite, where native and wasm print
-//! `some(7)` (found by the map.upsert / map.merge inspections, seeds 1793524353
-//! and 1793524523). Every case runs through BOTH pipelines: the driver's
-//! `wasm_leg::lower_to_ir` (rewritten) and the oracle's
-//! lower then `almide_driver::link_ir` (not rewritten).
-
-/// The driver's front: the move-mode rewrite runs.
 fn run_rewritten(source: &str) -> almide_interp::RunOutcome {
     let ir = almide::wasm_leg::lower_to_ir("spec/wasm_cross/probe.almd", source).expect("front failed");
     almide_interp::Interpreter::new(&ir).run_main()
 }
 
-/// The fuzz ladder's reference-oracle front (tools/xtarget-fuzz/src/oracle/interp.rs):
-/// no move-mode rewrite.
 fn run_unrewritten(source: &str) -> almide_interp::RunOutcome {
     let tokens = almide::lexer::Lexer::tokenize(source);
     let mut parser = almide::parser::Parser::new(tokens);
@@ -26,16 +12,11 @@ fn run_unrewritten(source: &str) -> almide_interp::RunOutcome {
     let mut checker = almide::check::Checker::from_env(canon.env);
     let diags = checker.infer_program(&mut prog);
     assert!(!diags.iter().any(|d| d.level == almide::diagnostic::Level::Error), "check errors");
-    // The one driver's stage order (`almide_driver::link_ir`); the move-mode
-    // rewrite is the lowering front's own step (`wasm_leg::lower_to_ir`), not
-    // the driver's, so this front still runs without it.
     let mut ir = almide::lower::lower_program(&prog, &checker.env, &checker.type_map);
     almide_driver::link_ir(&mut ir);
     almide_interp::Interpreter::new(&ir).run_main()
 }
 
-/// The interp must ANSWER here (these are plain container ops it models), and
-/// answer what both backends answer, on both fronts.
 fn assert_answers(source: &str, expected: &str) {
     for (front, out) in [("rewritten", run_rewritten(source)), ("unrewritten", run_unrewritten(source))] {
         assert!(
@@ -80,7 +61,6 @@ fn list_pop_on_a_var_never_read_again_answers_the_element() {
     );
 }
 
-/// The map.upsert inspection's program (seed 1793524353, index 57), verbatim.
 #[test]
 fn the_upsert_campaign_program() {
     assert_answers(
@@ -89,7 +69,6 @@ fn the_upsert_campaign_program() {
     );
 }
 
-/// The map.merge inspection's program (seed 1793524523, index 184), verbatim.
 #[test]
 fn the_merge_campaign_program() {
     assert_answers(

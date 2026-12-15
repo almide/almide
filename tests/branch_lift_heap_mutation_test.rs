@@ -1,6 +1,3 @@
-//! #2062: list element writes must survive heap-branch outlining.
-//! Run both actual compiler targets: the legacy v1 test harness cannot lower
-//! this shape, while the structural wasm run path supports it.
 use std::process::Command;
 
 #[test]

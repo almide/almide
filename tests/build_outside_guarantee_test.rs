@@ -1,12 +1,3 @@
-//! `almide build` names, on its `Built` line, every place where the program
-//! leaves the memory-safety guarantee (#4008): an `@extern` fn, whose body is
-//! foreign code, a `@region(len = …)` clause, the binding's unchecked word for
-//! a foreign buffer's length, and a `Handle`, the opaque token only foreign
-//! code reads through (ADR-0031). A `Region` access through `ffi.read` /
-//! `ffi.write` is bounds-checked, so it is inside the guarantee. A build that
-//! stays inside it prints the line it always printed. The same set is
-//! what `--profile critical` refuses (E100); this makes it visible in every
-//! profile, including in a module the entry file imports.
 use std::path::Path;
 use std::process::Command;
 
@@ -42,8 +33,6 @@ fn a_program_inside_the_guarantee_prints_the_plain_line() {
     }
 }
 
-/// ADR-0031: a Region read is checked against the length its mint knew, so a
-/// program that only reads and writes Regions stays inside the guarantee.
 #[test]
 fn a_bounds_checked_region_access_is_inside_the_guarantee_on_both_targets() {
     let dir = tempfile::tempdir().unwrap();

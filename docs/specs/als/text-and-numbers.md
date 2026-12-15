@@ -691,3 +691,28 @@ tag は false。16 進で届く tag は `hex.decode` で戻してから渡す（
 
 テスト: `spec/wasm_cross/hash_hmac_rfc4231.almd`、
 `spec/wasm_cross/bytes_is_equal_constant_time.almd`。Contracts: C-422, C-423。
+
+## ALS-T32 IP アドレスの範囲
+
+`net.parse_range(s)` はアドレスの範囲を読む。`s` は `net.parse_ip` が読むアドレス、
+`/`、10 進のプレフィックス長（IPv4 は 0〜32、IPv6 は 0〜128、先頭の 0 は書かない）
+である。結果の `IpRange` は `{ addr: IpAddr, bits: Int }` で、`10.0.0.0/8` は
+`V4(10, 0, 0, 0)` と 8 になる。プレフィックスより後ろのビットが立っている
+（`10.0.0.1/8`）、プレフィックス長がない（`10.0.0.0`）、アドレスでない、長さが
+範囲の外か 10 進でない、のどれも err で、err は `net.parse_range:` で始まり `s` を
+引用する。切り捨てて範囲にすることはしない。
+
+`net.range_holds(r, ip)` は `ip` の先頭 `r.bits` ビットが `r.addr` と同じときだけ
+true である。0 ビットの範囲はその族のすべてのアドレスを、全ビットの範囲はその
+アドレスだけを含む。IPv4 アドレスと、それを IPv6 で書いたもの（IPv4-mapped、
+`::ffff:a.b.c.d`）は、どちら向きにも同じアドレスとして扱う。`10.0.0.0/8` は
+`::ffff:10.0.0.1` を含み、`::ffff:0:0/96` は `10.0.0.1` を含む。それ以外の IPv6
+アドレスは IPv4 の範囲に入らない。手で作った `IpRange` の `bits` が 0 未満か
+アドレスの幅を超えるときは、近い方の端（0 か幅）として読む。
+
+`net.range_to_string(r)` は `net.ip_to_string(r.addr)`、`/`、`r.bits` を並べた
+文字列で、`net.parse_range` がそのまま読み戻す。`net.canonical(ip)` は
+IPv4-mapped の IPv6 アドレスをその IPv4 アドレスにし、ほかのアドレスはそのまま
+返す。4 つとも純粋関数で、native と wasm で同じ値を返す。
+
+テスト: `spec/stdlib/net_range_test.almd`。Contracts: C-489。

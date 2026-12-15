@@ -1,33 +1,3 @@
-//! The single renderer rule (#4107): a value prints through its type's
-//! DECLARED repr (an explicit `fn T.repr`, such as stdlib `Secret.repr`)
-//! wherever it sits — at the top of an interpolation, inside an enclosing
-//! record, list, set, option, result, tuple, map or variant, and in the
-//! assert / abort failure block that `almide test` reads back.
-//!
-//! The backends' structural renderers (native `AlmideRepr`, the v1 `__repr_*`
-//! walkers, the wasm emitter, the interp) print every field of a value whose
-//! type has no explicit repr — and never consult a NESTED type's declared
-//! repr. Rather than teach four renderers the rule, it is applied to the IR
-//! before any leg sees it: a rendered value whose type holds a declared-repr
-//! type somewhere gets a synthesized IR walker that prints the canonical
-//! structural form and calls the declared repr at each such position. Every
-//! leg then runs the same IR, so the bytes agree by construction, and a type
-//! without a declared repr anywhere inside it is rendered exactly as before
-//! (the IR is left untouched).
-//!
-//! The rule runs TWICE, through this one synthesizer:
-//!
-//! - at lowering, for every segment whose type is known there
-//!   (`almide-frontend`'s `lower/declared_repr.rs` supplies the facts);
-//! - after monomorphization ([`route_instantiated_segments`]), for a segment
-//!   inside a generic body (#4239): `fn show[A](x: A) = "${x}"` has a type
-//!   variable where the lowering looked, and only the instance knows that
-//!   `A` is a `Secret`. The lowering records the declared reprs and type
-//!   shapes it knows in [`DeclaredReprTable`] for this second run.
-//!
-//! What it reads is the declaration, never a name: a type is routed iff the
-//! facts name a declared `repr` for it.
-
 use crate::*;
 use almide_base::intern::{sym, Sym};
 use almide_lang::types::{Ty, TypeConstructorId as TC, VariantCase, VariantPayload};
@@ -146,11 +116,6 @@ impl ReprSynth<'_> {
         holds_declared_repr(self.facts, ty, seen)
     }
 
-    /// The nested form of `x: ty` as a String expression (strings quoted,
-    /// as inside a list): the declared repr, a walker, or — for a type with
-    /// no declared repr inside — the leg's own nested form, read off a
-    /// one-element list (`"${[x]}"` minus its brackets), so the bytes are
-    /// exactly the ones the structural renderer would print there.
     fn nested_render(&mut self, x: IrExpr) -> IrExpr {
         let ty = x.ty.clone();
         if self.facts.repr_target(&ty).is_some() || self.holds_declared_repr(&ty, &mut Vec::new()) {
@@ -175,7 +140,6 @@ impl ReprSynth<'_> {
         }, Ty::String)
     }
 
-    /// The walker fn for `ty`, synthesized once per lowering unit.
     fn declared_repr_walker(&mut self, ty: &Ty) -> Sym {
         let mangle: String = format!("{:?}", ty).chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
@@ -205,10 +169,6 @@ impl ReprSynth<'_> {
         name
     }
 
-    /// `set.from_list([<e0>, ...])` (#4240): the set's elements in the
-    /// order the legs print them (`set.to_list`), through the ONE list
-    /// walker every collection's elements take — never a structural print
-    /// of an element type that declares its repr.
     fn set_repr_body(&mut self, pv: IrExpr, elem: &Ty) -> IrExpr {
         let list_ty = Ty::list(elem.clone());
         let as_list = e_(IrExprKind::Call {
@@ -220,7 +180,6 @@ impl ReprSynth<'_> {
         interp(vec![lit("set.from_list("), IrStringPart::Expr { expr: rendered }, lit(")")])
     }
 
-    /// `some(<inner>)` / `none`.
     fn option_repr_body(&mut self, pv: IrExpr, a: &Ty) -> IrExpr {
         let x = self.var_table.alloc(sym("_x"), a.clone(), Mutability::Let, None);
         let inner = self.nested_render(e_(IrExprKind::Var { id: x }, a.clone()));
@@ -231,7 +190,6 @@ impl ReprSynth<'_> {
         ] }, Ty::String)
     }
 
-    /// `ok(<x>)` / `err(<y>)`.
     fn result_repr_body(&mut self, pv: IrExpr, a: &Ty, b: &Ty) -> IrExpr {
         let x = self.var_table.alloc(sym("_x"), a.clone(), Mutability::Let, None);
         let y = self.var_table.alloc(sym("_y"), b.clone(), Mutability::Let, None);
@@ -245,7 +203,6 @@ impl ReprSynth<'_> {
         ] }, Ty::String)
     }
 
-    /// `(<e0>, <e1>, ...)`.
     fn tuple_repr_body(&mut self, pv: &IrExpr, ts: &[Ty]) -> IrExpr {
         let mut parts = vec![lit("(")];
         for (i, t) in ts.iter().enumerate() {
@@ -257,7 +214,6 @@ impl ReprSynth<'_> {
         interp(parts)
     }
 
-    /// `Name { f: <v>, ... }`.
     fn record_repr_body(&mut self, pv: &IrExpr, n: Sym, fields: &[(Sym, Ty)]) -> IrExpr {
         let mut parts = vec![lit(&format!("{} {{ ", declared_type_name(n.as_str())))];
         for (i, (f, t)) in fields.iter().enumerate() {
@@ -270,13 +226,11 @@ impl ReprSynth<'_> {
         interp(parts)
     }
 
-    /// One match arm per case.
     fn variant_repr_body(&mut self, pv: IrExpr, cases: &[VariantCase]) -> IrExpr {
         let arms = cases.iter().map(|c| self.variant_repr_arm(c)).collect();
         e_(IrExprKind::Match { subject: Box::new(pv), arms }, Ty::String)
     }
 
-    /// `Case`, `Case(<x>, ...)` or `Case { f: <v>, ... }`.
     fn variant_repr_arm(&mut self, c: &VariantCase) -> IrMatchArm {
         let cname = c.name.to_string();
         let (pattern, body) = match &c.payload {
@@ -310,8 +264,6 @@ impl ReprSynth<'_> {
         IrMatchArm { pattern, guard: None, body }
     }
 
-    /// `[a, b]`: an index-recursive `_go(xs, i, acc)` like the codec list
-    /// workers, so every leg lowers it without a closure.
     fn list_walker(&mut self, name: Sym, list_ty: &Ty, elem: &Ty) -> Sym {
         let go = sym(&format!("{}_go", name));
         let xs_a = self.var_table.alloc(sym("_xs"), list_ty.clone(), Mutability::Let, None);
@@ -348,8 +300,6 @@ impl ReprSynth<'_> {
         name
     }
 
-    /// `["k": v, …]` (`[:]` when empty), over `map.to_list` — the form and
-    /// order the legs print a map in.
     fn map_walker(&mut self, name: Sym, map_ty: &Ty, k: &Ty, v: &Ty) -> Sym {
         let pair = Ty::Tuple(vec![k.clone(), v.clone()].into());
         let pairs_ty = Ty::list(pair.clone());
@@ -492,8 +442,6 @@ fn route_unit(
         router.visit_expr_mut(&mut f.body);
         changed |= router.changed;
     }
-    // The walkers call stdlib modules (`list.len`, `set.to_list`, …) the
-    // program may not have used: read the modules off the calls they make.
     let mut used = ModulesCalled(std::collections::BTreeSet::new());
     for f in &out {
         used.visit_expr(&f.body);
@@ -503,7 +451,6 @@ fn route_unit(
     changed
 }
 
-/// The modules an expression calls into.
 struct ModulesCalled(std::collections::BTreeSet<Sym>);
 
 impl IrVisitor for ModulesCalled {

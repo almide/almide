@@ -1,5 +1,3 @@
-//! Live API claims follow module interfaces; dated totals follow the release ledger.
-
 pub(super) struct Stamp {
     date: String,
     stdlib_functions: usize,

@@ -1,10 +1,3 @@
-//! A Unit effect intrinsic bound to an annotated `let` (`let n: Unit =
-//! io.print(…)`) runs on both legs; `env.set(…)!`, the ok value of a
-//! fallible set (#4200), binds the same way. The wasm leg represents these calls as
-//! a `Result[Unit, String]` carrier; in statement position the carrier was
-//! dropped, but a binding that wanted a Unit refused it with
-//! `wall: ty-mismatch:Result(..)-vs-Unit` while native ran the program.
-//! Found by the fuzzer's sandboxed effect campaign (tier E1).
 use std::process::Command;
 
 const SOURCE: &str = r#"import env

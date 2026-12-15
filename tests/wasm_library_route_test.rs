@@ -1,4 +1,3 @@
-//! #2110: heap-returning exports must not lose support when main is absent.
 use std::process::Command;
 
 #[test]

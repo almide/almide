@@ -1,24 +1,3 @@
-//! #4196: three stdlib functions that take attacker-shaped input ran in
-//! quadratic time.
-//!
-//! - `url.parse_query` (and `http.query_params`, which is it, C-404) copied the
-//!   remaining segments with `list.drop(parts, 1)` and prepended to its
-//!   accumulator at every pair: 320,000 pairs took 27 s native, > 100 s wasm.
-//! - `string.from_utf16` prepended `[c] + acc` per code unit: 640,000 units took
-//!   24.9 s native, 12.8 s wasm.
-//! - `string.sort_with` merged String characters through `acc + [y]`, a full
-//!   copy per step on wasm: 160,000 characters took 45 s there (native 0.1 s).
-//!
-//! The wasm leg is pinned by wasmtime's FUEL (one unit per wasm instruction),
-//! not by a clock, at n and 2n (the 2n budget is twice the n budget, so a
-//! super-linear body fails the larger cell first): each budget is about three
-//! times what the linear body spends there (one call measured 248M / 496M for
-//! parse_query, 26M / 52M for from_utf16, 584M / 1232M for sort_with at
-//! 40,000 / 80,000; the parse_query and from_utf16 probes make two calls), and
-//! the quadratic bodies spent 51G, 3.3G and 54G per call already at 40,000. The native leg,
-//! which has no fuel, gets a wall-clock bound at the sizes the issue measured,
-//! a bound the quadratic bodies exceeded several times over. Every leg's answer
-//! is differed against native, so the faster body is the same function.
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -87,7 +66,6 @@ fn almide(dir: &Path, args: &[&str]) -> std::process::Output {
         .expect("spawn almide")
 }
 
-/// Native answer, and how long the built binary took to produce it.
 fn native(dir: &Path, src: &str) -> (String, Duration) {
     std::fs::write(dir.join("probe.almd"), src).expect("write");
     let b = almide(dir, &["build", "probe.almd", "-o", "probe.bin"]);
@@ -109,7 +87,6 @@ fn native(dir: &Path, src: &str) -> (String, Duration) {
     (String::from_utf8(o.stdout).expect("utf8"), took)
 }
 
-/// The stock wasm artifact's answer under a fuel budget.
 fn stock_fueled(dir: &Path, src: &str, fuel: u64) -> Result<String, String> {
     std::fs::write(dir.join("probe.almd"), src).expect("write");
     let b = almide(
@@ -168,7 +145,6 @@ const PARSE_QUERY: Cell = ("url.parse_query", parse_query_src, parse_query_want)
 const FROM_UTF16: Cell = ("string.from_utf16", from_utf16_src, from_utf16_want);
 const SORT_WITH: Cell = ("string.sort_with", sort_with_src, sort_with_want);
 
-/// The wasm cells at n and 2n, each under its budget, each equal to native.
 fn wasm_doubling((name, src, want): Cell, n: usize, fuel_n: u64) {
     if !has_wasmtime() {
         return;
@@ -203,8 +179,6 @@ fn string_sort_with_is_n_log_n_on_wasm() {
 #[test]
 fn native_bodies_stay_fast_at_the_issue_sizes() {
     let dir = tempfile::tempdir().expect("scratch");
-    // The issue's sizes: the quadratic bodies took 27 s and 24.9 s here
-    // (native sort_with was already fast and must stay so).
     for ((name, src, want), size) in [
         (PARSE_QUERY, 320_000),
         (FROM_UTF16, 640_000),

@@ -1,19 +1,3 @@
-//! The http router's per-request work was O(L²) in the request path length L
-//! (stdlib inspection, 2026-10-16): native took 0.29 s user for a 404 at
-//! 40k characters and 4.7 s at 160k, so one long request tied up a server.
-//! `__bad_escape` recursed over `string.to_list(path)` with `list.drop(cs, 1)`
-//! — a copy of the rest of the path per character — and `__bind_into`
-//! dropped one segment off the request's parts per step the same way.
-//!
-//! Three gates, all through the binary:
-//! - both legs answer the same, byte for byte, for long paths, valid and
-//!   malformed percent-escapes, many segments, `{name...}` rest params and
-//!   a mount — and the answers are the ones the router gave before;
-//! - wasm: the bytes requested from `$alloc` (`ALMIDE_WASM_ALLOC_COUNT=1`,
-//!   deterministic) grow about 4x when the path grows 4x, not 16x;
-//! - native: one request with a path of a few hundred thousand characters
-//!   answers inside a budget a quadratic router misses by an order of
-//!   magnitude (each shape took 5–30 s quadratic; linear is milliseconds).
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -141,7 +125,6 @@ HEAD 200 []
 DELETE 405 GET, HEAD, POST
 "#;
 
-/// One request per run: `kind` picks the path's shape, `n` its size.
 const SIZED: &str = r#"import env
 import http
 
@@ -172,10 +155,8 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The shapes, with the answer each gives at size `n`.
 fn want(kind: &str, n: u64) -> String {
     match kind {
-        // `/users/` with no id is `/users`: no route.
         "long" | "segs" => "404 Not Found\n".to_string(),
         "esc" if n == 0 => "404 Not Found\n".to_string(),
         "esc" => format!("200 u {n}\n"),
@@ -211,7 +192,6 @@ fn the_router_answers_the_same_on_both_legs() {
     assert_eq!(run(&file, true), expected, "wasm");
 }
 
-/// stdout and the bytes the module requested from `$alloc`.
 fn wasm_bytes(file: &std::path::Path, kind: &str, n: u64) -> u64 {
     let out = almide()
         .arg("run")
@@ -238,7 +218,6 @@ fn the_router_requests_bytes_linear_in_the_path_on_wasm() {
         let base = wasm_bytes(&file, kind, 0);
         let small = wasm_bytes(&file, kind, 1000).saturating_sub(base);
         let large = wasm_bytes(&file, kind, 4000).saturating_sub(base);
-        // Linear is 4x; the drop-copy recursion measured 15-16x.
         assert!(
             large < small * 6,
             "{kind}: {small} bytes at n=1000, {large} at n=4000 — the router's per-request work is not linear in the path"
@@ -261,7 +240,6 @@ fn the_router_answers_a_long_path_quickly_on_native() {
         .output()
         .expect("almide build");
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
-    // Quadratic, these took 30 s, 6 s, 30 s and 10 s; linear, milliseconds.
     for (kind, n) in [("long", 400_000u64), ("esc", 100_000), ("segs", 200_000), ("rest", 60_000)] {
         let mut child = Command::new(&exe)
             .args([kind, &n.to_string()])

@@ -1,9 +1,4 @@
 impl LowerCtx {
-
-    /// Build the `(List, Int)` result block of a tuple-accumulator fold: a 2-slot masked aggregate
-    /// with slot 0 the MOVED-IN owned `list` handle (cert `m` — the loop slot's single live value) and
-    /// slot 1 the scalar `int`. Tracked `record_masks = [0]` + `materialized_aggregates` so a later
-    /// `t.0`/`(x,_)=>x` borrow reads the real slot and the scope-end drop frees slot 0 + the block.
     fn build_tuple_acc_result(&mut self, list: ValueId, int: ValueId) -> Option<ValueId> {
         use crate::{IntOp, PrimKind};
         let len = self.fresh_value();
@@ -16,7 +11,6 @@ impl LowerCtx {
         });
         let h = self.fresh_value();
         self.ops.push(Op::Prim { kind: PrimKind::Handle, dst: Some(h), args: vec![dst] });
-        // slot 0 = the list handle (MOVED in — extend to i64 then store64, then Consume the source).
         let off0 = self.fresh_value();
         self.ops.push(Op::ConstInt { dst: off0, value: 12 });
         let addr0 = self.fresh_value();
@@ -26,40 +20,16 @@ impl LowerCtx {
         self.ops.push(Op::Prim { kind: PrimKind::Store { width: 8 }, dst: None, args: vec![addr0, lh] });
         self.ops.push(Op::Consume { v: list });
         self.live_heap_handles.retain(|x| *x != list);
-        // slot 1 = the int value (store64).
         let off1 = self.fresh_value();
         self.ops.push(Op::ConstInt { dst: off1, value: 20 });
         let addr1 = self.fresh_value();
         self.ops.push(Op::IntBinOp { dst: addr1, op: IntOp::Add, a: h, b: off1 });
         self.ops.push(Op::Prim { kind: PrimKind::Store { width: 8 }, dst: None, args: vec![addr1, int] });
-        // A masked aggregate: slot 0 is the heap list, slot 1 scalar. The caller's Module-bind path
-        // re-derives this mask from the result type, but set it here too so the value is self-describing
-        // (a nested-ownership `List[String]` slot 0 is handled by the move-out at the `match` extraction;
-        // the flat masked `DropListStr` rc_dec of a still-shared list block is leak-safe — see the doc on
-        // `try_lower_defunc_tuple_acc_fold`).
         self.record_masks.insert(dst, vec![0]);
         self.materialized_aggregates.insert(dst);
         Some(dst)
     }
 
-    /// The RECORD-accumulator sibling of [`Self::try_lower_defunc_tuple_acc_fold`] — the
-    /// playground `wrap_lists` shape:
-    ///
-    ///   `blocks |> list.fold({ out: [], in_ul: false }, (st, b) => { …; { out: <opened> +
-    ///   [render(b)], in_ul: <scalar> } })`
-    ///
-    /// The accumulator is a 2-field record with exactly ONE `List[scalar|String]` field and ONE
-    /// scalar (Int/Bool) field. Unlike the tuple shape there is NO destructure statement — the
-    /// body reads the state through MEMBER projections (`st.out` / `st.in_ul`), so the gate
-    /// SUBSTITUTES those projections with two synthetic vars bound to the slots (any OTHER use
-    /// of the state param — a bare `st`, a spread — declines). The loop skeleton, per-iteration
-    /// balance, and the drop-old + `SetLocal` slot discipline are the tuple path's, verbatim;
-    /// the tail's list component may read an INTERIOR heap-`if` binding (`opened`, itself built
-    /// from slot copies by the proven heap-result-arm machinery) rather than the slot directly —
-    /// sound because the slot update is drop-old + own-new regardless of the new list's
-    /// derivation. The result block is field-ORDERED per the record layout with the list slot
-    /// masked, so the post-fold `if result.in_ul then result.out + [..] else result.out`
-    /// projects real slots (the (B)-mechanism Member-arm widening).
     fn try_lower_defunc_record_acc_fold(
         &mut self,
         xs: &IrExpr,
@@ -78,14 +48,11 @@ impl LowerCtx {
             self.parse_record_acc_fold_tys(result_ty)?;
         let scalar_init_v = parse_record_acc_init(init, list_fname, scalar_fname)?;
 
-        // SUBSTITUTE the state-param MEMBER projections with two synthetic vars; any OTHER
-        // use of the state param declines (a bare `st` / spread would need the record block).
         let acc_var = VarId(crate::lower::desugar_var_seed());
         let n_var = VarId(acc_var.0 + 1);
         let body = substitute_state_members(body, state_param, list_fname, acc_var, scalar_fname, n_var)?;
         let (stmts, tail_list, tail_scalar) = parse_record_fold_body(&body, list_fname, scalar_fname)?;
 
-        // ----- Lowering (the tuple path's skeleton) -----
         let (list_slot, scalar_slot, i_v, one_v) = self.emit_record_fold_loop_prologue(
             xs,
             &params[1].1,
@@ -119,11 +86,6 @@ impl LowerCtx {
         self.build_record_acc_result(list_slot, scalar_slot, list_idx, scalar_idx, result_ty)
     }
 
-    /// GATE — a 2-field record acc: one List[scalar|String] field + one scalar field.
-    /// Decides the two fields' DECLARED layout indices, whether the list's element is a
-    /// `String` (the recursive-drop `heap_elem_lists` lane), and the two field names the
-    /// init/substitution/body gates key on. Extracted verbatim from
-    /// `try_lower_defunc_record_acc_fold` (codopsy r2, #852, phase 1 of 5).
     fn parse_record_acc_fold_tys(
         &self,
         result_ty: &Ty,
@@ -153,14 +115,6 @@ impl LowerCtx {
         Some((list_idx, scalar_idx, list_elem_str, list_fname, scalar_fname))
     }
 
-    /// The record-acc fold's loop PROLOGUE: borrow the source list (evaluated once), seed
-    /// the two loop-carried accumulator slots (the fresh empty list + the scalar init),
-    /// open the counted loop, and read the current source element. Binds the element param
-    /// for the body lowering (the CALLER binds the two synthetic slot vars to the returned
-    /// slots, immediately after — the same side-effect order as before the extraction) and
-    /// returns `(list_slot, scalar_slot, i_v, one_v)` — the values the loop tail and the
-    /// result block still need. Extracted verbatim from `try_lower_defunc_record_acc_fold`
-    /// (codopsy r2, #852, phase 4 of 5).
     fn emit_record_fold_loop_prologue(
         &mut self,
         xs: &IrExpr,
@@ -224,21 +178,11 @@ impl LowerCtx {
         self.value_of.insert(elem_param, elem);
         if src_heap {
             self.param_values.insert(elem);
-            // A user-VARIANT source element (`b: Block`) is a real tagged block the body
-            // matches on (`match b { Bullet(_) => … }`) — seed its read shape like a fn
-            // param so the scalar match executes on the tag.
             self.seed_variant_param(elem, elem_ty);
         }
         Some((list_slot, scalar_slot, i_v, one_v))
     }
 
-    /// The record-acc fold's per-iteration BODY: lower the interior statements and the
-    /// tail record's two components inside the defunc frame (`in_frame` /
-    /// `in_defunc_body` / `scalar_loop_depth`), then free the iteration's arm locals.
-    /// Decides whether the whole body is lowerable — `None` restores the frame counters
-    /// first and declines (the fold walls). Returns the iteration's
-    /// `(new_list, new_scalar)` pair. Extracted verbatim from
-    /// `try_lower_defunc_record_acc_fold` (codopsy r2, #852, phase 5 of 5).
     fn lower_record_fold_body_and_tail(
         &mut self,
         stmts: &[IrStmt],
@@ -269,15 +213,6 @@ impl LowerCtx {
         Some((new_list, new_scalar))
     }
 
-    /// One INTERIOR statement of the record-acc fold body — the tuple path's
-    /// [`Self::lower_tuple_fold_interior_stmt`] discipline (a heap-result `if`/`match`
-    /// bind materializes the merged owned `dst`, pushed to `live_heap_handles` so the
-    /// PER-ITERATION `drop_arm_locals(body_mark)` frees it once; other stmts use the
-    /// normal `lower_stmt`), PLUS the record shape's interior `List[String]` binding
-    /// registration (the comment inside — kept a separate verbatim twin of the tuple
-    /// helper precisely because of that extra registration). `false` ⇒ out of subset
-    /// (the caller declines and the whole HOF walls). Extracted verbatim from
-    /// `try_lower_defunc_record_acc_fold`'s body-statement loop (codopsy r2, #852).
     fn lower_record_fold_interior_stmt(&mut self, s: &IrStmt) -> bool {
         use almide_lang::types::constructor::TypeConstructorId;
         use almide_ir::IrStmtKind;
@@ -305,10 +240,6 @@ impl LowerCtx {
                         if !self.live_heap_handles.contains(&dst) {
                             self.live_heap_handles.push(dst);
                         }
-                        // An interior `List[String]` binding (`opened`) must READ as a
-                        // tracked list (the tail concat borrows it) and DROP recursively
-                        // (its element Strings are owned refs; a flat free would leak
-                        // them each iteration).
                         if matches!(bty, Ty::Applied(TypeConstructorId::List, a)
                             if a.len() == 1 && matches!(a[0], Ty::String))
                         {
@@ -324,10 +255,6 @@ impl LowerCtx {
         self.lower_stmt(s).is_ok()
     }
 
-    /// Build the record-accumulator fold's result block — [`Self::build_tuple_acc_result`]
-    /// with the two slots at their DECLARED field indices (the record layout order), so the
-    /// post-fold `result.<field>` projections read the right slots. `record_masks` = the list
-    /// slot's index; tracked `materialized_aggregates` for the (B)-widened Member arm.
     fn build_record_acc_result(
         &mut self,
         list: ValueId,
@@ -361,14 +288,6 @@ impl LowerCtx {
         let addrs = self.fresh_value();
         self.ops.push(Op::IntBinOp { dst: addrs, op: IntOp::Add, a: h, b: offs });
         self.ops.push(Op::Prim { kind: PrimKind::Store { width: 8 }, dst: None, args: vec![addrs, scalar] });
-        // DROP ROUTING — the flat masked drop (`record_masks`) rc_decs the list SLOT only,
-        // LEAKING its element Strings whenever the field is merely BORROWED after the fold
-        // (`list.len(result.out)`) rather than moved out (the tuple path's fixture always
-        // moved out; a 100k leak-loop under a 4MB cap caught the borrowed case OOMing).
-        // Route the block's scope-end drop through the GENERATED anon/named record drop
-        // (`$__drop_anonrec_<hash>` / `$__drop_<R>` — its `__drop_list_str` sweep is
-        // LAST-REF gated, so a moved-out copy keeps the list + strings alive). The record
-        // literal in the fold's init guarantees the generator collected this record type.
         match self.record_or_anon_drop_type_name(result_ty) {
             Some(name) => {
                 self.value_drops.entry(dst).or_default().named_route = Some(name);
@@ -382,10 +301,6 @@ impl LowerCtx {
     }
 }
 
-/// GATE — the INIT is a record literal `{ <list>: [], <scalar>: <Int/Bool literal> }`.
-/// Decides the scalar slot's initial value (a Bool init widens to its 0/1 i64). Extracted
-/// verbatim from `LowerCtx::try_lower_defunc_record_acc_fold` (codopsy r2, #852,
-/// phase 2 of 5).
 fn parse_record_acc_init(
     init: &IrExpr,
     list_fname: almide_lang::intern::Sym,
@@ -407,11 +322,6 @@ fn parse_record_acc_init(
     }
 }
 
-/// GATE — the BODY is `{ <interior lets…>; { <list>: <l> + […], <scalar>: <s> } }` (after
-/// the member substitution). Decides the interior statements and the tail record's two
-/// component exprs: the list component MUST be a list concat, the scalar component MUST
-/// be scalar-typed. Extracted verbatim from
-/// `LowerCtx::try_lower_defunc_record_acc_fold` (codopsy r2, #852, phase 3 of 5).
 fn parse_record_fold_body<'a>(
     body: &'a IrExpr,
     list_fname: almide_lang::intern::Sym,
@@ -419,8 +329,6 @@ fn parse_record_fold_body<'a>(
 ) -> Option<(&'a [IrStmt], &'a IrExpr, &'a IrExpr)> {
     let (stmts, tail) = match &body.kind {
         IrExprKind::Block { stmts, expr: Some(tail) } => (stmts.as_slice(), tail.as_ref()),
-        // A stmt-less lambda body IS the record literal (`(st, b) => { out: …, in_ul: … }`
-        // parses as the record, not a block).
         IrExprKind::Record { .. } => (&[][..], body),
         _ => return None,
     };
@@ -441,10 +349,6 @@ fn parse_record_fold_body<'a>(
     Some((stmts, tail_list, tail_scalar))
 }
 
-/// Substitute `st.<list_field>` / `st.<scalar_field>` (Member projections of the fold's state
-/// param) with the two synthetic slot vars, FAILING (`None`) if the state param is used in any
-/// OTHER form (a bare `st`, a spread, a different field) — those would need the record block
-/// the record-acc fold deliberately never materializes.
 fn substitute_state_members(
     body: &IrExpr,
     state: VarId,
@@ -462,12 +366,6 @@ fn substitute_state_members(
         n_var: VarId,
         bad: bool,
     }
-    // Pure decision, no traversal state — which slot var replaces `st.<field>`, or
-    // None if `field` is neither state field (the "other field" bad case). Extracted
-    // out of the trait method below so the recursive walk's own branching (the state-
-    // threaded traversal itself, left untouched per the "no mechanical decomposition
-    // of state-threading walkers" rule) isn't tangled up with this unrelated pure
-    // field-to-var mapping.
     fn member_replacement_var(
         field: almide_lang::intern::Sym,
         list_field: almide_lang::intern::Sym,
@@ -496,7 +394,7 @@ fn substitute_state_members(
                     ) {
                         Some(v) => {
                             e.kind = IrExprKind::Var { id: v };
-                            return; // no need to walk the replaced node
+                            return;
                         }
                         None => {
                             self.bad = true;

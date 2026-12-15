@@ -1,12 +1,3 @@
-//! #3423: a match in a top-level let binding a recursive variant's boxed
-//! payload, READ through the global. Box-deref collected binders from fn
-//! bodies only, so `l` kept its `Box<T>` and rustc refused the build (E0308);
-//! wasm printed `node`. `spec/wasm_cross/recursive_payload_top_let.almd`
-//! carries the shape into the corpus without reading the global from a fn
-//! (the MIR brick walls a read of a computed global), so the read lives here.
-//! The same program as a module's `pub let` (the module walk of the same pass)
-//! is the second case.
-
 use std::path::Path;
 use std::process::Command;
 

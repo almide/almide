@@ -1,20 +1,6 @@
-//! The crates.io crates the inlined runtime modules are written against (#3346).
-
-/// The TLS crates the `http` runtime module (and `sse`, whose streaming
-/// transport is `http`) is written against. rustls from 0.23.43: the hybrid
-/// key exchange group (almide-rt-core's http_kx_core.rs) is written against
-/// its `hybrid_component` hooks. libcrux-ml-kem is that group's ML-KEM-768 —
-/// pure Rust, so the set still asks a build machine for nothing beyond what
-/// ring already does.
-const TLS_CRATES: &[(&str, &str)] = &[
-    ("rustls", r#"{ version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }"#),
-    ("webpki-roots", "0.26"),
-    ("rustls-native-certs", "0.8"),
-    ("libcrux-ml-kem", r#"{ version = "0.0.12", default-features = false, features = ["mlkem768"] }"#),
-];
-
 /// Every runtime module whose source uses a crates.io crate, with those crates
-/// as (name, Cargo spec) — THE one table both facts derive from (#3346):
+/// as (name, Cargo spec): the `// @crate` lines of `stdlib/<module>.almd`
+/// (#5148), THE one declaration both facts derive from (#3346):
 ///
 /// - which crates a generated project's manifest declares, on every build
 ///   route (bin, `--cdylib`, `--repr-c`, test, `almide run`):
@@ -25,11 +11,9 @@ const TLS_CRATES: &[(&str, &str)] = &[
 ///   ([`crate::emit_runtime_crate`]): programs using them take the cargo path.
 ///
 /// A module is in use when its `almide_rt_<module>_` symbols appear in the
-/// generated code (the runtime is inlined as source).
-pub const RUNTIME_MODULE_CRATES: &[(&str, &[(&str, &str)])] = &[
-    ("http", TLS_CRATES),
-    ("zlib", &[("flate2", "1"), ("miniz_oxide", "0.8")]),
-];
+/// generated code (the runtime is inlined as source). Why each crate is there
+/// is written beside its line.
+pub use almide_lang::stdlib_info::MODULE_CRATES as RUNTIME_MODULE_CRATES;
 
 /// The crates.io dependencies (name, Cargo spec) generated Rust `rs_code`
 /// needs for its inlined runtime modules, each crate once, in table order.
@@ -66,3 +50,4 @@ pub fn runtime_crate_deps(rs_code: &str) -> Vec<(&'static str, &'static str)> {
     }
     out
 }
+

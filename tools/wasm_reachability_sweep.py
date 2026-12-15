@@ -41,13 +41,15 @@ ALMIDE = os.environ.get("ALMIDE_BIN", os.path.join(REPO, "target/release/almide"
 JOBS = max(1, int(os.environ.get("REACHABILITY_JOBS") or min(os.cpu_count() or 1, 4)))
 _worker = threading.local()
 
-STDLIB_INFO = os.path.join(REPO, "crates/almide-types/src/stdlib_info.rs")
+# The module tables: the ones generated from the modules' `// @module` lines
+# (#5148) and the auto-import lists.
+REGISTRY = [os.path.join(REPO, "crates/almide-types/src", p) for p in ("generated/modules.rs", "stdlib_info.rs")]
 
 
 def rust_str_list(const):
-    """The names of a `pub const <const>: &[&str]` in stdlib_info.rs, re-read
+    """The names of a `pub const <const>: &[&str]` in the registry, re-read
     so the sweep holds no copy that can drift."""
-    src = open(STDLIB_INFO, encoding="utf-8").read()
+    src = "\n".join(open(p, encoding="utf-8").read() for p in REGISTRY)
     m = re.search(rf"pub const {const}[^=]*= &\[(.*?)\];", src, re.S)
     body = re.sub(r"//[^\n]*", "", m.group(1))
     return re.findall(r'"([a-z0-9_]+)"', body)
@@ -126,8 +128,23 @@ DECL_RX = re.compile(
 
 
 def stdlib_modules():
-    """STDLIB_MODULES re-read from stdlib_info.rs so the list cannot drift."""
+    """STDLIB_MODULES re-read from the registry so the list cannot drift."""
     return rust_str_list("STDLIB_MODULES")
+
+
+def declared_off_stock_wasm(module):
+    """The fns of stdlib/<module>.almd whose `@targets(...)` names no `wasm`:
+    the attribute block above `fn <name>(` (crates/almide-types
+    stdlib_info::targets reads the same declaration)."""
+    try:
+        src = open(os.path.join(REPO, "stdlib", f"{module}.almd"), encoding="utf-8").read()
+    except OSError:
+        return set()
+    out = set()
+    for m in re.finditer(r'@targets\(([^)]*)\)\s*\n((?:\s*@[^\n]*\n)*)\s*(?:pub |local )?(?:effect )?fn (\w+)\(', src):
+        if "wasm" not in [t.strip() for t in m.group(1).split(",")]:
+            out.add(m.group(3))
+    return out
 
 
 def surface(module_filter=None, modules=None):
@@ -144,8 +161,15 @@ def surface(module_filter=None, modules=None):
                             capture_output=True, text=True, cwd=REPO)
         if rc.returncode != 0:
             continue
+        off_stock = declared_off_stock_wasm(module)
         for f in json.loads(rc.stdout)["result"]["functions"]:
             if f["name"].startswith("__"):
+                continue
+            # Declared on fewer targets without the stock wasm build
+            # (`@targets(native, embedded)`, owner ruling 2026-12-09): this
+            # sweep's wasm leg is not one of its targets, and check refuses
+            # the call there with E081 by declaration.
+            if f["name"] in off_stock:
                 continue
             out.append(dict(module=module, name=f["name"],
                             effect=bool(f.get("effect")),
@@ -165,6 +189,8 @@ NAMED_CANDIDATES = {
     "Deque": ["deque.from_list([1, 2])"], "Heap": ["heap.from_list([1, 2])"],
     "BigInt": ['match bigint.parse("12") { ok(b) => b, err(e) => panic(e) }'],
     "Regex": ['regex.new("a")'],
+    "IpAddr": ['match net.parse_ip("10.0.0.1") { ok(a) => a, err(e) => panic(e) }'],
+    "IpRange": ['match net.parse_range("10.0.0.0/8") { ok(r) => r, err(e) => panic(e) }'],
 }
 
 

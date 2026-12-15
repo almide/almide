@@ -1,19 +1,3 @@
-//! #2992 — a top-level `var` releases the value it is rebound away from.
-//!
-//! A global holds ONE credit on its occupant for the program's life. Before
-//! this change the structural leg never spent it: `g = …` rebound the
-//! global and kept the old block, and every copy-on-write field write
-//! (`g.n = …`, `list.push(g.xs, …)`, `string.push(g.s, …)`) did the same
-//! with the old record, so a loop that rewrote a global grew by a block or
-//! more per iteration. Field writes on a LOCAL record leaked the old record
-//! too; `list.push(h.f, v)` also leaked its one-element operand.
-//!
-//! Each row runs the loop at N=10 and N=1000 under the allocation counter
-//! and pins the blocks still live at exit (`allocs - frees`) to the SAME
-//! number at both sizes — what a global still holds at exit, never a count
-//! that grows with N. The expected stdout is native's, measured on the same
-//! programs (`almide run` vs `almide run --target wasm`).
-
 mod harness;
 use harness::run_wasm;
 
@@ -29,8 +13,6 @@ fn live_and_stdout(src: &str) -> (u64, String) {
     (c.allocs - c.frees, out.stdout)
 }
 
-/// `program(n)` at two sizes: the same stdout as native, and a live count
-/// that does not move with N.
 fn flat(name: &str, program: impl Fn(u32) -> String, expect_10: &str, expect_1000: &str) {
     let (l10, o10) = live_and_stdout(&program(10));
     let (l1000, o1000) = live_and_stdout(&program(1000));
@@ -83,9 +65,6 @@ fn reassigning_a_global_record_releases_the_old_one_and_its_fields() {
     flat("global record spread", |n| global_loop(n, G_REC, "    g = { ...g, n: i }", SHOW_REC), "9 a 0\n", "999 a 0\n");
 }
 
-/// The share guard: an rhs that aliases the old occupant keeps it alive —
-/// a local still holding it, the same block handed back by a call, a
-/// branch that keeps it.
 #[test]
 fn an_aliased_occupant_survives_its_replacement() {
     flat(
@@ -116,8 +95,6 @@ fn an_aliased_occupant_survives_its_replacement() {
     );
 }
 
-/// A global initialized from another global takes its own credit, so
-/// replacing it releases only its share.
 #[test]
 fn a_global_initialized_from_another_owns_its_share() {
     flat(
@@ -128,8 +105,6 @@ fn a_global_initialized_from_another_owns_its_share() {
     );
 }
 
-/// Every copy-on-write field write releases the record it replaces, on a
-/// global and on a local alike.
 #[test]
 fn a_field_write_releases_the_record_it_replaces() {
     for (stmt, e10, e1000) in [
@@ -147,10 +122,6 @@ fn a_field_write_releases_the_record_it_replaces() {
     }
 }
 
-/// `list.push` / `string.push` on a record FIELD — the copy-on-write
-/// rebind, which also leaked `list.push`'s one-element operand. (Native
-/// drops these writes on a GLOBAL's field — a separate defect — so the
-/// global rows pin the local twin's answer, which native gives.)
 #[test]
 fn a_mut_op_on_a_field_releases_the_record_and_its_operand() {
     let push = "    list.push(g.xs, i)";

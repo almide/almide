@@ -1,3 +1,5 @@
+// @module(description = "HTML escaping and construction", effects = "pure", registry = "bundled")
+//
 // html — safe HTML construction (secure-by-design Layer 3)
 //
 // `SafeHtml` is an opaque type: external modules cannot construct it

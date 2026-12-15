@@ -1,7 +1,3 @@
-/// The statements that follow a `guard let` in its block, and the block's tail.
-///
-/// They are what the synthesised match arms wrap, and they are only meaningful
-/// as a pair — the tail is the value of the same block the statements belong to.
 #[derive(Copy, Clone)]
 pub(crate) struct MatchRest<'a> {
     pub stmts: &'a [IrStmt],
@@ -17,13 +13,6 @@ impl LowerCtx {
         result_ty: &Ty,
     ) -> Option<IrExpr> {
         let (first, rest) = arms.split_first()?;
-        // Bind an arm's pattern var to the subject. A SCALAR PURE subject (a Var / literal) is
-        // freely substitutable: `var := subject` is inlined into the body, producing a DIRECT
-        // expr (NOT a `{ let var = subj; .. }` Block) — so a HEAP-result binder/guard match
-        // (`fn f(n) -> String = match n { x if g => "..", _ => ".." }`, a classifier) lowers
-        // through the proven heap-result-`if` path too (which cannot lower a Block tail). A
-        // NON-pure subject (a call — re-evaluation would duplicate effects) keeps `bind_subject`
-        // (single eval; its heap case stays walled, its scalar case runs via `lower_scalar_arm`).
         let subject_pure = matches!(
             &subject.kind,
             IrExprKind::Var { .. }
@@ -38,12 +27,6 @@ impl LowerCtx {
                 Self::bind_subject(var, ty, subject, body)
             }
         };
-        // A GUARDED arm `pat if g => body` runs `body` only when the pattern matches AND `g`
-        // holds; otherwise control falls through to the rest. Desugar to `if <pat-test && g>
-        // then body else <rest>` (a Bind pattern binds the subject around the test so both `g`
-        // and `body` see it). This keeps a scalar guarded match in the cert-clean nested-`if`
-        // subset — vs the linearization, which runs every arm and LOSES the guard (a
-        // `match n { x if x > 3 => 10, _ => 0 }` → silent 0 miscompile).
         if let Some(guard) = &first.guard {
             let else_branch = self.build_match_chain(subject, rest, result_ty)?;
             let mk_if = |cond: IrExpr, then: &IrExpr, els: IrExpr| IrExpr {
@@ -57,14 +40,11 @@ impl LowerCtx {
                 def_id: None,
             };
             return match &first.pattern {
-                // `_ if g`: the guard alone gates the body.
                 IrPattern::Wildcard => Some(mk_if(guard.clone(), &first.body, else_branch)),
-                // `x if g`: bind x = subject in `if g then body else rest` so g/body see x.
                 IrPattern::Bind { var, ty } => {
                     let inner = mk_if(guard.clone(), &first.body, else_branch);
                     Some(bind_or_subst(*var, ty, &inner))
                 }
-                // `lit if g`: cond = (subject == lit) && g.
                 IrPattern::Literal { expr } => {
                     let eq = IrExpr {
                         kind: IrExprKind::BinOp {
@@ -88,19 +68,13 @@ impl LowerCtx {
                     };
                     Some(mk_if(cond, &first.body, else_branch))
                 }
-                // A guarded ctor/tuple/Some·Ok·Err arm — defer (the variant path / linearization).
                 _ => None,
             };
         }
         match &first.pattern {
-            // A wildcard catch-all: its body is the value, no further test.
             IrPattern::Wildcard => Some(first.body.clone()),
-            // A BINDER catch-all `x => body`: bind `x` to the subject so the body's
-            // references to `x` resolve to the subject value. Without the bind, `x` would
-            // lower to a deferred 0 (a silent miscompile of `match n { 0 => .., x => x+1 }`).
             IrPattern::Bind { var, ty } => Some(bind_or_subst(*var, ty, &first.body)),
             IrPattern::Literal { expr } => {
-                // A literal-only tail with no catch-all is not exhaustive over Int — defer.
                 let else_branch = self.build_match_chain(subject, rest, result_ty)?;
                 let cond = IrExpr {
                     kind: IrExprKind::BinOp {
@@ -123,24 +97,10 @@ impl LowerCtx {
                     def_id: None,
                 })
             }
-            // Constructor / Tuple / Some·Ok·Err / record / list patterns: defer.
             _ => None,
         }
     }
 
-    /// `{ let var = subject; body }` typed like `body` — the binder-arm binding so the
-    /// arm body's references to `var` resolve to the subject value (a SCALAR subject; the
-    /// `let` lowers as a Copy bind). The subject is re-cloned, but a scalar subject is a
-    /// pure value (Var/literal) so re-evaluation is side-effect-free.
-    ///
-    /// When `body` is itself a Block (`x => { r = 999 }` in STATEMENT position), its
-    /// statements are FLATTENED in after the `let` rather than nested as the outer Block's
-    /// tail expr. A nested-Block tail would reach `lower_branch_arm`'s tail dispatch as an
-    /// `IrExprKind::Block`, which only handled Call/If/Match — a bare-statement Block (an
-    /// `Assign`) fell through to `record_elided_calls` and the assignment was SILENTLY
-    /// DROPPED (the `match n { 0 => {r=100}, x => {r=999} }` miscompile). Flattening lifts
-    /// the body's statements to be the outer Block's own statements, where the `stmts` loop
-    /// lowers them as effects, and the body's own tail becomes the outer tail.
     fn bind_subject(var: VarId, var_ty: &Ty, subject: &IrExpr, body: &IrExpr) -> IrExpr {
         let bind = IrStmt {
             kind: IrStmtKind::Bind {
@@ -168,22 +128,10 @@ impl LowerCtx {
         }
     }
 
-    /// Try to lower a UNIT (effect) `if cond then … else …` to EXECUTABLE control flow
-    /// — only the taken arm's EFFECTS run (the old linearization ran BOTH, mismatching
-    /// v0). Each arm goes through `lower_branch_arm` (its Unit-call tail is an effect,
-    /// its heap temps dropped per-arm), wrapped in `IfThen`/`Else`/`EndIf` with no
-    /// result. Returns `false` (rolled back) if the cond is not a lowerable scalar.
-    /// The condition half of [`Self::try_lower_unit_if`]: a scalar cond, or
-    /// the typed materialized heap `==`/`!=` (the rc4 shape). `None` = the
-    /// cond declines (ops rolled back) and the whole unit-if falls through.
     fn lower_unit_if_cond(&mut self, cond: &IrExpr, ops_mark: usize, lhh_mark: usize) -> Option<ValueId> {
     let cond_v = match self.lower_scalar_value(cond) {
         Some(v) => v,
         None => {
-            // A HEAP `==`/`!=` condition (`if e == err("a") then println(…) …` —
-            // the rc4 shape, previously the call-bearing linearization wall): the
-            // typed materialized eq yields a REAL scalar Bool (rollback-safe on
-            // decline), so the if executes ONE arm like any scalar cond.
             let heap_eq = if let IrExprKind::BinOp { op, left, right } = &cond.kind {
                 match op {
                     almide_ir::BinOp::Eq if is_heap_ty(&left.ty) => {
@@ -200,11 +148,6 @@ impl LowerCtx {
             match heap_eq {
                 Some(v) => v,
                 None => {
-                    // The COND-side decline had no trace while the arm side did
-                    // (#904's report-the-right-side lesson): a threshold-class
-                    // decline here surfaces downstream as lower_branch's
-                    // "unresolvable condition" wall with no way to tell which
-                    // side actually refused (Wave 4 L2's diagnosis cost).
                     crate::trace::trace("ALMIDE_DBG_ANF", || {
                         format!(
                             "[unit-if] cond declined scalar lowering: {}",
@@ -228,15 +171,7 @@ impl LowerCtx {
             return false;
         };
         self.ops.push(Op::IfThen { cond: cond_v, dst: None });
-        // Exactly ONE arm runs at runtime, so a scalar reassignment of an outer mutable
-        // var inside an arm must mutate that var's stable local IN PLACE (`SetLocal`), not
-        // rebind a fresh frame-local — see `LowerCtx::unit_arm_depth`.
         self.unit_arm_depth += 1;
-        // Report WHICH arm declined (#904): `lower_stmt_expr` falls back to
-        // `lower_branch` on a `false` here, and that path's wall names the
-        // CONDITION — so an arm-side decline was diagnosed as an unresolvable
-        // cond (ceangal's zip_view_rects: the cond lowered fine, the LIST arm's
-        // loop did not). The arm's own reason is the one worth reading.
         let then_r = self.lower_branch_arm(None, then);
         if let Err(e) = &then_r {
             crate::trace::trace("ALMIDE_DBG_ELEM", || format!("[unit-if] then arm declined: {e:?}"));
@@ -260,14 +195,6 @@ impl LowerCtx {
         false
     }
 
-    /// The MATCH half of [`Self::try_lower_unit_if`], for a Unit `match` sitting
-    /// in an ARM TAIL (`if c then { match k { 1 => f(), _ => g() } } else …`).
-    /// Over literal patterns it desugars to the equivalent `if` chain and
-    /// EXECUTES it, so only the matched arm's effects run — the same transform
-    /// the statement-position twin (`lower_unit_match_stmt`) has always used.
-    /// Declines (rolled back by `try_lower_unit_if`) for a non-Unit tail, a
-    /// non-desugarable shape, or an arm the real branch cannot lower; the caller
-    /// then falls back to `lower_branch` exactly as before.
     pub(crate) fn try_lower_unit_match_arm_tail(
         &mut self,
         tail: &IrExpr,
@@ -277,9 +204,6 @@ impl LowerCtx {
         if !matches!(tail.ty, Ty::Unit) {
             return false;
         }
-        // `desugar_match_to_if` may wrap its output in a `Block` (the hoisted
-        // binder `let` of a catch-all `x => …`); only the bare chain takes this
-        // route, as the statement twin does.
         let Some(if_expr) = self.desugar_match_to_if(subject, arms, &Ty::Unit) else {
             return false;
         };
@@ -289,9 +213,6 @@ impl LowerCtx {
         self.try_lower_unit_if(cond, then, else_)
     }
 
-    /// Recursively wrap each LEAF arm of `if_branch` so the arm `value` becomes `{ let s = value;
-    /// <rest> }` typed `result_ty`. A nested `if` arm (an else-if chain from a desugared match)
-    /// recurses; a leaf value-arm gets the continuation block.
     pub(crate) fn wrap_branch_arms(
         if_branch: &IrExpr,
         bind_var: VarId,
@@ -301,7 +222,6 @@ impl LowerCtx {
         result_ty: &Ty,
     ) -> IrExpr {
         let IrExprKind::If { cond, then, else_ } = &if_branch.kind else {
-            // A non-`if` leaf: wrap it as a continuation block.
             return Self::continuation_block(if_branch, bind_var, bind_ty, rest_stmts, rest_tail, result_ty);
         };
         let wrap = |arm: &IrExpr| -> IrExpr {
@@ -323,14 +243,6 @@ impl LowerCtx {
         }
     }
 
-    /// The MATCH analogue of [`Self::wrap_branch_arms`] for a CUSTOM-VARIANT (or any
-    /// non-literal-pattern) `let s = match subj { … }; rest` — `desugar_match_to_if` only
-    /// reduces LITERAL-pattern matches, so a `match s.shape { Circle(_) => "circle", … }`
-    /// declined and the whole let-bound-match walled. Here each arm's BODY is wrapped with
-    /// the continuation `{ let s = <arm_body>; rest }`, keeping the `Match` so the proven
-    /// `try_lower_custom_variant_match` (tail position) runs each per-arm-balanced arm. The
-    /// pattern/guard are preserved; `rest` is duplicated once per arm (bounded by the outer
-    /// `MAX_DESUGARED_NODES` guard, and call-count-invariant so `mir == ir` holds).
     pub(crate) fn wrap_match_arms(
         subject: &IrExpr,
         arms: &[IrMatchArm],
@@ -358,8 +270,6 @@ impl LowerCtx {
         }
     }
 
-    /// `{ let s = arm_value; <rest_stmts>; <rest_tail> }` typed `result_ty` — the continuation pushed
-    /// behind the per-arm bind of `s`.
     fn continuation_block(
         arm_value: &IrExpr,
         bind_var: VarId,
@@ -368,12 +278,7 @@ impl LowerCtx {
         rest_tail: &Option<Box<IrExpr>>,
         result_ty: &Ty,
     ) -> IrExpr {
-        // A diverging arm cannot bind a value or enter the continuation. Only
-        // the native lowering takes a heap-result arm that ends the process
-        // (`lower_heap_result_branch`, its `owned_tco_slots` gate); elsewhere
-        // the bound continuation is the shape the heap-result tail lowers
-        // (a module-var `x = f()!` then `x` in a Region export).
-        if crate::lower::owned_tco_slots() && almide_ir::diverge::diverges(arm_value) {
+        if almide_ir::diverge::diverges(arm_value) {
             return IrExpr { kind: IrExprKind::Block { stmts: vec![], expr: Some(Box::new(arm_value.clone())) },
                 ty: result_ty.clone(), span: arm_value.span, def_id: None };
         }
@@ -396,33 +301,6 @@ impl LowerCtx {
         }
     }
 
-    /// Try to EXECUTE a `match opt { Some(x) => …, None => … }` over a MATERIALIZED
-    /// Option (the 0-or-1-element-list layout): read `len` as the tag, and on the Some
-    /// branch extract `data[0]` as the payload. Only the taken arm runs (v0 semantics),
-    /// vs the linearized fallback that runs both. Returns `false` (rolled back) when not
-    /// in the subset — the caller then LINEARIZES.
-    ///
-    /// SOUNDNESS — the gate is `subject ∈ materialized_options`: the len-as-tag read is
-    /// correct ONLY for a value KNOWN to carry the layout (`Some`=len1 / `None`=len0).
-    /// Every other Option is a deferred `Opaque` (len0) that would MISREAD as `None`, so
-    /// it is NOT in the set and keeps the sound linearized match. The execution adds NO
-    /// ownership event: the tag/payload reads are scalar prims, the markers are no-ops in
-    /// `verify_ownership`, and each arm is a PER-ARM-BALANCED frame (`lower_branch_arm`)
-    /// — exactly the linearization the cert already proves, only wrapped in `IfThen`/
-    /// `Else`/`EndIf` so one arm runs. SCALAR payload only (a heap bind would alias the
-    /// element — a later refinement); UNIT arm bodies only (a value result is a later
-    /// refinement). The subject was already materialized/borrowed by the caller.
-    /// Extracted from `Self::try_lower_variant_match` (codopsy7 max-depth sweep): the
-    /// nested-Option/Result/aggregate read-shape seeding for a HEAP `some(payload)` bind,
-    /// verbatim (pure text move — was nested 2 levels deeper inside the caller's
-    /// `if let Some(..) = some_bind { if is_heap { .. } }`, which alone pushed every arm of
-    /// this classification past the depth threshold). The Some payload is itself an
-    /// Option/Result (`some(inner)` where `inner: Option[Int]` — a NESTED match): track it
-    /// so an INNER `match inner {…}` BRANCHES (reads its tag @4) instead of LINEARIZING
-    /// (running every arm). The payload is a BORROWED handle of the OUTER Option's owned
-    /// inner block — the same materialized-Option read-shape, no new ownership. Without
-    /// this the nested match fell to the both-arms linearization (printing every arm + a
-    /// garbage 0).
     fn seed_option_some_payload_read_shape(&mut self, payload: ValueId, bind_ty: &Ty) {
         use almide_lang::types::constructor::TypeConstructorId;
         if matches!(bind_ty, Ty::Applied(TypeConstructorId::Option, _)) {
@@ -435,8 +313,6 @@ impl LowerCtx {
             return;
         }
         if crate::lower::is_result_ty(bind_ty) {
-            // The payload block is laid out by its own family: a heap-Ok Result
-            // reads its tag where every HeapOk carrier keeps it.
             let shape = match crate::lower::result_family(bind_ty) {
                 crate::lower::ResultFamily::HeapOk if crate::lower::owned_tco_slots() => crate::lower::VariantShape::ResultHeapOk,
                 _ => crate::lower::VariantShape::ResultScalar,
@@ -450,11 +326,6 @@ impl LowerCtx {
             return;
         }
         if self.aggregate_field_tys(bind_ty).is_some() {
-            // A RECORD/TUPLE payload (`some(p) => … p.name …` — the optional-chain
-            // heap-field projection): seed its aggregate READ-shape so a field
-            // access inside the arm loads the real slot (a borrowed handle of the
-            // Option's owned payload block — no ownership event, exactly the
-            // seed_variant_param aggregate discipline).
             self.materialized_aggregates.insert(payload);
         }
     }
@@ -480,7 +351,6 @@ include!("result_materialize.rs");
 include!("result_ctors.rs");
 include!("result_ctors_b.rs");
 include!("scalar_for.rs");
-// The defunc HOF family (formerly one 3.5k-line control_p5.rs), split by concern:
 include!("defunc_hof.rs");
 include!("defunc_fold.rs");
 include!("defunc_fold_b.rs");
@@ -500,20 +370,6 @@ fn is_self_host_option_call(subject: &IrExpr) -> bool {
     }
 }
 
-
-/// Detect the enumerate+map FUSION shape: `list.map(list.enumerate(real), (entry) => { let (i,key) =
-/// entry; <tail> })`. Returns `(real, i_var, key_var, key_ty, tail)` — the inner iterates `real`
-/// binding i=loop-index + key=element, running `<tail>` (the block minus the leading destructure), so
-/// the `(Int,String)` intermediate list is never built. `None` if the shape doesn't match (the caller
-/// keeps the ordinary map path). The COMMON enumerate idiom (CLAUDE.md's `cases |> list.enumerate |>
-/// list.map((entry) => { let (idx, case) = entry; … })`).
-/// Detect the zip+map FUSION shape: `list.map(list.zip(a, b), (pair) => <body using
-/// pair.0 / pair.1>)` — the nn concat_cols idiom. Returns `(a, b, p0, t0, p1, t1,
-/// new_body)` where `new_body` is `body` with every `pair.0` / `pair.1` REPLACED by
-/// fresh vars `p0` / `p1` (bound by the fused loop to a[i] / b[i]), so the
-/// `(A, B)` tuple-element intermediate list is NEVER built (no tuple alloc, no
-/// tuple-list drop). Declines when `pair` is used any way OTHER than `.0`/`.1`
-/// (the whole-tuple escape would need the real tuple).
 fn detect_zip_map_fusion<'a>(
     xs: &'a IrExpr,
     params: &[(VarId, Ty)],
@@ -552,7 +408,6 @@ fn detect_zip_map_fusion<'a>(
     };
     let p0 = VarId(base);
     let p1 = VarId(base + 1);
-    // Replace `pair.0`/`pair.1` with the fresh vars; flag any OTHER use of `pair`.
     fn rewrite(e: IrExpr, pair: VarId, p0: VarId, p1: VarId, escaped: &mut bool) -> IrExpr {
         if let IrExprKind::TupleIndex { object, index } = &e.kind {
             if let IrExprKind::Var { id } = &object.kind {
@@ -581,9 +436,6 @@ fn detect_zip_map_fusion<'a>(
     Some((a, b, p0, t0, p1, t1, new_body))
 }
 
-/// The leading `let (i, key) = entry` destructure of an enumerate-map body:
-/// returns the two bound vars and the key's type, or `None` when the first
-/// statement is any other shape.
 fn destructured_entry_binds(
     first: &almide_ir::IrStmt,
     entry_var: VarId,
@@ -616,8 +468,6 @@ fn detect_enum_map_fusion<'a>(
     params: &[(VarId, Ty)],
     body: &IrExpr,
 ) -> Option<(&'a IrExpr, VarId, VarId, Ty, IrExpr)> {
-    
-    // xs = list.enumerate(real)
     let real = match &xs.kind {
         IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
             if module.as_str() == "list" && func.as_str() == "enumerate" && args.len() == 1 =>
@@ -630,13 +480,11 @@ fn detect_enum_map_fusion<'a>(
         return None;
     }
     let entry_var = params[0].0;
-    // body = Block { stmts: [ let (i,key) = entry, ...rest ], expr }
     let IrExprKind::Block { stmts, expr } = &body.kind else {
         return None;
     };
     let first = stmts.first()?;
     let (i_var, key_var, key_ty) = destructured_entry_binds(first, entry_var)?;
-    // tail = the block with the leading destructure removed (the remaining stmts + the block tail).
     let tail = IrExpr {
         kind: IrExprKind::Block { stmts: stmts[1..].to_vec(), expr: expr.clone() },
         ty: body.ty.clone(),
@@ -646,13 +494,6 @@ fn detect_enum_map_fusion<'a>(
     Some((real, i_var, key_var, key_ty, tail))
 }
 
-/// Detect the enumerate+FOLD FUSION shape: `list.fold(list.enumerate(real), init, (acc, entry) => {
-/// let (i, key) = entry; <tail> })`. Returns `(real, i_var, acc_param, key_var, key_ty, tail)` — the
-/// inner iterates `real` binding i=loop-index + key=element (the acc param is preserved), running
-/// `<tail>` (the block minus the leading destructure), so the `(Int,String)` intermediate list is never
-/// built. The 2-param sibling of `detect_enum_map_fusion` (`acc` is `params[0]`, the enumerated `entry`
-/// is `params[1]`). `None` if the shape doesn't match. The `find_flag` idiom (`args |> list.enumerate |>
-/// list.fold("", (acc, entry) => { let (i, arg) = entry; if arg == flag then … else acc })`).
 fn detect_enum_fold_fusion<'a>(
     xs: &'a IrExpr,
     params: &[(VarId, Ty)],
@@ -675,8 +516,6 @@ fn detect_enum_fold_fusion<'a>(
     let IrExprKind::Block { stmts, expr } = &body.kind else {
         return None;
     };
-    // The entry destructure may be the FIRST or SECOND stmt (an acc destructure
-    // can precede it — the argmax `let (bi,bv)=acc; let (i,v)=entry; …` shape).
     let entry_at = stmts.iter().take(2).position(|st| {
         matches!(&st.kind,
             IrStmtKind::BindDestructure { pattern: IrPattern::Tuple { elements }, value }

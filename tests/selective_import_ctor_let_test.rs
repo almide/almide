@@ -1,19 +1,3 @@
-//! Selective imports bind every kind of name a module declares, the same way
-//! in the checker and in the lowering.
-//!
-//! #3384: variant constructors named in a selective import passed
-//! `almide check`, then the lowering routed the bare `A(..)` to a module
-//! function `t.A` that does not exist (IR verify: call to unknown function).
-//! #3388: a top-level `let` named in a selective import was E003, although
-//! docs/CHEATSHEET.md documents `import self.classifier.{classify, NUMBERS}`.
-//!
-//! `spec/integration/modules/selective_ctor_let_test.almd` holds the shapes;
-//! `almide test` runs one leg, so this net runs it on both, and re-states the
-//! cheatsheet's `import self.<module>.{..}` form in a package. The lets whose
-//! reads the MIR lowering walls (a constructor-built `ZERO`, a function-valued
-//! `inc`) live in `tests/fixtures/selective_import/let_values_test.almd`,
-//! outside the spec corpus; it runs here next to a copy of the same module.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,7 +17,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A package laid out as the cheatsheet's "Project layout" section shows it.
 fn cheatsheet_package() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
@@ -74,8 +57,6 @@ fn selective_ctor_and_let_imports_run_on_every_leg() {
     assert!(ok, "wasm leg failed:\n{out}");
 }
 
-/// The fixture beside a copy of `spec/integration/modules/selvar`, so both
-/// files import the one module source.
 fn let_values_project() -> tempfile::TempDir {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let dir = tempfile::tempdir().expect("tempdir");
@@ -114,9 +95,6 @@ fn the_cheatsheet_selective_import_form_checks_clean() {
     let (ok, out) = run(pkg.path(), &["check", "src/main.almd"]);
     assert!(ok, "the documented `import self.m.{{f, NUMBERS}}` form must check:\n{out}");
     assert!(!out.contains("E003"), "a selectively imported let must bind its bare name:\n{out}");
-    // The constructors and the type are spelled bare, which IS the use of
-    // `import self.t.{..}` — the import is not reported (and `almide fix`
-    // would not delete it).
     assert!(!out.contains("unused import"), "a bare type / ctor spelling uses its selective import:\n{out}");
 }
 
@@ -135,8 +113,6 @@ fn the_cheatsheet_selective_import_form_runs() {
     assert!(out.contains("[\"small\", \"big\", \"big\"] 2"), "unexpected wasm output:\n{out}");
 }
 
-/// #4329: a selectively imported fn named as a VALUE resolves as its call
-/// does. The spec file holds the shapes; this runs it on both legs.
 #[cfg_attr(debug_assertions, ignore = "compiles the program on every leg (CI: release-shape job)")]
 #[test]
 fn selectively_imported_fn_as_a_value_runs_on_every_leg() {
@@ -153,8 +129,6 @@ fn selectively_imported_fn_as_a_value_runs_on_every_leg() {
     assert!(ok, "wasm leg failed:\n{out}");
 }
 
-/// The issue's own shape (#4329): a package submodule's zero-argument fn,
-/// brought in by `import self.common.{items}`, passed to a fn parameter.
 #[cfg_attr(debug_assertions, ignore = "compiles the program (CI: release-shape job)")]
 #[test]
 fn a_package_selective_fn_import_passes_as_a_value() {

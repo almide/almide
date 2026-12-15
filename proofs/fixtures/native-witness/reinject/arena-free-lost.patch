@@ -1,26 +1,24 @@
 diff --git a/crates/almide-mir/src/native_region_window.rs b/crates/almide-mir/src/native_region_window.rs
-index 741fe29b73..9c3ce1c943 100644
+index efcd605..b4635c6 100644
 --- a/crates/almide-mir/src/native_region_window.rs
 +++ b/crates/almide-mir/src/native_region_window.rs
-@@ -40,7 +40,8 @@ pub(crate) fn bracket_windows(
+@@ -19,7 +19,7 @@ pub(crate) fn bracket_windows(
+         let mark = fresh_value(f);
          f.ops.insert(0, Op::Prim { kind: PrimKind::RegionSave, dst: Some(mark), args: Vec::new() });
-         // Op indices moved by one.
          f.call_moves = f.call_moves.iter().map(|i| i + 1).collect();
 -        f.ops.push(Op::Prim { kind: PrimKind::RegionRestore, dst: None, args: vec![mark] });
-+        // RE-INJECTED (#4006 C2 drill): the window loses its arena rewind.
 +        let _ = mark;
      }
      Ok(())
  }
 diff --git a/crates/almide-mir/src/render_native.rs b/crates/almide-mir/src/render_native.rs
-index c809fc3ae2..e516423fba 100644
+index 31eced3..8075597 100644
 --- a/crates/almide-mir/src/render_native.rs
 +++ b/crates/almide-mir/src/render_native.rs
-@@ -232,6 +232,10 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+@@ -149,6 +149,9 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
              let _ = writeln!(err, "  [{i}] {op:?}");
          }
      }
-+    // RE-INJECTED (#4006 drill): the Rust mirror is bypassed.
 +    if !func.name.is_empty() {
 +        return Ok(());
 +    }

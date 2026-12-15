@@ -1,13 +1,3 @@
-//! almide.lock round-trip (#1465).
-//!
-//! The lock's write format was always valid TOML, but the reader was a
-//! hand-rolled line splitter: `trim_end_matches('}')` ate every trailing
-//! brace, `split(',')` broke a ref containing a comma, `trim_matches('"')`
-//! mangled an embedded quote — and a line the splitter rejected was silently
-//! DROPPED, so the dependency vanished from the lock set and was re-resolved
-//! from the network. The reader is now the `toml` crate, the writer escapes
-//! its strings, and a malformed entry is an error naming the dependency.
-
 use almide::git_source::{CommitId, GitSource};
 use almide::project::{parse_lock_file, write_lock_file, LockedDep};
 
@@ -15,7 +5,6 @@ fn src(s: &str) -> GitSource {
     GitSource::parse(s).unwrap()
 }
 
-/// A 40-digit commit id from a short marker.
 fn cid(marker: &str) -> CommitId {
     CommitId::parse(&marker.repeat(40 / marker.len())).unwrap()
 }
@@ -31,7 +20,6 @@ fn scratch(name: &str) -> std::path::PathBuf {
     dir.join("almide.lock")
 }
 
-/// Every byte a git ref can legally carry must survive write → parse.
 #[test]
 fn hostile_ref_round_trips() {
     let path = scratch("roundtrip");
@@ -43,9 +31,8 @@ fn hostile_ref_round_trips() {
             commit: cid("aaaa1111"),
             sum: tsum(),
             subdir: None,
+            unchecked: false,
         },
-        // A comma, a closing brace, a quote and a space — each one broke the
-        // old splitter in a different way.
         LockedDep {
             name: "hostile".into(),
             git: src("https://github.com/almide/hostile"),
@@ -53,8 +40,8 @@ fn hostile_ref_round_trips() {
             commit: cid("bbbb2222"),
             sum: tsum(),
             subdir: None,
+            unchecked: false,
         },
-        // #3381: a package in a subdirectory of the repository.
         LockedDep {
             name: "ceangal".into(),
             git: src("https://github.com/almide-graphics/ceangal2"),
@@ -62,6 +49,7 @@ fn hostile_ref_round_trips() {
             commit: cid("cccc3333"),
             sum: Some(almide::package_tree::TreeSum::of(std::iter::once(("a", [7u8; 32])))),
             subdir: Some("pkgs/ceangal".into()),
+            unchecked: false,
         },
     ];
     write_lock_file(&path, &deps).expect("write");
@@ -78,7 +66,6 @@ fn hostile_ref_round_trips() {
         assert_eq!(got.sum, want.sum);
         assert_eq!(got.subdir, want.subdir);
     }
-    // An entry without `subdir` is written exactly as before #3381.
     let text = std::fs::read_to_string(&path).expect("read");
     assert!(
         text.contains(&format!("plain = {{ git = \"https://github.com/almide/plain\", ref = \"v0.1.0\", commit = \"{}\", sum = \"{}\" }}\n", cid("aaaa1111"), tsum().unwrap())),
@@ -86,8 +73,6 @@ fn hostile_ref_round_trips() {
     );
 }
 
-/// A malformed entry is an error naming the dependency — never a silently
-/// smaller lock set.
 #[test]
 fn a_corrupt_lock_is_an_error_not_an_empty_set() {
     let path = scratch("corrupt");
@@ -111,14 +96,10 @@ fn one_dep(commit: &str) -> Vec<LockedDep> {
         commit: cid(commit),
         sum: tsum(),
         subdir: None,
+        unchecked: false,
     }]
 }
 
-/// #4472: every dependency resolution writes the lock, and `almide test`
-/// resolves on every parallel test thread. The in-place write (truncate, then
-/// write) let a concurrent reader see an empty lock — no entries — and resolve
-/// a locked git dependency at its branch head. Writers alternating between two
-/// commits while readers parse: every read must see one whole entry.
 #[test]
 fn a_concurrent_reader_never_sees_a_partial_lock() {
     let path = scratch("concurrent");
@@ -164,8 +145,6 @@ fn a_concurrent_reader_never_sees_a_partial_lock() {
     assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
 }
 
-/// #4472: an unchanged lock is not rewritten, and a read-only lock is left
-/// alone (the write fails, as the in-place write did) rather than replaced.
 #[test]
 fn an_unchanged_or_read_only_lock_is_not_rewritten() {
     let path = scratch("unchanged");

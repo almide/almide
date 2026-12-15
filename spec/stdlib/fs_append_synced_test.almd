@@ -1,0 +1,28 @@
+// fs.append_text_synced (#5132): a true append, then a data sync, on every leg.
+import fs
+
+test "append_text_synced appends and creates the file" {
+  let dir = fs.create_temp_dir("almide-synced")!
+  let log = dir + "/run.log"
+  fs.append_text_synced(log, "started\n")!
+  fs.append_text_synced(log, "")!
+  fs.append_text_synced(log, "finished é\n")!
+  assert_eq(fs.read_text(log)!, "started\nfinished é\n")
+  fs.remove_all(dir)!
+}
+
+test "append_text_synced keeps what the file held" {
+  let dir = fs.create_temp_dir("almide-synced")!
+  let log = dir + "/run.log"
+  fs.write_text(log, "before\n")!
+  fs.append_text_synced(log, "after\n")!
+  assert_eq(fs.read_text(log)!, "before\nafter\n")
+  fs.remove_all(dir)!
+}
+
+test "append_text_synced names itself when it cannot open the file" {
+  match fs.append_text_synced("/nonexistent-dir-almide/x.log", "x") {
+    ok(_) => assert(false),
+    err(e) => assert(string.starts_with(e, "fs.append_text_synced(\"/nonexistent-dir-almide/x.log\"): ")),
+  }
+}

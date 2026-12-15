@@ -282,16 +282,43 @@ effect fn main() -> Unit = {
 - native と埋め込みレーンは同じ答えを返す。埋め込みレーンではハンドラは 1 件ずつ
   走る。
 
+**接続を次の要求まで残す**（C-475、almide/almide#5139）。
+`http.serve_keep_alive(port, app, limits, keep_alive_ms)` は
+`http.serve_with_limits(port, app, limits)` と同じように serve し、答えを書いたあと、
+その接続で次の要求を `keep_alive_ms` ミリ秒まで待つ。`http.serve` と
+`http.serve_with_limits` は接続を残さない。どの答えにも `Connection: close` を付けて
+閉じる。`keep_alive_ms` が 1 未満のときも同じである。
+
+- 接続を残す答えは `Connection` を持たない。閉じる答えは `Connection: close` を持つ。
+- 次のときは、答えたあとに閉じる。要求が `Connection: close` を持つとき。HTTP/1.0 の
+  要求のとき（`Connection` の値によらない）。サーバー自身が要求を断ったとき、または
+  `503` で答えたとき。次の要求の先頭が、この要求と一緒に読まれていたとき（その要求は
+  実行も応答もされない）。停止中のとき。`max_in_flight` の空きがないとき。
+- ハンドラの `err`、ハンドラの中断、断られた応答（`500`）では接続を残す。
+- 1 本の接続の要求は 1 件ずつ走り、来た順に答える。答えている最中に届いた要求には、
+  その次に答える。
+- 最初の要求の時間は受理から、2 件目からは最初の 1 バイトから数える。
+- 残した接続も `max_in_flight` の 1 つを使う。最後の 1 つは残さない。新しい接続が
+  最後の 1 つを取ると、いちばん長く待っている接続を閉じる。`max_in_flight` が 1 なら
+  どの接続も残らない。
+- `keep_alive_ms` のあいだ何も届かなければ、何も送らずに閉じる。停止のシグナルは、
+  待っている接続をすぐに閉じる。
+- 閉じる瞬間に届いた要求は応答されない。そのハンドラは走っていない。
+
 対象外: `503` が出る正確な瞬間（スケジューラのゆとりの範囲）、
-`http.serve_with_limits` を呼ぶプログラムの標準 wasm ビルド、export ホスト
-（アドレス・受理・タイムアウトはホストの設定）。
+`http.serve_with_limits` か `http.serve_keep_alive` を呼ぶプログラムの標準 wasm
+ビルド、export ホスト（アドレス・受理・タイムアウト・接続の再利用はホストの設定）。
 テスト: `spec/serve_cross/http_serve_with_limits.almd`（終了しないサーバー fixture
 で、汎用ランナーは実行しない。実装側のドライバ
 `tests/http_serve_with_limits_test.rs` が上限を引数で渡して native と埋め込み
 レーンで起動する。`max_body_bytes` が 16 のとき 17 バイトの本文が `413` で
 ハンドラの行が出ないこと、`request_timeout_ms` が 500 のとき 1.5 秒眠る `/nap` が
 `503` になること、`host` が `127.0.0.1` のとき loopback 以外のアドレスからは
-届かないこと、アドレスでない `host` が bind の失敗として終わることを確かめる）
+届かないこと、アドレスでない `host` が bind の失敗として終わることを確かめる）、
+`spec/serve_cross/http_serve_keep_alive.almd`（同じドライバが両方のレーンで起動し、
+1 本の接続で送った 6 件の要求への答えがレーン間で一致すること、`keep_alive_ms` が 0 の
+とき接続が閉じること、停止のシグナルで待機中の接続が閉じ、処理中の要求が答えられることを
+確かめる）
 
 serve の形のプログラム（`main` の本体がちょうど 1 つの `http.serve(port, app)`
 呼び出しで、その前には `port` だけが読む `let` しか置かない）を
@@ -1084,3 +1111,78 @@ error: capability violation: [permissions] allows what the program does not reac
 
 テスト: `tests/package_grants_test.rs`、`tests/permission_table_attack_test.rs`。
 Contracts: C-485。
+
+## ALS-R24 ネイティブだけのプロセス操作
+
+`process.current_exe` は `@targets(native)` と宣言する。native のビルドだけが
+持ち、`--target wasm`（stock も `almide run --target wasm` も）はチェック時に
+E081 で拒む。`process.output_bytes` と `process.spawn_detached` は
+`@targets(native, embedded)` と宣言する。native と `almide run --target wasm`
+（組み込みのホスト）が持ち、stock の `--target wasm` はチェック時に E081 で拒む。
+
+`process.current_exe()` は、このプログラムが動いている実行ファイルのパスを
+ok で返す。
+
+`process.output_bytes(c, stdin, max)` は `c` を終わりまで動かす。子の標準入力は
+`stdin` のバイト列で、`c.stdin` は読まない。空のバイト列なら標準入力はない。
+結果の `ProcessBytes { code, stdout, stderr, cut }` の `code` は終了コード
+（シグナルで終わったら -1）である。標準出力と標準エラーは、それぞれ先頭
+`max` バイトまでを持つ（`max` が 0 ならすべて）。残りは読んで捨て、子は
+止めない。どちらかが `max` を超えて書いたとき `cut` は true である。入力は
+出力を読みながら書くので、入力を読む前に出力を埋める子でも止まらない。
+`c.timeout_ms` を過ぎると子を止め、`exec timed out after <ms>ms` の err を返す。
+`max` が負なら `process.output_bytes(<quoted cmd>): max is <max>, below 0`
+の err である。
+
+`process.spawn_detached(c, log)` は子を切り離して起動し、pid を ok で返す。
+子は自分のセッションを持つので制御端末を持たない
+（この端末の Ctrl-C も切断も届かない）。子は init の子になり、init が回収する
+ので、このプログラムにゾンビは残らない。標準入力は空で、標準出力と標準エラーは
+ファイル `log` に追記する（無ければ作る）。`log` は一度だけ、`fs.append_text` と
+同じ開き方で開く。`[permissions] fs` があれば、許可されたディレクトリの下で
+判定して開き、外なら err である。開いたあとにパスの指す先が変わっても、子の
+出力は移らない。`c.dir` には chdir(2) と同じように入る。名前が `-` で始まって
+いても、`CDPATH` に何があっても、その名前のディレクトリである。このプログラムが
+終わっても子は動き続ける。`c.stdin` が空でないとき、`c.timeout_ms` が 0 でないとき、
+`log` を開けないとき、起動できないときは err で、どれも
+`process.spawn_detached(<quoted cmd>` で始まる。
+
+テスト: `spec/stdlib/process_native_test.almd`（native）、`spec/stdlib/process_bytes_test.almd`（native と組み込みのホスト）。Contracts: C-490。
+
+## ALS-R25 Linux の最初のプロセス（削除）
+
+`linux` は標準ライブラリのモジュールではない。`import linux` はすべての脚で
+未知のモジュールのエラーになる。Linux の最初のプロセスとしてワークロードを
+起動し、シグナルを渡して待ち、電源を切る関数は、一つの製品（Nautra）のための
+ものだったため、標準ライブラリと同じ証拠で守られる普通のパッケージとして戻る。
+`System` の権限の種類と `@targets` の `linux` は、語彙として残る。
+Contracts: C-493。
+
+## ALS-R26 Linux のマウントとネットワークのインターフェース（削除）
+
+マウントとネットワークのインターフェースの設定（`linux.mount`、
+`linux.interface_up`、`linux.add_address`、`linux.set_default_route`）は、
+ALS-R25 の `linux` とともに標準ライブラリを離れた。`import linux` はすべての脚で
+未知のモジュールのエラーになる。
+Contracts: C-494。
+
+## ALS-R27 wasmhost のゲストの通信（削除）
+
+`wasmhost` は標準ライブラリのモジュールではない。`import wasmhost` はすべての脚で
+未知のモジュールのエラーになる。プログラムに組み込んだエンジンで WebAssembly の
+ゲストを動かし、ゲストの bind、名前の解決、外への要求を方針で決める関数と型
+（`GuestPolicy`、`GuestForward` を含む）は、一つの製品（Nautra）のためのもの
+だったため、標準ライブラリと同じ証拠で守られる普通のパッケージとして戻る。
+Contracts: C-495、C-496。
+
+## ALS-R28 wasmhost の用意したゲスト（削除）
+
+`wasmhost.prepare`、`wasmhost.invoke`、`wasmhost.invoke_with` は、ALS-R27 の
+`wasmhost` とともに標準ライブラリを離れた。
+Contracts: C-497。
+
+## ALS-R29 wasmhost のコンポーネントの公開（削除）
+
+`wasmhost.listen` と `wasmhost.serve` は、ALS-R27 の `wasmhost` とともに
+標準ライブラリを離れた。
+Contracts: C-498。

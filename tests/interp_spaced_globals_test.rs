@@ -1,15 +1,3 @@
-//! #1602: the interp's global init is SPACED. Separately-lowered modules
-//! (the wasm_leg front) each restart `VarId`s at 0, so the interp's old
-//! bare-`VarId` global index collided across spaces — `by_var.insert` kept
-//! the LAST module's initializer for every colliding id, and one shared
-//! frame bound one slot for what are N distinct globals (the #1087
-//! wrong-source class, global edition). Init identity is now `(space,
-//! VarId)`, each module's top-lets live in their own frame, a lowered fn's
-//! hop frame parents off ITS space's frame, and a cross-space read is
-//! pre-bound through the alias table at init. The increment-1 boundary: a
-//! MUTABLE global aliased across spaces abstains by name (`Unsupported`),
-//! never votes wrong.
-
 use std::path::Path;
 
 fn write(path: &Path, content: &str) {
@@ -17,9 +5,6 @@ fn write(path: &Path, content: &str) {
     std::fs::write(path, content).expect("write");
 }
 
-/// Lower a multi-module project through the STRUCTURAL front
-/// (`wasm_leg::lower_to_ir` — per-module tables, restarting VarIds) and run
-/// the interp on the linked IR.
 fn run_project(tag: &str, files: &[(&str, &str)]) -> almide_interp::RunOutcome {
     let root = std::env::temp_dir().join(format!("almide-interp-spaced-{tag}"));
     let _ = std::fs::remove_dir_all(&root);
@@ -33,9 +18,6 @@ fn run_project(tag: &str, files: &[(&str, &str)]) -> almide_interp::RunOutcome {
     almide_interp::Interpreter::new(&ir).run_main()
 }
 
-/// Two modules whose top-lets collide on VarId under separate lowering —
-/// each module's fn must read ITS OWN global, and the entry's direct
-/// cross-module reads must resolve through the alias binds.
 #[test]
 fn colliding_module_globals_resolve_per_space() {
     let out = run_project("collide", &[
@@ -61,8 +43,6 @@ fn colliding_module_globals_resolve_per_space() {
     assert_eq!(out.stdout, "alpha\nbeta\nalpha\nbeta\n", "wrong global resolution");
 }
 
-/// A module global whose initializer reads ANOTHER module's global — the
-/// alias bind must land before the topo-later initializer evaluates.
 #[test]
 fn cross_module_initializer_reads_through_alias() {
     let out = run_project("xinit", &[
@@ -85,8 +65,6 @@ fn cross_module_initializer_reads_through_alias() {
     assert_eq!(out.stdout, "[almide]\n");
 }
 
-/// The increment-1 boundary: a mutable module global read from another
-/// space abstains by name — an honest skip, never a stale-value vote.
 #[test]
 fn mutable_cross_space_alias_abstains() {
     let out = run_project("mutalias", &[
@@ -108,8 +86,6 @@ fn mutable_cross_space_alias_abstains() {
     );
 }
 
-/// Same-space mutability keeps evaluating: a module's own fns mutating the
-/// module's own `var` global is in-space and fully modeled.
 #[test]
 fn same_space_mutable_global_still_evaluates() {
     let out = run_project("mutlocal", &[
@@ -131,11 +107,6 @@ fn same_space_mutable_global_still_evaluates() {
     assert_eq!(out.stdout, "12\n");
 }
 
-/// #3825, the module edition: a module body's TAIL call of its own private
-/// sibling (`step` inside `walker.count`) means the module's `step`, not the
-/// entry program's fn of the same spelling. The ordinary call path resolved
-/// the sibling first (#1844); the tail-call spine took the flat table's root
-/// `step`. The expected lines are native's (`almide run`).
 #[test]
 fn a_module_tail_call_reaches_its_own_sibling_not_the_roots_namesake() {
     let out = run_project("tailsibling", &[

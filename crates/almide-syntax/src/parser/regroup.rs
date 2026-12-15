@@ -1,33 +1,8 @@
-//! The dialect-16 regrouping of `??` (#4531): where a program written for
-//! the pre-16 grammar would change meaning, and how `almide fix` keeps it.
-//!
-//! Through dialect 15 `??` was a POSTFIX: it bound the postfix chain right
-//! before it and read its fallback with `parse_unary`, so `x ?? 0 - 1` was
-//! `(x ?? 0) - 1` and `s + b ?? 0` was `s + (b ?? 0)`. From dialect 16 every
-//! binary operator follows one widely used precedence order and `??` is a
-//! right-associative infix level between `|>` and the comparisons:
-//! `x ?? 0 - 1` is `x ?? (0 - 1)`. No other operator moved relative to any
-//! other, so a grouping that changed always involves a `??`.
-//!
-//! The change is silent — both readings type-check in the common cases — so
-//! it is never left to chance:
-//! - [`regrouped_sites`] parses a file a second time with the pre-16 grammar
-//!   and names every `??` whose operands differ between the two trees. The
-//!   checker refuses each one with E120 unless the file is stamped
-//!   `@dialect(16)` or later (`almide check --stamp` writes the stamp only
-//!   after the file checks clean, so a stamped file was verified against the
-//!   new grammar).
-//! - [`parenthesize_for_current`] is the migration: given the PRE-16 tree, it
-//!   adds the parentheses under which the current grammar reads the same
-//!   tree. `almide fix` prints the result and keeps it only if the current
-//!   grammar's parse of the printed text equals the pre-16 tree
-//!   (`almide::fmt::regroup`).
-
 use std::collections::{HashMap, HashSet};
 
 use super::Parser;
 use crate::ast::{self, Expr, ExprId, ExprKind, Program};
-use crate::lexer::{Lexer, Token, TokenType};
+use crate::lexer::{Token, TokenType};
 use crate::span::Span;
 
 /// The dialect whose grammar groups `??` as an infix level. A file stamped
@@ -66,9 +41,9 @@ pub fn parse_legacy_tokens(tokens: Vec<Token>) -> Option<(Program, u32)> {
     Some((program, parser.expr_id_counter()))
 }
 
-/// [`parse_legacy_tokens`] over source text.
-pub fn parse_legacy(source: &str) -> Option<(Program, u32)> {
-    parse_legacy_tokens(Lexer::tokenize(source))
+#[cfg(test)]
+pub(crate) fn parse_legacy(source: &str) -> Option<(Program, u32)> {
+    parse_legacy_tokens(crate::lexer::Lexer::tokenize(source))
 }
 
 /// ADR-0005 D6 as the pre-16 checker and lowering applied it: `??` bound
@@ -109,15 +84,6 @@ pub fn regrouped_sites(current: &mut Program, tokens: &[Token]) -> Vec<Span> {
     diff_sites(current, &legacy)
 }
 
-/// Whether some `??` of a current-grammar tree COULD read differently under
-/// the pre-16 grammar — a cheap superset test that spares the second parse
-/// for the common spellings. The pre-16 `??` took the postfix chain right
-/// before it and a prefix expression after it, so a `??` whose value is a
-/// closed form (a name, a call, a postfix chain, a parenthesised or bracketed
-/// form) or a pipe into a closed stage (ADR-0005 D6 re-associated that one),
-/// and whose fallback is not an infix form other than another `??`, reads
-/// alike under both grammars. `&mut` only because the walker is the mutable
-/// one; nothing is changed.
 fn may_regroup(program: &mut Program) -> bool {
     use super::grouping::{is_closed, is_infix_other_than_coalesce};
     let mut found = false;
@@ -128,7 +94,9 @@ fn may_regroup(program: &mut Program) -> bool {
         let ExprKind::UnwrapOr { expr, fallback } = &e.kind else { return };
         let value_alike = is_closed(expr)
             || matches!(&expr.kind, ExprKind::Pipe { right, .. } if is_closed(right));
-        found = !value_alike || is_infix_other_than_coalesce(fallback);
+        let fallback_opens_with_infix =
+            matches!(&fallback.kind, ExprKind::UnwrapOr { expr, .. } if !is_closed(expr));
+        found = !value_alike || is_infix_other_than_coalesce(fallback) || fallback_opens_with_infix;
     });
     found
 }
@@ -147,10 +115,6 @@ pub fn diff_sites(current: &Program, legacy: &Program) -> Vec<Span> {
         .filter(|(at, (_, nested, _))| differs.contains(*at) && !nested.iter().any(|n| differs.contains(n)))
         .map(|(_, (_, _, span))| *span)
         .collect();
-    // A safety rail, not a path: every grouping that moved involves a `??`
-    // (the module header), so two trees that differ with every `??` alike
-    // would be a hole in that argument. Name the first `??` rather than
-    // let the file through.
     if sites.is_empty() && grouping_value(current) != grouping_value(legacy) {
         if let Some((_, (_, _, span))) = now.iter().min_by_key(|(at, _)| **at) {
             sites.push(*span);
@@ -162,8 +126,6 @@ pub fn diff_sites(current: &Program, legacy: &Program) -> Vec<Span> {
 
 type Shapes = HashMap<(usize, usize), (serde_json::Value, Vec<(usize, usize)>, Span)>;
 
-/// Every `??` node by its operator position: its grouping (the subtree with
-/// `Paren` nodes dropped) and the positions of the `??` nodes inside it.
 fn coalesce_shapes(program: &Program) -> Shapes {
     let mut program = program.clone();
     let mut out = Shapes::new();
@@ -198,7 +160,6 @@ fn expr_grouping(e: &Expr) -> serde_json::Value {
     v
 }
 
-/// Replace every `{"kind": "paren", "expr": X}` with `X`.
 fn strip_parens(v: &mut serde_json::Value) {
     loop {
         let inner = match v {

@@ -1,11 +1,7 @@
-//! The net shim's text helpers against what native runs: Rust's own
-//! `IpAddr` parser and `Display`, almide-base's C-418 escaper and i64
-//! formatting — the helpers instantiated alone on wasmtime and fed a
-//! corpus of valid, near-valid and random text.
 use super::*;
 use wasm_encoder::{DataSection, ExportSection, Module, TypeSection};
 
-fn resolve() -> wit_parser::Resolve {
+fn resolve() -> (wit_parser::Resolve, wit_parser::WorldId) {
     let mut r = wit_parser::Resolve::default();
     for (name, text) in [
         ("clocks.wit", include_str!("../../wit/p3/deps/clocks/package.wit")),
@@ -18,8 +14,8 @@ fn resolve() -> wit_parser::Resolve {
         r.push_str(name, text).unwrap_or_else(|e| panic!("wit {name}: {e}"));
     }
     let pkg = r.push_str("world.wit", include_str!("../../wit/p3/world.wit")).expect("world.wit");
-    r.select_world(&[pkg], Some("p3-command")).expect("p3-command");
-    r
+    let world = r.select_world(&[pkg], Some("p3-command")).expect("p3-command");
+    (r, world)
 }
 
 const IN: usize = 1024;
@@ -37,11 +33,8 @@ struct H {
     abi: NetAbi,
 }
 
-/// The helpers alone in one module (the shim and `$resolve`, which
-/// need the sockets imports, are `unreachable` stand-ins at their
-/// indices), with the texts at park 0.
 fn harness() -> H {
-    let abi = net_abi(&resolve()).expect("the sockets ABI");
+    let abi = { let (r, w) = resolve(); net_abi(&r, w) }.expect("the sockets ABI");
     let texts = NetTexts::new(0, &abi);
     let fns = NetFns::at(0);
     let mut types: Vec<(Vec<ValType>, Vec<ValType>)> = Vec::new();
@@ -112,7 +105,6 @@ impl H {
     fn get(&self, from: usize, to: i32) -> String {
         String::from_utf8(self.mem.data(&self.store)[from..to as usize].to_vec()).expect("utf-8 out")
     }
-    /// The shim's parse of `s`, as Rust's type.
     fn parse(&mut self, s: &str) -> Option<std::net::IpAddr> {
         self.put(IN, s.as_bytes());
         let fam = self.parse.call(&mut self.store, (IN as i32, s.len() as i32, EL as i32)).expect("parse");
@@ -132,7 +124,6 @@ impl H {
             other => panic!("parse answered {other}"),
         }
     }
-    /// The shim's spelling of `ip`.
     fn fmt(&mut self, ip: std::net::IpAddr) -> String {
         let mut el = vec![0u8; self.abi.ia_size as usize];
         let po = self.abi.ia_payload as usize;
@@ -154,7 +145,6 @@ impl H {
     }
 }
 
-/// A deterministic generator (no rand dependency).
 struct Lcg(u64);
 impl Lcg {
     fn next(&mut self) -> u64 {
@@ -187,7 +177,6 @@ fn corpus() -> Vec<String> {
         let n = g.below(18) as usize;
         out.push((0..n).map(|_| alpha[g.below(alpha.len() as u64) as usize] as char).collect());
     }
-    // Valid addresses in every spelling Rust accepts, and near misses.
     for _ in 0..5_000 {
         let segs: [u16; 8] = std::array::from_fn(|_| if g.below(3) == 0 { g.below(65536) as u16 } else { 0 });
         let v6 = std::net::Ipv6Addr::from(segs);
@@ -205,8 +194,6 @@ fn corpus() -> Vec<String> {
     out
 }
 
-/// Every input: the shim parses exactly what `IpAddr::from_str` parses,
-/// to the same address.
 #[test]
 fn ip_literals_parse_as_rust_parses_them() {
     let mut h = harness();
@@ -221,8 +208,6 @@ fn ip_literals_parse_as_rust_parses_them() {
     assert!(bad.is_empty(), "{} disagreement(s):\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
 }
 
-/// Every address: spelled as Rust's `Display` spells it (RFC 5952 runs,
-/// the IPv4-mapped form).
 #[test]
 fn addresses_print_as_rust_displays_them() {
     let mut h = harness();
@@ -248,7 +233,6 @@ fn addresses_print_as_rust_displays_them() {
     }
 }
 
-/// The C-418 escaper's twin: byte for byte `almide_rt_errtext_escape`.
 #[test]
 fn hosts_escape_as_the_core_escapes_them() {
     let mut h = harness();
@@ -259,7 +243,6 @@ fn hosts_escape_as_the_core_escapes_them() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    // Every escaped range's ends and a neighbour each side.
     for &(lo, hi) in almide_base::err_text::ALMIDE_RT_ERRTEXT_ESCAPED {
         for c in [lo.saturating_sub(1), lo, hi, hi + 1] {
             if let Some(ch) = char::from_u32(c) {
@@ -274,7 +257,6 @@ fn hosts_escape_as_the_core_escapes_them() {
     }
 }
 
-/// Decimal both ways, the ends of i64 included.
 #[test]
 fn decimals_render_and_read_as_rust_does() {
     let mut h = harness();
@@ -289,18 +271,12 @@ fn decimals_render_and_read_as_rust_does() {
     }
 }
 
-/// The whole net block — the shim, `$resolve` and every helper — over
-/// the sockets imports as the WIT derives them, validated as one module
-/// (the helpers alone are run above; this catches a stack-shape slip in
-/// the code only a real artifact reaches).
 #[test]
 fn the_net_block_validates_against_its_derived_imports() {
     use wasm_encoder::{GlobalSection, MemorySection, MemoryType};
-    let abi = net_abi(&resolve()).expect("abi");
+    let abi = { let (r, w) = resolve(); net_abi(&r, w) }.expect("abi");
     let texts = NetTexts::new(0, &abi);
     let mut types: Vec<(Vec<ValType>, Vec<ValType>)> = Vec::new();
-    // The real p3 import table first (the shims call its fixed indices:
-    // the waitable sets, the subtasks), then the net block after it.
     let t = P3Types::new(&mut types);
     let base = base_import_list(&t);
     let imp = NetImports { base: IMPORTS };
@@ -314,7 +290,6 @@ fn the_net_block_validates_against_its_derived_imports() {
     m.section(&ts);
     let blocks: Vec<&[(u32, &str, &str, u32)]> = vec![&base, &list];
     m.section(&build_import_section(&blocks));
-    // `$alloc`, `$reserve`, `$await`, then the net block.
     let f_alloc = IMPORTS + NET_IMPORTS;
     let f_reserve = f_alloc + 1;
     let f_await = f_alloc + 2;
@@ -328,7 +303,6 @@ fn the_net_block_validates_against_its_derived_imports() {
     let mut mems = MemorySection::new();
     mems.memory(MemoryType { minimum: 8, maximum: None, memory64: false, shared: false, page_size_log2: None });
     m.section(&mems);
-    // plen, ppos, heap, then the net globals.
     let mut gs = GlobalSection::new();
     let gt = GlobalType { val_type: ValType::I32, mutable: true, shared: false };
     for _ in 0..3 {
@@ -358,11 +332,9 @@ fn the_net_block_validates_against_its_derived_imports() {
     }
 }
 
-/// The texts are cut out of what the net core answers; spot-check the
-/// cuts against the texts C-443's fixture prints.
 #[test]
 fn the_texts_are_the_net_cores() {
-    let abi = net_abi(&resolve()).expect("abi");
+    let abi = { let (r, w) = resolve(); net_abi(&r, w) }.expect("abi");
     let t = NetTexts::new(0, &abi);
     let piece = |p: NetPiece| {
         let at = p.at as usize - t.base as usize;

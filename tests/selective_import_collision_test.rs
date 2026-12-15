@@ -1,10 +1,3 @@
-//! The local-fn / selective-import collision (E050): a file that declares
-//! `fn parse` while also importing `json.{parse}` used to TYPE-CHECK the bare
-//! call against the local fn and LOWER it to `json.parse` — one call, two
-//! resolutions (almide#1425, edit-locality hunt V2). The collision is now a
-//! hard error at import-table build time; the accepted forms stay pinned by
-//! spec/lang/selective_import_test.almd.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -70,8 +63,6 @@ effect fn main() -> Unit = {
     assert!(!text.contains("E050"), "E050 must not overfire, got:\n{text}");
 }
 
-/// A top-level `let` is the same split since a selective import binds lets
-/// (#3388): the checker read the imported let, the lowering the file's own.
 #[test]
 fn local_let_colliding_with_selective_import_is_e050() {
     let dir = tempfile::tempdir().expect("tempdir");

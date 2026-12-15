@@ -8,6 +8,8 @@ name: Native-deps musl builds (weekly)
 #   cached target/; here it runs COLD under --selftest, which also proves the
 #   gate refuses a build without a musl C compiler, a dynamic (glibc) binary
 #   and a forged expected line.
+# - allocator: `[build] allocator = "mimalloc"` (#5130), with no native/ and no
+#   [native-deps]. Per PR it runs beside tls; here under --selftest.
 # - wasmtime: porta's embedded host (wasmtime + wasmtime-wasi p3). Minutes of
 #   build on musl, so it lives here and never in the per-PR run.
 #
@@ -46,6 +48,8 @@ jobs:
       matrix:
         include:
           - fixture: tls
+            mode: --selftest
+          - fixture: allocator
             mode: --selftest
           - fixture: wasmtime
             mode: ""

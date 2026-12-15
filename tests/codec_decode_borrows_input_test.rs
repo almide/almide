@@ -1,17 +1,3 @@
-//! A derived `T.decode` borrows its `Value` input (#1679, first slice).
-//!
-//! `decode` reads its input through the `value.*` intrinsics — every one of
-//! which already takes `&Value` — and never needs to own it, yet the derived
-//! fn was emitted as `fn T_decode(_v: Value)`: every call site handed it a
-//! full copy of the object (8 fields, a nested record and a list, on the
-//! #1673 workload) to read once. Derives were excluded from borrow inference
-//! wholesale; now their `Value` params take part, and the list/option codec
-//! drivers pick the runtime twin whose `Fn` bound matches the by-reference
-//! per-element decoder they are handed.
-//!
-//! Emit-shape tests, in the mold of `tco_accumulator_move_test.rs`. Skips
-//! cleanly when the `almide` binary is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -72,12 +58,6 @@ fn every_field_read_is_a_borrowed_lookup() {
     assert!(!decode.contains("almide_rt_value_field(__almide_ir1_v"), "an owned field lookup survived in the decode body — that is a copy nobody needs:\n{decode}");
 }
 
-/// Slot-indexed lookup (#1679, `DecodeSlotHintPass`): every field a derived
-/// decode reads carries its DECLARATION index as a hint — the slot `T.encode`
-/// writes the key to — and the runtime tries that slot before scanning. The
-/// hint is the field's position among ALL declared fields (an `Option` field
-/// still takes a slot even though it reads through the option driver), and a
-/// `value.get` a user writes never gets one.
 #[test]
 fn derived_field_reads_carry_their_declaration_slot() {
     if !tool_available() { eprintln!("skipping: almide binary not available"); return; }
@@ -90,8 +70,6 @@ fn derived_field_reads_carry_their_declaration_slot() {
     let address = rust.lines().skip_while(|l| !l.starts_with("pub fn Address_decode(")).take_while(|l| !l.starts_with('}')).collect::<Vec<_>>().join("\n");
     assert!(address.contains("(almide_rt_value_field_ref_at(__almide_ir1_v, \"city\", 0))?"), "the nested record's own decode is hinted too:\n{address}");
 
-    // A hand-written lookup on a Value stays on the plain path — the hint is
-    // the derive's knowledge of the declaration, not a property of `value.get`.
     let user_src = "type Point: Codec = { x: Int, y: Int }\n\
         effect fn read_y(v: Value) -> Int = value.as_int(value.get(v, \"y\")!)!\n\
         effect fn main() -> Unit = {\n\
@@ -114,15 +92,6 @@ fn list_and_option_drivers_take_the_by_reference_twin() {
     assert!(rust.contains("__decode_option_Address(__almide_ir1_v: &AlmideValue, __almide_ir1_key: AlmideString)"), "the derived option worker borrows its AlmideValue too:\n{}", grep(&rust, "__decode_option_Address"));
 }
 
-/// #2052: the primitive option/default helpers (`__decode_option_<prim>`,
-/// `__decode_default_*`) were the last decode helpers taking the document BY
-/// VALUE, and BorrowInsertion had no signature for them — so a decode that
-/// used one owned its input (a whole-document move/clone per field), and an
-/// outer `T?` field of such a record handed a borrowed `_v` to the by-value
-/// `decode_option_custom` driver (E0308). The `T?` × {record with a default
-/// field, record without, list, primitive} matrix, plus a defaulted scalar and
-/// a defaulted list on the outer record: every derived decode borrows, every
-/// helper receives the borrow, no driver receives a mismatched document.
 const OPT_MATRIX_SRC: &str = "type WithDefault: Codec = { city: String, zip: String = \"0\" }\n\
     type Plain: Codec = { city: String }\n\
     type Rec: Codec = { name: String, a: WithDefault?, b: Plain?, c: List[Int]?, d: Int?, tag: String = \"t\", xs: List[Int] = [] }\n\
@@ -155,8 +124,6 @@ fn primitive_option_and_default_helpers_borrow_the_document() {
         "no whole-document clone survives in a derived decode:\n{}", grep(&rust, "__almide_ir1_v.clone()"));
 }
 
-/// The lines of `rust` mentioning `needle` — a failure names the shapes that
-/// were emitted instead of dumping the whole program.
 fn grep(rust: &str, needle: &str) -> String {
     rust.lines().filter(|l| l.contains(needle)).collect::<Vec<_>>().join("\n")
 }

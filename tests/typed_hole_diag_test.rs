@@ -1,18 +1,3 @@
-//! #1325 — the typed-hole ruling, both halves.
-//!
-//! `_` in EXPRESSION position (`ExprKind::Hole`) and `todo("msg")` are a
-//! FEATURE: they type-check against whatever the context demands and panic if
-//! execution reaches them. `_` in a call ARGUMENT (`ExprKind::Placeholder`) is
-//! a different node that nothing can lower — it became `Unit`, so
-//! `add(_, 10)` emitted `add((), 10i64)` and died at BUILD behind
-//! "codegen produced invalid Rust — this is an Almide bug", blaming the
-//! compiler for a user error (the failure mode E045 closed for tuple
-//! indexing). That half is E046 at check time now.
-//!
-//! The diagnostic must not imply partial application: MEASURED on the
-//! pre-fix compiler, `let v = add(_, 10)` typed `v` as add's RETURN type, and
-//! in pipe position the `_` counts as an extra positional argument (E004).
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -39,7 +24,6 @@ fn check(dir: &std::path::Path, source: &str) -> String {
     )
 }
 
-/// `(stdout + stderr, exit code)` of `almide run`.
 fn run(dir: &std::path::Path, name: &str, source: &str) -> (String, Option<i32>) {
     let file = write(dir, name, source);
     let out = Command::new(almide())
@@ -59,8 +43,6 @@ fn run(dir: &std::path::Path, name: &str, source: &str) -> (String, Option<i32>)
 
 const ADD: &str = "fn add(a: Int, b: Int) -> Int = a + b\n";
 const ADD3: &str = "fn add3(a: Int, b: Int, c: Int) -> Int = a + b + c\n";
-
-// ── The call-argument placeholder is a check-time error ──────────────
 
 #[test]
 fn call_arg_placeholder_is_e046_naming_the_position() {
@@ -96,9 +78,6 @@ fn call_arg_placeholder_steers_to_a_lambda_without_claiming_partial_application(
 
 #[test]
 fn pipe_position_placeholder_is_e046_too() {
-    // The shape that used to reach codegen: the piped subject absorbs the
-    // arity slack, so E004 never fires and `almide check` said "No errors
-    // found" before dying at build.
     let dir = tempfile::tempdir().expect("tempdir");
     let out = check(
         dir.path(),
@@ -131,8 +110,6 @@ fn placeholder_free_program_still_checks_clean() {
     );
 }
 
-// ── Typed holes are a FEATURE: they check, then panic ─────────────────
-
 #[test]
 fn typed_hole_and_todo_check_clean() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -154,8 +131,6 @@ fn typed_hole_panics_naming_the_almide_source_line() {
     let (out, code) = run(
         dir.path(),
         "hole_run.almd",
-        // `_` is on line 1; the panic must say so, because the generated .rs
-        // line rustc prints is meaningless to the author.
         "fn compute(x: Int) -> Int = _\n\neffect fn main() -> Unit = {\n  \
          println(\"before\")\n  println(\"${compute(3)}\")\n}\n",
     );
@@ -169,8 +144,6 @@ fn typed_hole_panics_naming_the_almide_source_line() {
 
 #[test]
 fn todo_keeps_its_own_message_and_survives_quotes_in_it() {
-    // The escaping half: `todo("say \"hi\"")` used to emit
-    // `todo!("say "hi"")` and die behind the invalid-Rust banner.
     let dir = tempfile::tempdir().expect("tempdir");
     let (out, code) = run(
         dir.path(),
@@ -190,7 +163,6 @@ fn todo_keeps_its_own_message_and_survives_quotes_in_it() {
     assert_eq!(code, Some(101), "todo() panics (rust panic exit code):\n{out}");
 }
 
-/// `(stdout + stderr, exit code)` of a native `almide test` of one file.
 fn native_test(source: &str) -> (String, Option<i32>) {
     let dir = tempfile::tempdir().expect("tempdir");
     write(dir.path(), "almide.toml", "[package]\nname = \"z\"\nversion = \"0.1.0\"\n\n[permissions]\nnative = [\".\"]\n");
@@ -210,15 +182,11 @@ fn native_test(source: &str) -> (String, Option<i32>) {
     )
 }
 
-/// The three typed holes a test file can hold: `todo(..)`, a written `_`, and
-/// the bodyless declaration of a host the native target does not have.
 const HOLES: &str = "@extern(wasm, \"obsid\", \"set_state\")\nfn set_state(s: String) -> Unit\n\n\
 fn later(n: Int) -> Int = todo(\"later\")\n\nfn blank(n: Int) -> String = _\n\n";
 
 #[test]
 fn an_unreached_typed_hole_does_not_stop_a_native_test_file() {
-    // #4640: the native test render is the only one, so a hole it refused was
-    // a compile failure for every test in the file — reached or not.
     let (out, code) = native_test(&format!(
         "{HOLES}fn pick(n: Int) -> Int = if n > 5 then later(n) else n\n\n\
          fn show(n: Int) -> String = if n > 5 then blank(n) else \"small\"\n\n\
@@ -231,8 +199,6 @@ fn an_unreached_typed_hole_does_not_stop_a_native_test_file() {
 
 #[test]
 fn a_reached_typed_hole_fails_its_native_test_with_its_own_text() {
-    // The control: the hole is an abort, not a value. Each test that reaches
-    // one fails with the hole's text; the test beside them still passes.
     let (out, code) = native_test(&format!(
         "{HOLES}test \"reaches the todo\" {{\n  assert_eq(later(1), 0)\n}}\n\n\
          test \"reaches the host\" {{\n  set_state(\"x\")\n  assert_eq(1, 1)\n}}\n\n\

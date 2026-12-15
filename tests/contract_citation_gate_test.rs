@@ -1,20 +1,3 @@
-//! The contract-citation gate (`scripts/check-contract-citations.sh`, #2406) can fail.
-//!
-//! The gate's job is to refuse a `C-NNN` spelled anywhere in the tree that names no
-//! contract, and a `C-` token whose id is not three digits (a line number wearing a
-//! contract's clothes, #2403). A gate that has never been seen red is possibly decorative
-//! (proofs/gate-verification.toml), so this test forges a scan root — a ledger with two
-//! ids and one source file — and asserts each verdict direction:
-//!
-//!   - a well-formed id absent from the ledger        -> exit 1, named with file:line
-//!   - a four-digit id and a one-digit id             -> exit 1, named as malformed
-//!   - a clean root, with `RFC-7386` prose and a
-//!     `C-01a`-shaped non-token as decoys              -> exit 0
-//!
-//! The forged ids are ASSEMBLED at runtime rather than spelled here: this file is itself
-//! in the gate's scan set, and a literal dangling id in the test source would be the
-//! gate's first true positive.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,8 +6,6 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// A fresh scan root under the OS temp dir: `docs/contracts/contracts.toml` with the given
-/// ids, plus `stdlib/probe.almd` carrying `body`.
 fn forge_root(tag: &str, ledger_ids: &[&str], body: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
         "almide-contract-citation-{tag}-{}",
@@ -59,7 +40,6 @@ fn run_gate(root: &Path) -> (i32, String) {
     (out.status.code().unwrap_or(-1), text)
 }
 
-/// `C-` + digits, assembled so the literal never appears in this file.
 fn cid(n: &str) -> String {
     format!("C{}{n}", '-')
 }
@@ -118,15 +98,11 @@ fn a_four_digit_or_one_digit_id_is_reported_as_malformed() {
 
 #[test]
 fn a_clean_root_with_the_known_decoys_passes() {
-    // RFC-7386 is the known false positive of a bare `C-` search (#2403); `C-01a` is a
-    // letter glued onto digits, not a token; a real id resolves.
     let body = "// RFC-7386 merge patch; not C-01a either; contract C-002 is real\n";
     let root = forge_root("clean", &["C-001", "C-002"], body);
     let (code, text) = run_gate(&root);
     let _ = fs::remove_dir_all(&root);
     assert_eq!(code, 0, "a clean root must be exit 0; output:\n{text}");
-    // Three citations: the probe's C-002 plus the ledger's own two id rows (the ledger
-    // is in the scan set; its ids resolve trivially). The decoys add nothing.
     assert!(
         text.contains("contract-citations: OK — 3 citations in 2 files"),
         "exactly three citations must be counted, none from the decoys; output:\n{text}"
@@ -135,8 +111,6 @@ fn a_clean_root_with_the_known_decoys_passes() {
 
 #[test]
 fn the_real_tree_is_clean_and_the_gate_is_wired() {
-    // The gate's own verdict on the checked-in tree, and the two consumers named in
-    // proofs/gate-verification.toml actually invoke it.
     let (code, text) = run_gate(&repo_root());
     assert_eq!(
         code, 0,

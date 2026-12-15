@@ -1,22 +1,7 @@
-//! Knuth–Morris–Pratt substring search, emitted inline by every kernel that
-//! looks for a byte needle in a String or Bytes payload (#4206): `$str_replace`
-//! (string.replace / replace_first), the `$split` helper (string.split), the
-//! `bytes.split` arm and `split_once#at`. Each of them used to compare the
-//! needle at every haystack position, O(n·m): a haystack of `a`s and a needle
-//! of `a`s ending in `b` took seconds at 100,000 bytes. With the failure table
-//! the haystack cursor only moves forward, so a search is O(n + m), and a
-//! non-overlapping scan that resumes each search where the last match ended
-//! (count, split, replace) is one forward walk with one table. The native leg
-//! (runtime/rs/src/bytes.rs) and the self-hosted bodies (stdlib/bytes_core.almd,
-//! stdlib/string_search.almd) run the same algorithm.
-
 use wasm_encoder::{BlockType, InstructionSink, MemArg};
 
 use crate::{F_ALLOC, F_FREE};
 
-/// The locals one search uses: the haystack and needle blocks with their
-/// byte lengths, the table block, and three scratch registers (`k` the
-/// matched length, `c` the byte just read, `q` the cursor).
 #[derive(Clone, Copy)]
 pub(crate) struct Kmp {
     pub(crate) hay: u32,
@@ -46,16 +31,12 @@ fn word() -> MemArg {
 }
 
 impl Kmp {
-    /// `k` after reading byte `c`: fall back through the table while the
-    /// next needle byte differs, then extend by one on a match.
     fn emit_step(&self, i: &mut InstructionSink) {
         let Kmp { pat, tbl, k, c, .. } = *self;
         i.block(BlockType::Empty).loop_(BlockType::Empty);
         i.local_get(k).i32_eqz().br_if(1);
         i.local_get(pat).local_get(k).i32_add().i32_load8_u(byte());
         i.local_get(c).i32_eq().br_if(1);
-        // slot 0 is always 0: one matched byte falls back to none without
-        // reading the table (a one- or two-byte needle has none)
         i.local_get(k).i32_const(1).i32_eq().if_(BlockType::Empty);
         i.i32_const(0).local_set(k);
         i.br(2);
@@ -75,14 +56,6 @@ impl Kmp {
         i.end();
     }
 
-    /// `tbl` = the failure table of the needle (`m >= 1`): slot `x` holds
-    /// the length of the longest proper prefix of `pat[..=x]` that is also
-    /// its suffix. Release it with [`Kmp::emit_free`].
-    ///
-    /// A search reads slot `k - 1` only after `k >= 2` bytes matched and the
-    /// next one differs, and slot 0 is always 0 — so a needle of one or two
-    /// bytes (`;`, `::`, `\r\n`) never reads the table, and `tbl` stays 0:
-    /// the common separators search without allocating.
     pub(crate) fn emit_table(&self, i: &mut InstructionSink) {
         let Kmp {
             pat,
@@ -122,8 +95,6 @@ impl Kmp {
         i.end();
     }
 
-    /// `res` = the first match start at or after `q` (the needle non-empty,
-    /// the table built), or -1. `q` is clobbered.
     pub(crate) fn emit_find(&self, i: &mut InstructionSink, res: u32) {
         let Kmp {
             hay, n, m, k, c, q, ..
@@ -131,7 +102,6 @@ impl Kmp {
         i.i32_const(0).local_set(k);
         i.i32_const(-1).local_set(res);
         i.block(BlockType::Empty).loop_(BlockType::Empty);
-        // the rest of the haystack cannot complete a match
         i.local_get(n).local_get(q).i32_sub();
         i.local_get(m).local_get(k).i32_sub();
         i.i32_lt_s().br_if(1);
@@ -149,8 +119,6 @@ impl Kmp {
         i.br(0).end().end();
     }
 
-    /// Release the table block (owned outright by the kernel), if the
-    /// needle needed one.
     pub(crate) fn emit_free(&self, i: &mut InstructionSink) {
         i.local_get(self.tbl).if_(BlockType::Empty);
         i.local_get(self.tbl).call(F_FREE);

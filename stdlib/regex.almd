@@ -1,3 +1,5 @@
+// @module(description = "regular expressions", effects = "pure")
+//
 // regex — a compiled pattern, `Regex`, and the operations that take it
 // (stdlib redesign L2-regex: R-regex-01, 02, 04, 05, 07, 08, 11, #3942).
 //

@@ -35,8 +35,6 @@ pub fn fill_record_defaults(program: &mut almide_ir::IrProgram) {
         fn visit_expr_mut(&mut self, e: &mut IrExpr) {
             walk_expr_mut(self, e);
             if let IrExprKind::Record { name: Some(n), fields } = &mut e.kind {
-                // Exact decl name first; a module-qualified literal (`dep.Opts { .. }`)
-                // falls back to its base segment (the layout-alias discipline).
                 let key = n.as_str();
                 let ds = self
                     .defaults

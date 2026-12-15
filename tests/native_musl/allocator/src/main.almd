@@ -1,0 +1,12 @@
+import fs
+
+// Whether this process may be given transparent huge pages, as the kernel
+// says it: `THP_enabled: 0` once mimalloc has turned them off for it.
+effect fn main() -> Unit = {
+  let words = list.range(0, 100000) |> list.map((i) => "word ${int.to_string(i)}")
+  println("${int.to_string(list.len(words))} strings")
+  let status = fs.read_text("/proc/self/status")!
+  for line in string.lines(status) |> list.filter((l) => string.starts_with(l, "THP_enabled")) {
+    println(string.replace(line, "\t", " "))
+  }
+}

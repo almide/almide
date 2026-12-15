@@ -1,18 +1,3 @@
-//! Stream fusion's eligibility judgment: may a pipeline run element by element
-//! instead of stage by stage?
-//!
-//! Both backends fuse. Native rewrites chains into an `IterChain`
-//! (almide-codegen `pass_stream_fusion`); the structural wasm leg fuses
-//! `map*/filter* → fold` in its emitter (almide-wasm `list_fuse`). Staged
-//! evaluation runs every element through one stage before the next stage
-//! starts, so a fused pipeline is only the same program when reordering the
-//! stages' work cannot be seen. Each backend used to decide that with its own
-//! module lists and its own abort rule, and the wasm one admitted pipelines
-//! native refused: a callback calling a printing user-module fn interleaved its
-//! output, and two stages that could each abort reported the other abort
-//! (#2953). The vocabulary and the sequencing rule live HERE; each backend only
-//! walks its own IR to fill in a [`Stage`] per callback.
-
 /// Stdlib modules whose every fn is TOTAL: pure arithmetic / conversion that
 /// never aborts. (`list`/`string`/`map` have aborting members —
 /// `list.chunk(xs, 0)` — so a call into them counts as a possible abort.)

@@ -1,26 +1,3 @@
-//! #4661: three shapes the certified native render ran through a list or a
-//! copy the program never asked for.
-//!
-//! - A `list.map` / `list.filter` chain ending in `list.sum`, `list.len` or
-//!   `list.fold` built every stage's list (`native_reduce_fusion.rs` folds it
-//!   over the source instead).
-//! - `for i in list.range(a, b)` built the list of indices
-//!   (`native_range_loops.rs` counts instead).
-//! - A String list element used as a map key was copied into a new block per
-//!   update (`native_hof_owned.rs` `shared_place_arg` shares the element's
-//!   handle).
-//!
-//! - A derived `T.decode` scanned the object for every field
-//!   (`native_decode_hint.rs` hands each read its declared slot).
-//!
-//! Each program prints a fixed text on the native render (with the ownership
-//! certificate required) and on wasm, and the allocation lane
-//! (`ALMIDE_ALLOC_COUNT`, the counting allocator of
-//! `native_borrow_oracle_test.rs`) pins what stdout cannot see: how many
-//! blocks the program's own work allocates. Staged, each row's count grows
-//! with its element count (thousands here); the bounds below are fixed.
-//! No wall-clock assertion.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>, alloc: bool) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -48,15 +24,12 @@ fn run(src: &Path, target: Option<&str>, alloc: bool) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The counting allocator's `allocs` for `src`.
 fn allocs(src: &Path) -> u64 {
     let (_, stderr) = run(src, None, true);
     let line = stderr.lines().find(|l| l.starts_with("__ALMD_ALLOC ")).unwrap_or_else(|| panic!("no allocation report:\n{stderr}"));
     line.split_whitespace().find_map(|kv| kv.strip_prefix("allocs=")).and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("malformed report `{line}`"))
 }
 
-/// The blocks `body`'s own work allocates: its count less that of a program
-/// that only prints (the process's fixed cost, which differs by platform).
 fn net_allocs(tag: &str, source: &str) -> u64 {
     let dir = scratch(tag);
     let (src, base) = (dir.join("prog.almd"), dir.join("baseline.almd"));
@@ -67,7 +40,6 @@ fn net_allocs(tag: &str, source: &str) -> u64 {
     net
 }
 
-/// `source` prints `expected` on the native render and on wasm.
 fn prints(tag: &str, source: &str, expected: &str) {
     let dir = scratch(tag);
     let src = dir.join("prog.almd");
@@ -130,8 +102,6 @@ const KEYED_COUNT: &str = r#"fn main() -> Unit = {
 }
 "#;
 
-/// Callbacks whose order is visible keep the staged order: every element
-/// passes one stage before the next stage starts.
 const STAGED_ORDER: &str = r#"fn seen(tag: String, x: Int) -> Int = {
   println("${tag}${x}")
   x
@@ -144,8 +114,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// A derived decode over documents in declaration order, reordered, short of
-/// a field, and not an object: the slot is only where the lookup starts.
 const DECODE: &str = r#"import json
 
 type Inner: Codec = { city: String, zip: String }
@@ -218,31 +186,22 @@ fn callbacks_that_print_run_stage_by_stage() {
 
 #[test]
 fn a_fused_chain_builds_no_list() {
-    // Staged, each chain allocates the lists its stages fill.
     let n = net_allocs("chains-alloc", CHAINS);
     assert_eq!(n, 0, "the chains allocate {n} blocks of their own; fused they build no stage list");
 }
 
 #[test]
 fn a_loop_over_list_range_builds_no_index_list() {
-    // The loop whose body changes its own bound counts too: its bound is
-    // bound ahead of it (#4662), as the list's length was read before the
-    // first iteration.
     let n = net_allocs("loop-alloc", COUNTED_LOOP);
     assert_eq!(n, 0, "the loops allocate {n} blocks; counted they build no index list");
 }
 
 #[test]
 fn a_string_key_read_from_a_list_is_not_copied_per_update() {
-    // One key copy per update would be 5000 blocks; the maps and the
-    // vocabulary themselves are a few dozen.
     let n = net_allocs("keyed-alloc", KEYED_COUNT);
     assert!(n < 100, "the keyed counts allocate {n} blocks: a key block per update is back");
 }
 
-/// Reductions over ranges whose accumulator is kept or stepped per element,
-/// Int and Float, over NaN, a negative zero, an overflow to infinity, an
-/// underflow through the subnormals, and sums whose value depends on order.
 const RANGE_FOLDS: &str = r#"fn main() -> Unit = {
   let a = list.range(0, 50) |> list.filter((x) => x % 3 == 0) |> list.map((x) => x * 5) |> list.fold(1, (acc, x) => acc + x % 7)
   let f = list.range(0, 40) |> list.map((x) => float.from(x) * 0.1) |> list.filter((x) => x > 0.25) |> list.fold(0.0, (acc, x) => acc + x)
@@ -261,11 +220,8 @@ const RANGE_FOLDS: &str = r#"fn main() -> Unit = {
 
 #[test]
 fn a_reduction_over_a_range_is_the_ranges_fold_and_steps_in_order() {
-    // The render folds the range (`render_native_fold_loops`): no counted
-    // `loop` is left for these eleven reductions.
     let rust = almide_mir::pipeline::try_render_rust_source(RANGE_FOLDS).expect("the certified render");
     assert_eq!(rust.matches(").fold(v").count(), 11, "{rust}");
-    // Bit for bit what wasm computes, element by element in order.
     let dir = scratch("range-folds");
     let src = dir.join("prog.almd");
     std::fs::write(&src, RANGE_FOLDS).unwrap();

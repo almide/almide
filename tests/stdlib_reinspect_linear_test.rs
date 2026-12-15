@@ -1,42 +1,3 @@
-//! Growth gates for the stdlib costs the 2026-11 re-inspection found above
-//! their declared order (`proofs/stdlib-inspection.toml`). Each mode of the
-//! program below runs one fixed function at a size `n` taken from the command
-//! line, and the test pins its DOUBLING RATIO: the cost at 2n over the cost at
-//! n is about 2 for linear work and about 4 for quadratic work.
-//!
-//! Natively the cost is the best of five runs of the child's own CPU time
-//! (wait4's rusage), n and 2n interleaved so a burst of load lands on both.
-//! On the stock wasm artifact it is wasmtime FUEL (one unit per wasm
-//! instruction), found by bisection, so the verdict does not move with the
-//! machine's load. Every run has a budget (timeout / fuel cap) the quadratic
-//! shape exceeds many times over, so a regression fails instead of hanging.
-//!
-//! The modes, one per fix:
-//! - `parse_radix` (#4765): `int.parse_radix` walked its digits with a
-//!   `[b, ..rest]` match, copying the rest per digit; the fixed-width
-//!   `parse_radix` fns delegate to it.
-//! - `heap` (#4777): `heap.push` took `var slots = h.slots`, a second
-//!   reference, so its first swap copied the whole slot list on every push
-//!   (and `heap.from_list`, n pushes, was quadratic). The sifts now swap in
-//!   the heap's own list; `from_list` heapifies bottom-up. n log n overall.
-//! - `bigdiv` (#4783): dividing by a one-limb BigInt prepended each quotient
-//!   limb, copying the quotient per limb (`bigint.floor_div` / `modulo` and
-//!   every division that takes the single-limb path).
-//! - `bytes_join` (#4785): wasm links the self-hosted `bytes.__join` for a
-//!   `list.join` over `List[Bytes]`; it folded `__concat`, copying the
-//!   accumulator per element. It now sizes the result once and fills it.
-//! - `concat_rows` (#4770), `zip_with` (#4786), `f16` (#4775): the matrix
-//!   self-hosts (and native concat_rows) built their result by appending to
-//!   an accumulator that each step copied; one pass each now.
-//! - `deque` (#4773): `deque.drop`, `drop_end` and `set` round-tripped
-//!   through a List, so a sole owner's rebind copied the whole deque.
-//! - `deque_pop` (#4778): a value-returning `list.pop` straight on a field of
-//!   the `mut` deque copied that list per pop on wasm.
-//! - `regex_replace` (#4779): the wasm self-host appended each match to a
-//!   String accumulator, copying the result per match.
-//! - `value_get` (#4757): wasm's `$vfield` scanned an Object's pairs on every
-//!   `value.get` / `get_*` read, so reading each of n keys once was
-//!   quadratic; it now asks the box's key index, as native reads its own.
 #[path = "support/cpu_time.rs"]
 mod cpu_time;
 use cpu_time::reap_cpu_time;
@@ -124,7 +85,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// One mode: its sizes on each leg and the line it must print at `n`.
 struct Case {
     mode: &'static str,
     native_n: u64,
@@ -146,7 +106,6 @@ const CASES: &[Case] = &[
     Case { mode: "bigdiv", native_n: 32_000_000, wasm_n: 200_000, expected: bigdiv_expected },
 ];
 
-/// The `heap` mode's line: every pushed value popped in ascending order.
 fn heap_expected(n: u64) -> String {
     let mut all: Vec<u64> = (0..n).map(|i| (i * 7919) % 100003).chain((0..n).map(|i| (i * 104729) % 100003)).collect();
     all.sort_unstable();
@@ -154,14 +113,11 @@ fn heap_expected(n: u64) -> String {
     format!("{acc} 0\n")
 }
 
-/// The `bigdiv` mode's line: 2^n / 1234567 has n - 20 bits (the divisor is
-/// between 2^20 and 2^21), and 2^n mod 1234567.
 fn bigdiv_expected(n: u64) -> String {
     let rem = (0..n).fold(1u64, |r, _| r * 2 % 1234567);
     format!("{} {rem}\n", n - 20)
 }
 
-/// The scratch dir holding the program, its native binary and its stock wasm.
 fn build(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-reinspect-linear-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -177,8 +133,6 @@ fn build(tag: &str) -> PathBuf {
     dir
 }
 
-/// Runs `cmd` to completion within `limit`, killing it past that: its CPU
-/// time (`reap_cpu_time`), exit code, stdout and stderr.
 fn run_within(mut cmd: Command, limit: Duration) -> Option<(Duration, i32, String, String)> {
     let start = Instant::now();
     let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("spawn");
@@ -195,7 +149,6 @@ fn run_within(mut cmd: Command, limit: Duration) -> Option<(Duration, i32, Strin
     Some((took, code, out.join().expect("stdout"), err.join().expect("stderr")))
 }
 
-/// One native run's CPU time; panics on a wrong answer or a run past 30 s.
 fn native_time(dir: &Path, case: &Case, n: u64) -> Duration {
     let mut cmd = Command::new(dir.join("lin"));
     cmd.args([case.mode, &n.to_string()]);
@@ -214,7 +167,6 @@ fn has_wasmtime() -> bool {
     ok
 }
 
-/// One stock run under `fuel`: `None` when the fuel ran out.
 fn fueled(dir: &Path, case: &Case, n: u64, fuel: u64) -> Option<(i32, String, String)> {
     let o = Command::new("wasmtime")
         .args(["run", "-W", &format!("fuel={fuel}"), "lin.wasm", case.mode, &n.to_string()])
@@ -228,10 +180,8 @@ fn fueled(dir: &Path, case: &Case, n: u64, fuel: u64) -> Option<(i32, String, St
     Some((o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), err))
 }
 
-/// Every 2n run needs well under this; the quadratic shapes need many times it.
 const FUEL_CAP: u64 = 4_000_000_000;
 
-/// The instructions one stock run needs, to within 1/64, by bisection.
 fn fuel_needed(dir: &Path, case: &Case, n: u64) -> u64 {
     let (code, out, err) = fueled(dir, case, n, FUEL_CAP)
         .unwrap_or_else(|| panic!("wasm {} {n} needs more than {FUEL_CAP} instructions — quadratic again?", case.mode));

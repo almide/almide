@@ -1,8 +1,3 @@
-//! #4186: `almide fmt <dir>` sweeps the project's own sources, never version
-//! control (`.git/hooks`), build output (`target/`) or vendored dependencies
-//! (`node_modules/`). The sweep used to rewrite every `.almd` under them. A
-//! directory named on the command line is still formatted.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -39,7 +34,6 @@ fn a_directory_sweep_formats_only_the_project_sources() {
             "`almide fmt .` rewrote {rel}"
         );
     }
-    // Control: the project's own file IS formatted by the same sweep.
     assert_ne!(std::fs::read_to_string(dir.path().join("src/x.almd")).unwrap(), MESSY, "the sweep formatted nothing");
 }
 

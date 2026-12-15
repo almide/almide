@@ -1,15 +1,3 @@
-//! ADR-0026 D1: an effect category set rides the fn value (#3243, #3268).
-//!
-//! Category names are ADR-0026 D2 leaves (#4155): a file read is `FS.read`,
-//! `println` is `IO.stdout`.
-//!
-//! A closure's categories are performed where it is CALLED, and the set moves
-//! with the value: through a bare fn-type parameter (transparent — the call
-//! site that hands the closure over is charged with it), a `let` local, a
-//! record field, and a return value. Creating a closure performs nothing.
-//! `[permissions].allow` is checked on these sets, and a violation names a
-//! path that goes through the callback by its parameter (D4).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,14 +26,11 @@ fn report(tag: &str, main: &str) -> String {
     stderr
 }
 
-/// The report line of `name`, without its indentation.
 fn line_of<'a>(report: &'a str, name: &str) -> &'a str {
     let prefix = format!("  {name}  → ");
     report.lines().find(|l| l.starts_with(&prefix)).map(str::trim).unwrap_or_else(|| panic!("no line for {name}:\n{report}"))
 }
 
-/// (a) A bare fn-type parameter is transparent: each call site is charged
-/// with the closure it passes, the pure one with nothing.
 const PARAM: &str = r#"import fs
 
 fn apply(f: (String) -> String, x: String) -> String = f(x)
@@ -69,8 +54,6 @@ fn a_parameter_carries_the_set_of_the_closure_each_call_site_passes() {
     assert_eq!(line_of(&r, "main"), "main  → {FS.read, IO.stdout} (effect fn)", "{r}");
 }
 
-/// (b) A local keeps the set of the closure bound to it; binding a closure
-/// that is never called performs nothing.
 const LOCAL: &str = r#"import fs
 
 effect fn called() -> String = {
@@ -96,9 +79,6 @@ fn a_local_keeps_the_set_of_the_closure_bound_to_it() {
     assert_eq!(line_of(&r, "never_called"), "never_called  → {} (effect fn)", "{r}");
 }
 
-/// (c) A record field keeps the set of every closure stored in it. The fn
-/// that runs it is an `effect fn`: a pure one is refused (E109, which
-/// `check --effects` runs too, #4847).
 const FIELD: &str = r#"import fs
 
 type Box = { run: (String) -> String }
@@ -118,8 +98,6 @@ fn a_record_field_keeps_the_set_of_the_closure_stored_in_it() {
     assert_eq!(line_of(&r, "main"), "main  → {FS.read, IO.stdout} (effect fn)", "{r}");
 }
 
-/// (d) A returned closure keeps its set; the function that builds it
-/// performs nothing, the one that calls it performs the set.
 const RETURN: &str = r#"import fs
 
 effect fn make() -> (String) -> String = (p) => fs.read_text(p) ?? ""
@@ -140,7 +118,6 @@ fn a_returned_closure_keeps_its_set_and_is_charged_where_it_runs() {
     assert_eq!(line_of(&r, "main"), "main  → {FS.read, IO.stdout} (effect fn)", "{r}");
 }
 
-/// A HOF that hands its parameter to a stdlib HOF is transparent too.
 const HOF: &str = r#"import fs
 
 fn each(xs: List[String], f: (String) -> String) -> List[String] = xs |> list.map(f)
@@ -161,9 +138,6 @@ fn a_parameter_handed_to_list_map_is_transparent() {
     assert_eq!(line_of(&r, "main"), "main  → {FS.read, IO.stdout} (effect fn)", "{r}");
 }
 
-/// A grant without IO refuses the function that RUNS the closure, and the
-/// path goes through the callback by its parameter to the closure and the
-/// operation (D4). `almide check` and `check --effects` agree.
 #[test]
 fn permissions_refuse_the_runner_with_a_path_through_the_parameter() {
     let dir = project("perm", Some("\"IO.stdout\""), RETURN);
@@ -179,8 +153,6 @@ fn permissions_refuse_the_runner_with_a_path_through_the_parameter() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// D4: when the value is not known at the step, the path names the
-/// parameter it came in by and marks the next step as an example.
 const STORED_PARAM: &str = r#"import fs
 
 type Box = { run: (String) -> String }
@@ -205,11 +177,6 @@ fn a_path_names_the_parameter_when_the_value_is_not_known() {
     assert!(path.contains("call_box → field `run` → f (arg 1 of wrap) → e.g. closure ("), "{path}");
 }
 
-/// Untracked positions: a closure in a list, in a destructured tuple, or the
-/// operand of `??` is still charged where it runs — through the pool of its
-/// arity (list, tuple) or through the parameter it came in by (`??`). The
-/// fns that run a list's or a tuple's closure are `effect fn`s: a pure one is
-/// refused (E109, #4847).
 const UNTRACKED: &str = r#"import fs
 
 effect fn run_all(hs: List[(String) -> String], p: String) -> List[String] = hs |> list.map((h) => h(p))

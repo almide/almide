@@ -1,4 +1,3 @@
-// Included by render_native_rec.rs: actual Rust Default support, recursively.
 pub(crate) fn has_default(t: NTy) -> bool {
     fn check(t: NTy, decls: &[RecDecl], visiting: &mut Vec<u16>) -> bool {
         match t {
@@ -10,14 +9,8 @@ pub(crate) fn has_default(t: NTy) -> bool {
                 if d.result_of.is_some() {
                     return false;
                 }
-                // A vacant HTTP response/call is not a runtime value. In
-                // particular fabricating a default call would lose ownership
-                // of its cancellation handle; use explicit vacant storage.
-                // The Region block's is the empty block (a slot a take left
-                // behind, never read as a Region's memory).
                 if crate::native_runtime_types::RuntimeType::of(&d.name)
                     .is_some_and(|t| t != crate::native_runtime_types::FFI_BLOCK && d.alias == Some(t.rust())) { return false; }
-                // Empty containers do not need their elements to be Default.
                 if d.cell_of.is_some() || d.alias.is_some()
                     || d.list_of.is_some()
                     || d.option_of.is_some()

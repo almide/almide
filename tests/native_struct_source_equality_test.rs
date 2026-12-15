@@ -1,15 +1,3 @@
-//! #4687: the comparison-bound list calls (`unique`, `dedup`, `contains`,
-//! `index_of`) over a generated struct or enum that holds a `Value`, a `Map`
-//! or a `Float` build and run on native v1 with the language's equality.
-//!
-//! `list.unique` over `List[(String, Value)]` rendered
-//! `almide_rt_list_unique(&v)` on a tuple struct that derived no `PartialEq`
-//! (E0277), and so did every comparison call over a struct holding a Value, a
-//! Map or a Float. Value and Map compare by their runtime `PartialEq`, which is
-//! the language's `==`; a Float field rides an i64 bit lane, so its struct gets
-//! a generated `PartialEq` that compares the floats (`0.0 == -0.0`, NaN
-//! unequal), as `==` on the same values does.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,8 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// The certified native render must hold the program, then `almide run`
-/// prints `expected`.
 fn check(tag: &str, src: &str, expected: &str) {
     if let Err(e) = almide_mir::pipeline::try_render_rust_source(src) {
         panic!("{tag}: left the certified native render: {e:?}");

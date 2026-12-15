@@ -1,29 +1,3 @@
-//! A `guard let` exit nested in an operand is bound ahead of its statement: a
-//! target-independent IR rewrite (#4678).
-//!
-//! A failing `guard let` returns from the fn wherever its block stands. The
-//! front end lowers one whose block's value an enclosing expression uses (a
-//! call argument, an operand, an element, a condition, an interpolation part,
-//! a range end) to a match whose failing arm is the guard's return channel,
-//! `{ guard false else E; <a Never value> }`. Every leg runs that channel, but
-//! a leg that builds the enclosing expression piece by piece (a literal's
-//! allocation and stores, an argument list) then holds a half-built value
-//! across a return.
-//!
-//! [`hoist_value_exits`] moves such a value out of its expression into a bind
-//! ahead of the statement, every operand evaluated before it bound first, in
-//! order, so the source's evaluation order is unchanged:
-//!
-//! ```text
-//! let k = f(a(), { …; match s { ok(v) => v, _ => { guard false else E; ⊥ } } })
-//!   ≡  let t1 = a(); …; let t2 = match s { … }; let k = f(t1, t2)
-//! ```
-//!
-//! The block's own statements join the enclosing block (its names are unique
-//! VarIds). Only operands evaluated UNCONDITIONALLY are walked — never an arm,
-//! the right of `and` / `or`, a `??` fallback, a loop body or condition, or a
-//! lambda body.
-
 use crate::visit_mut::{walk_expr_mut, IrMutVisitor};
 use crate::{BinOp, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, IrStringPart, Mutability, VarId, VarTable};
 use almide_lang::types::Ty;
@@ -49,10 +23,32 @@ pub fn is_value_exit(e: &IrExpr) -> bool {
     tail.ty == Ty::Never && stmts.last().is_some_and(exit)
 }
 
-/// Does that return channel stand on `e`'s value spine?
+/// Is `e` a match with an arm written `err(..)`, read at a type other than
+/// `Result`? The checker joins that arm as `Never`: it returns the error from
+/// the fn, the same exit as the return channel above (#5252).
+pub fn is_err_arm_exit(e: &IrExpr) -> bool {
+    let IrExprKind::Match { arms, .. } = &e.kind else { return false };
+    !e.ty.is_result() && arms.iter().any(|a| matches!(a.body.kind, IrExprKind::ResultErr { .. }))
+}
+
+fn holds_any_exit(body: &IrExpr) -> bool {
+    struct Scan(bool);
+    impl crate::visit::IrVisitor for Scan {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            self.0 |= is_value_exit(e) || is_err_arm_exit(e);
+            if !self.0 {
+                crate::visit::walk_expr(self, e);
+            }
+        }
+    }
+    let mut scan = Scan(false);
+    crate::visit::IrVisitor::visit_expr(&mut scan, body);
+    scan.0
+}
+
 fn spine_value_exit(e: &IrExpr) -> bool {
     match &e.kind {
-        _ if is_value_exit(e) => true,
+        _ if is_value_exit(e) || is_err_arm_exit(e) => true,
         IrExprKind::Block { expr: Some(t), .. } => spine_value_exit(t),
         IrExprKind::If { then, else_, .. } => spine_value_exit(then) || spine_value_exit(else_),
         IrExprKind::Match { arms, .. } => arms.iter().any(|a| spine_value_exit(&a.body)),
@@ -60,8 +56,6 @@ fn spine_value_exit(e: &IrExpr) -> bool {
     }
 }
 
-/// The operands of `e` that are evaluated unconditionally, in evaluation
-/// order. A kind not listed has none walked.
 fn strict_operands(e: &mut IrExpr) -> Vec<&mut IrExpr> {
     match &mut e.kind {
         IrExprKind::Call { args, .. } | IrExprKind::TailCall { args, .. } | IrExprKind::RuntimeCall { args, .. } => {
@@ -102,8 +96,6 @@ fn strict_operands(e: &mut IrExpr) -> Vec<&mut IrExpr> {
     }
 }
 
-/// Is `e` a value whose evaluation the hoisted value cannot change or observe:
-/// a literal, or a variable that is never reassigned?
 fn is_stable(e: &IrExpr, vt: &VarTable) -> bool {
     match &e.kind {
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. } => true,
@@ -113,7 +105,6 @@ fn is_stable(e: &IrExpr, vt: &VarTable) -> bool {
     }
 }
 
-/// `let <fresh> = <e>` ahead of the statement; `e` becomes the fresh variable.
 fn bind_out(e: &mut IrExpr, out: &mut Vec<IrStmt>, vt: &mut VarTable) {
     let ty = e.ty.clone();
     let var = vt.alloc(almide_base::intern::sym("__exit_v"), ty.clone(), Mutability::Let, e.span);
@@ -156,8 +147,6 @@ pub fn hoist_in(e: &mut IrExpr, out: &mut Vec<IrStmt>, vt: &mut VarTable, exits:
     hoist_in(target, out, vt, exits)
 }
 
-/// Does a value `exits` names stand among `e`'s unconditional operands, at
-/// any depth?
 fn contains_nested(e: &IrExpr, exits: fn(&IrExpr) -> bool) -> bool {
     let mut copy = e.clone();
     strict_operands(&mut copy).iter().any(|o| exits(o) || contains_nested(o, exits))
@@ -190,8 +179,6 @@ pub fn holds_value_exit(body: &IrExpr) -> bool {
     scan.0
 }
 
-/// Hoist every return channel out of the operands of a block's statements and
-/// tail, until none is left.
 fn hoist_block(stmts: &mut Vec<IrStmt>, tail: &mut Option<Box<IrExpr>>, vt: &mut VarTable) {
     let mut i = 0;
     while i < stmts.len() {
@@ -229,7 +216,7 @@ pub fn hoist_value_exits(program: &mut IrProgram) -> usize {
     let IrProgram { functions, modules, var_table, .. } = program;
     let mut n = 0;
     for f in functions.iter_mut().chain(modules.iter_mut().flat_map(|m| m.functions.iter_mut())) {
-        if !holds_value_exit(&f.body) {
+        if !holds_any_exit(&f.body) {
             continue;
         }
         if !matches!(f.body.kind, IrExprKind::Block { .. }) {

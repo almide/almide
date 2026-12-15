@@ -1,7 +1,3 @@
-//! v1 walls, round 20 (family B): shapes the native render refused, now
-//! rendered, each checked against its expected output on the native render
-//! and on wasm.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -34,8 +30,6 @@ fn both(src: &str, want: &str) {
     assert_eq!(run(src, Some("wasm")), want);
 }
 
-// A move-mode call under `not` in an argument: the write-back hands `doc` and
-// `c` fresh references inside the operand block, and they outlive it.
 const WRITEBACK_UNDER_NOT: &str = r#"
 type Comp = { names: List[String], n: Int }
 type Doc = { items: List[String], n: Int }

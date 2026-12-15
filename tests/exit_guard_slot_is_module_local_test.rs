@@ -1,26 +1,3 @@
-//! The exit-code guard allocates its slot in the table that owns the body it
-//! rewrites (#2374).
-//!
-//! `guard_exit_codes` rewrites `process.exit(e)` into a block that binds `e`
-//! to a fresh `__exit_code_N` slot. It walked the entry program's functions
-//! and every module's functions with ONE `VarTable` — the program's — but
-//! each `IrModule` owns its own. So a `process.exit` in a module got a slot
-//! id minted against a table it does not belong to:
-//!
-//!   * id past the module's table  → `VarId(262) out of bounds (table size:
-//!     92)`, which `VarTable::use_count` reaches first as an unchecked index
-//!     panic (exit 101, no diagnostic);
-//!   * id inside the module's table → no panic at all. The bind lands on a
-//!     row that already belongs to another function's variable, which the IR
-//!     verifier reports as `VarId(0) is bound in two functions`. That is the
-//!     quiet half, and it is the one a ten-line program hits.
-//!
-//! Both halves need the same three things: the call in a NON-ENTRY module, a
-//! second function beside it (so the low ids are taken), and an argument that
-//! is not an integer literal already in range (a literal is left alone).
-//!
-//! Reduced by o6lvl4-ab from ctxgate 0.11.0.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -54,8 +31,6 @@ fn scratch(name: &str, permissions: &str, files: &[(&str, &str)]) -> std::path::
     root
 }
 
-/// A module with a second function beside the one that exits — the shape that
-/// makes the borrowed id land ON an existing row instead of past the end.
 const RUNNER: &str = concat!(
     "import process\n",
     "type Node = { kind: Int }\n",
@@ -85,7 +60,7 @@ fn a_module_level_exit_does_not_borrow_the_programs_var_table() {
     }
     let dir = scratch(
         "module-exit",
-        "allow = [\"IO.stdout\", \"IO.stderr\", \"Abort\"]\n",
+        "allow = [\"IO.stdout\", \"Abort\"]\n",
         &[
             ("runner.almd", RUNNER),
             ("main.almd", "import self.runner\neffect fn main() -> Unit = runner.run(0)!\n"),
@@ -100,8 +75,6 @@ fn a_module_level_exit_does_not_borrow_the_programs_var_table() {
     );
 }
 
-/// The rule the rewrite exists to enforce still holds from a module, on both
-/// sides of the range (C-350) — the fix must move the slot, not the semantics.
 #[test]
 fn the_range_rule_still_holds_from_a_module() {
     if !tools_available() {
@@ -110,7 +83,7 @@ fn the_range_rule_still_holds_from_a_module() {
     }
     let dir = scratch(
         "module-exit-range",
-        "allow = [\"IO.stdout\", \"IO.stderr\", \"Env.read\", \"Abort\"]\nenv = []\n",
+        "allow = [\"IO.stdout\", \"Env.read\", \"Abort\"]\nenv = []\n",
         &[
             ("runner.almd", RUNNER),
             (
@@ -141,9 +114,6 @@ fn the_range_rule_still_holds_from_a_module() {
             "exit({arg}) stderr was: {stderr}"
         );
 
-        // C-350 is a CROSS-TARGET promise, and the slot this fix moves is in
-        // the IR both legs consume — so the wasm leg is where a table mix-up
-        // would show up differently, not the same way twice.
         let wasm = Command::new(almide_bin())
             .args(["run", "src/main.almd", "--target", "wasm", "--", arg])
             .current_dir(&dir)
@@ -163,9 +133,6 @@ fn the_range_rule_still_holds_from_a_module() {
     }
 }
 
-/// A literal already in range is left alone, so the assert desugar's
-/// `process.exit(1)` tail keeps rendering as it did — pinned here because the
-/// fix touches the pass that makes that decision.
 #[test]
 fn an_in_range_literal_is_still_left_alone() {
     if !tools_available() {

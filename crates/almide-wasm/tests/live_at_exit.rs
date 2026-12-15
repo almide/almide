@@ -1,12 +1,3 @@
-//! The live-heap instrument's own A/B (the live-at-exit ledger in
-//! alloc_ledger.rs judges the corpus with it): `allocs − frees −
-//! region_reclaimed` after `main` returns must read 0 for a program that
-//! releases everything, must NOT count what is live by design (top-let
-//! globals) or what a region window reclaims wholesale, and must go
-//! non-zero when the emitter omits a release — the negative half, through
-//! the `KeepTopLetsGuard` hook that drops the armed `main`'s top-let
-//! releases.
-
 mod harness;
 use harness::run_wasm;
 
@@ -31,10 +22,6 @@ const CLEAN: &str = r#"fn main() -> Unit = {
 }
 "#;
 
-// A String top-let: a heap block live by design until exit. (A List /
-// Map / Set / Bytes top-let is copied into its global and the fresh
-// initializer block is not released — a real leak the corpus ledger
-// records, not what this probe is about.)
 const TOP_LET: &str = r#"let GREETING = "hello " + int.to_string(42)
 
 fn main() -> Unit = {
@@ -78,8 +65,6 @@ fn a_top_let_is_released_by_the_measuring_main_and_not_counted() {
     assert_eq!(c.live(), 0, "a top-let is live by design until exit: {c}");
 }
 
-/// The negative half: the emitter omits one release (the armed `main`'s
-/// top-let drop) and the gate sees exactly that block.
 #[test]
 fn an_omitted_release_is_seen_as_a_live_block() {
     let released = run_armed(TOP_LET, false);
@@ -89,8 +74,6 @@ fn an_omitted_release_is_seen_as_a_live_block() {
     assert_eq!(kept.live() as u64, released.frees - kept.frees, "{kept} vs {released}");
 }
 
-/// A region window (#1961) reclaims its blocks without a `$free`; the
-/// restore books them as `reclaimed`, so they are not a leak.
 #[test]
 fn a_region_window_reclaim_is_not_a_leak() {
     let c = run_armed(WINDOW, false);

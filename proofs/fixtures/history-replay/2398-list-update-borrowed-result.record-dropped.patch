@@ -1,11 +1,11 @@
 diff --git a/crates/almide-wasm/src/list_edit.rs b/crates/almide-wasm/src/list_edit.rs
-index 07b1ea1f4f..867092e3c0 100644
+index b3ba5cf..4bd9b6d 100644
 --- a/crates/almide-wasm/src/list_edit.rs
 +++ b/crates/almide-wasm/src/list_edit.rs
-@@ -527,10 +527,6 @@ impl Emitter<'_> {
-         // A fresh body already carries its credit; over-inc would be a leak,
-         // never a dangle. The sibling callback-then-store lowerings take the
-         // same guard (`list_flat.rs`, `collections_set.rs`, `collections_hof.rs`).
+@@ -458,10 +458,6 @@ impl Emitter<'_> {
+         self.f.instructions().local_set(params[0]);
+         self.witness_once_open(cb);
+         self.lower(body, Some(et))?;
 -        if self.rc_droppable(et) && !self.rc_owned_result(body) {
 -            self.rc_inc_top();
 -        }

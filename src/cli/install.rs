@@ -1,18 +1,3 @@
-/// `almide install` — clone an Almide project and build its main binary
-/// into the user's bin directory.
-///
-/// Mirrors the experience of `go install`: one command, source-to-binary,
-/// no manual cargo / build / cp dance. Uses the existing dependency
-/// fetcher for git clones with caching — a tag is an immutable snapshot and
-/// keeps its cache entry, a branch (or the default HEAD) is resolved to the
-/// remote's current commit on every install (`go install pkg@latest`) —
-/// then delegates the actual compile to `cli::cmd_build` after chdir'ing
-/// into the project.
-///
-/// Resolution order for the install directory:
-///   1. `--bin-dir <path>`
-///   2. `$ALMIDE_INSTALL`
-///   3. `$HOME/.local/bin`
 use std::path::{Path, PathBuf};
 
 use crate::project::Dependency;
@@ -29,13 +14,10 @@ pub fn cmd_install(
     grants: InstallGrants<'_>,
 ) {
     let InstallGrants { force, trust, allow_native } = grants;
-    // #4184: the owner of a remote spec must be trusted BEFORE anything is
-    // fetched, as `almide add` requires of a dependency.
     if let Err(e) = check_install_trust(spec, trust) {
         err(&e);
         std::process::exit(1);
     }
-    // A `--name` is checked before anything is fetched (#4183).
     if let Some(Err(e)) = name_override.map(check_bin_name) {
         err(&format!("error: --name {e}"));
         std::process::exit(1);
@@ -48,8 +30,6 @@ pub fn cmd_install(
         }
     };
 
-    // The manifest and the name are read first: a manifest that does not
-    // parse is reported as such, not as unscannable native code.
     let almide_toml = src_dir.join("almide.toml");
     if !almide_toml.is_file() {
         err(&format!(
@@ -75,18 +55,11 @@ pub fn cmd_install(
         ));
         std::process::exit(1);
     }
-    // #4183: the name becomes a file name in the bin dir, so it must be one
-    // plain identifier. `name = "../x"` used to install outside the bin dir,
-    // and an absolute name replaced the bin dir in the join.
     if let Err(e) = check_bin_name(&bin_name) {
         err(&format!("error: the package name {e}; pass --name with a plain name"));
         std::process::exit(1);
     }
 
-    // #4184: the package is built as the root project, so its own native
-    // code (which `[permissions] native` does not cover: it gates
-    // dependencies) is compiled with the user's rights. Say what it is, and
-    // build it only when asked.
     let native = crate::native_grant::native_code_of(&src_dir, &src_dir.join("src"));
     if !native.is_empty() {
         if !allow_native {
@@ -111,14 +84,10 @@ pub fn cmd_install(
         std::process::exit(1);
     }
     let install_path = install_dir.join(&bin_name);
-    // #4183: never replace a file `almide install` did not put here unless
-    // asked, and never write through a symlink.
     if let Err(e) = check_destination(&install_dir, &install_path, &bin_name, force) {
         err(&format!("error: {e}"));
         std::process::exit(1);
     }
-    // Build to a staging name in the same dir, then rename over the
-    // destination: a symlink there is replaced, never written through.
     let staged_path = install_dir.join(format!(".{}.almide-install-{}", bin_name, std::process::id()));
 
     let entry_rel = "src/main.almd";
@@ -138,10 +107,6 @@ pub fn cmd_install(
         src_dir.display()
     ));
 
-    // `cmd_build` resolves paths relative to the current working directory
-    // (it discovers `almide.toml` in the cwd). Chdir into the source so
-    // imports and `[dependencies]` resolve correctly, then chdir back so
-    // the user's terminal is left untouched.
     let prev_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     if let Err(e) = std::env::set_current_dir(&src_dir) {
         err(&format!(
@@ -167,7 +132,7 @@ pub fn cmd_install(
         cdylib: false,
         emit_unverified: false,
         verified: false,
-        native_verified: true,   // Same checked v1 route as an ordinary build.
+        native_verified: true,
         wasm_opt: false,
         component: false,
         heap_cap: None,
@@ -206,10 +171,6 @@ fn resolve_source(
     tag: Option<&str>,
     branch: Option<&str>,
 ) -> Result<PathBuf, String> {
-    // A path spelled as one (`almide install .`) installs that directory,
-    // so users iterate without committing first. The spelling decides, not
-    // what exists on disk (#4864): `github.com/x/y` is a source even when a
-    // directory by that name is in the working directory.
     if spelled_local(spec) {
         let p = Path::new(spec);
         if !p.is_dir() {
@@ -220,8 +181,6 @@ fn resolve_source(
             .map_err(|e| format!("canonicalize {}: {}", p.display(), e));
     }
 
-    // Otherwise resolve as a package spec or git URL, read once into a
-    // typed source (ADR-0035 D1).
     let (name, src, default_tag) = match written_source(spec) {
         Some(src) => {
             let src = src?;
@@ -248,12 +207,6 @@ fn resolve_source(
         subdir: None,
         declared_at: None,
     };
-    // A tag names an immutable snapshot and keeps its cache entry. A branch
-    // (or the remote's default HEAD) MOVES: resolve the remote head now and
-    // build that commit — `go install pkg@latest` semantics — instead of
-    // reusing whatever the cache holds from an earlier install, which
-    // silently reinstalled a stale version (#1956). The commit is printed so
-    // what was built is visible.
     if dep.tag.is_none() {
         let ref_name = dep.branch.as_deref().unwrap_or("HEAD").to_string();
         let head = project_fetch::git_remote_head(&src, &ref_name)?;
@@ -263,23 +216,16 @@ fn resolve_source(
     project_fetch::fetch_dep(&dep)
 }
 
-/// A spec written as a source URL (`scheme://…`, or the scp-like
 /// `user@host:path`), read into a [`crate::git_source::GitSource`]; `None`
-/// for a package spec (`json`, `almide/json`, `host/owner/repo`).
 fn written_source(spec: &str) -> Option<Result<crate::git_source::GitSource, String>> {
     (spec.contains("://") || spec.contains('@') && spec.contains(':'))
         .then(|| crate::git_source::GitSource::parse(spec).map_err(|e| format!("error: {e}")))
 }
 
-/// The installed binary's name must be one plain identifier (#4183): it is
-/// joined onto the bin dir, so a `/`, `\\`, `..` or an absolute path would
-/// put the file somewhere else.
 fn check_bin_name(name: &str) -> Result<(), String> {
     crate::project::check_plain_name(name)
 }
 
-/// The record of what `almide install` put in a bin dir (#4183), one name
-/// per line.
 const INSTALL_RECEIPT: &str = ".almide-installed";
 
 fn installed_names(install_dir: &Path) -> Vec<String> {
@@ -296,9 +242,6 @@ fn record_installed(install_dir: &Path, name: &str) {
     }
 }
 
-/// May `almide install` put `name` at `path`? A free name, or a file this
-/// bin dir's receipt says almide installed. Anything else — a tool the user
-/// put there, `almide` itself, a symlink — needs `--force`.
 fn check_destination(install_dir: &Path, path: &Path, name: &str, force: bool) -> Result<(), String> {
     let Ok(md) = path.symlink_metadata() else { return Ok(()) };
     if force {
@@ -326,11 +269,6 @@ pub struct InstallGrants<'a> {
     pub allow_native: bool,
 }
 
-/// The source a spec resolves to, or `None` for a local directory.
-/// Is `spec` spelled as a local directory (#4864)? Only an explicit path is:
-/// `.`, `..`, or one starting with `./`, `../` or `/`. Anything else is read
-/// as a source and goes through the trust check, whatever happens to exist
-/// on disk under that name.
 fn spelled_local(spec: &str) -> bool {
     matches!(spec, "." | "..") || spec.starts_with("./") || spec.starts_with("../") || Path::new(spec).is_absolute()
 }
@@ -344,8 +282,6 @@ fn spec_source(spec: &str) -> Option<Result<crate::git_source::GitSource, String
     }))
 }
 
-/// #4184: a remote spec's owner is trusted by default (github.com/almide) or
-/// named by `--trust`; anything else is refused before it is fetched.
 fn check_install_trust(spec: &str, trust: Option<&str>) -> Result<(), String> {
     let Some(src) = spec_source(spec) else {
         return match trust {
@@ -382,8 +318,6 @@ fn default_install_dir() -> PathBuf {
 mod tests {
     use super::*;
 
-    /// #4184: only github.com/almide is trusted without --trust, and
-    /// --trust must name the spec's own owner.
     #[test]
     fn install_trust_follows_the_add_rule() {
         assert!(check_install_trust("github.com/almide/almide-bindgen", None).is_ok());

@@ -1,3 +1,5 @@
+// @module(description = "byte buffer operations", effects = "pure")
+//
 // bytes — bundled-Almide stdlib module.
 //
 // The intrinsic declarations bind `runtime/rs/src/bytes.rs` on native; on WASM

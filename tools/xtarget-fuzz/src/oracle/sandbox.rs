@@ -1,11 +1,3 @@
-//! The fixed world every run sees (docs/roadmap/active/effect-inspection-harness.md,
-//! tier E1): a fresh directory seeded with the same tree, the same argv, env
-//! and stdin on every leg, and a snapshot of the tree after the run. Two legs
-//! that write differently disagree even when they print the same thing.
-//!
-//! A program that touches no effect sees an extra cwd, argv and stdin it never
-//! reads, and an unchanged tree, so pure programs compare exactly as before.
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,8 +11,6 @@ pub const ENV: &[(&str, &str)] = &[("XF_GREETING", "héllo"), ("XF_EMPTY", "")];
 /// What stdin holds on every leg.
 pub const STDIN: &str = "first line\nsecond λ line\n\nlast";
 
-/// The seeded tree: (relative path, contents). Directories are implied by the
-/// paths; `empty_dir/` is created explicitly.
 const FILES: &[(&str, &[u8])] = &[
     ("data.txt", "line one\nline two\nλ three\n".as_bytes()),
     ("empty.txt", b""),
@@ -54,7 +44,6 @@ pub fn stock_grants(art: &Path) -> Vec<String> {
 }
 
 fn grants_for(bytes: &[u8]) -> Vec<String> {
-    // The component binary's preamble: magic, then version 0x0d, layer 1.
     const COMPONENT: &[u8] = b"\0asm\x0d\x00\x01\x00";
     if !bytes.starts_with(COMPONENT) {
         return Vec::new();
@@ -94,8 +83,6 @@ pub fn create_named(scratch: &Path, name: &str) -> std::io::Result<(PathBuf, Pat
         }
         std::fs::write(p, bytes)?;
     }
-    // A relative link inside the tree, for `fs.is_symlink` (a host that
-    // allows none leaves it out).
     #[cfg(unix)]
     let _ = std::os::unix::fs::symlink("data.txt", dir.join("link.txt"));
     let stdin = scratch.join(format!("{name}.stdin"));
@@ -208,8 +195,6 @@ impl World {
             .envs(ENV.iter().copied())
             .env("TMPDIR", tmp_of(&self.dir));
         cmd.envs(super::fixture::env().iter().map(|(k, v)| (k, v)));
-        // The tree's absolute path, for a run whose cwd is elsewhere (a
-        // diamond's project); a stock runtime sees the tree as `.` instead.
         cmd.env("XF_SANDBOX", &self.dir);
         if let Ok(f) = std::fs::File::open(&self.stdin) {
             cmd.stdin(f);
@@ -245,8 +230,6 @@ impl Drop for World {
 mod tests {
     use super::*;
 
-    /// #4471: an http component gets `-S http`, a sockets component the
-    /// network (and name lookup when it imports it), a core module nothing.
     #[test]
     fn a_stock_run_gets_the_grants_its_component_imports() {
         let comp =

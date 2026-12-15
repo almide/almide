@@ -1,13 +1,3 @@
-//! The stdlib's nominal (opaque) types the value grammar builds: each one
-//! declared once here — how to make a small value, a size-`n` value and a few
-//! random ones from its module's pure constructors, and how to observe it
-//! through its module's pure readers (a nominal has no string form of its
-//! own). `GenType::Nominal` carries the name; every consumer (the signature
-//! parser, the term generator, the inspection programs, the printer) reads
-//! this table, so a nominal added here reaches all of them at once.
-//!
-//! Templates: `{v}` is the value observed, `{n}` the size.
-
 use super::types::GenType;
 
 #[derive(Debug)]
@@ -51,8 +41,6 @@ fn pair(a: GenType, b: GenType) -> GenType {
     GenType::Tuple2(Box::new(a), Box::new(b))
 }
 
-/// `http.start(http.new_request(method, <fixture>path, body, headers), no limits)`, an `err`
-/// stopping the program (the fixture is always up).
 macro_rules! http_call {
     ($method:literal, $path:literal, $body:literal, $headers:literal) => {
         concat!(
@@ -69,16 +57,12 @@ macro_rules! http_call {
     };
 }
 
-/// The ok payload of a Result-returning constructor, an `err` stopping the
-/// program (every constructor here is given input it accepts).
 macro_rules! ok_or_panic {
     ($e:literal) => {
         concat!("(match ", $e, " { ok(okv) => okv, err(e) => panic(e) })")
     };
 }
 
-/// A stream to the loopback echo fixture with "hello world" written, so
-/// 11 bytes are on their way back.
 macro_rules! tcp_echo {
     () => {
         "(match net.tcp_connect(\"127.0.0.1\", int.parse(env.get(\"XF_TCP_PORT\") ?? \"0\") ?? 0) { ok(ts) => { let _tw: Result[Unit, String] = io.write(ts, bytes.from_string(\"hello world\"))\n ts }, err(e) => panic(e) })"
@@ -88,8 +72,6 @@ macro_rules! tcp_echo {
 /// Sized values use fixed-width keys (`k100000000`…), so a series is
 /// linear in n.
 pub const NOMINALS: &[Nominal] = &[
-    // `fs.stat`'s record. Its mtime is the host's clock (`verdicts.rs`
-    // checks it), so it is observed through the other three fields.
     Nominal {
         name: "FileStat",
         module: "fs",
@@ -103,7 +85,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // `process.output`'s record, from the fixed command set (ADR-0027 D4).
     Nominal {
         name: "ProcessStatus",
         module: "process",
@@ -121,12 +102,6 @@ pub const NOMINALS: &[Nominal] = &[
         name: "HttpResponse",
         module: "http",
         small: "http.with_headers(200, \"aé\", [(\"k\", \"v\")])",
-        // One header past n: a header looked up by name (`http.header`'s last
-        // key) is present at n = 0 too, the fixed-cost probe's size. Its name
-        // differs from every other in its first digit, so each miss compares
-        // the same 2 characters at every n: with "k${100000000 + i}" for all,
-        // the shared prefix with the looked-up name grew and shrank as n
-        // crossed digit boundaries, and http.header's steps read 1.74 / 1.82.
         sized: "http.with_headers(200, \"aé\", (list.range(0, {n} + 1) |> list.map((i) => (\"k${(if i == {n} then 900000000 else 100000000) + i}\", \"v\"))))",
         leaves: &[
             "http.response(200, \"ok\")",
@@ -152,7 +127,6 @@ pub const NOMINALS: &[Nominal] = &[
             "http.new_request(\"POST\", \"/users/42\", \"aé\", [(\"content-type\", \"text/plain\")])",
             "http.new_request(\"PUT\", \"/a/b?x=1&y=two\", \"\", [(\"x-a\", \"1\"), (\"X-B\", \"two\")])",
             "http.new_request(\"DELETE\", \"/s?q=a%20b&q=c&e=\", \"z\", [])",
-            // A JSON body: `http.decode_json` reaches its decode callback.
             "http.new_request(\"POST\", \"/j\", \"[1, \\\"aé\\\", {\\\"k\\\": null}]\", [(\"content-type\", \"application/json\")])",
         ],
         observe: "((http.method({v}), http.path({v})), (http.body({v}), http.query_params({v})))",
@@ -180,7 +154,42 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // `url.parse` is the only constructor; these inputs parse.
+    Nominal {
+        name: "IpRange",
+        module: "net",
+        small: "(match net.parse_range(\"10.0.0.0/8\") { ok(r) => r, err(e) => panic(e) })",
+        sized: "(match net.parse_range(\"10.0.0.0/8\") { ok(r) => r, err(e) => panic(e) })",
+        leaves: &[
+            "(match net.parse_range(\"10.0.0.0/8\") { ok(r) => r, err(e) => panic(e) })",
+            "(match net.parse_range(\"0.0.0.0/0\") { ok(r) => r, err(e) => panic(e) })",
+            "(match net.parse_range(\"fc00::/7\") { ok(r) => r, err(e) => panic(e) })",
+            "(match net.parse_range(\"::ffff:0:0/96\") { ok(r) => r, err(e) => panic(e) })",
+            "(match net.parse_range(\"192.168.1.20/32\") { ok(r) => r, err(e) => panic(e) })",
+        ],
+        observe: "net.range_to_string({v})",
+        observed: string,
+        digest: "{v}.bits",
+        observe_calls_effect: false,
+        refuses_var: false,
+        in_flight: false,
+    },
+    Nominal {
+        name: "WasmSurface",
+        module: "wasm",
+        small: "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0, 7, 5, 1, 1, 109, 2, 0])) { ok(s) => s, err(e) => panic(e) })",
+        sized: "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0] + (list.range(0, {n}) |> list.flat_map((i) => [0, 3, 1, 120, i % 256])))) { ok(s) => s, err(e) => panic(e) })",
+        leaves: &[
+            "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0])) { ok(s) => s, err(e) => panic(e) })",
+            "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0, 7, 5, 1, 1, 109, 2, 0])) { ok(s) => s, err(e) => panic(e) })",
+            "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 13, 0, 1, 0, 11, 7, 1, 0, 1, 101, 1, 0, 0])) { ok(s) => s, err(e) => panic(e) })",
+        ],
+        observe: "{v}.kind + \"|\" + list.join({v}.imports, \",\") + \"|\" + list.join({v}.exports, \",\") + \"|\" + int.to_string(list.len({v}.memories))",
+        observed: string,
+        digest: "list.len({v}.imports) + list.len({v}.exports) + list.len({v}.memories)",
+        observe_calls_effect: false,
+        refuses_var: false,
+        in_flight: false,
+    },
     Nominal {
         name: "Url",
         module: "url",
@@ -198,9 +207,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A request handler; observed by what it answers a fixed request. Its
-    // values are one-level lambdas, which the checker lifts to the effect
-    // closure (a lambda nested in another is not lifted, #3749).
     Nominal {
         name: "HttpHandler",
         module: "http",
@@ -218,8 +224,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: true,
         in_flight: false,
     },
-    // A route row; observed by what a one-row router answers. The sized
-    // pattern has n literal segments before its parameter.
     Nominal {
         name: "HttpRoute",
         module: "http",
@@ -237,10 +241,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: true,
         in_flight: false,
     },
-    // A middleware; observed by what it makes of a fixed handler. Only
-    // spellings that build no closure of their own: one that does is a
-    // nested lambda in an effect-closure position, refused or miscompiled
-    // (#3749).
     Nominal {
         name: "HttpMiddleware",
         module: "http",
@@ -254,9 +254,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: true,
         in_flight: false,
     },
-    // A call's limits. Only limits no fixture exchange reaches (0 = none, or
-    // far past what the loopback answers in): a limit that fires is the
-    // host's timing, and a call that took it is the error path.
     Nominal {
         name: "HttpLimits",
         module: "http",
@@ -275,12 +272,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A call in flight against the loopback fixture (ADR-0027 D5). It has
-    // no value of its own: it is observed by how it ends (`http.wait`),
-    // which no read and no poll changes (the whole body stays the
-    // response's), and which no generated program can cancel — `cancel`'s
-    // operand is a fresh call of its own (`verdicts.rs`). The sized call
-    // answers n bytes.
     Nominal {
         name: "HttpCall",
         module: "http",
@@ -301,10 +292,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: true,
     },
-    // A response body of a declared media type (ADR-0032), from its one
-    // constructor `http.typed`, whose media type is a literal (E117). It has
-    // no reader of its own: observed as the response it makes, through the
-    // Content-Type and body that response carries.
     Nominal {
         name: "TypedBody",
         module: "http",
@@ -318,21 +305,11 @@ pub const NOMINALS: &[Nominal] = &[
         ],
         observe: "(http.header(http.response(200, {v}), \"Content-Type\") ?? \"-\", http.body(http.response(200, {v})))",
         observed: || pair(GenType::String, GenType::String),
-        // No reader leaves the bytes alone: making the response decodes them
-        // (`__self_to_text`), so a per-call digest through it would time the
-        // decode, not the call (#4337). The digest is constant, as a tuple's.
         digest: "1",
         observe_calls_effect: false,
         refuses_var: false,
         in_flight: false,
     },
-    // A bounds-checked view of memory (ADR-0031), from the two mints the
-    // language has (an `@extern` with `@region(len = …)` is the third, and
-    // needs a foreign library): `ffi.region(b)`, read-only and the length of
-    // `b`, and `ffi.alloc(n)`, writable and n zero bytes — each at length 0
-    // as well. The sized value is writable, so a probe of `ffi.write` takes
-    // the success path. Observed through the module's readers, its bytes
-    // included (`to_bytes` is an effect fn: an error there is an `err`).
     Nominal {
         name: "Region",
         module: "ffi",
@@ -356,9 +333,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // The ADR-0001 clocks: an i64 of nanoseconds behind the checker's
-    // firewall, observed through Repr (S7 keeps accessors omitted). A
-    // constructor's size is its count; the value never has a size of its own.
     Nominal {
         name: "Duration",
         module: "duration",
@@ -385,8 +359,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // An arbitrary-precision integer. The sized value is 2^n + 1234567: n + 1
-    // bits, built by one shift (a decimal parse of n digits is quadratic).
     Nominal {
         name: "BigInt",
         module: "bigint",
@@ -407,7 +379,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A UUID from its text or its 16 bytes; it has no size.
     Nominal {
         name: "Uuid",
         module: "uuid",
@@ -426,8 +397,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A compiled pattern, observed through what it finds in a fixed text.
-    // The sized pattern is n literal `ab` pairs.
     Nominal {
         name: "Regex",
         module: "regex",
@@ -448,8 +417,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A seeded generator (pure: the same seed draws the same values on
-    // every leg), observed through its first draw.
     Nominal {
         name: "Rng",
         module: "random",
@@ -463,8 +430,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A path into a Value. The sized path is n key steps; it is observed
-    // through what it finds in a fixed value.
     Nominal {
         name: "Path",
         module: "value",
@@ -484,7 +449,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A directory capability over the run's sandbox (its cwd).
     Nominal {
         name: "FsRoot",
         module: "fs",
@@ -498,8 +462,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A child's settings, over the fixed command set (ADR-0027 D4). The
-    // sized command passes n / 5 arguments.
     Nominal {
         name: "ProcessCommand",
         module: "process",
@@ -520,8 +482,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A started child, observed by how it ends (`wait`). Only commands that
-    // start: a start that fails is the error path.
     Nominal {
         name: "ProcessChild",
         module: "process",
@@ -540,7 +500,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // The standard streams.
     Nominal {
         name: "Stdin",
         module: "io",
@@ -580,8 +539,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A stream to the loopback echo fixture with "hello world" on its way
-    // back, so a read never waits on nothing (ADR-0027 D5).
     Nominal {
         name: "TcpStream",
         module: "net",
@@ -595,8 +552,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A listener on an ephemeral loopback port with one connection pending,
-    // so an accept never waits.
     Nominal {
         name: "TcpListener",
         module: "net",
@@ -610,7 +565,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A UDP socket on an ephemeral loopback port.
     Nominal {
         name: "UdpSocket",
         module: "net",
@@ -624,8 +578,6 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A received datagram; its port is the sender's ephemeral one, so it is
-    // observed through its data and host.
     Nominal {
         name: "UdpPacket",
         module: "net",
@@ -657,18 +609,12 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
-    // A descriptor of the program's own (#3620): a shared-memory file, whose
-    // reads end (a socket to the sink would wait forever on a read).
-    // Calls that need a socket build their own (`net_unix_args.rs`).
     Nominal {
         name: "Fd",
         module: "unix",
         small: ok_or_panic!("unix.shm_create(8)"),
         sized: ok_or_panic!("unix.shm_create({n})"),
         leaves: &[ok_or_panic!("unix.shm_create(8)"), ok_or_panic!("unix.shm_create(2)"), ok_or_panic!("unix.shm_create(3)")],
-        // A socket has no offset (shm_read is ESPIPE on it): it reads as [].
-        // Any err reads as [] (`??`): branching on an error's text is E035,
-        // which the generated program must not trip.
         observe: "bytes.to_list(unix.shm_read({v}, 0, 2) ?? bytes.new())",
         observed: || GenType::List(Box::new(GenType::Int)),
         digest: "1",
@@ -678,11 +624,8 @@ pub const NOMINALS: &[Nominal] = &[
     },
 ];
 
-/// The listener of [`NOMINALS`]' `TcpListener`.
 const TCP_PENDING_LISTENER: &str = "(match net.tcp_listen(\"127.0.0.1\", 0) { ok(tl) => { let _tc: Result[TcpStream, String] = net.tcp_connect(\"127.0.0.1\", net.tcp_local_port(tl) ?? 0)\n tl }, err(e) => panic(e) })";
 
-/// Nominals a program names by their module (`value.Path`): the bare name
-/// is another type in a program's own scope.
 const QUALIFIED: &[(&str, &str)] = &[("Path", "value.Path")];
 
 /// How a program spells nominal `name` in a type annotation.

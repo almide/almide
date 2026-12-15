@@ -3,7 +3,7 @@
 diff --git a/src/project.rs b/src/project.rs
 --- a/src/project.rs
 +++ b/src/project.rs
-@@ -950,7 +950,7 @@
+@@ -1076,7 +1076,7 @@ pub fn check_manifest(path: &Path, content: &str) -> Result<(), String> {
      manifest.trust_owners(path, content)?;
      manifest.target_native_deps(path, content)?;
      manifest.dependencies(path, content)?;
@@ -11,4 +11,4 @@ diff --git a/src/project.rs b/src/project.rs
 +    for (name, at) in manifest.permission_list(path, content, "allow")?.unwrap_or_default().into_iter().filter(|_| false) {
          allowed_effects(std::slice::from_ref(&name)).map_err(|e| located(path, content, at, &e))?;
      }
-     // #4829: everything `parse_toml` refuses is refused here too, so the gate
+     parse_toml(path).map(|_| ()).map_err(|e| naming(path, e))

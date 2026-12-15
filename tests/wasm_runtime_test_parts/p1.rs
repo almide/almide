@@ -1,10 +1,3 @@
-// Inline cross-target regression tests, part 1: list layout and the list /
-// string / value stdlib surface — the patterns that break when the wasm
-// [len][cap][data] layout drifts from native. Compiled into
-// tests/wasm_runtime_inline.rs; the helpers live in common.rs.
-
-// would break if the [len][cap][data] layout is inconsistent.
-
 #[test]
 fn wasm_list_literal_access() {
     assert_cross_target(r#"
@@ -56,14 +49,6 @@ fn main() -> Unit = {
 
 #[test]
 fn wasm_guard_else_heap_temp() {
-    // Regression (#755): a heap temp inside a `guard … else { … }` block was
-    // never RC-processed on the WASM target. `Guard` is an `IrStmtKind`, so
-    // `block_to_fnbody` funnelled it into perceus's `FnBody::Stmt`
-    // pass-through arm, which recursed into nothing — the else block's heap
-    // locals got no scope-end Dec and WASM RC verification refused the build
-    // (`[perceus-belt] LEAK: no RcDec`). The else block's temp (`"hi " + w`)
-    // is a fresh heap String here; it must be Dec'd before the guard's
-    // divergent return, exactly as any other block-local.
     assert_cross_target(r#"
 fn pick(b: Bool) -> Bool = b
 fn main() -> Unit = {
@@ -129,8 +114,6 @@ fn main() -> Unit = {
 }
 "#);
 }
-
-// ── List stdlib coverage ──
 
 #[test]
 fn wasm_list_reverse() {
@@ -221,8 +204,6 @@ fn main() -> Unit = {
 "#);
 }
 
-// ── String → List patterns ──
-
 #[test]
 fn wasm_string_lines() {
     assert_cross_target(r#"
@@ -231,10 +212,6 @@ fn main() -> Unit = {
   println(int.to_string(list.len(ls)) + " " + ls[2])
 }
 "#);
-    // #601: the cases where naive split-on-\n diverges from str::lines() —
-    // a trailing terminator must NOT add an empty final line, and \r\n drops
-    // the \r. (The case above is the coincidental-equal subset that masked
-    // the divergence under a green "verified" badge.)
     assert_cross_target(r#"
 fn show(s: String) -> String = "${int.to_string(list.len(string.lines(s)))}:${list.join(string.lines(s), "|")}"
 fn main() -> Unit = {
@@ -250,8 +227,6 @@ fn main() -> Unit = {
 
 #[test]
 fn wasm_string_split_empty() {
-    // Non-matching delimiter ("x") returns [s]; an EMPTY delimiter ("") splits
-    // per CODEPOINT with a leading + trailing empty string (native `s.split("")`).
     assert_cross_target(r#"
 fn main() -> Unit = {
   let parts = string.split("hello", "x")
@@ -264,8 +239,6 @@ fn main() -> Unit = {
 }
 "#);
 }
-
-// ── Value/JSON ──
 
 #[test]
 fn wasm_value_array_access() {
@@ -294,8 +267,6 @@ fn main() -> Unit = {
 "#);
 }
 
-// ── Recursive/complex patterns ──
-
 #[test]
 fn wasm_list_nested_map_filter() {
     assert_cross_target(r#"
@@ -319,8 +290,6 @@ fn main() -> Unit = {
 }
 "#);
 }
-
-// ── Edge cases ──
 
 #[test]
 fn wasm_empty_list_operations() {

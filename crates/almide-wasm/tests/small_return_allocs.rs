@@ -1,19 +1,3 @@
-//! Per-shape allocation pins for the small values a call hands straight to
-//! its consumer (the onebrc aggregate's per-line shapes). Each program runs
-//! its shape 100 times; the pinned count is what the wasm leg allocates
-//! for all of it, measured with the allocation counter (`alloc_count`).
-//!
-//!  - `string.split_once` destructured by its `match`: the two pieces only —
-//!    no option cell, no pair (split_match.rs). Was 4 per call.
-//!  - `map.upsert` on a receiver the call owns (a dying var, an owned param
-//!    at its frame's tail, a fold accumulator): written in place — no copy
-//!    of the map per call, and an inert `init` built only when stored
-//!    (dying_move.rs, writeback_move.rs `lower_fold_body`). Was 3 per call
-//!    (the map copy, the eager init, the callback's record).
-//!  - `int.parse` of an already-trimmed text: the Result only — a text that
-//!    starts and ends with a visible ASCII byte is parsed in place, not
-//!    through a trimmed copy (stdlib/string_to_int.almd). Was 2.
-
 mod harness;
 use harness::run_wasm;
 
@@ -109,17 +93,11 @@ fn a_destructured_split_once_allocates_only_its_pieces() {
 
 #[test]
 fn an_owned_upsert_receiver_is_written_in_place() {
-    // The map's two blocks (empty, then grown by the first insert), the
-    // first insert's init, the 99 callback records of the present-key
-    // calls, and the final lookup's option: no copy of the map, no unused
-    // init (develop: 3 per call).
     assert_eq!(counted(UPSERT_PARAM), ("0 99 100\n".to_string(), 103, 103));
 }
 
 #[test]
 fn a_fold_accumulator_moves_into_its_step() {
-    // The list, the map's two blocks, one `k` piece per line, the final
-    // lookup's option — the accumulator never copied.
     assert_eq!(counted(UPSERT_FOLD), ("100\n".to_string(), 104, 104));
 }
 

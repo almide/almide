@@ -1,8 +1,3 @@
-//! Expose the body of a statically resolved, raw Never call to MIR lowering.
-//! The callee is retained with its diverging ABI. At a value-producing join,
-//! its real abort/control-flow operations must be checked: a declared Never
-//! name by itself is not an ownership-termination witness. Arguments are bound
-//! once in source order; local binders are fresh and globals retain identity.
 use almide_ir::{visit_mut::{walk_expr_mut, walk_stmt_mut, walk_pattern_mut, IrMutVisitor}, *};
 use almide_lang::{intern::Sym, types::Ty};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,8 +63,6 @@ impl IrMutVisitor for Bindings {
             IrExprKind::ForIn { var, var_tuple, .. } => {
                 self.vars.insert(*var); self.vars.extend(var_tuple.iter().flatten().copied());
             }
-            // Already-rendered code or an outlined closure has identities this
-            // source-level substitution cannot rename safely.
             IrExprKind::RenderedCall { .. } | IrExprKind::InlineRust { .. }
             | IrExprKind::ClosureCreate { .. } | IrExprKind::EnvLoad { .. } => self.opaque = true,
             _ => {}

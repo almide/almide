@@ -1,52 +1,3 @@
-//! The err arm of a CAN-ERR effect fn's C-132 move-mode carrier (#2917,
-//! #1871 ruling (B): write visible).
-//!
-//! Native passes a `mut` param as `&mut`, so a write the callee makes BEFORE
-//! it errs stays visible to the caller. The move-mode convention returns the
-//! buffer by value instead, so the err arm has to carry it too. A can-err
-//! effect fn `f(mut b: Buf, ..) -> T` (the rewrite already returns `(T, Buf)`)
-//! is declared
-//!
-//!   f(b, ..) -> Result[(T, Buf), (E, Buf)]
-//!
-//! (`E` the fn's err type: its declared `Result[_, E]`'s, else `String`;
-//! was-Unit: `Result[Buf, (E, Buf)]`; several `mut` params: every buffer in
-//! both tuples). Every raising exit pairs the buffer it holds at
-//! that point with the error:
-//!
-//!   err(m) tail / raise leaf   → err((m, b))!
-//!   x!  (x : Result[A, E])      → match x { ok(v) => v, err(e) => err((e, b))! }
-//!   guard c else err(m)         → guard c else err((m, b))
-//!   guard c else v              → guard c else ok(<v paired>)
-//!
-//! and the tail `(ret, b)` becomes `ok((ret, b))`.
-//!
-//! A call site writes back on BOTH arms, then yields the Result the source
-//! declared:
-//!
-//!   { let (__mp_r, b') = match f(p, ..) {
-//!       ok((r, b)) => (ok(r), b),
-//!       err((e, b)) => (err(e), b),
-//!     };
-//!     p = b';
-//!     __mp_r }                                       : Result[T, E]
-//!
-//! A `!` site writes back, then propagates. Where the place is one of the
-//! calling fn's own carried buffers, the err arm writes back and re-raises —
-//! a raising exit of the caller, so it pairs the caller's buffer AFTER the
-//! write-back and a partial write travels up any number of `!` levels:
-//!
-//!   match f(p, ..) { ok((r, b)) => { p = b; r }, err((e, b)) => { p = b; err(e)! } }
-//!
-//! Any other place dies with the propagation, so its err arm only re-raises:
-//!
-//!   { let (r, b) = match f(p, ..) { ok(x) => x, err((e, _)) => err(e)! }; p = b; r }
-//!
-//! A fn whose raises cannot all be paired keeps the #1576 form (ok arm
-//! only); its unpropagated call sites stay walled. That is an Option-typed
-//! `!` or an error of another type than `E` in the body, or a guard exiting
-//! with a Result value that is not an `err(..)` constructor.
-
 use std::collections::HashSet;
 
 use almide_base::intern::sym;
@@ -56,22 +7,14 @@ use crate::visit::IrVisitor;
 use crate::visit_mut::{walk_expr_mut, walk_stmt_mut, IrMutVisitor};
 use crate::*;
 
-/// Is `t` an err type a raise can carry as the first half of an err tuple
-/// whose channel is `chan`? (`Unknown` is the checker's placeholder on an
-/// `ok(..)`-only Result; it rides the channel as it is.)
 fn channel_admits(t: &Ty, chan: &Ty) -> bool {
     matches!(t, Ty::Unknown) || t == chan
 }
 
-/// The err type `func` raises through: its declared `Result[_, E]`'s `E`
-/// (#4668: any type, not only `String`), or `String` — the lifted carrier of
-/// an effect fn declared with a plain return. Read off the ORIGINAL signature.
 pub(crate) fn channel_err_ty(func: &IrFunction) -> Ty {
     func.ret_ty.result_err_ty().filter(|t| !matches!(t, Ty::Unknown)).unwrap_or(Ty::String)
 }
 
-/// Can every raising exit of `body` be paired with the buffer, on an err
-/// channel of type `chan`?
 pub(crate) fn pairable(body: &IrExpr, chan: &Ty) -> bool {
     struct Scan<'c>(bool, &'c Ty);
     impl IrVisitor for Scan<'_> {
@@ -90,17 +33,7 @@ pub(crate) fn pairable(body: &IrExpr, chan: &Ty) -> bool {
         }
         fn visit_stmt(&mut self, s: &IrStmt) {
             if let IrStmtKind::Guard { else_, .. } = &s.kind {
-                // A raising exit is an `err(..)` constructor, bare or under
-                // `!`; a value exit is neither a Result nor a propagation.
-                let exit = through_empty_blocks(else_);
-                let ok = match &exit.kind {
-                    IrExprKind::ResultErr { .. } => true,
-                    IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => {
-                        matches!(through_empty_blocks(expr).kind, IrExprKind::ResultErr { .. })
-                    }
-                    _ => exit.ty.result_ok_ty().is_none(),
-                };
-                if !ok {
+                if !raises_err(else_) && !else_.ty.result_err_ty().is_none_or(|t| channel_admits(&t, self.1)) {
                     self.0 = false;
                     return;
                 }
@@ -122,6 +55,16 @@ fn through_empty_blocks(mut e: &IrExpr) -> &IrExpr {
     e
 }
 
+pub(crate) fn raises_err(e: &IrExpr) -> bool {
+    match &through_empty_blocks(e).kind {
+        IrExprKind::ResultErr { .. } => true,
+        IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => {
+            matches!(through_empty_blocks(expr).kind, IrExprKind::ResultErr { .. })
+        }
+        _ => false,
+    }
+}
+
 fn through_empty_blocks_mut(e: &mut IrExpr) -> &mut IrExpr {
     if matches!(&e.kind, IrExprKind::Block { stmts, expr: Some(_) } if stmts.is_empty()) {
         let IrExprKind::Block { expr: Some(inner), .. } = &mut e.kind else { unreachable!() };
@@ -130,12 +73,8 @@ fn through_empty_blocks_mut(e: &mut IrExpr) -> &mut IrExpr {
     e
 }
 
-/// The err-carrying fns, by `MutFns` key, each with its channel's err type.
 pub(crate) type Carry = std::collections::HashMap<String, Ty>;
 
-/// Every `MutFns` key of a can-err move-mode fn whose raises can all be
-/// paired: an [`err_channel`](crate::mut_param::err_channel) fn, not
-/// never-err, [`pairable`].
 pub(crate) fn carry_keys(
     program: &IrProgram,
     is_mut_key: impl Fn(&str) -> bool,
@@ -174,15 +113,10 @@ fn placeholder() -> IrExpr {
     node(IrExprKind::Unit, Ty::Unit)
 }
 
-/// The err payload a raise carries: `(E, Buf1, …, BufN)`, `E` the channel's
-/// err type.
 pub(crate) fn err_payload_ty(chan: &Ty, buf_tys: &[Ty]) -> Ty {
     Ty::Tuple(std::iter::once(chan.clone()).chain(buf_tys.iter().cloned()).collect())
 }
 
-/// A site block's binders: the buffers the write-backs read, and the
-/// callee's value `__mp_res` when it returns one (the block's tail reads it).
-/// `(buffers, value)` binders of a site block.
 type SiteBinders = (Vec<(VarId, Ty)>, Option<(VarId, Ty)>);
 
 fn site_binders(block: &IrExpr) -> Option<SiteBinders> {
@@ -208,18 +142,6 @@ fn site_binders(block: &IrExpr) -> Option<SiteBinders> {
     }
 }
 
-/// An unpropagated site (bound as a Result, `??`, `match`, `let _ =`): turn
-/// the rewriter's block `{ let <pat> = call; <write-backs>; <tail> }` into
-///
-///   { let (__mp_r, b'..) = match call {
-///       ok((r, b..)) => (ok(r), b..),
-///       err((e, b..)) => (err(e), b..),
-///     };
-///     <write-backs of b'..>;
-///     __mp_r }                                  : Result[<tail>, E]
-///
-/// The write-backs stay straight-line after the match (an Assign inside a
-/// value-position arm is not a shape the lowering releases correctly).
 pub(crate) fn to_result_block(expr: &mut IrExpr, vt: &mut VarTable, chan: &Ty) {
     let Some((buf_vars, res)) = site_binders(expr) else { return };
     let IrExprKind::Block { stmts, expr: Some(tail) } = &mut expr.kind else { return };
@@ -240,7 +162,6 @@ pub(crate) fn to_result_block(expr: &mut IrExpr, vt: &mut VarTable, chan: &Ty) {
     };
     call.ty = Ty::result(ok_ty, err_ty);
 
-    // ok((r, b..)) => (ok(r), b..)
     let o_res = res.as_ref().map(|(_, t)| (vt.alloc(sym("__mp_ores"), t.clone(), Mutability::Let, None), t.clone()));
     let o_bufs: Vec<(VarId, Ty)> =
         buf_tys.iter().map(|t| (vt.alloc(sym("__mp_obuf"), t.clone(), Mutability::Let, None), t.clone())).collect();
@@ -263,7 +184,6 @@ pub(crate) fn to_result_block(expr: &mut IrExpr, vt: &mut VarTable, chan: &Ty) {
         pair_ty.clone(),
     );
 
-    // err((e, b..)) => (err(e), b..)
     let e = vt.alloc(sym("__mp_err"), chan.clone(), Mutability::Let, None);
     let e_bufs: Vec<(VarId, Ty)> =
         buf_tys.iter().map(|t| (vt.alloc(sym("__mp_ebuf"), t.clone(), Mutability::Let, None), t.clone())).collect();
@@ -304,8 +224,6 @@ pub(crate) fn to_result_block(expr: &mut IrExpr, vt: &mut VarTable, chan: &Ty) {
     expr.ty = res_ty;
 }
 
-
-/// Callee side: give every fn in `carry` the err-carrying signature.
 pub(crate) fn carry_bodies(program: &mut IrProgram, mut_fns: &crate::mut_param::MutFns, carry: &Carry) {
     if carry.is_empty() {
         return;
@@ -344,11 +262,6 @@ fn carry_fn(
     let ret_ty = func.ret_ty.clone();
     let carrier = Ty::result(ret_ty.clone(), err_ty.clone());
     let IrExprKind::Block { stmts, expr: Some(tail) } = &mut func.body.kind else { return };
-    // The original body is the first statement (`let __mp_ret = <body>` or
-    // `<body>;`). An effect fn declared `-> T` may still yield a whole
-    // Result, or a Result in some tails (`if c then err(..) else ok(n)`, a
-    // `none => err(..)` arm): strip every tail to the raw payload so its
-    // `err(..)` tails are raise leaves.
     match stmts.first_mut().map(|s| &mut s.kind) {
         Some(IrStmtKind::Bind { value, ty, .. }) if ty.result_ok_ty().is_none() => {
             let ty = ty.clone();
@@ -369,22 +282,18 @@ fn carry_fn(
 
 struct Pairer<'a> {
     bufs: &'a [(VarId, Ty)],
-    /// The fn's err channel type `E`.
     chan: Ty,
     err_ty: Ty,
-    /// The fn's return type, `Result[R, (E, Buf..)]` — a guard's exit.
     carrier: Ty,
     vt: &'a mut VarTable,
 }
 
 impl Pairer<'_> {
-    /// `(m, b1, …, bN)` — the buffers as they are at this point.
     fn paired(&self, m: IrExpr) -> IrExpr {
         let elements = std::iter::once(m).chain(self.bufs.iter().map(|(v, t)| var(*v, t.clone()))).collect();
         node(IrExprKind::Tuple { elements }, self.err_ty.clone())
     }
 
-    /// `err((m, b..))!` typed `ty`.
     fn raise(&self, m: IrExpr, ty: &Ty) -> IrExpr {
         let err = node(IrExprKind::ResultErr { expr: Box::new(self.paired(m)) }, Ty::result(ty.clone(), self.err_ty.clone()));
         node(IrExprKind::Unwrap { expr: Box::new(err) }, ty.clone())
@@ -402,7 +311,6 @@ impl IrMutVisitor for Pairer<'_> {
             IrExprKind::Unwrap { expr: inner } | IrExprKind::Try { expr: inner } => {
                 let target = through_empty_blocks_mut(inner);
                 if let IrExprKind::ResultErr { expr: m } = &mut target.kind {
-                    // `err(m)!`: pair the payload in place.
                     let m = std::mem::replace(m.as_mut(), placeholder());
                     let IrExprKind::ResultErr { expr: slot } = &mut target.kind else { unreachable!() };
                     **slot = self.paired(m);
@@ -413,12 +321,8 @@ impl IrMutVisitor for Pairer<'_> {
                 if inner.ty.is_option() {
                     return;
                 }
-                // `x!` → match x { ok(v) => v, err(e) => err((e, b..))! }
                 let ty = e.ty.clone();
                 let mut x = std::mem::replace(inner.as_mut(), placeholder());
-                // A rotated move-mode call (`let b = f(r)!`, a never-err
-                // callee) is typed with its raw payload; its value is still
-                // the lifted carrier on this fn's channel.
                 if x.ty.result_ok_ty().is_none() {
                     x.ty = Ty::result(x.ty.clone(), self.chan.clone());
                 }
@@ -448,7 +352,6 @@ impl IrMutVisitor for Pairer<'_> {
                     def_id: None,
                 };
             }
-            // A raise leaf: an `err(m)` typed with the raw payload (a stripped tail).
             IrExprKind::ResultErr { expr: m } if e.ty.result_ok_ty().is_none() => {
                 let m = std::mem::replace(m.as_mut(), placeholder());
                 let ty = e.ty.clone();
@@ -464,7 +367,6 @@ impl IrMutVisitor for Pairer<'_> {
         let IrStmtKind::Guard { else_, .. } = &mut stmt.kind else { return };
         let exit = through_empty_blocks_mut(else_);
         let paired_payload = match &mut exit.kind {
-            // Already paired by the walk: `err((m, b..))!`.
             IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => match &mut through_empty_blocks_mut(expr).kind {
                 IrExprKind::ResultErr { expr: payload } => Some(std::mem::replace(payload.as_mut(), placeholder())),
                 _ => None,
@@ -478,8 +380,6 @@ impl IrMutVisitor for Pairer<'_> {
         let span = else_.span;
         let new_exit = match paired_payload {
             Some(p) => node(IrExprKind::ResultErr { expr: Box::new(p) }, self.carrier.clone()),
-            // A value exit (already paired with the buffers by the #2907
-            // guard pairing): the fn's ok.
             None => {
                 let v = std::mem::replace(else_, placeholder());
                 node(IrExprKind::ResultOk { expr: Box::new(v) }, self.carrier.clone())
@@ -489,12 +389,10 @@ impl IrMutVisitor for Pairer<'_> {
     }
 }
 
-/// The type an empty-block chain carries after its innermost node was retyped.
 fn target_ty_of(e: &IrExpr) -> Ty {
     through_empty_blocks(e).ty.clone()
 }
 
-/// The buffers `func` carries on its own err arm, when it is a carry fn.
 pub(crate) fn own_buffers(
     func: &IrFunction,
     scope: &str,
@@ -508,12 +406,34 @@ pub(crate) fn own_buffers(
     std::iter::once(*idx).chain(extra.iter().map(|(i, _)| *i)).filter_map(|i| func.params.get(i).map(|p| p.var)).collect()
 }
 
-/// The recorded site blocks of carry callees, by [`site_key`], each with its
-/// callee's err channel type.
+#[derive(Clone, Default)]
+pub(crate) struct Outliving {
+    vars: HashSet<VarId>,
+    closure_own: Option<HashSet<VarId>>,
+}
+
+impl Outliving {
+    pub(crate) fn globals(own: impl IntoIterator<Item = VarId>, vt: &VarTable) -> Outliving {
+        let imported = vt.entries.iter().enumerate().filter(|(_, v)| v.module_origin.is_some()).map(|(i, _)| VarId(i as u32));
+        Outliving { vars: own.into_iter().chain(imported).collect(), closure_own: None }
+    }
+
+    pub(crate) fn with_buffers(&self, buffers: HashSet<VarId>) -> Outliving {
+        Outliving { vars: self.vars.union(&buffers).copied().collect(), closure_own: None }
+    }
+
+    pub(crate) fn in_closure(&self, params: &[(VarId, Ty)], body: &IrExpr) -> Outliving {
+        let own = params.iter().map(|(v, _)| *v).chain(crate::free_vars::bound_vars(body)).collect();
+        Outliving { vars: self.vars.clone(), closure_own: Some(own) }
+    }
+
+    fn contains(&self, v: &VarId) -> bool {
+        self.vars.contains(v) || self.closure_own.as_ref().is_some_and(|own| !own.contains(v))
+    }
+}
+
 pub(crate) type Sites = std::collections::HashMap<VarId, Ty>;
 
-/// The key a site block is recorded under: the first var its first statement
-/// binds, while that statement still binds the bare call.
 pub(crate) fn site_key(block: &IrExpr) -> Option<VarId> {
     let IrExprKind::Block { stmts, expr: Some(_) } = &block.kind else { return None };
     match &stmts.first()?.kind {
@@ -530,20 +450,11 @@ pub(crate) fn site_key(block: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// A `!` over a recorded site block. When the block writes back into one of
-/// the walked fn's OWN carried buffers, the write-back is observable after
-/// the err (the fn's raise carries that buffer), so both arms write back and
-/// the err arm then re-raises ([`write_back_armwise`]). Any other place dies
-/// with the propagation, so the err arm only re-raises the message:
-///
-///   { let <pat> = match f(p, ..) { ok(x) => x, err((e, _)) => err(e)! }; p = b; <tail> }
-///
-/// Returns true when `expr` was such a site.
 pub(crate) fn propagate_site(
     expr: &mut IrExpr,
     pending: &mut Sites,
     vt: &mut VarTable,
-    own_bufs: &HashSet<VarId>,
+    outliving: &Outliving,
 ) -> bool {
     let (IrExprKind::Unwrap { expr: inner } | IrExprKind::Try { expr: inner }) = &mut expr.kind else {
         return false;
@@ -553,12 +464,15 @@ pub(crate) fn propagate_site(
     let span = expr.span;
     let mut block = std::mem::replace(inner.as_mut(), placeholder());
     let IrExprKind::Block { stmts, .. } = &block.kind else { unreachable!("site_key matched a block") };
-    let writes_own = stmts[1..].iter().any(|s| match &s.kind {
-        IrStmtKind::Assign { var, .. } => own_bufs.contains(var),
-        IrStmtKind::FieldAssign { target, .. } => own_bufs.contains(target),
+    let temps: HashSet<VarId> = stmts[1..].iter().filter_map(|s| match &s.kind {
+        IrStmtKind::Bind { var, .. } => Some(*var),
+        _ => None,
+    }).collect();
+    let writes_outliving = stmts[1..].iter().any(|s| match &s.kind {
+        IrStmtKind::Assign { var: v, .. } | IrStmtKind::FieldAssign { target: v, .. } => !temps.contains(v) && outliving.contains(v),
         _ => false,
     });
-    if writes_own {
+    if writes_outliving {
         write_back_armwise(&mut block, vt, &ty, true, &chan);
     } else {
         reraise_only(&mut block, vt, &chan);
@@ -569,8 +483,6 @@ pub(crate) fn propagate_site(
     true
 }
 
-/// The light `!` form of [`propagate_site`]: the bound call becomes
-/// `match call { ok(x) => x, err((e, _..)) => err(e)! }`.
 fn reraise_only(block: &mut IrExpr, vt: &mut VarTable, chan: &Ty) {
     let Some((buf_vars, _)) = site_binders(block) else { return };
     let bufs: Vec<Ty> = buf_vars.into_iter().map(|(_, t)| t).collect();
@@ -617,7 +529,6 @@ fn reraise_only(block: &mut IrExpr, vt: &mut VarTable, chan: &Ty) {
     };
 }
 
-/// Convert every recorded site block no `!` reached to the Result-valued form.
 pub(crate) fn settle_sites<'b>(
     bodies: impl Iterator<Item = &'b mut IrExpr>,
     pending: &Sites,
@@ -644,14 +555,6 @@ pub(crate) fn settle_sites<'b>(
     }
 }
 
-/// A site block, arm-wise: both arms write back, then the ok arm yields the
-/// block's value and the err arm the error — re-raised when `propagate`
-/// (`err(e)!`, typed `ty`), else as the value `err(e)` of the Result `ty`:
-///
-///   match f(p, ..) { ok((r, b)) => { p = b; r }, err((e, b)) => { p = b; err(e)! } }
-///
-/// A re-raise inside a carry fn is paired afterwards with that fn's buffers,
-/// read after the write-back.
 fn write_back_armwise(block: &mut IrExpr, vt: &mut VarTable, ty: &Ty, propagate: bool, chan: &Ty) {
     let Some((buf_vars, res)) = site_binders(block) else { return };
     let IrExprKind::Block { stmts, expr: Some(tail) } = std::mem::replace(&mut block.kind, IrExprKind::Unit) else {
@@ -669,7 +572,6 @@ fn write_back_armwise(block: &mut IrExpr, vt: &mut VarTable, ty: &Ty, propagate:
     };
     let buf_tys: Vec<Ty> = buf_vars.iter().map(|(_, t)| t.clone()).collect();
     call.ty = Ty::result(ok_ty, err_payload_ty(chan, &buf_tys));
-    // The ok arm keeps the original binders (the write-backs read them).
     let mut ok_binds: Vec<IrPattern> = Vec::new();
     if let Some((v, t)) = &res {
         ok_binds.push(IrPattern::Bind { var: *v, ty: t.clone() });
@@ -679,24 +581,30 @@ fn write_back_armwise(block: &mut IrExpr, vt: &mut VarTable, ty: &Ty, propagate:
     let ok_tail = if propagate { *tail } else { node(IrExprKind::ResultOk { expr: tail }, ty.clone()) };
     let ok_body =
         IrExpr { kind: IrExprKind::Block { stmts: wbs.clone(), expr: Some(Box::new(ok_tail)) }, ty: ty.clone(), span: None, def_id: None };
-    // The err arm binds fresh buffers and writes them back the same way.
     let e = vt.alloc(sym("__mp_err"), chan.clone(), Mutability::Let, None);
     let fresh: Vec<(VarId, VarId, Ty)> = buf_vars
         .iter()
         .map(|(v, t)| (*v, vt.alloc(sym("__mp_ebuf"), t.clone(), Mutability::Let, None), t.clone()))
         .collect();
-    // A nested place's write-back (#3092) binds `var` temps and stores a
-    // rebuilt tuple: the err arm gets its own temps, and every buffer read —
-    // at any depth of a statement — reads the err arm's buffer.
+    let mut temps: std::collections::HashMap<VarId, VarId> = Default::default();
     let mut subst: Vec<(VarId, IrExpr)> = fresh.iter().map(|(o, n, t)| (*o, var(*n, t.clone()))).collect();
     let err_wbs: Vec<IrStmt> = wbs
         .iter()
         .map(|s| {
             let mut s = subst.iter().fold(s.clone(), |s, (o, r)| crate::substitute::substitute_var_in_stmt(&s, *o, r));
-            if let IrStmtKind::Bind { var: v, ty, .. } = &mut s.kind {
-                let t = vt.alloc(sym("__mp_place"), ty.clone(), Mutability::Var, None);
-                subst.push((*v, var(t, ty.clone())));
-                *v = t;
+            match &mut s.kind {
+                IrStmtKind::Bind { var: v, ty, .. } => {
+                    let t = vt.alloc(sym("__mp_place"), ty.clone(), Mutability::Var, None);
+                    subst.push((*v, var(t, ty.clone())));
+                    temps.insert(*v, t);
+                    *v = t;
+                }
+                IrStmtKind::Assign { var: v, .. } | IrStmtKind::FieldAssign { target: v, .. } => {
+                    if let Some(t) = temps.get(v) {
+                        *v = *t;
+                    }
+                }
+                _ => {}
             }
             s
         })

@@ -1,43 +1,3 @@
-//! #3661: a var bound from a source that DIES at the bind takes the
-//! source's credit instead of sharing it.
-//!
-//! `var a = acc` in a fold callback, or `var a = s` before a self tail call,
-//! shared the block (+1) although nothing reads the source again. The first
-//! in-place write on `a` — `list.push`, `bytes.put_u8`, a string append, any
-//! mutator that judges `rc == 1` — then met the block at rc 2 and copied it
-//! whole, so a loop of such writes stayed quadratic. Where the bind is the
-//! source's last read, the bind now MOVES the credit: no share, the source's
-//! local is emptied (a later release of it is a release of NULL), and the
-//! write finds the block unique. One rule for every mutator, decided from
-//! liveness alone — no list of operations.
-//!
-//! **Liveness.** [`dying_rebinds`] walks a frame body backwards in
-//! structure: a block statement's continuation is the statements after it,
-//! the block's tail and the block's own continuation; a branch's is its
-//! `if` / `match`'s; a child of any other node also has its siblings (in
-//! either order, so no evaluation order is assumed). A loop body's
-//! continuation adds every var the loop mentions (the next iteration), and
-//! a lambda body's every var the body mentions (the next call) — minus the
-//! vars declared inside, which are rebound before they are read again. A
-//! bind whose source is in none of that dies there.
-//!
-//! **Views.** A match binding, a destructured `let` and a loop variable are
-//! views into their subject's block, which an in-place write on the moved
-//! block would change under them. A source any match subject, destructure
-//! or loop iterable of the frame mentions is never moved.
-//!
-//! **Ownership.** Only a source whose credit the frame holds moves
-//! (`dying_local`): an owned local, an owned param, a fold accumulator. A
-//! param the frame only borrows (param_borrow.rs) is made owned when its
-//! last read is a `var` rebind, so the caller hands its credit over instead
-//! of lending the block the rebind would copy. The target must be a plain
-//! local, not a C-319 cell — which a var a lambda binds and writes itself no
-//! longer is (cells.rs): only a var a lambda captures from outside is.
-//!
-//! Value semantics hold by count: a source read after the bind does not die
-//! there and shares as before, and a block another holder still has is at
-//! rc > 1 when the write judges it, so it is copied.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
@@ -48,8 +8,6 @@ use crate::SliceTy;
 
 type Counts = HashMap<VarId, u32>;
 
-/// The vars statement `s` itself writes (not its children's): the targets
-/// of the statements that write a var.
 fn written_by(s: &IrStmt, mut note: impl FnMut(VarId)) {
     match &s.kind {
         IrStmtKind::Assign { var, .. }
@@ -69,13 +27,6 @@ fn written_by(s: &IrStmt, mut note: impl FnMut(VarId)) {
     }
 }
 
-/// How often each tracked var is mentioned (read, or written through) in
-/// each node of the frame body: `Var` reads and [`written_by`] targets,
-/// tallied in one walk (#4695). The liveness walk asks for the counts of
-/// every node it passes and of each statement; counting the subtree afresh
-/// at each ask was quadratic in the depth of a body, which made it the
-/// largest cost of building a program whose `json.parse` the directed JSON
-/// reader serves. A node whose subtree mentions no tracked var has no entry.
 struct Tally<'t> {
     tracked: &'t HashSet<VarId>,
     open: Vec<Counts>,
@@ -90,7 +41,6 @@ impl Tally<'_> {
         }
     }
 
-    /// Close the innermost node: its counts join its parent's.
     fn close(&mut self) -> Counts {
         let c = self.open.pop().expect("a node is open");
         if let Some(parent) = self.open.last_mut() {
@@ -125,7 +75,6 @@ impl IrVisitor for Tally<'_> {
     }
 }
 
-/// The tallied counts of the frame body's nodes.
 struct Counted {
     exprs: HashMap<*const IrExpr, Counts>,
     stmts: HashMap<*const IrStmt, Counts>,
@@ -150,9 +99,6 @@ fn keys(c: &Counts) -> HashSet<VarId> {
     c.keys().copied().collect()
 }
 
-/// The candidates, and the vars a view is taken of: every bind of a whole
-/// var (`let a = v` / `var a = v`), and every var any match subject,
-/// destructure or loop iterable mentions.
 #[derive(Default)]
 struct Survey {
     sources: HashSet<VarId>,
@@ -195,8 +141,6 @@ impl IrVisitor for Survey {
     }
 }
 
-/// Every var a loop / lambda body declares (each is rebound before it is
-/// read again on the next pass).
 struct Declared<'t> {
     tracked: &'t HashSet<VarId>,
     out: HashSet<VarId>,
@@ -237,21 +181,14 @@ impl IrVisitor for Declared<'_> {
     }
 }
 
-/// How the node being visited learns what is live after it.
 enum Ctx {
-    /// Set by the parent for exactly this child.
     Given(HashSet<VarId>),
-    /// A child of a node with no special order: the parent's continuation
-    /// plus whatever its OTHER children mention (`all` minus this child's).
     Siblings { live: HashSet<VarId>, all: Counts },
 }
 
 struct Liveness<'t, F: FnMut(&IrExpr, Mutability)> {
     tracked: &'t HashSet<VarId>,
     counted: &'t Counted,
-    /// The frame's C-319 cells: a bind into one shares (its cell holds the
-    /// occupant), so it is never a move.
-    cells: &'t HashSet<VarId>,
     ctx: Vec<Ctx>,
     found: F,
 }
@@ -263,7 +200,6 @@ impl<F: FnMut(&IrExpr, Mutability)> Liveness<'_, F> {
         self.ctx.pop();
     }
 
-    /// A statement list run in order, `after` live once it is done.
     fn stmts(&mut self, stmts: &[IrStmt], after: &HashSet<VarId>) {
         let mut live = after.clone();
         let mut lives = Vec::with_capacity(stmts.len());
@@ -277,10 +213,9 @@ impl<F: FnMut(&IrExpr, Mutability)> Liveness<'_, F> {
     }
 
     fn stmt(&mut self, s: &IrStmt, live: HashSet<VarId>) {
-        if let IrStmtKind::Bind { var, value, mutability, .. } = &s.kind
+        if let IrStmtKind::Bind { value, mutability, .. } = &s.kind
             && let IrExprKind::Var { id } = &value.kind
             && self.tracked.contains(id)
-            && !self.cells.contains(var)
             && !live.contains(id)
         {
             (self.found)(value, *mutability);
@@ -291,8 +226,6 @@ impl<F: FnMut(&IrExpr, Mutability)> Liveness<'_, F> {
         self.ctx.pop();
     }
 
-    /// The continuation of a loop / lambda body: its own mentions (the
-    /// next pass) and `outer`, minus what the body declares.
     fn repeated(&self, outer: &HashSet<VarId>, whole: &IrExpr, body: &IrExpr) -> HashSet<VarId> {
         let mut decl = Declared { tracked: self.tracked, out: HashSet::new() };
         decl.visit_expr(body);
@@ -382,8 +315,6 @@ impl<F: FnMut(&IrExpr, Mutability)> IrVisitor for Liveness<'_, F> {
     fn visit_pattern(&mut self, _: &IrPattern) {}
 }
 
-/// Every `let` / `var` bind of a whole var in `body` at which that var
-/// dies, with the bind's mutability: the read node (the bind's value).
 pub(crate) fn dying_rebinds(body: &IrExpr, mut found: impl FnMut(&IrExpr, Mutability)) {
     let mut survey = Survey::default();
     survey.visit_expr(body);
@@ -391,15 +322,12 @@ pub(crate) fn dying_rebinds(body: &IrExpr, mut found: impl FnMut(&IrExpr, Mutabi
     if tracked.is_empty() {
         return;
     }
-    let cells = crate::cells::cell_vars_of(body);
     let counted = Counted::of(body, &tracked);
-    let mut l = Liveness { tracked: &tracked, counted: &counted, cells: &cells, ctx: Vec::new(), found: &mut found };
+    let mut l = Liveness { tracked: &tracked, counted: &counted, ctx: Vec::new(), found: &mut found };
     l.visit_expr(body);
 }
 
 impl Emitter<'_> {
-    /// Note the frame body's dying whole-var binds (`dying_local` takes the
-    /// note at the bind).
     pub(crate) fn note_dying_rebinds(&mut self, body: &IrExpr) {
         if self.metered {
             return;
@@ -408,9 +336,6 @@ impl Emitter<'_> {
         dying_rebinds(body, |read, _| marks.set_dying(read, true));
     }
 
-    /// The source the bind of `value` into a plain `declared` local moves
-    /// out of — its var and local — when the bind is its noted last read
-    /// and the frame holds its credit. `None`: the bind shares as before.
     pub(crate) fn take_rebind_move(&mut self, value: &IrExpr, declared: SliceTy) -> Option<(VarId, u32)> {
         if !matches!(value.kind, IrExprKind::Var { .. }) || !self.owned_call_marks.is_dying(value) {
             return None;
@@ -419,7 +344,6 @@ impl Emitter<'_> {
         (ty == declared).then_some((id, idx))
     }
 
-    /// The moved source no longer holds the block: the new local does.
     pub(crate) fn empty_rebound(&mut self, dst: u32, src: u32) {
         self.f.instructions().i32_const(0).local_set(src);
         if let Some(w) = self.witness.as_mut() {
@@ -427,6 +351,17 @@ impl Emitter<'_> {
                 w.poison();
             }
             w.empty_local(src);
+        }
+    }
+
+    pub(crate) fn empty_rebound_into_cell(&mut self, cell: u32, src: u32) {
+        self.f.instructions().i32_const(0).local_set(src);
+        if let Some(w) = self.witness.as_mut() {
+            if !w.move_local(src) {
+                w.poison();
+            }
+            w.empty_local(src);
+            w.bind_fresh(cell);
         }
     }
 }

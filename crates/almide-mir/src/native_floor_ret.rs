@@ -1,8 +1,3 @@
-// the floor call's result renders of native_floor_tail.rs, include!-spliced back at module level (a code move under the
-// 800-line ceiling the codopsy gate holds this crate to).
-
-
-/// The call's result expression and the NTy it binds as.
 fn render_ret(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16>) -> Result<(String, Option<NTy>), LowerError> {
     match r {
         FloorRet::Runtime(t) => Ok((call, Some(t.kind()))),
@@ -36,7 +31,6 @@ fn render_ret(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16>) -> R
     }
 }
 
-/// [`render_ret`] for a scalar, String, list, Bytes, Value or scalar-Option result.
 fn plain_ret_of(r: FloorRet, call: String) -> (String, Option<NTy>) {
     match r {
         FloorRet::Unit => (call, None),
@@ -58,7 +52,6 @@ fn plain_ret_of(r: FloorRet, call: String) -> (String, Option<NTy>) {
     }
 }
 
-/// [`render_ret`] for a Result or Option-of-String carrier result.
 fn carrier_ret_of(r: FloorRet, call: String) -> (String, Option<NTy>) {
     match r {
         FloorRet::Res(k) => {
@@ -132,7 +125,6 @@ fn carrier_ret_of(r: FloorRet, call: String) -> (String, Option<NTy>) {
     }
 }
 
-/// [`render_ret`] for a Matrix or Set result, or one derived from them.
 fn set_matrix_ret_of(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16>) -> Result<(String, Option<NTy>), LowerError> {
     let mismatch = cx.mismatch;
     let (name, set_e) = (cx.name, cx.set_e);
@@ -140,8 +132,6 @@ fn set_matrix_ret_of(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16
         FloorRet::Matrix => (call, Some(NTy::Rec(crate::render_native_rec::matrix_index()))),
         FloorRet::Set => match (set_e, dst_map) {
             (Some(e), _) => (call, Some(NTy::Rec(crate::render_native_rec::set_type_of(e)))),
-            // No set arg (`set.new()`, `set.from_list(xs)`): the result's
-            // declared set type, whose elements the list arg must be.
             (None, Some(i)) if crate::render_native_rec::set_elem(i).is_some() => {
                 let e = crate::render_native_rec::set_elem(i).ok_or_else(mismatch)?;
                 let list_ok = set_list_agrees(cx.params, cx.args, e);
@@ -150,7 +140,6 @@ fn set_matrix_ret_of(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16
                 }
                 (call, Some(NTy::Rec(i)))
             }
-            // Or the type the self-hosted body this call specializes declares.
             _ => match specialized_ret(name).as_ref().and_then(|t| declared_kinds(t, "Set")) {
                 Some(e) if e.len() == 1 && crate::render_native_rec::native_set_element_kind(e[0]) && set_list_agrees(cx.params, cx.args, e[0]) => {
                     (call, Some(NTy::Rec(crate::render_native_rec::set_type_of(e[0]))))
@@ -163,8 +152,6 @@ fn set_matrix_ret_of(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16
             NTy::Bool => (format!("({call}).into_iter().map(|x| x as i64).collect::<AlmideList<_>>()"), Some(NTy::Vec)),
             NTy::I64 => (call, Some(NTy::Vec)),
             NTy::Str => (call, Some(NTy::VecStr)),
-            // A real-float list / option element (ALS-C11) leaves as the
-            // program's lane-bits carrier.
             NTy::Rec(i) if crate::render_native_rec::list_elem(i).is_some_and(|e| matches!(e, NTy::F64 | NTy::F32)) => (
                 format!("({call}).into_iter().map(|l| l.iter().map(|x| x.to_bits() as i64).collect::<AlmideList<i64>>()).collect::<AlmideList<AlmideList<i64>>>()"),
                 Some(NTy::Rec(crate::render_native_rec::list_type_of(NTy::Vec))),
@@ -192,16 +179,12 @@ fn set_matrix_ret_of(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16
     })
 }
 
-/// [`render_ret`] for a result derived from the call's map.
 fn map_ret_of(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16>) -> Result<(String, Option<NTy>), LowerError> {
     let mismatch = cx.mismatch;
     Ok(match r {
         FloorRet::Map => match (cx.map_kv, dst_map) {
             (Some((k, v)), _) => (call, Some(NTy::Rec(crate::render_native_rec::map_type_of(k, v)))),
-            // No map arg (`map.new()`): the result's declared map type.
             (None, Some(i)) => (call, Some(NTy::Rec(i))),
-            // Or the type the self-hosted body this call specializes declares
-            // (`map_new_skv() -> Map[String, Int]`).
             (None, None) => match specialized_ret(cx.name).as_ref().and_then(|t| declared_kinds(t, "Map")) {
                 Some(kv) if kv.len() == 2 => (call, Some(NTy::Rec(crate::render_native_rec::map_type_of(kv[0], kv[1])))),
                 _ => return Err(mismatch()),
@@ -218,11 +201,6 @@ fn map_ret_of(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16>) -> R
             let recode = |code: &str, ty| if ty == NTy::F32 { format!("({code}).to_bits() as i64") } else { code.to_string() };
             let (key, value) = (recode("k", k), recode("v", v));
             let (k, v) = (lane(k), lane(v));
-            // The generated list of the program's `(K, V)` tuple, as the
-            // self-hosted body this call specializes declares it.
-            // A generic runtime route may have no specialized return type.
-            // Reuse a checked structural tuple with these field kinds before
-            // falling back to an untyped slot struct.
             let list = specialized_ret(cx.name)
                 .as_ref()
                 .and_then(ty_of)
@@ -258,11 +236,9 @@ fn map_ret_of(r: FloorRet, call: String, cx: &CallCx, dst_map: Option<u16>) -> R
     })
 }
 
-/// [`render_ret`] for an element-typed result.
 fn elem_ret_of(shape: ElemRet, name: &str, call: String, cx: &CallCx) -> Result<(String, Option<NTy>), LowerError> {
     let (elem_str, elem_kind) = (cx.elem_str, cx.elem_kind);
     Ok(match (elem_str, shape) {
-        // A generated list's element: itself, its generated `Option`, its list.
         (Some(false), _) if matches!(elem_kind, Some(NTy::Rec(_) | NTy::Vec | NTy::VecStr | NTy::Opt | NTy::Res | NTy::ResStr)) => {
             let e = elem_kind.expect("matched");
             let t = match shape {
@@ -277,14 +253,11 @@ fn elem_ret_of(shape: ElemRet, name: &str, call: String, cx: &CallCx) -> Result<
         (Some(false), ElemRet::List) => (call, Some(NTy::Vec)),
         (Some(true), ElemRet::Value) => (call, Some(NTy::Str)),
         (Some(true), ElemRet::List) => (call, Some(NTy::VecStr)),
-        // An Option of a String element: the generated `Option<AlmideString>` carrier.
         (Some(true), ElemRet::Opt) => (call, Some(NTy::Rec(crate::render_native_rec::option_type_of(NTy::Str)))),
         _ => return Err(wall(format!("native: floor call `{name}` element-typed result outside the native carriers"))),
     })
 }
 
-/// Convert a host aggregate using its checked field order and the program's
-/// declared record/tuple identity. The runtime owns each returned field.
 fn aggregate_host_ret(r: FloorRet, call: String, declared: Option<u16>) -> Result<(String, Option<NTy>), LowerError> {
     use almide_lang::types::Ty;
     use almide_base::intern::sym;
@@ -318,12 +291,6 @@ fn aggregate_host_ret(r: FloorRet, call: String, declared: Option<u16>) -> Resul
     Ok((format!("({call}).map(|s| {name} {{ f0: {}, f1: {}, f2: {} }}).map_err(AlmideString::from)", values[0], values[1], values[2]), Some(NTy::Rec(result))))
 }
 
-/// `fs.stat`'s result. The program's own `FileStat` record when its generated
-/// type is in the table — the destination's declared Ok payload, or the type
-/// under the declaration's name — and its labels and kinds are the runtime
-/// struct's: a value a `FileStat` (or `Result[FileStat, String]`) parameter
-/// takes as it is. Otherwise the four fields as a slot list, which only field
-/// reads consume.
 fn file_stat_ret(call: String, declared: Option<u16>) -> (String, Option<NTy>) {
     use crate::render_native_rec as rec;
     let abi = file_stat_slots();
@@ -365,18 +332,16 @@ mod file_stat_ret_tests {
     #[test]
     fn the_declared_record_is_returned_only_when_it_is_the_runtime_layout() {
         {
-            let _guard = install(vec![record(&["size", "is_dir", "is_file", "modified"], vec![NTy::I64; 4])]);
+            let _guard = install(vec![record(&["size", "is_dir", "is_file", "modified", "device", "inode", "modified_ns", "changed_ns"], vec![NTy::I64; 8])]);
             let (code, kind) = file_stat_ret("c".into(), None);
-            assert!(code.contains("f0: s.size, f1: s.is_dir as i64, f2: s.is_file as i64, f3: s.modified"), "{code}");
+            assert!(code.contains("f0: s.size, f1: s.is_dir as i64, f2: s.is_file as i64, f3: s.modified, f4: s.device, f5: s.inode, f6: s.modified_ns, f7: s.changed_ns"), "{code}");
             let result = kind.and_then(NTy::rec).expect("a generated result type");
             assert_eq!(crate::render_native_rec::result_payloads(result), Some((NTy::Rec(0), NTy::Str)));
         }
-        // A record of the same name with another layout (a user's own type) is
-        // not the runtime struct: the slot list stays.
-        for other in [record(&["name", "n"], vec![NTy::Str, NTy::I64]), record(&["size", "is_dir", "is_file", "mtime"], vec![NTy::I64; 4])] {
+        for other in [record(&["name", "n"], vec![NTy::Str, NTy::I64]), record(&["size", "is_dir", "is_file", "mtime", "device", "inode", "modified_ns", "changed_ns"], vec![NTy::I64; 8])] {
             let _guard = install(vec![other]);
             let (code, kind) = file_stat_ret("c".into(), None);
-            assert!(code.contains("almide_list![s.size, s.is_dir as i64, s.is_file as i64, s.modified]"), "{code}");
+            assert!(code.contains("almide_list![s.size, s.is_dir as i64, s.is_file as i64, s.modified, s.device, s.inode, s.modified_ns, s.changed_ns]"), "{code}");
             let result = kind.and_then(NTy::rec).expect("a generated result type");
             assert_eq!(crate::render_native_rec::result_payloads(result), Some((NTy::Vec, NTy::Str)));
         }

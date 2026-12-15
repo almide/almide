@@ -1,10 +1,3 @@
-//! #1322 — the benchmark exercises are the `tools/v1_gap_measure.py` corpus;
-//! rot (an exercise drifting out of current language rules) silently shrinks
-//! the measured surface and only surfaced during unrelated tier runs. This
-//! gate makes rot loud: every exercise must pass `almide check` on every
-//! commit. (Runtime behavior is covered by the wasm tier; check-cleanliness
-//! is the invariant this guard owns.)
-
 use std::process::Command;
 
 fn almide() -> &'static str {

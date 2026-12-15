@@ -1,29 +1,3 @@
-//! SPIKE S2a (ARCHITECTURE.md §6.5): sema-as-queries MECHANICS, measured.
-//!
-//! The firewall chain, after rust-analyzer's pattern:
-//!
-//!   SourceFile.text ──▶ parse_decls(file)      (parses; returns fingerprints)
-//!                        │ backdates when only spans moved (spans/ids erased)
-//!                        ▼
-//!                       decl_fp(key)           (per-decl projection)
-//!                        │ backdates when THIS decl is untouched
-//!                        ▼
-//!   project_symbols ──▶ symbol_fp(symbol)      (per-name interface projection)
-//!                        │ backdates unless THIS name's interface changed
-//!                        ▼
-//!                       check_decl(key)        (the stand-in "sema" query)
-//!
-//! `check_decl` is a stand-in for cost (unit 4 ports the real checker); what
-//! S2a measures is INVALIDATION COUNTS — gates (d)(e)(f). Fingerprints are
-//! hashes of the decl's JSON with every `id` key removed; spans never reach
-//! JSON at all (`#[serde(skip)]` throughout the ported AST), which is the
-//! span-independence MoonBit buys with relative locations and rust-analyzer
-//! with AstId maps — here it falls out of the serialization boundary.
-//! Dependencies are name-level and overapproximate: every string in the body
-//! JSON that names a project symbol counts as a dep (declared limitation;
-//! symbol keys are fixed at setup, so names introduced by later edits are
-//! outside the measured graph).
-
 use crate::{SourceFile, PARSE_EXECUTIONS};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -73,9 +47,6 @@ fn hash_str(s: &str) -> u64 {
     h.finish()
 }
 
-/// Remove every `"id"` key, recursively. Spans are already absent from the
-/// JSON; ids are per-file parse counters and shift on any earlier-in-file
-/// edit, so they must not reach a fingerprint.
 fn strip_ids(v: &mut serde_json::Value) {
     match v {
         serde_json::Value::Object(m) => {
@@ -113,10 +84,7 @@ fn collect_strings(v: &serde_json::Value, out: &mut Vec<String>) {
 fn fingerprint_decl(decl: &almide_syntax::ast::Decl) -> DeclFp {
     let mut v = serde_json::to_value(decl).expect("AST serializes");
     strip_ids(&mut v);
-    // Decl serializes internally tagged and FLAT: {"kind":"fn","name":…,
-    // "body":…} — name and body live at the top level (verified via s2_dbg).
     let name = v.get("name").and_then(|n| n.as_str()).map(str::to_string);
-    // Interface = the decl JSON minus its body/value; body = that field alone.
     let mut iface = v.clone();
     let mut body = serde_json::Value::Null;
     if let Some(obj) = iface.as_object_mut() {

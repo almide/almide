@@ -1,8 +1,3 @@
-//! purity.fusion-effect-modules (#4855): stream fusion's "is this stdlib
-//! module pure" is judged from the module's declarations. A fresh module that
-//! no list names and that declares an `effect fn` (or an `@ordered` fn) is not
-//! pure; one whose source cannot be read is not pure; one that declares only
-//! plain fns is (the control).
 #[path = "../../../tests/support/novel.rs"]
 mod novel;
 

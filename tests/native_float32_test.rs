@@ -1,6 +1,3 @@
-//! Float32 must run through the certified renderer, including calls, joins
-//! and aggregate slots. Compare untrimmed observations against v0 and wasm.
-
 use std::process::Command;
 
 #[test]
@@ -129,7 +126,6 @@ fn main() -> Unit = {
         );
         assert!(actual.stderr.is_empty(), "{name}");
         if name == "mutable_float_bits" {
-            // float.from_bits canonicalizes all NaNs (R-float-03); signed zero remains exact.
             assert_eq!(actual.stdout, b"-9223372036854775808\n-9223372036854775808\n-9223372036854775808\n9221120237041090560\n-9223372036854775808\n2.0\n");
         }
         if name == "interpolation" {
