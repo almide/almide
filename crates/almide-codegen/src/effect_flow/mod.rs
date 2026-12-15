@@ -238,16 +238,27 @@ fn scan_function(program: &IrProgram, ix: &Index<'_>, pools: &Pools, callees: &c
         Some(func) => {
             let in_stdlib = info.table > 0 && crate::pass_effect_inference::is_stdlib_module(&program.modules[info.table - 1]);
             let package = package_of(program, info.table);
-            let answered = if in_stdlib {
-                Answered::ByTheCallTable
-            } else if almide_ir::native_review::covers(&package, func) {
+            let answered = if almide_ir::native_review::covers(&package, func) {
                 Answered::ByItsRecord
+            } else if in_stdlib {
+                Answered::ByTheCallTable
             } else {
                 Answered::ByItsPackage
             };
-            let declared = declared_by_foreign_code(scan.g, &package, foreign_code(func, answered));
+            let grant = almide_ir::native_review::fetched_native(&package, func);
+            let code = match answered {
+                Answered::ByItsRecord => ForeignCode::Declared(almide_ir::native_review::declared_effects(&func.attrs)),
+                _ => foreign_code(func, answered),
+            };
+            let declared = declared_by_foreign_code(scan.g, &package, grant, code);
             if declared != 0 {
-                let kind = if func.extern_attrs.is_empty() { "@inline_rust" } else { "@extern" };
+                let kind = if !func.extern_attrs.is_empty() {
+                    "@extern"
+                } else if func.attrs.iter().any(|a| almide_ir::native_review::NATIVE_BINDING_ATTRS.contains(&a.name.as_str())) {
+                    "@intrinsic"
+                } else {
+                    "@inline_rust"
+                };
                 let label = format!("{kind} {}", func.name);
                 scan.g.push(Edge::Const { to: info.own, cats: declared, sym: None, label: Some(label) });
             }
@@ -272,12 +283,15 @@ fn scan_function(program: &IrProgram, ix: &Index<'_>, pools: &Pools, callees: &c
     }
 }
 
-fn declared_by_foreign_code(g: &mut Graph, package: &str, code: ForeignCode) -> u64 {
+fn declared_by_foreign_code(g: &mut Graph, package: &str, grant: bool, code: ForeignCode) -> u64 {
     match code {
         ForeignCode::None => 0,
         ForeignCode::Unbounded => Effect::ALL.into_iter().fold(0, |m, c| m | graph::bit(c)),
         ForeignCode::OfPackage => graph::native_bit(g.native_slot(package)),
-        ForeignCode::Declared(leaves) => leaves.into_iter().fold(graph::native_bit(g.reviewed_slot(package)), |m, c| m | graph::bit(c)),
+        ForeignCode::Declared(leaves) => {
+            let slot = if grant { graph::native_bit(g.reviewed_slot(package)) } else { 0 };
+            leaves.into_iter().fold(slot, |m, c| m | graph::bit(c))
+        }
     }
 }
 

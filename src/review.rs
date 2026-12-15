@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 /// The record's path, relative to the package root.
 pub const RECORD_FILE: &str = "review/native.toml";
 
+/// The review records the standard SDK ships with, by their path in the
+/// compiler's source. Each names the SDK modules it covers.
+pub const SDK_RECORDS: &[(&str, &str)] = &[("stdlib/review/fs.toml", include_str!("../stdlib/review/fs.toml"))];
+
+const SDK_TREE: &str = "the runtime modules it covers, as the compiler embeds them (includes expanded)";
+
 const LOCK_FILE: &str = "almide-native.lock";
 
 const LOCK_ROOT: &str = "almide-native-deps";
@@ -14,6 +20,7 @@ const LOCK_ROOT: &str = "almide-native-deps";
 #[derive(Debug)]
 struct Record {
     unit: String,
+    modules: Vec<String>,
     native_tree: String,
     native_lock: String,
     fns: Vec<FnRow>,
@@ -142,53 +149,53 @@ impl Findings {
 
     /// One diagnostic per difference, E127's first, at most
     /// [`SHOWN_DIFFERENCES`]; the last one shown counts the rest.
-    pub fn diagnostics(&self, label: &str) -> Vec<crate::diagnostic::Diagnostic> {
-        let mut out: Vec<_> = self.record.iter().map(|d| record_diagnostic(label, d)).collect();
-        out.extend(self.sites.iter().map(|d| sites_diagnostic(label, d)));
+    pub fn diagnostics(&self, label: &str, record: &str) -> Vec<crate::diagnostic::Diagnostic> {
+        let mut out: Vec<_> = self.record.iter().map(|d| record_diagnostic(label, record, d)).collect();
+        out.extend(self.sites.iter().map(|d| sites_diagnostic(label, record, d)));
         let hidden = out.len().saturating_sub(SHOWN_DIFFERENCES);
         out.truncate(SHOWN_DIFFERENCES);
         if hidden > 0
             && let Some(last) = out.pop()
         {
             out.push(last.with_note(format!(
-                "{hidden} more difference(s) in {RECORD_FILE} are not shown; build again once these are settled"
+                "{hidden} more difference(s) in {record} are not shown; build again once these are settled"
             )));
         }
         out
     }
 }
 
-fn suggested(d: crate::diagnostic::Diagnostic, difference: &Difference) -> crate::diagnostic::Diagnostic {
+fn suggested(d: crate::diagnostic::Diagnostic, record: &str, difference: &Difference) -> crate::diagnostic::Diagnostic {
     match &difference.paste {
-        Some(lines) => d.with_try(format!("# in {RECORD_FILE}, once the change is reviewed\n{lines}")),
+        Some(lines) => d.with_try(format!("# in {record}, once the change is reviewed\n{lines}")),
         None => d,
     }
 }
 
 /// E127: the record does not match the package.
-pub fn record_diagnostic(label: &str, difference: &Difference) -> crate::diagnostic::Diagnostic {
+pub fn record_diagnostic(label: &str, record: &str, difference: &Difference) -> crate::diagnostic::Diagnostic {
     let d = crate::diagnostic::Diagnostic::error(
         format!("review record of {label} does not match: {}", difference.text),
         "the record (review/native.toml) is bound to the native code, its locked crates and each native fn's \
          declaration by hash, and a record that disagrees refuses the build (ADR-0046 D3). Review what changed, \
          then write the value the package has now into the record; nothing writes it for you",
-        RECORD_FILE,
+        record,
     )
     .with_code("E127");
-    suggested(d, difference)
+    suggested(d, record, difference)
 }
 
 /// E128: the `unsafe` sites differ from the record, or a site has no reason.
-pub fn sites_diagnostic(label: &str, difference: &Difference) -> crate::diagnostic::Diagnostic {
+pub fn sites_diagnostic(label: &str, record: &str, difference: &Difference) -> crate::diagnostic::Diagnostic {
     let d = crate::diagnostic::Diagnostic::error(
         format!("review record of {label} does not hold the unsafe sites: {}", difference.text),
         "each `unsafe`, extern block, asm!, #[no_mangle], #[export_name] and #[link_section] under native/ is an \
          [[unsafe]] row with its file, line, kind and a non-empty why (ADR-0046 D3, D4). A site that is added or \
          moves is reviewed again and its row written by the reviewer",
-        RECORD_FILE,
+        record,
     )
     .with_code("E128");
-    suggested(d, difference)
+    suggested(d, record, difference)
 }
 
 /// What the build says about `pkg`'s record before anything is compiled:
@@ -198,7 +205,7 @@ pub fn sites_diagnostic(label: &str, difference: &Difference) -> crate::diagnost
 pub fn judge(pkg: &Package, is_root: bool) -> (Vec<crate::diagnostic::Diagnostic>, Vec<Covered>, Vec<Signed>) {
     if let Some((findings, fns, signed)) = verify(pkg) {
         let covered = if findings.is_empty() { fns.into_iter().map(Covered::of).collect() } else { Vec::new() };
-        return (findings.diagnostics(&pkg.label), covered, signed);
+        return (findings.diagnostics(&pkg.label, RECORD_FILE), covered, signed);
     }
     let has_native = pkg.root.join("native").is_dir() || !pkg.native_deps.is_empty();
     if !is_root || !has_native {
@@ -229,25 +236,81 @@ pub fn judge(pkg: &Package, is_root: bool) -> (Vec<crate::diagnostic::Diagnostic
     (vec![d], Vec::new(), Vec::new())
 }
 
+/// What the build says about one of the standard SDK's own records
+/// ([`SDK_RECORDS`]): its differences from the SDK this compiler ships
+/// (E127, E128), and when there are none, the fns it covers.
+pub fn judge_sdk(path: &str, text: &str) -> (Vec<crate::diagnostic::Diagnostic>, Vec<Covered>, Vec<Signed>) {
+    let label = "the standard SDK".to_string();
+    let record = match record_of(text, path) {
+        Ok(r) => r,
+        Err(why) => return (Findings { record: vec![said(why)], sites: Vec::new() }.diagnostics(&label, path), Vec::new(), Vec::new()),
+    };
+    let mut out = Findings::default();
+    if record.modules.is_empty() {
+        out.record.push(said(format!(
+            "{path} names no module: a record of the standard SDK says which modules it covers, `modules = [\"fs\"]`"
+        )));
+    }
+    let facts = Facts::of_sdk(&record.modules);
+    compare_record(&record, &facts, None, &mut out.record);
+    let signed = check_signatures(&record, &mut out.record);
+    compare_sites(&record.sites, &facts, &mut out.sites);
+    let covered = if out.is_empty() { facts.fns.into_iter().map(Covered::of).collect() } else { Vec::new() };
+    (out.diagnostics(&label, path), covered, signed)
+}
+
+/// The fns the standard SDK's record at `path` covers, as a running
+/// compiler takes them. The record and the SDK it binds are both embedded in
+/// the compiler, so they cannot drift apart after it is built: whether they
+/// match is decided when the compiler is built and tested
+/// (`the_sdk_records_match_the_sdk_this_compiler_ships`), by [`judge_sdk`],
+/// the rule a package's record is held to on every build. Here the record's
+/// signatures are still verified, since trust is the user's policy.
+pub fn shipped_sdk(path: &str, text: &str) -> (Vec<crate::diagnostic::Diagnostic>, Vec<Covered>, Vec<Signed>) {
+    let label = "the standard SDK".to_string();
+    let record = match record_of(text, path) {
+        Ok(r) => r,
+        Err(why) => return (Findings { record: vec![said(why)], sites: Vec::new() }.diagnostics(&label, path), Vec::new(), Vec::new()),
+    };
+    let mut out = Findings::default();
+    let signed = check_signatures(&record, &mut out.record);
+    let mut covered = Vec::new();
+    for m in &record.modules {
+        let rel = format!("stdlib/{m}.almd");
+        match sdk_module_source(m).and_then(almide_lang::parse_cached) {
+            Some(program) => covered.extend(native_fns_of(&rel, Path::new(&rel), m, program, false).0.into_iter().map(Covered::of)),
+            None => out.record.push(said(format!("`{m}` is not a module of the standard SDK whose source parses"))),
+        }
+    }
+    if !out.is_empty() {
+        covered.clear();
+    }
+    (out.diagnostics(&label, path), covered, signed)
+}
+
 pub struct Covered {
+    pub module: String,
     pub file: PathBuf,
     pub name: String,
     pub key: String,
+    pub effects: Vec<crate::ir::effect::Effect>,
 }
 
 impl Covered {
     fn of(f: FnFact) -> Covered {
         let file = std::fs::canonicalize(&f.path).unwrap_or(f.path);
-        Covered { file, name: f.name, key: f.key }
+        Covered { module: f.module, file, name: f.name, key: f.key, effects: f.effects }
     }
 }
 
 struct FnFact {
+    module: String,
     file: String,
     path: PathBuf,
     name: String,
     decl: String,
     key: String,
+    effects: Vec<crate::ir::effect::Effect>,
     declares: bool,
     place_judge: bool,
     params: Vec<String>,
@@ -261,6 +324,8 @@ struct LockEntry {
 }
 
 struct Facts {
+    tree_named: &'static str,
+    lock_named: String,
     native_tree: Result<String, String>,
     native_lock: Result<String, String>,
     lock_names: Vec<String>,
@@ -295,7 +360,8 @@ impl Facts {
         match almd_files(&pkg.root) {
             Ok(files) => {
                 for (rel, path) in files {
-                    match native_fns(&rel, &path) {
+                    let read = crate::source_overlay::read_to_string(&path).map_err(|e| format!("{rel} cannot be read: {e}"));
+                    match read.and_then(|text| native_fns(&rel, &path, "", &text)) {
                         Ok((found, inline)) => {
                             fns.extend(found);
                             sources.extend(inline);
@@ -313,6 +379,8 @@ impl Facts {
         };
         sources.extend(crate_errors);
         Facts {
+            tree_named: "the files under native/",
+            lock_named: format!("the crates {LOCK_FILE} locks"),
             native_tree,
             lock_names: lock.as_ref().map(|(_, e, _)| e.iter().map(|e| e.name.clone()).collect()).unwrap_or_default(),
             native_lock: lock.map(|(digest, _, _)| digest),
@@ -323,6 +391,80 @@ impl Facts {
             refused,
         }
     }
+
+    fn of_sdk(modules: &[String]) -> Facts {
+        let mut sources = Vec::new();
+        let mut files: Vec<(String, &'static str)> = Vec::new();
+        let mut fns = Vec::new();
+        for m in modules {
+            match sdk_runtime_module(m) {
+                Some(text) if !files.iter().any(|(p, _)| *p == sdk_runtime_label(m)) => files.push((sdk_runtime_label(m), text)),
+                Some(_) => {}
+                None => sources.push(format!("`{m}` is not a module of the standard SDK with a runtime file")),
+            }
+            if let Some(why) = sdk_runtime_crates(m) {
+                sources.push(why);
+            }
+            match sdk_module_source(m) {
+                Some(text) => {
+                    let rel = format!("stdlib/{m}.almd");
+                    match native_fns(&rel, Path::new(&rel), m, text) {
+                        Ok((found, inline)) => {
+                            fns.extend(found);
+                            sources.extend(inline);
+                        }
+                        Err(why) => sources.push(why),
+                    }
+                }
+                None => sources.push(format!("`{m}` is not a module of the standard SDK")),
+            }
+        }
+        files.sort();
+        let hashed = files.iter().map(|(p, text)| (p.as_str(), sha256(text.replace("\r\n", "\n").as_bytes())));
+        let native_tree = Ok(TreeSum::of(hashed).to_string());
+        let bound = |reached: &str| files.iter().any(|(p, _)| p == reached);
+        let (mut sites, mut refused) = (Vec::new(), Vec::new());
+        for (rel, text) in &files {
+            let scan = crate::review_unsafe::scan_within(rel, text, &bound, "the runtime modules the record binds");
+            sites.extend(scan.sites);
+            refused.extend(scan.refused);
+        }
+        sites.sort();
+        Facts {
+            tree_named: SDK_TREE,
+            lock_named: "the crates its runtime files are written against".to_string(),
+            native_tree,
+            native_lock: Ok(lock_digest(&[])),
+            lock_names: Vec::new(),
+            fns,
+            sources,
+            crates: Vec::new(),
+            sites,
+            refused,
+        }
+    }
+}
+
+fn sdk_runtime_module(module: &str) -> Option<&'static str> {
+    crate::codegen::generated::rust_runtime::RUST_RUNTIME_MODULES.iter().find(|(m, _)| *m == module).map(|(_, text)| *text)
+}
+
+fn sdk_runtime_label(module: &str) -> String {
+    format!("runtime:{module}")
+}
+
+fn sdk_module_source(module: &str) -> Option<&'static str> {
+    crate::stdlib_info::bundled_source(module)
+}
+
+fn sdk_runtime_crates(module: &str) -> Option<String> {
+    let crates = crate::stdlib_info::MODULE_CRATES.iter().find(|(m, _)| *m == module).map(|(_, c)| *c).unwrap_or_default();
+    (!crates.is_empty()).then(|| {
+        format!(
+            "the runtime of `{module}` is written against crates ({}), and a record of the standard SDK cannot bind them yet: no lock of them ships with the compiler",
+            crates.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
+        )
+    })
 }
 
 fn native_files(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
@@ -393,12 +535,15 @@ fn almd_files(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(out)
 }
 
-fn native_fns(rel: &str, path: &Path) -> Result<(Vec<FnFact>, Vec<String>), String> {
-    let text = crate::source_overlay::read_to_string(path).map_err(|e| format!("{rel} cannot be read: {e}"))?;
-    let tokens = crate::lexer::Lexer::tokenize(&text);
+fn native_fns(rel: &str, path: &Path, module: &str, text: &str) -> Result<(Vec<FnFact>, Vec<String>), String> {
+    let tokens = crate::lexer::Lexer::tokenize(text);
     let program = crate::parser::Parser::new(tokens)
         .parse()
         .map_err(|e| format!("{rel} does not parse, so its native fns cannot be read: {e}"))?;
+    Ok(native_fns_of(rel, path, module, &program, true))
+}
+
+fn native_fns_of(rel: &str, path: &Path, module: &str, program: &Program, hashed: bool) -> (Vec<FnFact>, Vec<String>) {
     let (mut fns, mut inline) = (Vec::new(), Vec::new());
     for decl in &program.decls {
         let Decl::Fn { name, attrs, extern_attrs, params, .. } = decl else { continue };
@@ -408,29 +553,29 @@ fn native_fns(rel: &str, path: &Path) -> Result<(Vec<FnFact>, Vec<String>), Stri
                  spliced into the generated code, outside native/ and outside the review"
             ));
         }
-        if !crate::ir::native_review::binds_native_code(extern_attrs) {
+        if !crate::ir::native_review::binds_native_code(extern_attrs, attrs) {
             continue;
         }
         fns.push(FnFact {
+            module: module.to_string(),
             file: rel.to_string(),
             path: path.to_path_buf(),
             name: name.as_str().to_string(),
-            decl: format!("sha256:{}", hex(&sha256(declaration_text(&program, decl).as_bytes()))),
+            decl: if hashed { format!("sha256:{}", hex(&sha256(declaration_text(program, decl).as_bytes()))) } else { String::new() },
             key: crate::ir::native_review::declaration_key(name.as_str(), params.iter().map(|p| p.name.as_str()), extern_attrs, attrs),
+            effects: crate::ir::native_review::declared_effects(attrs),
             declares: attrs.iter().any(|a| crate::ir::native_review::NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str())),
             place_judge: attrs.iter().any(|a| a.name.as_str() == "place_judge"),
             params: params.iter().map(|p| p.name.as_str().to_string()).collect(),
         });
     }
-    Ok((fns, inline))
+    (fns, inline)
 }
 
 fn declaration_text(program: &Program, decl: &Decl) -> String {
     let mut d = decl.clone();
-    if let Decl::Fn { attrs, export_attrs, body, span, .. } = &mut d {
-        attrs.retain(|a| crate::ir::native_review::NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str()));
+    if let Decl::Fn { attrs, body, span, .. } = &mut d {
         attrs.sort_by_key(|a| a.name.as_str().to_string());
-        export_attrs.clear();
         *body = None;
         *span = None;
     }
@@ -534,7 +679,13 @@ fn verify(pkg: &Package) -> Option<(Findings, Vec<FnFact>, Vec<Signed>)> {
     };
     let facts = Facts::read(pkg);
     let mut out = Findings::default();
-    compare_record(&record, &facts, &pkg.root, &mut out.record);
+    if !record.modules.is_empty() {
+        out.record.push(said(format!(
+            "the record names modules {:?}: a package's record covers the package's own native fns and names no module",
+            record.modules
+        )));
+    }
+    compare_record(&record, &facts, Some(&pkg.root), &mut out.record);
     let signed = check_signatures(&record, &mut out.record);
     compare_sites(&record.sites, &facts, &mut out.sites);
     Some((out, facts.fns, signed))
@@ -587,8 +738,12 @@ fn read_record(root: &Path) -> Result<Record, String> {
         return Err(format!("{RECORD_FILE} is not a regular file"));
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{RECORD_FILE} cannot be read: {e}"))?;
-    let table: toml::Table = text.parse().map_err(|e| format!("{RECORD_FILE} is not TOML: {e}"))?;
-    parse_record(table).map_err(|e| format!("{RECORD_FILE} is not a review record: {e}"))
+    record_of(&text, RECORD_FILE)
+}
+
+fn record_of(text: &str, named: &str) -> Result<Record, String> {
+    let table: toml::Table = text.parse().map_err(|e| format!("{named} is not TOML: {e}"))?;
+    parse_record(table).map_err(|e| format!("{named} is not a review record: {e}"))
 }
 
 fn only_keys(t: &toml::Table, allowed: &[&str], at: &str) -> Result<(), String> {
@@ -619,7 +774,7 @@ fn list_of<'t>(t: &'t toml::Table, key: &str) -> Result<Vec<&'t toml::Table>, St
 
 fn parse_record(table: toml::Table) -> Result<Record, String> {
     let t = &table;
-    only_keys(t, &["unit", "native_tree", "native_lock", "fn", "crate", "unsafe", "import", "floors", "signature"], "the record")?;
+    only_keys(t, &["unit", "modules", "native_tree", "native_lock", "fn", "crate", "unsafe", "import", "floors", "signature"], "the record")?;
     let mut fns = Vec::new();
     for r in list_of(t, "fn")? {
         only_keys(r, &["file", "name", "decl", "place_contained"], "an [[fn]] row")?;
@@ -689,6 +844,7 @@ fn parse_record(table: toml::Table) -> Result<Record, String> {
     let floors = Floors { no_malice: flag_of(floors, "no_malice", "[floors]")?, contained: flag_of(floors, "contained", "[floors]")?, trace };
     Ok(Record {
         unit: text_of(t, "unit", "the record")?,
+        modules: t.get("modules").map(|v| texts_of(v, "modules", "the record")).transpose()?.unwrap_or_default(),
         native_tree: text_of(t, "native_tree", "the record")?,
         native_lock: text_of(t, "native_lock", "the record")?,
         fns,
@@ -737,21 +893,21 @@ fn site_rows(file: &str, line: usize, kind: &str, why: &str) -> String {
     format!("[[unsafe]]\nfile = {}\nline = {line}\nkind = {}\nwhy = {}\n", quoted(file), quoted(kind), quoted(why))
 }
 
-fn compare_record(record: &Record, facts: &Facts, root: &Path, out: &mut Vec<Difference>) {
+fn compare_record(record: &Record, facts: &Facts, root: Option<&Path>, out: &mut Vec<Difference>) {
     if record.unit != "native" {
         out.push(with_paste(format!("`unit` is `{}`; a record of native code says `native`", record.unit), "unit = \"native\"\n".to_string()));
     }
     match &facts.native_tree {
         Ok(now) if *now != record.native_tree => out.push(with_paste(
-            format!("native_tree is {}, and the files under native/ hash to {now}", record.native_tree),
+            format!("native_tree is {}, and {} hash to {now}", record.native_tree, facts.tree_named),
             format!("native_tree = {}\n", quoted(now)),
         )),
         Ok(_) => {}
-        Err(why) => out.push(said(format!("the files under native/ cannot be hashed: {why}"))),
+        Err(why) => out.push(said(format!("{} cannot be hashed: {why}", facts.tree_named))),
     }
     match &facts.native_lock {
         Ok(now) if *now != record.native_lock => out.push(with_paste(
-            format!("native_lock is {}, and the crates {LOCK_FILE} locks hash to {now}", record.native_lock),
+            format!("native_lock is {}, and {} hash to {now}", record.native_lock, facts.lock_named),
             format!("native_lock = {}\n", quoted(now)),
         )),
         Ok(_) => {}
@@ -785,7 +941,11 @@ fn compare_record(record: &Record, facts: &Facts, root: &Path, out: &mut Vec<Dif
             && !trace.file.starts_with('/')
             && !trace.file.contains('\\')
             && trace.file.split('/').all(|s| !s.is_empty() && s != "." && s != "..");
-        match inside.then(|| std::fs::read(root.join(&trace.file))) {
+        match root.filter(|_| inside).map(|root| std::fs::read(root.join(&trace.file))) {
+            None if root.is_none() => out.push(said(format!(
+                "floors.trace.file `{}`: a record of the standard SDK carries no trace, since no file of the compiler's source ships with it",
+                trace.file
+            ))),
             None => out.push(said(format!("floors.trace.file `{}` is not a path inside the package", trace.file))),
             Some(Err(e)) => out.push(said(format!("floors.trace.file `{}` cannot be read: {e}", trace.file))),
             Some(Ok(bytes)) => {
@@ -938,6 +1098,8 @@ mod tests {
 
     fn facts(sites: Vec<Site>) -> Facts {
         Facts {
+            tree_named: SDK_TREE,
+            lock_named: String::new(),
             native_tree: Ok(String::new()),
             native_lock: Ok(String::new()),
             lock_names: Vec::new(),
@@ -980,6 +1142,55 @@ mod tests {
             Vec::<String>::new()
         );
         assert!(differences(&[row(f, 3, "unsafe_block", "w")], vec![])[0].contains("has kind `unsafe_block`"));
+    }
+
+    #[test]
+    fn the_sdk_records_match_the_sdk_this_compiler_ships() {
+        for (path, text) in SDK_RECORDS {
+            let record = record_of(text, path).unwrap_or_else(|e| panic!("{e}"));
+            let facts = Facts::of_sdk(&record.modules);
+            let mut out = Findings::default();
+            compare_record(&record, &facts, None, &mut out.record);
+            check_signatures(&record, &mut out.record);
+            compare_sites(&record.sites, &facts, &mut out.sites);
+            let shown: Vec<String> =
+                out.record.iter().chain(&out.sites).map(|d| format!("{}\n{}", d.text, d.paste.clone().unwrap_or_default())).collect();
+            assert!(shown.is_empty(), "{path} does not match the SDK this compiler ships:\n{}", shown.join("\n"));
+            assert!(!record.modules.is_empty() && !facts.fns.is_empty(), "{path} covers nothing");
+        }
+        let (diagnostics, covered, _) = judge_sdk(SDK_RECORDS[0].0, SDK_RECORDS[0].1);
+        assert!(diagnostics.is_empty());
+        let read = covered.iter().find(|c| c.module == "fs" && c.name == "read_text").expect("fs.read_text is covered");
+        assert_eq!(read.effects, vec![crate::ir::effect::Effect::FsRead]);
+        let (diagnostics, shipped, _) = shipped_sdk(SDK_RECORDS[0].0, SDK_RECORDS[0].1);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let keys = |found: &[Covered]| found.iter().map(|c| (c.module.clone(), c.name.clone(), c.key.clone(), c.effects.clone())).collect::<Vec<_>>();
+        assert_eq!(keys(&shipped), keys(&covered), "a running compiler covers exactly the fns the matched record covers");
+    }
+
+    #[test]
+    fn an_sdk_record_that_differs_is_refused_and_covers_nothing() {
+        let (path, text) = SDK_RECORDS[0];
+        let changed = text.replacen("native_tree = \"h1:", "native_tree = \"h1:A", 1);
+        let (diagnostics, covered, _) = judge_sdk(path, &changed);
+        assert!(covered.is_empty());
+        assert!(diagnostics.iter().any(|d| d.code == Some("E127") && d.message.contains("native_tree")), "{diagnostics:?}");
+        let (diagnostics, covered, _) = judge_sdk(path, &text.replacen("modules = [\"fs\"]", "modules = []", 1));
+        assert!(covered.is_empty() && !diagnostics.is_empty());
+    }
+
+    #[test]
+    fn every_attribute_of_a_native_fn_is_in_its_hashed_declaration() {
+        let text = |src: &str| {
+            let program = crate::parser::Parser::new(crate::lexer::Lexer::tokenize(src)).parse().expect("parses");
+            declaration_text(&program, &program.decls[0])
+        };
+        let plain = text("@extern(rs, \"crate::host\", \"f\")\n@category(\"FS.read\")\nfn f(p: String) -> Int\n");
+        let ordered = text("@extern(rs, \"crate::host\", \"f\")\n@ordered\n@category(\"FS.read\")\nfn f(p: String) -> Int\n");
+        assert_ne!(plain, ordered);
+        assert!(ordered.contains("@ordered"), "{ordered}");
+        let reordered = text("@extern(rs, \"crate::host\", \"f\")\n@category(\"FS.read\")\n@ordered\nfn f(p: String) -> Int\n");
+        assert_eq!(ordered, reordered, "the attributes are hashed sorted by name");
     }
 
     #[test]

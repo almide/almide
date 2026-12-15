@@ -1,0 +1,131 @@
+name: Sign the SDK review record
+
+# ADR-0046 D3, D4: the standard SDK's review records (stdlib/review/*.toml)
+# are signed by the SDK maintainers' key, whose public half is the signer in
+# src/default_trust.toml. The private half is the secret ALMIDE_SDK_REVIEW_KEY
+# of the environment `sdk-review-signing`, which deploys from develop and
+# main only, so this runs only by hand on one of those.
+#
+# It builds the compiler at the ref, confirms that every SDK record matches
+# the SDK that build ships (no E127, no E128: the check every build makes),
+# signs the records that the key has not signed, builds again with the
+# signatures and checks again, and opens a pull request carrying the
+# [[signature]] rows. It never pushes to the ref itself: the merge of that
+# pull request, by a person, is what puts a signature in effect.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sign-sdk-review
+  cancel-in-progress: false
+
+env:
+  RUST_TOOLCHAIN: "1.97.0"
+
+jobs:
+  sign:
+    name: Sign the SDK review record
+    runs-on: ubuntu-latest
+    environment: sdk-review-signing
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Build the compiler at the ref
+        run: cargo build --release
+
+      - name: Confirm every SDK record matches the SDK this build ships
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          printf 'fn main() -> Unit = ()\n' > "$dir/probe.almd"
+          if ! ./target/release/almide check "$dir/probe.almd" 2> "$dir/err.txt"; then
+            cat "$dir/err.txt"
+            echo "::error::the build refuses before signing; a record that does not match is never signed"
+            exit 1
+          fi
+          if grep -E 'E127|E128' "$dir/err.txt"; then
+            echo "::error::an SDK record does not match the SDK this build ships"
+            exit 1
+          fi
+
+      - name: Sign the records the key has not signed
+        id: sign
+        env:
+          SDK_REVIEW_KEY: ${{ secrets.ALMIDE_SDK_REVIEW_KEY }}
+        run: |
+          set -euo pipefail
+          trusted=$(python3 -c 'import tomllib; print("\n".join(s["key"] for s in tomllib.load(open("src/default_trust.toml","rb")).get("signer", [])))')
+          umask 077
+          pem=$(mktemp)
+          trap 'rm -f "$pem"' EXIT
+          printf '%s\n' "$SDK_REVIEW_KEY" > "$pem"
+          chmod 600 "$pem"
+          signed=""
+          for record in stdlib/review/*.toml; do
+            row=$(python3 scripts/sign-review-record.py "$record" --key "$pem" --floors no_malice,contained)
+            key=$(printf '%s\n' "$row" | sed -n 's/^key = "\(.*\)"$/\1/p')
+            if ! printf '%s\n' "$trusted" | grep -qxF "$key"; then
+              echo "::error::the signing key ($key) is not the signer src/default_trust.toml names"
+              exit 1
+            fi
+            if grep -qF "key = \"$key\"" "$record"; then
+              echo "$record already carries a signature by $key"
+              continue
+            fi
+            printf '\n%s\n' "$row" >> "$record"
+            signed="$signed $record"
+          done
+          rm -f "$pem"
+          echo "signed=${signed# }" >> "$GITHUB_OUTPUT"
+
+      - name: Check the signed records with a build that embeds them
+        if: steps.sign.outputs.signed != ''
+        run: |
+          set -euo pipefail
+          cargo build --release
+          dir=$(mktemp -d)
+          printf 'fn main() -> Unit = ()\n' > "$dir/probe.almd"
+          ./target/release/almide check "$dir/probe.almd" 2> "$dir/err.txt" || { cat "$dir/err.txt"; exit 1; }
+          if grep -E 'E127|E128' "$dir/err.txt"; then
+            echo "::error::a signed SDK record does not verify"
+            exit 1
+          fi
+
+      - name: Open the pull request
+        if: steps.sign.outputs.signed != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+          BASE: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          branch="bot/sign-sdk-review-${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add $SIGNED
+          git commit -q -m "Sign the SDK review record with the SDK maintainers' key"
+          git push origin "$branch"
+          {
+            echo "Adds the \`[[signature]]\` row of the SDK maintainers' key (the signer in \`src/default_trust.toml\`) to: $SIGNED."
+            echo
+            echo "The records matched the SDK built at \`$(git rev-parse --short HEAD~1)\` before signing, and the signed records verified in a build that embeds them."
+            echo
+            echo "A signature is in effect once this is merged. Opened with the workflow token, so CI does not start on it by itself: close and reopen it (or push an empty commit) to run the gates."
+          } > "$RUNNER_TEMP/pr-body.md"
+          gh pr create --base "$BASE" --head "$branch" \
+            --title "Sign the SDK review record" --body-file "$RUNNER_TEMP/pr-body.md"

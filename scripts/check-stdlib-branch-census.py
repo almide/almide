@@ -51,6 +51,9 @@ ORIGIN_TESTS = [
     "stdlib_call_effect", "stdlib_module_effects", "stdlib_fn_judges_a_place",
     "stdlib_fn_reaches_host", "stdlib_fn_reaches_category",
     "is_host_import_module", "is_pure_module",
+    # a reviewed fn's native code fetched with the program (a package's), not
+    # shipped inside the compiler (the standard SDK's)
+    "fetched_native", "any_fetched_native",
 ]
 
 EXEMPT = {"distribution", "runtime-core codegen"}

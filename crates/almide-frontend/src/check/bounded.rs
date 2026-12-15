@@ -45,7 +45,7 @@ impl Checker {
                                 name.as_str(),
                                 *span,
                             );
-                            let native = almide_ir::native_review::binds_native_code(extern_attrs);
+                            let native = almide_ir::native_review::binds_native_code(extern_attrs, &[]);
                             diags.push(if native { d.with_note(TRUSTED_DECLARATION) } else { d });
                         }
                     }
@@ -109,7 +109,7 @@ impl Checker {
     ) -> Option<Result<Vec<almide_ir::effect::Effect>, almide_ir::native_review::Distrust>> {
         let ast::Decl::Fn { name, extern_attrs, attrs, params, .. } = decl else { return None };
         let file = self.source_file.as_deref()?;
-        if !almide_ir::native_review::binds_native_code(extern_attrs) {
+        if !almide_ir::native_review::binds_native_code(extern_attrs, attrs) {
             return None;
         }
         let key = almide_ir::native_review::declaration_key(name.as_str(), params.iter().map(|p| p.name.as_str()), extern_attrs, attrs);
@@ -1081,6 +1081,35 @@ impl BoundedCx<'_, '_> {
                 call.span.or(self.fn_span),
             ));
             return true;
+        }
+        if self.checker.profile_critical
+            && let Some(member) = almide_ir::native_review::member(m, f)
+        {
+            match member.distrust {
+                None => {
+                    let missing: Vec<&str> =
+                        member.effects.iter().map(|e| e.name()).filter(|e| !self.checker.critical_allow.iter().any(|g| g == e)).collect();
+                    if let Some(first) = missing.first() {
+                        let msg = format!("`{m}.{f}` declares {}, which `--allow` does not grant under `--profile critical`", missing.join(", "));
+                        let hint = format!("grant it with `--allow {first}` (a leaf or its parent, as [permissions] allow names it), or do not call `{m}.{f}`");
+                        self.err(&msg, &hint, "E076", call.span);
+                    }
+                    return true;
+                }
+                Some(distrust) if !almide_ir::native_review::on_debt(m) => {
+                    self.diags.push(
+                        memory_unsafe_err(
+                            &format!("the declaration on `{m}.{f}` is not trusted under `--profile critical`: {}", distrust.why),
+                            self.fn_name,
+                            call.span.or(self.fn_span),
+                        )
+                        .with_note(TRUSTED_DECLARATION)
+                        .with_try(distrust.fix),
+                    );
+                    return true;
+                }
+                Some(_) => {}
+            }
         }
         if self.checker.profile_critical && almide_ir::native_review::debt_refused(m) {
             self.diags.push(

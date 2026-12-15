@@ -125,6 +125,12 @@ impl Policy {
         if self.sdk_debt == Debt::Accept {
             return Vec::new();
         }
+        Self::debt_modules()
+    }
+
+    /// The SDK modules with a row in proofs/sdk-trust-debt.tsv: their native
+    /// code is trusted without a record whatever the policy says of it.
+    pub fn debt_modules() -> Vec<String> {
         let mut modules: Vec<String> = SDK_TRUST_DEBT
             .lines()
             .filter(|l| !l.starts_with('#') && !l.starts_with("id\t"))
@@ -141,6 +147,11 @@ impl Policy {
     /// keys the policy trusts for them? `Err` says why not and what a user
     /// can write.
     pub fn vouch(&self, signed: &[Signed]) -> Result<(), crate::ir::native_review::Distrust> {
+        self.vouch_for(signed, crate::review::RECORD_FILE)
+    }
+
+    /// [`Policy::vouch`] for the record at `record`, which the fix names.
+    pub fn vouch_for(&self, signed: &[Signed], record: &str) -> Result<(), crate::ir::native_review::Distrust> {
         let mut vouched: Vec<&str> = Vec::new();
         for s in signed {
             for p in self.signers.iter().filter(|p| p.key == s.key) {
@@ -160,7 +171,7 @@ impl Policy {
         };
         let mut fix = String::new();
         if signed.is_empty() {
-            fix.push_str("# sign review/native.toml once it is reviewed (scripts/sign-review-record.py), append the\n");
+            fix.push_str(&format!("# sign {record} once it is reviewed (scripts/sign-review-record.py), append the\n"));
             fix.push_str("# [[signature]] row it prints, then name the key in almide.toml:\n");
             fix.push_str(&format!("[[trust.signer]]\nkey = \"ed25519:<the public key>\"\nfloors = [{wanted}]\n"));
         } else {
@@ -171,7 +182,7 @@ impl Policy {
                     fix.push_str(&format!("[[trust.signer]]\nkey = {:?}\nfloors = [{}]\n", s.key, floors.join(", ")));
                 }
             }
-            fix.push_str(&format!("# or have a key you trust sign review/native.toml for {wanted} (scripts/sign-review-record.py)\n"));
+            fix.push_str(&format!("# or have a key you trust sign {record} for {wanted} (scripts/sign-review-record.py)\n"));
         }
         Err(crate::ir::native_review::Distrust { why, fix })
     }

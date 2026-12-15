@@ -21,6 +21,8 @@ pub const NATIVE_DECLARATION_ATTRS: &[&str] = &[
     "place_judge",
 ];
 
+pub const NATIVE_BINDING_ATTRS: &[&str] = &["intrinsic"];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Distrust {
     pub why: String,
@@ -30,22 +32,36 @@ pub struct Distrust {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reviewed {
     pub package: String,
+    pub module: String,
     pub file: PathBuf,
     pub name: String,
     pub key: String,
+    pub effects: Vec<Effect>,
+    pub fetched: bool,
+    pub distrust: Option<Distrust>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub effects: Vec<Effect>,
     pub distrust: Option<Distrust>,
 }
 
 static REVIEWED: RwLock<Vec<Reviewed>> = RwLock::new(Vec::new());
 
-static REFUSED_DEBT: RwLock<Vec<String>> = RwLock::new(Vec::new());
+static DEBT: RwLock<(Vec<String>, bool)> = RwLock::new((Vec::new(), false));
 
-pub fn refuse_debt(modules: Vec<String>) {
-    *REFUSED_DEBT.write().unwrap_or_else(|p| p.into_inner()) = modules;
+pub fn install_debt(modules: Vec<String>, refused: bool) {
+    *DEBT.write().unwrap_or_else(|p| p.into_inner()) = (modules, refused);
+}
+
+pub fn on_debt(module: &str) -> bool {
+    DEBT.read().unwrap_or_else(|p| p.into_inner()).0.iter().any(|m| m == module)
 }
 
 pub fn debt_refused(module: &str) -> bool {
-    REFUSED_DEBT.read().unwrap_or_else(|p| p.into_inner()).iter().any(|m| m == module)
+    let held = DEBT.read().unwrap_or_else(|p| p.into_inner());
+    held.1 && held.0.iter().any(|m| m == module)
 }
 
 pub fn install(found: Vec<Reviewed>) {
@@ -65,8 +81,9 @@ fn any(matches: impl Fn(&Reviewed) -> bool) -> bool {
     REVIEWED.read().unwrap_or_else(|p| p.into_inner()).iter().any(matches)
 }
 
-pub fn binds_native_code(externs: &[ExternAttr]) -> bool {
+pub fn binds_native_code(externs: &[ExternAttr], attrs: &[Attribute]) -> bool {
     externs.iter().any(|a| almide_lang::types::extern_abi::native_extern_kind(a.target.as_str()).is_some())
+        || attrs.iter().any(|a| NATIVE_BINDING_ATTRS.contains(&a.name.as_str()))
 }
 
 fn word(a: &Attribute) -> String {
@@ -91,8 +108,9 @@ fn word(a: &Attribute) -> String {
 
 pub fn declaration_key<'a>(name: &str, params: impl IntoIterator<Item = &'a str>, externs: &[ExternAttr], attrs: &[Attribute]) -> String {
     let params: Vec<&str> = params.into_iter().collect();
-    let externs: Vec<String> =
+    let mut externs: Vec<String> =
         externs.iter().map(|e| format!("{}:{}:{}", e.target.as_str(), e.module.as_str(), e.function.as_str())).collect();
+    externs.extend(attrs.iter().filter(|a| NATIVE_BINDING_ATTRS.contains(&a.name.as_str())).map(word));
     let mut words: Vec<String> = attrs.iter().filter(|a| NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str())).map(word).collect();
     words.sort();
     format!("{name}({}) {} {}", params.join(","), externs.join(";"), words.join(" "))
@@ -102,12 +120,31 @@ fn key_of(func: &IrFunction) -> String {
     declaration_key(func.name.as_str(), func.params.iter().map(|p| p.name.as_str()), &func.extern_attrs, &func.attrs)
 }
 
-pub fn covers(package: &str, func: &IrFunction) -> bool {
-    if !binds_native_code(&func.extern_attrs) || is_empty() {
+fn covering(package: &str, func: &IrFunction, also: impl Fn(&Reviewed) -> bool) -> bool {
+    if !binds_native_code(&func.extern_attrs, &func.attrs) || is_empty() {
         return false;
     }
     let key = key_of(func);
-    any(|r| r.package == package && r.name == func.name.as_str() && r.key == key)
+    any(|r| r.package == package && r.name == func.name.as_str() && r.key == key && also(r))
+}
+
+pub fn covers(package: &str, func: &IrFunction) -> bool {
+    covering(package, func, |_| true)
+}
+
+pub fn fetched_native(package: &str, func: &IrFunction) -> bool {
+    covering(package, func, |r| r.fetched)
+}
+
+pub fn any_fetched_native() -> bool {
+    any(|r| r.fetched)
+}
+
+pub fn member(module: &str, name: &str) -> Option<Member> {
+    let held = REVIEWED.read().unwrap_or_else(|p| p.into_inner());
+    held.iter()
+        .find(|r| !r.module.is_empty() && r.module == module && r.name == name)
+        .map(|r| Member { effects: r.effects.clone(), distrust: r.distrust.clone() })
 }
 
 pub fn covers_source(file: &str, name: &str, key: &str) -> bool {
