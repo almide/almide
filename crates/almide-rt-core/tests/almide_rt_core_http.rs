@@ -328,10 +328,56 @@ const INTERRUPTED_PIECES: [&[u8]; 3] = [b"HTTP/1.1 404 Not Found\r\nContent-Le",
 #[test]
 fn an_interrupted_read_is_retried_by_the_buffered_client() {
     let url = "http://127.0.0.1:1/status/404";
-    let got = client::read_response_tolerant(&mut Interrupting::new(&INTERRUPTED_PIECES), url, None).expect("answered");
+    let got = client::read_response_tolerant(&mut Interrupting::new(&INTERRUPTED_PIECES), url, None, false).expect("answered");
     assert_eq!(got, INTERRUPTED_PIECES.concat());
-    let raw = client::http_exchange_raw(&mut Interrupting::new(&INTERRUPTED_PIECES), url, b"GET / HTTP/1.1\r\nHost: a\r\n\r\n").expect("answered");
+    let raw = client::http_exchange_raw(&mut Interrupting::new(&INTERRUPTED_PIECES), url, b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", false).expect("answered");
     assert_eq!(raw, INTERRUPTED_PIECES.concat());
+}
+
+struct EndsWithoutCloseNotify {
+    head: Option<Vec<u8>>,
+}
+
+impl Read for EndsWithoutCloseNotify {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.head.take() {
+            Some(h) => {
+                buf[..h.len()].copy_from_slice(&h);
+                Ok(h.len())
+            }
+            None => Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
+        }
+    }
+}
+
+const SIZED_HEAD: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 81\r\n\r\n";
+
+#[test]
+fn a_head_answer_is_whole_at_its_head_when_the_peer_ends_without_close_notify() {
+    let url = "https://127.0.0.1:1/v2/r/blobs/sha256:0";
+    let got = client::read_response_tolerant(&mut EndsWithoutCloseNotify { head: Some(SIZED_HEAD.to_vec()) }, url, None, true).expect("answered");
+    assert_eq!(got, SIZED_HEAD);
+    let (status, _, body) = client::http_parse_response(&got, true).expect("parsed");
+    assert_eq!((status, body), (404, vec![]));
+    let get = client::read_response_tolerant(&mut EndsWithoutCloseNotify { head: Some(SIZED_HEAD.to_vec()) }, url, None, false);
+    assert_eq!(get, Err(format!("malformed or incomplete response from \"{url}\"")));
+    let no_content = b"HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\n".to_vec();
+    assert!(client::read_response_tolerant(&mut EndsWithoutCloseNotify { head: Some(no_content) }, url, None, false).is_ok());
+}
+
+#[test]
+fn the_call_client_ends_a_head_answer_at_its_head() {
+    let (tx, rx) = mpsc::channel::<()>();
+    let (url, h) = peer(move |mut s| {
+        let _ = s.write_all(SIZED_HEAD);
+        let _ = s.flush();
+        let _ = rx.recv_timeout(Duration::from_secs(10));
+    });
+    let sh = client::http_call_spawn("HEAD", &url, "", vec![], 5000, 0).expect("call starts");
+    let (status, _, body) = client::http_call_wait(&sh).expect("answered");
+    assert_eq!((status, body), (404, vec![]));
+    let _ = tx.send(());
+    join(h);
 }
 
 #[cfg(target_os = "linux")]
@@ -999,4 +1045,144 @@ fn workers_stepping_down_at_once_leave_as_many_as_are_wanted() {
     assert_eq!((left, desk.seated()), (33, 7));
     let kept: usize = seats.iter().map(|seat| usize::from(desk.step_down(seat, 0))).sum();
     assert_eq!((kept >= 6, desk.seated()), (true, 1));
+}
+
+fn head_of_request(method: &str) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let url = format!("http://127.0.0.1:{}/v2/r/blobs/uploads/", port_of(&l));
+    let h = thread::spawn(move || {
+        let (mut s, _) = l.accept().expect("accept");
+        let mut r = BufReader::new(s.try_clone().expect("clone"));
+        let mut head = String::new();
+        loop {
+            let mut line = String::new();
+            if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                break;
+            }
+            head.push_str(&line);
+        }
+        let _ = s.write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n");
+        head
+    });
+    let (status, _, _) = client::request_response_bytes(method, &url, "", &[]).expect("answered");
+    assert_eq!(status, 202);
+    join(h).to_ascii_lowercase()
+}
+
+#[test]
+fn an_empty_post_put_or_patch_says_its_length_is_zero() {
+    for method in ["POST", "PUT", "PATCH"] {
+        assert!(head_of_request(method).contains("content-length: 0\r\n"), "{method}");
+    }
+    for method in ["GET", "DELETE"] {
+        assert!(!head_of_request(method).contains("content-length"), "{method}");
+    }
+}
+
+type BodyLengthCase<'a> = (bool, i64, &'a [(&'a str, &'a str)], almide_rt_core::http_client_core::HttpBodyLength);
+
+fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+#[test]
+fn the_body_length_follows_rfc_9112_as_go_does() {
+    use almide_rt_core::http_client_core::HttpBodyLength::{Chunked, Empty, Length, UntilClose};
+    let ok: &[BodyLengthCase] = &[
+        (true, 200, &[("Content-Length", "81")], Empty),
+        (true, 404, &[("Transfer-Encoding", "chunked")], Empty),
+        (false, 100, &[("Content-Length", "5")], Empty),
+        (false, 101, &[], Empty),
+        (false, 204, &[("Content-Length", "5")], Empty),
+        (false, 304, &[("Content-Length", "10")], Empty),
+        (false, 200, &[("Content-Length", "81")], Length(81)),
+        (false, 200, &[("content-length", " 0 ")], Length(0)),
+        (false, 200, &[("Content-Length", "81, 81")], Length(81)),
+        (false, 200, &[("Content-Length", "81"), ("Content-Length", "81")], Length(81)),
+        (false, 200, &[("Transfer-Encoding", "chunked")], Chunked),
+        (false, 200, &[("transfer-encoding", "Chunked")], Chunked),
+        (false, 200, &[("Transfer-Encoding", "chunked"), ("Content-Length", "5")], Chunked),
+        (false, 200, &[("Content-Type", "text/plain")], UntilClose),
+        (false, 404, &[], UntilClose),
+    ];
+    for (head, status, f, want) in ok {
+        assert_eq!(client::http_body_length(*head, *status, &fields(f)), Ok(*want), "{head} {status} {f:?}");
+    }
+    let refused: &[&[(&str, &str)]] = &[
+        &[("Content-Length", "81"), ("Content-Length", "82")],
+        &[("Content-Length", "81, 82")],
+        &[("Content-Length", "+5")],
+        &[("Content-Length", "-1")],
+        &[("Content-Length", "0x5")],
+        &[("Content-Length", "")],
+        &[("Content-Length", "99999999999999999999999999")],
+        &[("Transfer-Encoding", "gzip")],
+        &[("Transfer-Encoding", "gzip, chunked")],
+        &[("Transfer-Encoding", "chunked, chunked")],
+        &[("Transfer-Encoding", "chunked"), ("Transfer-Encoding", "chunked")],
+    ];
+    for f in refused {
+        assert!(client::http_body_length(false, 200, &fields(f)).is_err(), "{f:?}");
+    }
+}
+
+fn answers_while_the_peer_stays(method: &'static str, reply: &'static [u8]) -> (i64, Vec<u8>, i64, Vec<u8>) {
+    let mut out = vec![];
+    for call in [false, true] {
+        let (tx, rx) = mpsc::channel::<()>();
+        let (url, h) = peer(move |mut s| {
+            let _ = s.write_all(reply);
+            let _ = s.flush();
+            let _ = rx.recv_timeout(Duration::from_secs(20));
+        });
+        let (done_tx, done_rx) = mpsc::channel();
+        let u = url.clone();
+        thread::spawn(move || {
+            let got = if call {
+                client::http_call_spawn(method, &u, "", vec![], 20_000, 0).and_then(|sh| client::http_call_wait(&sh))
+            } else {
+                client::request_response_bytes(method, &u, "", &[])
+            };
+            let _ = done_tx.send(got);
+        });
+        let got = done_rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("{method} {} waited for the close", if call { "call" } else { "buffered" }));
+        let (status, _, body) = got.expect("answered");
+        out.push((status, body));
+        let _ = tx.send(());
+        join(h);
+    }
+    let (b, c) = (out.remove(0), out.remove(0));
+    (b.0, b.1, c.0, c.1)
+}
+
+#[test]
+fn both_clients_end_a_framed_answer_without_waiting_for_the_close() {
+    let cases: &[(&'static str, &'static [u8], i64, &[u8])] = &[
+        ("GET", b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", 200, b"ok"),
+        ("GET", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n1\r\n!\r\n0\r\n\r\n", 200, b"ok!"),
+        ("GET", b"HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\n", 204, b""),
+        ("HEAD", b"HTTP/1.1 404 Not Found\r\nContent-Length: 81\r\n\r\n", 404, b""),
+        ("HEAD", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", 200, b""),
+    ];
+    for (method, reply, status, body) in cases {
+        let got = answers_while_the_peer_stays(method, reply);
+        assert_eq!(got, (*status, body.to_vec(), *status, body.to_vec()), "{method} {}", String::from_utf8_lossy(reply));
+    }
+}
+
+#[test]
+fn both_clients_refuse_a_framing_they_cannot_read() {
+    for reply in [
+        &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nokk"[..],
+        &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\nxx"[..],
+        &b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nok"[..],
+    ] {
+        let (url, h) = pieces_peer(vec![reply.to_vec()]);
+        assert!(client::request_response_bytes("GET", &url, "", &[]).is_err(), "{}", String::from_utf8_lossy(reply));
+        join(h);
+        let (url, h) = pieces_peer(vec![reply.to_vec()]);
+        let sh = client::http_call_spawn("GET", &url, "", vec![], 5000, 0).expect("call starts");
+        assert!(client::http_call_wait(&sh).is_err(), "{}", String::from_utf8_lossy(reply));
+        join(h);
+    }
 }

@@ -516,6 +516,10 @@ fn dispatch_deps() {
         if let Some(n) = natives.iter().find(|n| n.name == dep.name) {
             print_dependency_details(n, caps.as_ref());
             print_unchecked(&n.name);
+            let named = project::parse_toml(&n.package_dir.join("almide.toml")).ok().and_then(|p| p.package.repository);
+            if dep.git.is_some() && named.is_none() {
+                out(&format!("  repository not named: `{}` does not write [package] repository, so a move or a wrong URL is not caught (ADR-0048)", dep.name));
+            }
         }
         for (_, why) in unvouched.outside_ledger.iter().filter(|(n, _)| *n == dep.name) {
             out(&format!("  outside the ledger: {why}"));

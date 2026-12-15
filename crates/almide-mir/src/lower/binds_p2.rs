@@ -38,6 +38,7 @@ impl LowerCtx {
     }
 
     pub(crate) fn lower_bind(&mut self, var: VarId, ty: &Ty, value: &IrExpr) -> Result<(), LowerError> {
+        self.lambda_bindings.remove(&var);
         if matches!(&value.kind, IrExprKind::Unwrap { .. }) {
             if self.try_lower_bind_unwrap_return(var, ty, value)? {
                 return Ok(());

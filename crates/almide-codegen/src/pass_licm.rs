@@ -8,6 +8,7 @@ use super::pass::{NanoPass, PassResult, Target};
 struct MutationMap {
     table: MutParamTable,
     scope: Option<Sym>,
+    mutable_globals: HashSet<VarId>,
 }
 
 #[derive(Debug)]
@@ -25,8 +26,8 @@ impl NanoPass for LICMPass {
             return PassResult { program, changed: false };
         }
         let vt_start = program.var_table.len();
-        let mut mutation_map = MutationMap { table: MutParamTable::of(&program), scope: None };
-        let mut pure_fns = analyze_pure_functions(&program);
+        let mut mutation_map = MutationMap { table: MutParamTable::of(&program), scope: None, mutable_globals: mutable_globals(&program) };
+        let mut pure_fns = analyze_pure_functions(&program, &mutation_map.mutable_globals);
         collect_pure_stdlib_module_fns(&program, &mut pure_fns);
         let mut changed = false;
         let IrProgram { functions, modules, var_table, .. } = &mut program;
@@ -236,6 +237,7 @@ fn try_hoist_from_loop(expr: &mut IrExpr, vt: &mut VarTable, pure_fns: &HashSet<
 
 fn collect_defined_vars_stmts(stmts: &[IrStmt], defined: &mut HashSet<VarId>, mm: &MutationMap) {
     collect_scope_defined_vars(stmts, defined);
+    defined.extend(&mm.mutable_globals);
     let mut calls = CallWrittenVars { defined, mm };
     for stmt in stmts {
         calls.visit_stmt(stmt);

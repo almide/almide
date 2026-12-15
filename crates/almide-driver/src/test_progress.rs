@@ -1,26 +1,6 @@
-//! The wasm test runner's progress report: which test started, and whether the
-//! run reached the runner's end.
-//!
-//! The runner and the tests share ONE stdout, and it is the only channel every
-//! host offers the runner: a stock runtime gives a WASI p1 module fds 0-2, the
-//! preopened directories (which the program writes too) and an exit status (a
-//! trap has no say in it). The runner's lines used to be recognised by their
-//! spelling, `test: <name> ... `, which a test can print as well: the harness
-//! then named a test that never started, and on a stock runtime passed a file
-//! whose tests never ran (#5290; #3489 and #4255 are the same family).
-//!
-//! So the runner signs its lines. [`ProgressMark`] is drawn at random for each
-//! module, kept as text in the runner `main`'s own literals, and
-//! [`ProgressMark::read`] takes as a record only what carries it, and takes
-//! the records out of the text a user sees. An Almide program cannot read its
-//! module's memory, and the harness gives it no file that holds the module, so
-//! a test can print any line and still not a record.
-
 use std::hash::{BuildHasher, Hasher};
 
-/// The record that a test starts; its header line follows.
 const STARTED: &str = "+";
-/// The record that the runner reached its end: every selected test finished.
 const ENDED: &str = ".";
 
 /// The text that makes a line of the run's stdout the RUNNER's. One per module.
@@ -38,7 +18,6 @@ impl ProgressMark {
         ProgressMark(format!("{:016x}{:016x}", word(0), word(1)))
     }
 
-    /// What the runner prints to open the test `name`.
     pub(crate) fn header(mark: Option<&ProgressMark>, name: &str) -> String {
         let header = format!("test: {name} ... ");
         match mark {
@@ -47,9 +26,6 @@ impl ProgressMark {
         }
     }
 
-    /// What the runner prints when a test returned: its `ok`, and after the
-    /// `last` one the record of the end. The two are one print, so a marked
-    /// runner makes exactly the calls an unmarked one makes.
     pub(crate) fn passed(mark: Option<&ProgressMark>, last: bool) -> String {
         match mark {
             Some(ProgressMark(m)) if last => format!("ok\n{m}{ENDED}"),
@@ -67,7 +43,6 @@ impl ProgressMark {
         };
         for piece in pieces {
             let (record, text) = piece.split_once('\n').unwrap_or((piece, ""));
-            // The next record means the test before it returned.
             if let Some(test) = progress.tests.last_mut() {
                 test.finish();
             }
@@ -105,7 +80,6 @@ pub struct StartedTest {
 }
 
 impl StartedTest {
-    /// The runner's `ok` line after the test's own output is the runner's.
     fn finish(&mut self) {
         self.finished = true;
         if let Some(printed) = self.stdout.strip_suffix("ok\n") {
@@ -130,8 +104,6 @@ impl TestProgress {
 mod tests {
     use super::*;
 
-    /// A runner's stdout over `tests` (name, what it prints, whether it
-    /// returns), built from the lines the runner is synthesized with.
     fn run(mark: &ProgressMark, tests: &[(&str, &str, bool)]) -> String {
         let mut out = String::new();
         for (k, (name, printed, returns)) in tests.iter().enumerate() {
@@ -166,8 +138,6 @@ mod tests {
         assert_eq!(p.stopped_in().map(|t| (t.name.as_str(), t.stdout.as_str())), Some(("one", lies.as_str())));
     }
 
-    /// A partial line before a record stays whole, and an unfinished test's
-    /// own trailing `ok` is not the runner's.
     #[test]
     fn text_around_a_record_is_kept() {
         let mark = ProgressMark::fresh();

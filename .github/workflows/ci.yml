@@ -908,7 +908,7 @@ jobs:
       # #4006: the native walls gate over the programs the CLI test files
       # build, which the corpus gate (checks job) never sees: the walled
       # programs this shard's tests met (ALMIDE_NATIVE_WALL_LOG above) may not
-      # exceed the shrink-only `cli-walls` ceiling of proofs/native-walls.txt.
+      # exceed its target's shrink-only `cli-walls` row in proofs/native-walls.txt.
       - name: Native walls of the CLI test programs
         if: env.DOCS_ONLY != 'true' && !cancelled()
         run: bash scripts/check-native-walls.sh --cli-log "$RUNNER_TEMP/native-walls.log"
@@ -1995,6 +1995,13 @@ jobs:
           lake exe operatortable > /tmp/operator-table.tsv
           diff -u ../../proofs/operator-table.tsv /tmp/operator-table.tsv \
             || { echo "::error::proofs/operator-table.tsv is stale: cd crates/almide-edit-belt && lake exe operatortable > ../../proofs/operator-table.tsv"; exit 1; }
+
+      - name: Value-flow table is what the Lean model answers
+        run: |
+          cd crates/almide-edit-belt
+          lake exe flowtable > /tmp/value-flow-table.tsv
+          diff -u ../../proofs/value-flow-table.tsv /tmp/value-flow-table.tsv \
+            || { echo "::error::proofs/value-flow-table.tsv is stale: cd crates/almide-edit-belt && lake exe flowtable > ../../proofs/value-flow-table.tsv"; exit 1; }
 
       - name: Kernel-conformance corpus is in sync with its generator
         # The committed corpus (proofs/kernel-conformance) is a pure function

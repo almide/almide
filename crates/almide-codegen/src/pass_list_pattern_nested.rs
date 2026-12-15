@@ -47,14 +47,28 @@ fn bare(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
+fn instantiate(ty: &Ty, bindings: &HashMap<Sym, Ty>) -> Ty {
+    match ty {
+        Ty::TypeVar(name) => bindings.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        Ty::Named(name, args) if args.is_empty() => bindings.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        _ => ty.map_children(&|child| instantiate(child, bindings)),
+    }
+}
+
 impl CaseTable {
     pub(crate) fn from_program(program: &IrProgram) -> Self {
         let mut t = CaseTable::default();
         let decls = program.type_decls.iter().chain(program.modules.iter().flat_map(|m| m.type_decls.iter()));
         for td in decls {
-            let IrTypeDeclKind::Variant { cases, .. } = &td.kind else { continue };
             let enum_name = bare(td.name.as_str()).to_string();
             let generics: Vec<Sym> = td.generics.iter().flatten().map(|g| g.name).collect();
+            if let IrTypeDeclKind::Record { fields } = &td.kind {
+                t.enum_cases.insert(enum_name.clone(), vec![enum_name.clone()]);
+                let payload = CasePayload::Record(fields.iter().map(|f| (f.name.as_str().to_string(), f.ty.clone())).collect());
+                t.by_ctor.entry(enum_name.clone()).or_default().push(CaseDecl { enum_name, generics, payload });
+                continue;
+            }
+            let IrTypeDeclKind::Variant { cases, .. } = &td.kind else { continue };
             t.enum_cases.insert(enum_name.clone(), cases.iter().map(|c| c.name.as_str().to_string()).collect());
             for c in cases {
                 let payload = match &c.kind {
@@ -90,6 +104,9 @@ impl CaseTable {
                 VariantPayload::Unit => None,
             };
         }
+        if let Ty::Record { fields } | Ty::OpenRecord { fields } = ty {
+            return fields.iter().find(|(n, _)| n.as_str() == field).map(|(_, t)| t.clone());
+        }
         let (case, args) = self.case(ty, ctor)?;
         let declared = match &case.payload {
             CasePayload::Tuple(fs) => field.parse::<usize>().ok().and_then(|i| fs.get(i).cloned()),
@@ -97,7 +114,7 @@ impl CaseTable {
             CasePayload::Unit => None,
         }?;
         let bindings: HashMap<Sym, Ty> = case.generics.iter().copied().zip(args).collect();
-        Some(almide_lang::types::substitute(&declared, &bindings))
+        Some(instantiate(&declared, &bindings))
     }
 
     fn is_sole_case(&self, ctor: &str) -> bool {

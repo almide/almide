@@ -181,7 +181,7 @@ impl Emitter<'_> {
         }
         path.reverse();
         if path.is_empty() {
-            if !self.rc_droppable(ty) {
+            if !self.rc_droppable(ty) || matches!(ty, SliceTy::Fn(_)) {
                 return Ok(());
             }
             let (copy, dec) = (self.copy_fn_of(ty), self.dec_fn_of(ty));
@@ -199,7 +199,7 @@ impl Emitter<'_> {
         for field in &path {
             leaf = self.record_field_slot(leaf, field)?.0;
         }
-        if !self.rc_droppable(leaf) {
+        if !self.rc_droppable(leaf) || matches!(leaf, SliceTy::Fn(_)) {
             return Ok(());
         }
         self.field_assign_with(&id, &path, false, |s, fty| {

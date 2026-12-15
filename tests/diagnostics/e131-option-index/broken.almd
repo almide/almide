@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let o = some([1, 2])
+  println("${o[0]}")
+}

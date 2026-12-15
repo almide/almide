@@ -3,4 +3,5 @@ name = "fs_scope_refusals"
 version = "0.1.0"
 
 [permissions]
-fs = ["./src"]
+allow = ["IO.stdout", "FS.read"]
+fs = { read = ["./src"] }

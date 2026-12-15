@@ -201,7 +201,7 @@ impl Checker {
                         "call to fan.map()".to_string()));
                     return Some(Ty::Unknown);
                 }
-                let list_ty = resolve_ty(&arg_tys[0], &self.uf);
+                let list_ty = self.opened(&arg_tys[0]);
                 let elem_ty = match &list_ty {
                     Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => args[0].clone(),
                     _ => Ty::Unknown,
@@ -227,7 +227,7 @@ impl Checker {
                 self.constrain(arg_tys[1].clone(),
                     almide_lang::types::fan::map_callback(elem_ty, result_elem.clone()),
                     "fan.map callback");
-                Some(almide_lang::types::fan::map_result(resolve_ty(&result_elem, &self.uf)))
+                Some(almide_lang::types::fan::map_result(super::types::resolve_ty_keeping_records(&result_elem, &self.uf)))
             }
             "race" => {
                 let (message, hint) = almide_lang::parser::renamed_fan_head_text("race");
@@ -241,11 +241,11 @@ impl Checker {
     fn resolve_fan_collecting(&mut self, field: &str, arg_tys: &[Ty]) -> Option<Ty> {
         match field {
             "__any_block" => {
-                let list_ty = resolve_ty(&arg_tys[0], &self.uf);
+                let list_ty = self.opened(&arg_tys[0]);
                 Some(Ty::result(unwrap_list_fn_return(&list_ty), Ty::String))
             }
             "__settle_block" => {
-                let list_ty = resolve_ty(&arg_tys[0], &self.uf);
+                let list_ty = self.opened(&arg_tys[0]);
                 Some(Ty::list(unwrap_list_fn_result_ty(&list_ty)))
             }
             "any" | "first_ok" => {
@@ -264,7 +264,7 @@ impl Checker {
                     return Some(Ty::Unknown);
                 }
                 if arg_tys.len() == 2 {
-                    let list_ty = resolve_ty(&arg_tys[0], &self.uf);
+                    let list_ty = self.opened(&arg_tys[0]);
                     let elem_ty = match &list_ty {
                         Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => args[0].clone(),
                         _ => Ty::Unknown,
@@ -275,7 +275,7 @@ impl Checker {
                         Ty::Fn { is_effect: true, params: vec![elem_ty], ret: Box::new(callback_ret.clone()) },
                         "fan.settle callback");
                     return Some(Ty::list(Ty::result(
-                        resolve_ty(&result_elem, &self.uf),
+                        super::types::resolve_ty_keeping_records(&result_elem, &self.uf),
                         Ty::String,
                     )));
                 }

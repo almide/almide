@@ -876,16 +876,47 @@ fn refuse_changed_sources(project: &Project, locked: &[LockedDep], resolved: &[R
     Ok(())
 }
 
-fn resolve_fetched_dep_manifest(path: &Path, fallback_name: &str, chain: &[String]) -> Result<(String, PathBuf, Vec<Dependency>), String> {
+fn resolve_fetched_dep_manifest(path: &Path, fallback_name: &str, chain: &[String], fetched_from: Option<&GitSource>) -> Result<(String, PathBuf, Vec<Dependency>), String> {
     let src_dir = if path.join("src").is_dir() { path.join("src") } else { path.to_path_buf() };
     let dep_toml = path.join("almide.toml");
     if !dep_toml.exists() {
         return Ok((fallback_name.to_string(), src_dir, vec![]));
     }
     match parse_toml(&dep_toml) {
-        Ok(dep_project) => Ok((dep_project.package.name, src_dir, dep_project.dependencies)),
+        Ok(dep_project) => {
+            if let (Some(src), Some(named)) = (fetched_from, dep_project.package.repository.as_deref()) {
+                refuse_other_repository(fallback_name, named, src, chain)?;
+            }
+            Ok((dep_project.package.name, src_dir, dep_project.dependencies))
+        }
         Err(e) => Err(format!("error: the manifest of dependency `{fallback_name}`{} is refused:\n{e}", chain_text(chain))),
     }
+}
+
+fn repository_key(src: &GitSource) -> (String, Option<u16>, String) {
+    let host = src.host.as_str().to_ascii_lowercase();
+    let path = src.remote_path(false).trim_matches('/').to_ascii_lowercase();
+    (host, src.port, path)
+}
+
+fn refuse_other_repository(name: &str, named: &str, src: &GitSource, chain: &[String]) -> Result<(), String> {
+    let via = chain_text(chain);
+    let named_src = GitSource::parse(named).map_err(|e| {
+        format!(
+            "error: dependency `{name}`{via} names its repository as `{}` in [package] repository, which does not read as a git source: {}\n  \
+             note: a package's `repository` is compared with the source it was fetched from (ADR-0048); the fault is in `{name}`, not in this project",
+            crate::fetch::pktline::shown(named.as_bytes()),
+            e.why
+        )
+    })?;
+    if repository_key(&named_src) == repository_key(src) {
+        return Ok(());
+    }
+    Err(format!(
+        "error: dependency `{name}`{via} names its repository as `{named_src}`, but it was fetched from `{src}`\n  \
+         note: the package says it lives elsewhere: the repository moved, or the URL names a copy of it; nothing was locked\n  \
+         hint: write `{named_src}` in almide.toml; if its owner is not github.com/almide, grant it in [trust] owners. A fork names its own repository in its almide.toml"
+    ))
 }
 
 fn semver_of(v: &str) -> semver::Version {
@@ -1024,7 +1055,7 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
     let declaring_dir = path.clone();
     let (fetched, resolved) = (&mut walk.fetched, &mut walk.resolved);
 
-    let (module_name, source_dir, transitive_deps) = resolve_fetched_dep_manifest(&path, &dep.name, &shown)?;
+    let (module_name, source_dir, transitive_deps) = resolve_fetched_dep_manifest(&path, &dep.name, &shown, dep.git.as_ref())?;
 
     let actual_pkg_id = PkgId::from_version_str(&module_name, &version_str);
     if let (Some(git), Some((commit, sum))) = (&dep.git, lockable) {

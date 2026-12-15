@@ -1,0 +1,8 @@
+type P = { a: Int, b: Int }
+
+fn main() -> Unit = {
+  let a = 1
+  let b = 2
+  let p = P { a, b }
+  println("${p.a}")
+}

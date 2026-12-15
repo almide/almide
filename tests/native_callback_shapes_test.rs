@@ -81,9 +81,9 @@ pub fn sum(p: { x: Int, y: Int }) -> Int = p.x + p.y
 pub fn tag(p: { name: String, n: Int }) -> String = p.name
 pub fn mk(n: Int) -> { name: String, n: Int } = { name: "k", n: n }
 pub fn nest(p: { at: Pair[Int], zs: List[String] }) -> Int = p.at.a + list.len(p.zs)
-pub fn diff(p: { py: Int, px: Int }) -> Int = p.px - p.py
-pub fn back(n: Int) -> { py: Int, px: Int } = { py: n, px: 0 }
-pub fn open_box(b: { item: String, n: Int }) -> String = b.item
+pub fn diff(p: Pt) -> Int = p.px - p.py
+pub fn back(n: Int) -> Pt = { py: n, px: 0 }
+pub fn open_box(b: Boxed[String]) -> String = b.item
 "#;
 
 const SIGNATURES: &[(&str, &str)] = &[

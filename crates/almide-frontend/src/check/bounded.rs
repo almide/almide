@@ -541,11 +541,15 @@ impl BoundedCx<'_, '_> {
                     }
                     self.walk_expr(value);
                 }
-                ast::Stmt::IndexAssign { index, value, .. } => {
+                ast::Stmt::IndexAssign { path, index, value, .. } => {
+                    path.iter().filter_map(ast::PlaceStep::index).for_each(|e| self.walk_expr(e));
                     self.walk_expr(index);
                     self.walk_expr(value);
                 }
-                ast::Stmt::FieldAssign { value, .. } => self.walk_expr(value),
+                ast::Stmt::FieldAssign { path, value, .. } => {
+                    path.iter().filter_map(ast::PlaceStep::index).for_each(|e| self.walk_expr(e));
+                    self.walk_expr(value);
+                }
                 ast::Stmt::Guard { cond, else_, span } => {
                     if self.loop_depth > 0 {
                         self.err(

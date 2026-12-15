@@ -38,7 +38,7 @@ fn bind_then_pass() -> Int = {
 // convention; `say` hands a borrowed param to the println arm (Borrow:
 // no RC site at all).
 fn discard(xs: List[Int]) -> Int = {
-  shed()
+  let _ = shed()
   list.len(xs)
 }
 

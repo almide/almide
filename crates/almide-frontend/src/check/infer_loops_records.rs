@@ -15,14 +15,14 @@ impl Checker {
             }
         }
         self.env.push_scope();
-        let iter_resolved = resolve_ty(&iter_ty, &self.uf);
+        let iter_resolved = self.opened(&iter_ty);
         let elem_ty = match &iter_resolved {
             Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => args[0].clone(),
             Ty::Applied(TypeConstructorId::Map, args) if args.len() == 2 => Ty::Tuple(vec![args[0].clone(), args[1].clone()].into()),
             Ty::Unknown | Ty::TypeVar(_) | Ty::Never => Ty::Unknown,
             other => {
                 self.emit(super::err(
-                    format!("`for` cannot iterate `{}` — the loop head must be a List or a Map", other.display()),
+                    format!("`for` cannot iterate `{}` — the loop head must be a List or a Map", resolve_ty(other, &self.uf).display()),
                     "Iterate a collection: a List (`for x in xs`), a range (`for i in 0...n`), or a Map (`for (k, v) in m`)".to_string(),
                     "for loop head".to_string()).with_code("E059"));
                 Ty::Unknown

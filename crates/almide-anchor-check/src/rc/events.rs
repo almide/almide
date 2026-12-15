@@ -11,6 +11,7 @@ pub(super) struct Events {
     pub(super) evpath: Vec<Vec<(usize, usize)>>,
     pub(super) site_at: HashMap<usize, (usize, usize)>,
     pub(super) arm_op: HashMap<(usize, usize), usize>,
+    pub(super) unlocated_arms: usize,
 }
 
 fn anchor(t: &str) -> Option<(usize, usize)> {
@@ -35,6 +36,7 @@ pub(super) fn parse(events: &str) -> Events {
     let mut site_at: HashMap<usize, (usize, usize)> = HashMap::new();
     let mut tokens: Vec<&str> = Vec::new();
     let mut arm_op: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut unlocated_arms = 0;
     for t in events.split_whitespace() {
         match t {
             t if t.starts_with('(') => {
@@ -57,6 +59,8 @@ pub(super) fn parse(events: &str) -> Events {
             t if t.starts_with('^') => {
                 if let (Some(&s), Some((x, _))) = (open_sites.last(), anchor(t)) {
                     arm_op.insert(s, x);
+                } else {
+                    unlocated_arms += 1;
                 }
             }
             _ => {
@@ -67,5 +71,5 @@ pub(super) fn parse(events: &str) -> Events {
         }
     }
     let (evs, evwin) = tokens.into_iter().map(event).unzip();
-    Events { evs, evwin, evdepth, evpath, site_at, arm_op }
+    Events { evs, evwin, evdepth, evpath, site_at, arm_op, unlocated_arms }
 }

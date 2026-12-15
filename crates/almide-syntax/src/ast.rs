@@ -370,6 +370,36 @@ pub struct LambdaParam {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PlaceStep {
+    Field(Sym),
+    Index(Box<Expr>),
+}
+
+impl PlaceStep {
+    pub fn field(&self) -> Option<&Sym> {
+        match self {
+            PlaceStep::Field(name) => Some(name),
+            PlaceStep::Index(_) => None,
+        }
+    }
+
+    pub fn index(&self) -> Option<&Expr> {
+        match self {
+            PlaceStep::Field(_) => None,
+            PlaceStep::Index(index) => Some(index),
+        }
+    }
+
+    pub fn index_mut(&mut self) -> Option<&mut Expr> {
+        match self {
+            PlaceStep::Field(_) => None,
+            PlaceStep::Index(index) => Some(index),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Stmt {
     Let { name: Sym, #[serde(rename = "type")] ty: Option<TypeExpr>, value: Expr, #[serde(skip)] span: Option<Span> },
@@ -380,14 +410,14 @@ pub enum Stmt {
     LetDestructure { pattern: Pattern, value: Expr, #[serde(default, skip_serializing_if = "std::ops::Not::not")] mutable: bool, #[serde(skip)] span: Option<Span> },
     Var { name: Sym, #[serde(rename = "type")] ty: Option<TypeExpr>, value: Expr, #[serde(skip)] span: Option<Span> },
     Assign { name: Sym, value: Expr, #[serde(skip)] span: Option<Span> },
-    /// `target(.p)*[index] = value`. `path` is the chain of fields between the
-    /// root binding and the indexed container (`o.m[k] = v` has path `[m]`),
+    /// `target(.p | [i])*[index] = value`. `path` is the chain of steps between
+    /// the root binding and the indexed container (`o.m[k] = v` has path `[m]`),
     /// empty for the one-level `xs[i] = v` (#3064).
-    IndexAssign { target: Sym, #[serde(default, skip_serializing_if = "Vec::is_empty")] path: Vec<Sym>, index: Box<Expr>, value: Expr, #[serde(skip)] span: Option<Span> },
-    /// `target(.p)*.field = value`. `path` is the chain of fields between the
+    IndexAssign { target: Sym, #[serde(default, skip_serializing_if = "Vec::is_empty")] path: Vec<PlaceStep>, index: Box<Expr>, value: Expr, #[serde(skip)] span: Option<Span> },
+    /// `target(.p | [i])*.field = value`. `path` is the chain of steps between the
     /// root binding and the record written (`o.inner.xs = v` has path
     /// `[inner]`), empty for the one-level `s.f = v` (#3064).
-    FieldAssign { target: Sym, #[serde(default, skip_serializing_if = "Vec::is_empty")] path: Vec<Sym>, field: Sym, value: Expr, #[serde(skip)] span: Option<Span> },
+    FieldAssign { target: Sym, #[serde(default, skip_serializing_if = "Vec::is_empty")] path: Vec<PlaceStep>, field: Sym, value: Expr, #[serde(skip)] span: Option<Span> },
     Guard { cond: Expr, else_: Expr, #[serde(skip)] span: Option<Span> },
     /// `guard let name = scrutinee else { else_ }` — Swift-style: `name` binds the value
     /// inside the scrutinee's Option/Result and stays in scope for the REST of the block;
@@ -789,8 +819,8 @@ fn visit_stmt_exprs_mut(stmt: &mut Stmt, f: &mut impl FnMut(&mut Expr)) {
             visit_pattern_exprs_mut(pattern, f);
             visit_expr_mut(value, f);
         }
-        Stmt::IndexAssign { index, value, .. } => { visit_expr_mut(index, f); visit_expr_mut(value, f); }
-        Stmt::FieldAssign { value, .. } => visit_expr_mut(value, f),
+        Stmt::IndexAssign { path, index, value, .. } => { path.iter_mut().filter_map(PlaceStep::index_mut).for_each(|e| visit_expr_mut(e, f)); visit_expr_mut(index, f); visit_expr_mut(value, f); }
+        Stmt::FieldAssign { path, value, .. } => { path.iter_mut().filter_map(PlaceStep::index_mut).for_each(|e| visit_expr_mut(e, f)); visit_expr_mut(value, f); }
         Stmt::Guard { cond, else_, .. } => { visit_expr_mut(cond, f); visit_expr_mut(else_, f); }
         Stmt::GuardLet { scrutinee, else_, .. } => { visit_expr_mut(scrutinee, f); visit_expr_mut(else_, f); }
         Stmt::Expr { expr, .. } => visit_expr_mut(expr, f),
@@ -960,8 +990,8 @@ fn visit_stmt_exprs(stmt: &Stmt, f: &mut impl FnMut(&Expr)) {
             visit_pattern_exprs(pattern, f);
             visit_expr(value, f);
         }
-        Stmt::IndexAssign { index, value, .. } => { visit_expr(index, f); visit_expr(value, f); }
-        Stmt::FieldAssign { value, .. } => visit_expr(value, f),
+        Stmt::IndexAssign { path, index, value, .. } => { path.iter().filter_map(PlaceStep::index).for_each(|e| visit_expr(e, f)); visit_expr(index, f); visit_expr(value, f); }
+        Stmt::FieldAssign { path, value, .. } => { path.iter().filter_map(PlaceStep::index).for_each(|e| visit_expr(e, f)); visit_expr(value, f); }
         Stmt::Guard { cond, else_, .. } => { visit_expr(cond, f); visit_expr(else_, f); }
         Stmt::GuardLet { scrutinee, else_, .. } => { visit_expr(scrutinee, f); visit_expr(else_, f); }
         Stmt::Expr { expr, .. } => visit_expr(expr, f),

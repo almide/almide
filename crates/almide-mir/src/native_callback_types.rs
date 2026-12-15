@@ -1,4 +1,3 @@
-use almide_ir::record_shape::RecordShapeIndex;
 use almide_ir::{IrFieldDecl, IrProgram, IrTypeDecl, IrTypeDeclKind, IrVariantKind};
 use almide_lang::types::Ty;
 use crate::lower::LowerError;
@@ -42,7 +41,6 @@ struct Table {
 
 thread_local! {
     static TABLE: RefCell<Table> = RefCell::new(Table::default());
-    static RECORDS: RefCell<RecordShapeIndex> = RefCell::new(RecordShapeIndex::default());
 }
 
 type DeclaredCase = (String, Vec<(String, Ty)>);
@@ -50,19 +48,17 @@ type SpelledCase = (String, Vec<(String, String)>);
 type Declared = Vec<DeclaredCase>;
 type Spelled = Vec<SpelledCase>;
 
-pub(crate) struct Guard(Table, RecordShapeIndex);
+pub(crate) struct Guard(Table);
 impl Drop for Guard {
     fn drop(&mut self) {
         TABLE.with(|t| t.replace(std::mem::take(&mut self.0)));
-        RECORDS.with(|r| r.replace(std::mem::take(&mut self.1)));
     }
 }
 
 pub(crate) fn install<'a>(
     ir: &IrProgram, signature: impl Iterator<Item = &'a Ty>, host: impl FnOnce() -> Option<std::rc::Rc<str>>,
 ) -> Guard {
-    let records = RecordShapeIndex::build(ir, |decl| decl.name.to_string());
-    let guard = Guard(TABLE.with(|t| t.take()), RECORDS.with(|r| r.replace(records)));
+    let guard = Guard(TABLE.with(|t| t.take()));
     let decls = &ir.type_decls[..];
     let mut reached = Vec::new();
     for ty in signature {
@@ -118,16 +114,8 @@ fn parameter(name: &str) -> Ty {
     Ty::Named(almide_base::intern::sym(name), Vec::new().into())
 }
 
-fn declared_as(fields: &[(almide_lang::intern::Sym, Ty)]) -> Option<Option<Ty>> {
-    RECORDS.with(|r| r.borrow().lookup(fields).map(|(shape, bound)| {
-        let args = bound.into_iter().collect::<Option<Vec<Ty>>>()?;
-        Some(Ty::Named(shape.name, args.into()))
-    }))
-}
-
 pub(crate) fn nominal(ty: &Ty) -> Option<Ty> {
     let Ty::Record { fields } = ty else { return None };
-    if let Some(declared) = declared_as(fields) { return declared; }
     let fields = sorted(fields);
     let labels: Vec<&str> = fields.iter().map(|(label, _)| label.as_str()).collect();
     let name = format!("AlmdRec_{}", labels.join("_"));

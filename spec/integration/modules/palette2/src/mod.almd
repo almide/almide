@@ -7,9 +7,9 @@ type Color = { r: Float }
 
 type Style = { fg: Color, bg: Color }
 
-let _white = { r: 1.0 }
+let _white: Color = { r: 1.0 }
 
-let _black = { r: 0.5 }
+let _black: Color = { r: 0.5 }
 
 let _default: Style = { fg: _white, bg: _black }
 

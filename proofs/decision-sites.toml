@@ -660,7 +660,7 @@ items = [
   "crates/almide-frontend/src/check/calls.rs::Checker::check_call_with_type_args",
   "crates/almide-frontend/src/check/calls_ufcs.rs::Checker::check_call_target_record_field",
   "crates/almide-frontend/src/check/effect_isolation_cascade.rs::Checker::is_isolation_cascade",
-  "src/wasm_leg.rs::infer_module_capturing",
+  "src/wasm_leg.rs::bundled_fault",
 ]
 keys = [
   "crates/almide-frontend/src/check/calls.rs::Checker::call_fn_typed_local::S1::E006",
@@ -668,7 +668,7 @@ keys = [
   "crates/almide-frontend/src/check/calls.rs::Checker::report_effect_isolation::S1::E006",
   "crates/almide-frontend/src/check/calls_ufcs.rs::Checker::check_call_target_record_field::S1::E006",
   "crates/almide-frontend/src/check/effect_isolation_cascade.rs::Checker::is_isolation_cascade::S1::E006",
-  "src/wasm_leg.rs::infer_module_capturing::S1::E006",
+  "src/wasm_leg.rs::bundled_fault::S1::E006",
 ]
 decides = "a pure (non-effect) context may not call an effect fn: named call, a binding that holds one, a computed callee or value of effect fn type, an effect protocol method through a bound"
 from = "type"

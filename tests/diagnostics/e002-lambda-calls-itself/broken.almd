@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let down: (Int) -> Int = (n) => if n == 0 then 0 else down(n - 1)
+  println("${down(3)}")
+}

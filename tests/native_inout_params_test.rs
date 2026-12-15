@@ -367,7 +367,7 @@ effect fn main() -> Unit = {
   for i in 0..<5 { step(st, i) }
   var b = { left: 1, seen: [9] }
   let got = spend(b, 7)
-  var w = { name: "w", budget: { left: 2, seen: [5] }, log: ["start"] }
+  var w: St = { name: "w", budget: { left: 2, seen: [5] }, log: ["start"] }
   let w1 = spend(w.budget, 8)
   let w2 = spend(w.budget, 9)
   let w3 = spend(w.budget, 10)

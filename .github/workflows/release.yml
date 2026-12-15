@@ -41,9 +41,23 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             archive: almide-linux-x86_64
+            zig: x86_64-unknown-linux-gnu.2.28
+            glibc: "2.28"
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-latest
             archive: almide-linux-aarch64
+            zig: aarch64-unknown-linux-gnu.2.28
+            glibc: "2.28"
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            archive: almide-linux-x86_64-musl
+            zig: x86_64-unknown-linux-musl
+            static: true
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            archive: almide-linux-aarch64-musl
+            zig: aarch64-unknown-linux-musl
+            static: true
           - target: x86_64-apple-darwin
             os: macos-latest
             archive: almide-macos-x86_64
@@ -72,14 +86,8 @@ jobs:
           key: release-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: release-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-
 
-      # Linux aarch64 cross-compilation
-      - name: Install cross-compilation tools
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          mkdir -p .cargo
-          printf '[target.aarch64-unknown-linux-gnu]\nlinker = "aarch64-linux-gnu-gcc"\n' >> .cargo/config.toml
+      - uses: ./.github/actions/setup-zigbuild
+        if: matrix.zig
 
       # This workflow runs only on a `v*` tag push, so it is the ONE place that
       # builds from a release tag — which is why it is the only place allowed
@@ -91,14 +99,34 @@ jobs:
         env:
           ALMIDE_BUILD_PROVENANCE: release
           ALMIDE_BUILD_SHA: ${{ github.sha }}
-        run: cargo build --release --target ${{ matrix.target }}
+          CFLAGS_x86_64_unknown_linux_musl: -DMI_DEFAULT_ALLOW_THP=0
+          CFLAGS_aarch64_unknown_linux_musl: -DMI_DEFAULT_ALLOW_THP=0
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.zig }}" ]; then
+            cargo zigbuild --release --target ${{ matrix.zig }}
+          else
+            cargo build --release --target ${{ matrix.target }}
+          fi
+
+      - name: The glibc Linux binaries need no glibc newer than ${{ matrix.glibc }}
+        if: matrix.glibc
+        run: |
+          bash scripts/check-glibc-floor.sh target/${{ matrix.target }}/release/almide ${{ matrix.glibc }}
+          bash scripts/check-glibc-floor.sh target/${{ matrix.target }}/release/almide-verify ${{ matrix.glibc }}
+
+      - name: The musl Linux binaries are static
+        if: matrix.static
+        run: |
+          bash scripts/check-static-linux.sh target/${{ matrix.target }}/release/almide
+          bash scripts/check-static-linux.sh target/${{ matrix.target }}/release/almide-verify
 
       # Security row 25 (#4129): the artifact itself locks the build-changing
       # switches with no flag. Run wherever the runner can execute the target
       # (the aarch64 Linux build is cross-compiled); a failure stops the
       # release before anything is packaged.
       - name: The release binary locks inherited switches by default
-        if: matrix.target != 'aarch64-unknown-linux-gnu'
+        if: matrix.target != 'aarch64-unknown-linux-gnu' && matrix.target != 'aarch64-unknown-linux-musl'
         shell: bash
         run: bash scripts/check-release-switch-lock.sh "target/${{ matrix.target }}/release/almide${{ runner.os == 'Windows' && '.exe' || '' }}"
 

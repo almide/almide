@@ -15,7 +15,7 @@ diff --git a/src/cli/check.rs b/src/cli/check.rs
 diff --git a/src/cli/test_wasm.rs b/src/cli/test_wasm.rs
 --- a/src/cli/test_wasm.rs
 +++ b/src/cli/test_wasm.rs
-@@ -222,6 +222,9 @@ fn structural_test_render(test_file: &str, source_text: &str, run_filter: Option
+@@ -123,6 +123,9 @@ fn structural_test_render(test_file: &str, source_text: &str, run_filter: Option
          .find(|op| !almide_wasm_run::wasi::P1_SERVED_OPS.contains(op) && !almide_wasm::ABORT_SITE_OPS.contains(op))
      {
          wall("host audit (stock artifact)", format!("op {op} is not served by the p1 shim"));

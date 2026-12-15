@@ -403,7 +403,6 @@ fn prepare_checked_ir(
     }
     almide_ir::entry_split::split_entry_callbacks(&mut ir);
     if native_bodies {
-        crate::native_structural_records::expand(&mut ir);
         let records = crate::lower::build_record_layouts(&ir.type_decls);
         let variants = crate::lower::build_variant_layouts(&ir.type_decls);
         crate::native_display::expand(&mut ir, &records, &variants);

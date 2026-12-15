@@ -153,17 +153,29 @@ fn coerce_field_write(ctx: &LowerCtx, var: VarId, field: almide_base::intern::Sy
     coerce_literal_to_sized(ir_val, &field_ty, ctx.env);
 }
 
-fn module_place_root(ctx: &mut LowerCtx, module: almide_base::intern::Sym, path: &[almide_base::intern::Sym]) -> Option<VarId> {
-    let first = *path.first()?;
+fn module_place_root(ctx: &mut LowerCtx, module: almide_base::intern::Sym, path: &[ast::PlaceStep]) -> Option<VarId> {
+    let first = *path.first()?.field()?;
     let resolved = ctx.env.import_table.resolve(&module).map_or_else(|| module.to_string(), |s| s.to_string());
     let ty = ctx.env.top_lets.get(&sym(&format!("{resolved}.{first}")))?.clone();
     crate::lower::expressions::module_top_let_var(ctx, module, first, &ty).map(|(var, _)| var)
 }
 
+enum Slot {
+    Field(almide_base::intern::Sym),
+    Element(VarId),
+}
+
+struct PlaceLevel {
+    holder: VarId,
+    slot: Slot,
+    tmp: VarId,
+    ty: Ty,
+}
+
 fn lower_place_write(
     ctx: &mut LowerCtx,
     target: &almide_base::intern::Sym,
-    path: &[almide_base::intern::Sym],
+    path: &[ast::PlaceStep],
     span: Option<almide_base::Span>,
     write: impl FnOnce(&mut LowerCtx, VarId) -> IrStmtKind,
 ) -> IrStmtKind {
@@ -178,26 +190,44 @@ fn lower_place_write(
         return write(ctx, root);
     }
     let mk = |kind: IrExprKind, ty: Ty| IrExpr { kind, ty, span, def_id: None };
-    let mut stmts = Vec::new();
-    let mut chain: Vec<(VarId, almide_base::intern::Sym, VarId, Ty)> = Vec::new();
+    let bind = |var: VarId, mutability: Mutability, ty: Ty, value: IrExpr| {
+        IrStmt { kind: IrStmtKind::Bind { var, mutability, ty, value }, span }
+    };
+    let mut operands_first = Vec::new();
+    let mut reads = Vec::new();
+    let mut levels: Vec<PlaceLevel> = Vec::new();
     let (mut holder, mut holder_ty) = (root, ctx.var_table.get(root).ty.clone());
     for step in path {
-        let step_ty = match ctx.env.resolve_named(&holder_ty) {
-            Ty::Record { fields } | Ty::OpenRecord { fields } =>
-                fields.iter().find(|(n, _)| n == step).map(|(_, t)| t.clone()).unwrap_or(Ty::Unknown),
-            _ => Ty::Unknown,
+        let object = Box::new(mk(IrExprKind::Var { id: holder }, holder_ty.clone()));
+        let held = ctx.env.resolve_named(&holder_ty);
+        let (slot, ty, read) = match step {
+            ast::PlaceStep::Field(name) => {
+                let ty = match held {
+                    Ty::Record { fields } | Ty::OpenRecord { fields } =>
+                        fields.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()).unwrap_or(Ty::Unknown),
+                    _ => Ty::Unknown,
+                };
+                (Slot::Field(*name), ty, IrExprKind::Member { object, field: *name })
+            }
+            ast::PlaceStep::Index(index) => {
+                let value = lower_expr(ctx, index);
+                let index_ty = value.ty.clone();
+                let at = ctx.var_table.alloc_fresh("__place_index", index_ty.clone(), Mutability::Let, span);
+                operands_first.push(bind(at, Mutability::Let, index_ty.clone(), value));
+                let ty = match held {
+                    Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => args[0].clone(),
+                    _ => Ty::Unknown,
+                };
+                let index = Box::new(mk(IrExprKind::Var { id: at }, index_ty));
+                (Slot::Element(at), ty, IrExprKind::IndexAccess { object, index })
+            }
         };
-        let tmp = ctx.var_table.alloc_fresh("__place", step_ty.clone(), Mutability::Var, span);
-        let read = mk(IrExprKind::Member {
-            object: Box::new(mk(IrExprKind::Var { id: holder }, holder_ty.clone())),
-            field: *step,
-        }, step_ty.clone());
-        stmts.push(IrStmt { kind: IrStmtKind::Bind { var: tmp, mutability: Mutability::Var, ty: step_ty.clone(), value: read }, span });
-        chain.push((holder, *step, tmp, step_ty.clone()));
-        (holder, holder_ty) = (tmp, step_ty);
+        let tmp = ctx.var_table.alloc_fresh("__place", ty.clone(), Mutability::Var, span);
+        reads.push(bind(tmp, Mutability::Var, ty.clone(), mk(read, ty.clone())));
+        levels.push(PlaceLevel { holder, slot, tmp, ty: ty.clone() });
+        (holder, holder_ty) = (tmp, ty);
     }
     let mut innermost = write(ctx, holder);
-    let mut operands_first = Vec::new();
     for operand in almide_ir::call_writes::own_place_operands(&mut innermost).map_or_else(Vec::new, |(_, o)| o) {
         if almide_ir::call_writes::only_reads(operand) {
             continue;
@@ -205,14 +235,21 @@ fn lower_place_write(
         let ty = operand.ty.clone();
         let tmp = ctx.var_table.alloc_fresh("__place_operand", ty.clone(), Mutability::Let, span);
         let value = std::mem::replace(operand, mk(IrExprKind::Var { id: tmp }, ty.clone()));
-        operands_first.push(IrStmt { kind: IrStmtKind::Bind { var: tmp, mutability: Mutability::Let, ty, value }, span });
+        operands_first.push(bind(tmp, Mutability::Let, ty, value));
     }
-    operands_first.append(&mut stmts);
     let mut stmts = operands_first;
+    stmts.append(&mut reads);
     stmts.push(IrStmt { kind: innermost, span });
-    for (holder, field, tmp, ty) in chain.into_iter().rev() {
+    for PlaceLevel { holder, slot, tmp, ty } in levels.into_iter().rev() {
         let value = mk(IrExprKind::Var { id: tmp }, ty);
-        stmts.push(IrStmt { kind: IrStmtKind::FieldAssign { target: holder, field, value }, span });
+        let kind = match slot {
+            Slot::Field(field) => IrStmtKind::FieldAssign { target: holder, field, value },
+            Slot::Element(at) => {
+                let index = mk(IrExprKind::Var { id: at }, ctx.var_table.get(at).ty.clone());
+                IrStmtKind::IndexAssign { target: holder, index, value }
+            }
+        };
+        stmts.push(IrStmt { kind, span });
     }
     IrStmtKind::Expr { expr: mk(IrExprKind::Block { stmts, expr: None }, Ty::Unit) }
 }

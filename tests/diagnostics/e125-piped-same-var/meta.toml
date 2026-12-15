@@ -1,0 +1,3 @@
+expects_code = "E125"
+expects_error = "'xs' is passed to two `mut` parameters of move_all()"
+hint_substring = "Pass a separate `var` for one of them"

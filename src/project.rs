@@ -193,6 +193,7 @@ pub struct Package {
     /// Minimum compiler version required (Cargo `rust-version` style).
     /// `None` = no check (backward compatible).
     pub almide_min: Option<String>,
+    pub repository: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1114,13 +1115,13 @@ fn naming(path: &Path, e: String) -> String {
 /// The top-level tables `parse_toml` reads.
 pub const TOP_LEVEL_KEYS: &[&str] = &["package", "dependencies", "native-deps", "permissions", "target", "trust", "build"];
 /// The keys `[package]` has.
-pub const PACKAGE_KEYS: &[&str] = &["name", "version", "almide"];
+pub const PACKAGE_KEYS: &[&str] = &["name", "version", "almide", "repository"];
 /// `[package]` keys that describe the package and that no reader reads, so
 /// they are accepted and change nothing: `edition` is what `almide init` writes, and the
 /// others are the metadata manifests in use already carry (`description` is
 /// in most of them). A key here must change nothing — the test asserts it —
 /// so a reader that starts reading one moves it to [`PACKAGE_KEYS`].
-pub const PACKAGE_METADATA_KEYS: &[&str] = &["description", "edition", "license", "repository"];
+pub const PACKAGE_METADATA_KEYS: &[&str] = &["description", "edition", "license"];
 /// The keys one `[dependencies]` entry has.
 pub const DEPENDENCY_KEYS: &[&str] = &["git", "tag", "branch", "version", "path", "subdir"];
 /// The keys `[permissions]` has.
@@ -1533,6 +1534,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         name,
         version: manifest.package_field("version").unwrap_or_else(|| "0.1.0".to_string()),
         almide_min: manifest.package_field("almide"),
+        repository: manifest.package_field("repository"),
     };
     let names = |key: &str| -> Result<Option<Vec<String>>, String> {
         Ok(manifest.permission_list(path, &content, key)?.map(|l| l.into_iter().map(|(n, _)| n).collect()))

@@ -241,6 +241,18 @@ pub fn collect_pattern_bindings(pattern: &IrPattern, bound: &mut HashSet<VarId>)
                 }
             }
         }
-        _ => {}
+        IrPattern::As { var, inner, .. } => {
+            bound.insert(*var);
+            collect_pattern_bindings(inner, bound);
+        }
+        IrPattern::List { elements, rest } => {
+            for e in elements {
+                collect_pattern_bindings(e, bound);
+            }
+            if let Some(r) = rest {
+                collect_pattern_bindings(r, bound);
+            }
+        }
+        IrPattern::Wildcard | IrPattern::Literal { .. } | IrPattern::None => {}
     }
 }

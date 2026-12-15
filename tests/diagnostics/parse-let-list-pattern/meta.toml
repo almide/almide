@@ -1,0 +1,2 @@
+expects_error = "a `let` cannot take a list apart"
+hint_substring = "`match xs { [a, b] => ..."

@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) fn expand(ir: &mut IrProgram, records: &RecordLayouts, variants: &VariantLayouts) {
     let errors = error_types(ir);
-    let shapes = almide_ir::record_shape::RecordShapeIndex::build(ir, |d| d.declared_name().to_owned());
     let mut record_cases = HashSet::new();
     for d in &ir.type_decls {
         if let IrTypeDeclKind::Variant { cases, .. } = &d.kind {
@@ -16,7 +15,7 @@ pub(crate) fn expand(ir: &mut IrProgram, records: &RecordLayouts, variants: &Var
     }
     let mut pass = Display {
         vars: &mut ir.var_table, records, variants,
-        shapes, record_cases,
+        record_cases,
         used: ir.functions.iter().map(|f| f.name).collect(),
         helpers: Vec::new(), keys: Vec::new(),
     };
@@ -31,7 +30,6 @@ struct Display<'a> {
     vars: &'a mut VarTable,
     records: &'a RecordLayouts,
     variants: &'a VariantLayouts,
-    shapes: almide_ir::record_shape::RecordShapeIndex,
     record_cases: HashSet<(Sym, Sym)>,
     used: HashSet<Sym>,
     helpers: Vec<IrFunction>,
@@ -147,12 +145,6 @@ impl Display<'_> {
     }
 
     fn record_ty(&mut self, obj: IrExpr, mut fields: Vec<(Sym, Ty)>) -> Option<IrExpr> {
-        if let Some((shape, _)) = self.shapes.lookup(&fields) {
-            let name = shape.label.clone();
-            let ordered = shape.fields.iter().map(|(n, _)|
-                fields.iter().find(|(f, _)| f == n).cloned()).collect::<Option<Vec<_>>>()?;
-            return self.record(obj, &name, ordered);
-        }
         fields.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         self.record(obj, "", fields)
     }

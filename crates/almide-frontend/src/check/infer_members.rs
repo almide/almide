@@ -14,7 +14,7 @@ impl Checker {
         let obj_ty = self.infer_expr(object);
         let concrete = resolve_ty(&obj_ty, &self.uf);
         self.reject_foreign_opaque_record(&concrete, &format!("read field '{}' of", field));
-        let field_ty = self.resolve_field_type(&concrete, field);
+        let field_ty = self.resolve_field_type(&obj_ty, field);
         if matches!(field_ty, Ty::Unknown) {
             self.report_unknown_member(object, field, &concrete, member_span);
         }
@@ -451,7 +451,7 @@ impl Checker {
                 if let Ty::Tuple(elems) = &obj_ty {
                     if *index < elems.len() { return elems[*index].clone(); }
                 }
-                let concrete = resolve_ty(&obj_ty, &self.uf);
+                let concrete = self.opened(&obj_ty);
                 match &concrete {
                     Ty::Tuple(elems) if *index < elems.len() => elems[*index].clone(),
                     Ty::Tuple(elems) => {
@@ -459,7 +459,7 @@ impl Checker {
                             super::err(
                                 format!(
                                     "tuple index .{index} is out of range for {} (valid: .0 through .{})",
-                                    concrete.display(),
+                                    resolve_ty(&concrete, &self.uf).display(),
                                     elems.len() - 1
                                 ),
                                 format!("the tuple has {} element(s)", elems.len()),
@@ -478,7 +478,7 @@ impl Checker {
                     other => {
                         self.emit(
                             super::err(
-                                format!("tuple index .{index} on non-tuple type {}", other.display()),
+                                format!("tuple index .{index} on non-tuple type {}", resolve_ty(other, &self.uf).display()),
                                 "only tuple values support positional .k access",
                                 "tuple index",
                             )
@@ -493,8 +493,8 @@ impl Checker {
         let ExprKind::OptionalChain { expr: inner, field, .. } = &mut expr.kind else { unreachable!("infer_expr_optional_chain called on the wrong ExprKind") };
                 let t = self.infer_expr(inner);
                 let resolved = resolve_ty(&t, &self.uf);
-                let inner_ty = if let Some(ty) = resolved.option_inner() {
-                    ty
+                let inner_ty = if let Some(ty) = self.opened(&t).option_inner() {
+                    self.opened(&ty)
                 } else if matches!(&resolved, Ty::Unknown | Ty::TypeVar(_)) {
                     return self.fresh_var();
                 } else {
@@ -519,7 +519,7 @@ impl Checker {
                             Ty::option(field_ty.clone())
                         } else {
                             self.emit(super::err(
-                                format!("field '{}' not found on type {}", field, inner_ty.display()),
+                                format!("field '{}' not found on type {}", field, resolve_ty(&inner_ty, &self.uf).display()),
                                 "Check the field name",
                                 format!("field {}", field),
                             ));
@@ -532,7 +532,7 @@ impl Checker {
                             Ty::option(field_ty)
                         } else {
                             self.emit(super::err(
-                                format!("cannot access field '{}' on type {}", field, inner_ty.display()),
+                                format!("cannot access field '{}' on type {}", field, resolve_ty(&inner_ty, &self.uf).display()),
                                 "Optional chaining requires a record type inside Option",
                                 format!("field {}", field),
                             ).with_code("E013"));
