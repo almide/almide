@@ -119,6 +119,7 @@ equal to the set of codes the compiler emits.
 | [E124](E124.md) | an overwrite of a key whose read was kept |
 | [E125](E125.md) | one place passed to two `mut` parameters of a call |
 | [E126](E126.md) | an operator its operand types do not define |
+| [E127](E127.md) | an assignment goes through an index that is not a list element |
 | [E420](E420.md) | Function visibility violation |
 
 Retired codes: **E039** (the result.collect/collect_map deprecation window — the fns are removed, `result.partition` is the substance) and **E040** (the json.*/value.* alias deprecation window) each fired

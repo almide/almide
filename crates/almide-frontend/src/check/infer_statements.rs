@@ -238,12 +238,25 @@ impl Checker {
             .or_else(|| self.env.top_lets.get(&sym(name)).cloned())
     }
 
-    fn place_ty(&mut self, target: &Sym, path: &[Sym]) -> Option<Ty> {
-        let (mut ty, path) = match self.module_place(target, path.first()) {
+    fn infer_place_indexes(&mut self, path: &mut [ast::PlaceStep]) {
+        for index in path.iter_mut().filter_map(ast::PlaceStep::index_mut) {
+            self.infer_expr(index);
+        }
+    }
+
+    fn place_ty(&mut self, target: &Sym, path: &[ast::PlaceStep]) -> Option<Ty> {
+        let (mut ty, path) = match self.module_place(target, path.first().and_then(ast::PlaceStep::field)) {
             Some(key) => (self.env.top_lets.get(&key)?.clone(), &path[1..]),
             None => (self.assign_target_ty(target)?, path),
         };
-        for step in path {
+        for (at, step) in path.iter().enumerate() {
+            let step = match step {
+                ast::PlaceStep::Field(step) => step,
+                ast::PlaceStep::Index(index) => {
+                    ty = self.slot_ty(&ty, index, &Self::place_label(target, &path[..at]))?;
+                    continue;
+                }
+            };
             self.reject_foreign_opaque_record(&resolve_ty(&ty, &self.uf), &format!("write through field '{}' of", step));
             let next = self.resolve_field_type(&ty, step.as_str());
             if matches!(resolve_ty(&next, &self.uf), Ty::Unknown) {
@@ -253,6 +266,31 @@ impl Checker {
             ty = next;
         }
         Some(ty)
+    }
+
+    fn slot_ty(&mut self, container: &Ty, index: &ast::Expr, label: &str) -> Option<Ty> {
+        let shown = resolve_ty(container, &self.uf);
+        let hint = match self.env.resolve_named(&shown) {
+            Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => {
+                let given = self.type_map.get(&index.id).cloned().unwrap_or(Ty::Unknown);
+                if !super::is_sized_int(&resolve_ty(&given, &self.uf)) {
+                    self.constrain(Ty::Int, given, format!("index of {label}"));
+                }
+                return args.into_iter().next();
+            }
+            Ty::Unknown => return None,
+            Ty::Applied(TypeConstructorId::Map, _) => format!(
+                "A key may be absent, so there may be nothing to write into. Take the value out, change it and store it back: \
+                 `match {label}[key] {{ some(old) => {{ var new = old; ...; {label}[key] = new }}, none => () }}`"
+            ),
+            _ => "Only a `List` element can be written through: `xs[i].field = v`, `grid[i][j] = v`".to_string(),
+        };
+        self.emit(super::err(
+            format!("cannot write through `{label}[...]`: `{label}` is {}", shown.display()),
+            hint,
+            format!("assignment through {label}[...]"),
+        ).with_code("E127"));
+        None
     }
 
     fn report_assign_missing_field(&mut self, obj_ty: &Ty, field: &Sym) {
@@ -270,15 +308,16 @@ impl Checker {
         ).with_code("E013"));
     }
 
-    fn place_label(target: &Sym, path: &[Sym]) -> String {
-        std::iter::once(target.as_str().to_string())
-            .chain(path.iter().map(|p| p.as_str().to_string()))
-            .collect::<Vec<_>>()
-            .join(".")
+    fn place_label(target: &Sym, path: &[ast::PlaceStep]) -> String {
+        path.iter().fold(target.to_string(), |label, step| match step {
+            ast::PlaceStep::Field(name) => format!("{label}.{name}"),
+            ast::PlaceStep::Index(_) => format!("{label}[...]"),
+        })
     }
 
     fn check_stmt_field_assign(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::FieldAssign { target, path, field, value, .. } = stmt else { unreachable!() };
+        self.infer_place_indexes(path);
         let val_ty = self.infer_expr(value);
         let shape = format!("{}.{} = ...", Self::place_label(target, path), field);
         if path.is_empty() && let Some(key) = self.module_place(target, Some(field)) {
@@ -300,7 +339,7 @@ impl Checker {
         self.unify_assigned_value(&label, field_ty, &val_ty, value);
     }
 
-    fn unify_index_assign(&mut self, target: &Sym, path: &[Sym], key: (&ast::Expr, Ty), val: (&ast::Expr, &Ty)) {
+    fn unify_index_assign(&mut self, target: &Sym, path: &[ast::PlaceStep], key: (&ast::Expr, Ty), val: (&ast::Expr, &Ty)) {
         let ((index, idx_ty), (value, val_ty)) = (key, val);
         let Some(container) = self.place_ty(target, path) else { return };
         let resolved = self.env.resolve_named(&resolve_ty(&container, &self.uf));
@@ -421,8 +460,8 @@ impl Checker {
         }
     }
 
-    fn check_place_root_mutable(&mut self, target: &Sym, path: &[Sym], shape: String) {
-        if let Some(first) = path.first()
+    fn check_place_root_mutable(&mut self, target: &Sym, path: &[ast::PlaceStep], shape: String) {
+        if let Some(first) = path.first().and_then(ast::PlaceStep::field)
             && let Some(key) = self.module_place(target, Some(first))
         {
             return self.check_module_place_mutable(target, first, key, shape);
@@ -444,6 +483,7 @@ impl Checker {
 
     fn check_stmt_index_assign(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::IndexAssign { target, path, index, value, .. } = stmt else { unreachable!() };
+        self.infer_place_indexes(path);
         let idx_ty = self.infer_expr(index);
         let val_ty = self.infer_expr(value);
         self.unify_index_assign(target, path, (index, idx_ty), (value, &val_ty));

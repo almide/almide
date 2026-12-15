@@ -1,6 +1,6 @@
 use crate::lexer::TokenType;
 use crate::ast::*;
-use crate::intern::{sym, Sym};
+use crate::intern::sym;
 use super::Parser;
 
 impl Parser {
@@ -177,27 +177,19 @@ impl Parser {
         let span = self.current_span();
         let target = sym(&self.current().value);
         self.advance();
-        let mut fields: Vec<Sym> = Vec::new();
-        let mut index: Option<Expr> = None;
-        let mut misplaced_index: Option<usize> = None;
+        let mut steps: Vec<PlaceStep> = Vec::new();
         loop {
             if self.check(TokenType::Dot)
                 && self.peek_at(1).map(|t| Self::is_name_token(&t.token_type)).unwrap_or(false)
             {
-                if index.is_some() && misplaced_index.is_none() {
-                    misplaced_index = Some(saved);
-                }
                 self.advance();
-                fields.push(self.expect_any_name()?);
+                steps.push(PlaceStep::Field(self.expect_any_name()?));
             } else if self.check(TokenType::LBracket) {
-                if index.is_some() && misplaced_index.is_none() {
-                    misplaced_index = Some(saved);
-                }
                 self.advance();
                 let Ok(e) = self.parse_expr() else { break };
                 if !self.check(TokenType::RBracket) { break; }
                 self.advance();
-                index = Some(e);
+                steps.push(PlaceStep::Index(Box::new(e)));
             } else {
                 break;
             }
@@ -209,27 +201,13 @@ impl Parser {
             self.errors.truncate(saved_errors);
             return Ok(None);
         }
-        if let Some(at) = misplaced_index {
-            self.pos = at;
-            let msg = "an index can only be the last step of an assignment target";
-            let hint = "Almide writes a container slot, or a field of a record, in place — not a \
-                        field of a slot. Read the element into a `var`, assign to it, and store \
-                        it back: `var e = xs[i]` then `e.f = v` then `xs[i] = e`.";
-            let diag = self.diag_error(msg, hint, "nested-index-assign");
-            self.errors.push(diag);
-            let tok = self.current().clone();
-            return Err(format!("{} at line {}:{}", msg, tok.line, tok.col));
-        }
         self.advance();
         self.skip_newlines();
         let value = self.parse_expr_ascribed()?;
         let span = Some(span);
-        Ok(Some(match index {
-            Some(index) => Stmt::IndexAssign { target, path: fields, index: Box::new(index), value, span },
-            None => {
-                let field = fields.pop().expect("a field target has at least one field");
-                Stmt::FieldAssign { target, path: fields, field, value, span }
-            }
+        Ok(Some(match steps.pop().expect("a place target has at least one step") {
+            PlaceStep::Index(index) => Stmt::IndexAssign { target, path: steps, index, value, span },
+            PlaceStep::Field(field) => Stmt::FieldAssign { target, path: steps, field, value, span },
         }))
     }
 

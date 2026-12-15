@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  var m = ["k": [1, 2]]
+  m["k"][0] = 9
+  println("${m}")
+}

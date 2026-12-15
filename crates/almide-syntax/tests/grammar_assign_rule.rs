@@ -1,4 +1,4 @@
-use almide_syntax::ast::{Decl, ExprKind, Stmt};
+use almide_syntax::ast::{Decl, ExprKind, PlaceStep, Stmt};
 use almide_syntax::lexer::Lexer;
 use almide_syntax::parser::Parser;
 
@@ -33,19 +33,16 @@ fn parse_stmt(stmt: &str) -> Result<Stmt, String> {
 #[test]
 fn every_target_the_grammar_lists_parses_as_an_assignment() {
     let rule = assign_rule();
-    let (listed, refused) = rule.split_once("An index can only be the LAST step")
-        .expect("the rule states the index restriction");
+    let (listed, _) = rule.split_once("An index before the last step")
+        .expect("the rule says what an inner index names");
     let targets = backticked(listed);
-    assert!(targets.len() >= 5, "the rule lists its target shapes: {targets:?}");
+    assert!(targets.len() >= 8, "the rule lists its target shapes: {targets:?}");
     for t in &targets {
         match parse_stmt(t) {
             Ok(Stmt::Assign { .. } | Stmt::FieldAssign { .. } | Stmt::IndexAssign { .. }) => {}
             other => panic!("GRAMMAR.md lists `{t}` as an assignment target, the parser gave {other:?}"),
         }
     }
-    let refused_example = backticked(refused).into_iter().next().expect("the refused shape is spelled");
-    let err = parse_stmt(&refused_example).expect_err("the refused shape must not parse");
-    assert!(err.contains("an index can only be the last step"), "`{refused_example}` refused with: {err}");
 }
 
 fn branch_assign(branch: &almide_syntax::ast::Expr) -> Option<&Stmt> {
@@ -65,8 +62,8 @@ fn if_branches(stmt: &Stmt) -> (&almide_syntax::ast::Expr, &almide_syntax::ast::
 #[test]
 fn every_target_the_grammar_lists_is_an_unbraced_branch() {
     let rule = assign_rule();
-    let (listed, refused) = rule.split_once("An index can only be the LAST step")
-        .expect("the rule states the index restriction");
+    let (listed, _) = rule.split_once("An index before the last step")
+        .expect("the rule says what an inner index names");
     for t in backticked(listed) {
         let only_then = parse_stmt(&format!("if c then {t}")).unwrap_or_else(|e| panic!("`if c then {t}`: {e}"));
         assert!(branch_assign(if_branches(&only_then).0).is_some(), "`if c then {t}`: then is not the assignment");
@@ -80,9 +77,6 @@ fn every_target_the_grammar_lists_is_an_unbraced_branch() {
         let ExprKind::If { then: mid, else_: last, .. } = &if_branches(&chain).1.kind else { panic!("no else-if: {chain:?}") };
         assert!(branch_assign(mid).is_some() && branch_assign(last).is_some(), "else-if chain `{t}`: {chain:?}");
     }
-    let refused_example = backticked(refused).into_iter().next().expect("the refused shape is spelled");
-    let err = parse_stmt(&format!("if c then {refused_example}")).expect_err("the refused shape must not parse as a branch");
-    assert!(err.contains("an index can only be the last step"), "branch `{refused_example}` refused with: {err}");
 }
 
 #[test]
@@ -94,11 +88,20 @@ fn a_place_prefix_that_is_not_assigned_is_an_expression_branch() {
     }
 }
 
+fn steps(path: &[PlaceStep]) -> Vec<&str> {
+    path.iter().map(|step| step.field().map_or("[]", |name| name.as_str())).collect()
+}
+
 #[test]
 fn a_nested_target_keeps_its_path() {
     let Ok(Stmt::FieldAssign { path, field, .. }) = parse_stmt("o.inner.leaf.tag = v") else { panic!("not a field assign") };
-    assert_eq!(path.iter().map(|p| p.as_str()).collect::<Vec<_>>(), ["inner", "leaf"]);
+    assert_eq!(steps(&path), ["inner", "leaf"]);
     assert_eq!(field.as_str(), "tag");
     let Ok(Stmt::IndexAssign { path, .. }) = parse_stmt("o.inner.m[k] = v") else { panic!("not an index assign") };
-    assert_eq!(path.iter().map(|p| p.as_str()).collect::<Vec<_>>(), ["inner", "m"]);
+    assert_eq!(steps(&path), ["inner", "m"]);
+    let Ok(Stmt::FieldAssign { path, field, .. }) = parse_stmt("o.ps[i][j].tag = v") else { panic!("not a field assign") };
+    assert_eq!(steps(&path), ["ps", "[]", "[]"]);
+    assert_eq!(field.as_str(), "tag");
+    let Ok(Stmt::IndexAssign { path, .. }) = parse_stmt("g[i][j] = v") else { panic!("not an index assign") };
+    assert_eq!(steps(&path), ["[]"]);
 }

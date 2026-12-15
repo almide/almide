@@ -755,8 +755,8 @@ fn fmt_stmt(out: &mut String, stmt: &Stmt, depth: usize) {
             out.push_str(" = "); fmt_expr(out, value, depth);
         }
         Stmt::Assign { name, value, .. } => { w!(out, "{i}{} = ", crate::fmt::name(name)); fmt_expr(out, value, depth); }
-        Stmt::IndexAssign { target, path, index, value, .. } => { w!(out, "{i}{}{}[", crate::fmt::name(target), fmt_place_path(path)); fmt_expr(out, index, depth); out.push_str("] = "); fmt_expr(out, value, depth); }
-        Stmt::FieldAssign { target, path, field, value, .. } => { w!(out, "{i}{}{}.{} = ", crate::fmt::name(target), fmt_place_path(path), crate::fmt::field_name(field)); fmt_expr(out, value, depth); }
+        Stmt::IndexAssign { target, path, index, value, .. } => { w!(out, "{i}{}", crate::fmt::name(target)); fmt_place_path(out, path, depth); out.push('['); fmt_expr(out, index, depth); out.push_str("] = "); fmt_expr(out, value, depth); }
+        Stmt::FieldAssign { target, path, field, value, .. } => { w!(out, "{i}{}", crate::fmt::name(target)); fmt_place_path(out, path, depth); w!(out, ".{} = ", crate::fmt::field_name(field)); fmt_expr(out, value, depth); }
         Stmt::Guard { cond, else_, .. } => { out.push_str(&i); out.push_str("guard "); fmt_expr(out, cond, depth); out.push_str(" else "); fmt_expr(out, else_, depth); }
         Stmt::GuardLet { name, scrutinee, else_, mutable, shorthand, fail, .. } => {
             out.push_str(&i); out.push_str(if *mutable { "guard var " } else { "guard let " }); out.push_str(name.as_str());
@@ -858,6 +858,15 @@ fn fmt_dpat(out: &mut String, pat: &Pattern) {
     }
 }
 
-fn fmt_place_path(path: &[almide_base::intern::Sym]) -> String {
-    path.iter().map(|p| format!(".{}", crate::fmt::field_name(p))).collect()
+fn fmt_place_path(out: &mut String, path: &[PlaceStep], depth: usize) {
+    for step in path {
+        match step {
+            PlaceStep::Field(name) => w!(out, ".{}", crate::fmt::field_name(name)),
+            PlaceStep::Index(index) => {
+                out.push('[');
+                fmt_expr(out, index, depth);
+                out.push(']');
+            }
+        }
+    }
 }
