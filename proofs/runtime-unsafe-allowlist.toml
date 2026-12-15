@@ -25,9 +25,10 @@
 # one. The total only goes down: CI runs the gate with --base, and a total above the base
 # tree's is refused (a row may move between files, the sum may not rise) — except by an
 # owner ruling (2026-12-10): a row may carry `owner_ruling = "YYYY-MM-DD"`, and a rise
-# passes when it is exactly the lines of the rows that gained that field over the base
-# ledger (each row's count less the base row's), every such row counting what its file
-# holds. Any other rise is refused; a ruling already in the base excuses nothing new.
+# passes when it is no more than the lines of the rows that gained that field over the
+# base ledger (each row's count less the base row's), every such row counting what its
+# file holds; lines removed elsewhere only lower the rise. Any other rise is refused; a
+# ruling already in the base excuses nothing new.
 
 [[file]]
 path = "runtime/rs/src/list.rs"
