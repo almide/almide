@@ -7,6 +7,9 @@ impl Lower<'_> {
             _ => &*expr,
         };
         let IrExprKind::Lambda { params, body, .. } = &lambda.kind else { return };
+        if params.first().is_some_and(|(v, _)| self.ann.borrowed_lambda_params.contains(v)) {
+            return;
+        }
         let own: HashSet<VarId> = params.iter().map(|(v, _)| *v).collect();
         let captured: Vec<VarId> = almide_ir::free_vars::free_vars(body, &own).into_iter()
             .filter(|v| self.ref_binders.contains(v) && is_copy_scalar(&self.vt.get(*v).ty))

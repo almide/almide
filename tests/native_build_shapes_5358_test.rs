@@ -274,3 +274,23 @@ effect fn main() -> Unit = println("${m()} ${n()}")
         "4 10\n",
     );
 }
+
+#[test]
+fn filter_callback_reads_scalar_binders_of_a_borrowed_subject() {
+    prints_everywhere(
+        r#"type S = | All | Grep(String) | Lines(Int, Int) | Around(String, Int)
+fn pick(s: S) -> List[Int] = {
+  let all = [1, 2, 3, 4, 5, 6]
+  let render = (ps: List[Int]) => list.map(ps, (p) => p * 10)
+  match s {
+    All => all,
+    Grep(_) => all,
+    Lines(lo, hi) => render(list.filter(all, (p) => p >= lo and p <= hi)),
+    Around(_, c) => list.filter(all, (p) => list.any([3], (h) => p >= h - c and p <= h + c)),
+  }
+}
+effect fn main() -> Unit = println("${pick(Lines(2, 4))} ${pick(Around("x", 1))} ${list.len(pick(All))}")
+"#,
+        "[20, 30, 40] [2, 3, 4] 6\n",
+    );
+}
