@@ -400,7 +400,6 @@ fn desugar_all_try_call_access_passes(
         .or_else(|| desugar_bytes_index_calls(cur))
         .or_else(|| desugar_matrix_binops(cur))
         .or_else(|| desugar_bytes_index_assign(cur, params))
-        .or_else(|| desugar_list_slice_calls(cur))
         .or_else(|| desugar_optional_chain(cur))
         .or_else(|| desugar_guard(cur))
         .or_else(|| desugar_beta_reduce(cur))

@@ -26,14 +26,16 @@ fn lower_expr_index_access(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: O
                 } else {
                     end_expr
                 };
-                let symbol = if matches!(obj.ty, Ty::Bytes) {
-                    "almide_rt_bytes_slice"
-                } else {
-                    "almide_rt_list_slice"
+                let module = if matches!(obj.ty, Ty::Bytes) { "bytes" } else { "list" };
+                let target = CallTarget::Module {
+                    module: sym(module),
+                    func: sym("slice"),
+                    def_id: ctx.def_map.get(&sym(&format!("{module}.slice"))).copied(),
                 };
-                ctx.mk(IrExprKind::RuntimeCall {
-                    symbol: sym(symbol),
+                ctx.mk(IrExprKind::Call {
+                    target,
                     args: vec![obj, start_expr, end_final],
+                    type_args: vec![],
                 }, ty, span)
             } else {
                 let obj = lower_expr(ctx, object);
