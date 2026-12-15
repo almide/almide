@@ -139,7 +139,9 @@ jobs:
             echo "echo \$ARCHIVE" >> /tmp/pick.sh
             sh /tmp/pick.sh
           ' | tee picked.txt
-          want="almide-linux-${{ matrix.arch }}$( [ "${{ matrix.image }}" = "alpine:3.21" ] && echo -musl ).tar.gz"
+          suffix=""
+          if [ "${{ matrix.image }}" = "alpine:3.21" ]; then suffix="-musl"; fi
+          want="almide-linux-${{ matrix.arch }}${suffix}.tar.gz"
           grep -qx "$want" picked.txt || { echo "install.sh picked $(cat picked.txt), expected $want"; exit 1; }
 
   spec:
