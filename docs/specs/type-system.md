@@ -171,6 +171,8 @@ by_shape({ id: x.id }) // ok
 
 A `let` outside a function has the type it is written with. `let first = { id: 1 }` there is `{ id: Int }`; write `let first: User = { id: 1 }` to make it a `User`.
 
+A literal that no use fixes keeps the anonymous type, even when a declared type has the same fields. A record prints a type name only when its type is a declared type, so `let free = { id: 1 }` prints `{ id: 1 }`, and an anonymous record has no order: `list.sort` on it is refused until an annotation makes it a declared type that derives `Ord`.
+
 Tests: `tests/anonymous_record_test.rs` (31 refused and 55 accepted uses; the accepted ones run on both targets).
 
 ### Open Records (Row Polymorphism)
