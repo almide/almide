@@ -16,6 +16,8 @@ const ARCH: &str = "x86_64";
 #[cfg(target_arch = "aarch64")]
 const ARCH: &str = "aarch64";
 
+const LIBC: &str = if cfg!(target_env = "musl") { "-musl" } else { "" };
+
 pub fn cmd_self_update(version: Option<&str>, skip_attestation: bool) {
     let target_version = match version {
         Some(v) => {
@@ -178,14 +180,14 @@ fn fetch_latest_version() -> Result<String, String> {
 
 fn archive_name() -> String {
     if cfg!(target_os = "windows") {
-        format!("almide-{}-{}.zip", OS, ARCH)
+        format!("{}.zip", archive_stem())
     } else {
-        format!("almide-{}-{}.tar.gz", OS, ARCH)
+        format!("{}.tar.gz", archive_stem())
     }
 }
 
 fn archive_stem() -> String {
-    format!("almide-{}-{}", OS, ARCH)
+    format!("almide-{}-{}{}", OS, ARCH, LIBC)
 }
 
 fn tempdir() -> String {
@@ -399,6 +401,19 @@ fn replace_binary(new_path: &str, current_exe: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_archive_names_the_libc_the_running_binary_was_built_for() {
+        let stem = archive_stem();
+        assert_eq!(stem.ends_with("-musl"), cfg!(target_env = "musl"), "{stem}");
+        assert!(archive_name().starts_with(&stem));
+        if cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")) {
+            assert_eq!(archive_name(), "almide-linux-x86_64.tar.gz");
+        }
+        if cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "musl")) {
+            assert_eq!(archive_name(), "almide-linux-x86_64-musl.tar.gz");
+        }
+    }
 
     #[test]
     fn expected_checksum_matches_the_exact_name_only() {
