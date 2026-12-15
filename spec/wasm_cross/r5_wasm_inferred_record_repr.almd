@@ -14,7 +14,7 @@ fn main() -> Unit = {
   println("${keep(b)}")
   let c: Rec = { zeta: 7, alpha: 8, mid: 9 }
   println("${c}")
-  println("${[a]}")
+  println("${[keep(a)]}")
   let p = { y: 20, x: 10 }
   println("${at(p)}")
   let free = { zeta: 4, alpha: 5, mid: 6 }
