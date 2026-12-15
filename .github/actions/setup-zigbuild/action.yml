@@ -1,10 +1,10 @@
 name: "cargo-zigbuild"
 description: >-
   Put zig and cargo-zigbuild on PATH, each checked against its sha256 in
-  .github/pinned-downloads.txt. The Linux release archives are built by zig
-  for the musl targets and linked statically, so the binary needs no shared
-  library and starts on every distribution (#5411). x86_64 Linux runners only:
-  both Linux targets are built there.
+  .github/pinned-downloads.txt. The Linux release archives are built by zig:
+  against glibc 2.28, so they start on every glibc distribution from 2018 on,
+  and statically for musl, so the -musl archives start on Alpine (#5411).
+  x86_64 Linux runners only: every Linux target is built there.
 
 runs:
   using: "composite"

@@ -1,4 +1,4 @@
-name: Linux release binaries are static and start on any distribution (weekly)
+name: Linux release binaries start on old and musl distributions (weekly)
 
 on:
   schedule:
@@ -9,7 +9,9 @@ on:
       - .github/workflows/linux-portability.yml
       - .github/workflows/release.yml
       - .github/actions/setup-zigbuild/**
+      - scripts/check-glibc-floor.sh
       - scripts/check-static-linux.sh
+      - tools/install.sh
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,7 +31,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+        include:
+          - target: x86_64-unknown-linux-gnu
+            zig: x86_64-unknown-linux-gnu.2.28
+            glibc: "2.28"
+          - target: aarch64-unknown-linux-gnu
+            zig: aarch64-unknown-linux-gnu.2.28
+            glibc: "2.28"
+          - target: x86_64-unknown-linux-musl
+            zig: x86_64-unknown-linux-musl
+            static: true
+          - target: aarch64-unknown-linux-musl
+            zig: aarch64-unknown-linux-musl
+            static: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
@@ -50,13 +64,22 @@ jobs:
 
       - uses: ./.github/actions/setup-zigbuild
 
-      - name: Self-test the static check
-        run: bash scripts/check-static-linux.sh --selftest
+      - name: Self-test the checks
+        run: |
+          bash scripts/check-glibc-floor.sh --selftest
+          bash scripts/check-static-linux.sh --selftest
 
       - name: Build
-        run: cargo zigbuild --release --target ${{ matrix.target }}
+        run: cargo zigbuild --release --target ${{ matrix.zig }}
 
-      - name: The binaries are static
+      - name: The glibc binaries need no glibc newer than ${{ matrix.glibc }}
+        if: matrix.glibc
+        run: |
+          bash scripts/check-glibc-floor.sh target/${{ matrix.target }}/release/almide ${{ matrix.glibc }}
+          bash scripts/check-glibc-floor.sh target/${{ matrix.target }}/release/almide-verify ${{ matrix.glibc }}
+
+      - name: The musl binaries are static
+        if: matrix.static
         run: |
           bash scripts/check-static-linux.sh target/${{ matrix.target }}/release/almide
           bash scripts/check-static-linux.sh target/${{ matrix.target }}/release/almide-verify
@@ -70,47 +93,64 @@ jobs:
           retention-days: 3
 
   start:
-    name: ${{ matrix.image }} on ${{ matrix.target }}
+    name: ${{ matrix.arch }}-${{ matrix.libc }} in ${{ matrix.image }}
     needs: build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+        arch: [x86_64, aarch64]
+        libc: [gnu, musl]
         image: ["alpine:3.21", "rockylinux:8", "debian:11", "ubuntu:22.04", "debian:12"]
+        exclude:
+          - libc: gnu
+            image: "alpine:3.21"
         include:
-          - target: x86_64-unknown-linux-musl
+          - arch: x86_64
             runner: ubuntu-latest
-          - target: aarch64-unknown-linux-musl
+          - arch: aarch64
             runner: ubuntu-24.04-arm
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: almide-${{ matrix.target }}
+          name: almide-${{ matrix.arch }}-unknown-linux-${{ matrix.libc }}
           path: bin
 
       - name: almide checks and runs a program inside ${{ matrix.image }}
         run: |
           chmod +x bin/almide bin/almide-verify
           mkdir -p work
-          printf 'effect fn main() -> Unit = {\n  println("started without a shared library")\n}\n' > work/hello.almd
+          printf 'effect fn main() -> Unit = {\n  println("started")\n}\n' > work/hello.almd
           docker run --rm -v "$PWD/bin:/opt/almide:ro" -v "$PWD/work:/work" -w /work "${{ matrix.image }}" sh -euc '
             /opt/almide/almide --version
             /opt/almide/almide-verify --version
             /opt/almide/almide check hello.almd
             /opt/almide/almide run hello.almd --target wasm | tee out.txt
-            grep -qx "started without a shared library" out.txt
+            grep -qx "started" out.txt
           '
 
+      - name: install.sh picks the archive for the libc of ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/tools:/tools:ro" "${{ matrix.image }}" sh -euc '
+            sed -n "/^OS=/,/^ARCHIVE=/p" /tools/install.sh > /tmp/pick.sh
+            echo "echo \$ARCHIVE" >> /tmp/pick.sh
+            sh /tmp/pick.sh
+          ' | tee picked.txt
+          want="almide-linux-${{ matrix.arch }}$( [ "${{ matrix.image }}" = "alpine:3.21" ] && echo -musl ).tar.gz"
+          grep -qx "$want" picked.txt || { echo "install.sh picked $(cat picked.txt), expected $want"; exit 1; }
+
   spec:
-    name: The static binary passes the spec corpus on ${{ matrix.leg }}
+    name: The ${{ matrix.libc }} binary passes the spec corpus on ${{ matrix.leg }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
+        libc: [gnu, musl]
         leg: [rust, wasm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -122,7 +162,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: almide-x86_64-unknown-linux-musl
+          name: almide-x86_64-unknown-linux-${{ matrix.libc }}
           path: /tmp/almide-bin
 
       - name: Install wasmtime
@@ -158,7 +198,7 @@ jobs:
           bash scripts/check-incomplete-verification.sh test /tmp/wasm-spec.log --full
 
   speed:
-    name: Compile speed, static musl with mimalloc against glibc
+    name: Compile speed of the release binaries against a cargo build
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
@@ -173,15 +213,20 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: almide-x86_64-unknown-linux-musl
-          path: /tmp/zig-bin
+          name: almide-x86_64-unknown-linux-gnu
+          path: /tmp/gnu-bin
 
-      - name: Build the same tree for glibc with cargo, as release.yml did before #5411
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: almide-x86_64-unknown-linux-musl
+          path: /tmp/musl-bin
+
+      - name: Build the same tree with cargo, as release.yml did before #5411
         run: cargo build --release --target x86_64-unknown-linux-gnu
 
-      - name: Time both on the same programs, alternating
+      - name: Time the three on the same programs, alternating
         run: |
-          chmod +x /tmp/zig-bin/almide
+          chmod +x /tmp/gnu-bin/almide /tmp/musl-bin/almide
           cp target/x86_64-unknown-linux-gnu/release/almide /tmp/cargo-almide
           files=$(ls spec/wasm_cross/*.almd | head -60)
           round() {
@@ -194,24 +239,24 @@ jobs:
             e=$(date +%s%N)
             echo $(( (e - s) / 1000000 ))
           }
-          round /tmp/cargo-almide >/dev/null
-          round /tmp/zig-bin/almide >/dev/null
-          : > /tmp/cargo.ms; : > /tmp/zig.ms
+          for b in /tmp/cargo-almide /tmp/gnu-bin/almide /tmp/musl-bin/almide; do round "$b" >/dev/null; done
+          : > /tmp/cargo.ms; : > /tmp/gnu.ms; : > /tmp/musl.ms
           for i in 1 2 3 4 5; do
             round /tmp/cargo-almide >> /tmp/cargo.ms
-            round /tmp/zig-bin/almide >> /tmp/zig.ms
+            round /tmp/gnu-bin/almide >> /tmp/gnu.ms
+            round /tmp/musl-bin/almide >> /tmp/musl.ms
           done
           med() { sort -n "$1" | sed -n 3p; }
-          c=$(med /tmp/cargo.ms); z=$(med /tmp/zig.ms)
+          c=$(med /tmp/cargo.ms); g=$(med /tmp/gnu.ms); m=$(med /tmp/musl.ms)
+          ratio() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.3f", a / b }'; }
           {
             echo "### Compile speed: check + build --target wasm over 60 spec/wasm_cross programs, median of 5 alternating rounds"
             echo
-            echo "| binary | ms | rounds |"
-            echo "|---|---|---|"
-            echo "| glibc, cargo-linked | $c | $(paste -sd' ' /tmp/cargo.ms) |"
-            echo "| static musl, mimalloc | $z | $(paste -sd' ' /tmp/zig.ms) |"
-            echo
-            echo "musl / glibc = $(awk -v z="$z" -v c="$c" 'BEGIN { printf "%.3f", z / c }')"
+            echo "| binary | ms | / cargo | rounds |"
+            echo "|---|---|---|---|"
+            echo "| cargo build, glibc of the runner | $c | 1.000 | $(paste -sd' ' /tmp/cargo.ms) |"
+            echo "| release, glibc 2.28 (zig) | $g | $(ratio "$g" "$c") | $(paste -sd' ' /tmp/gnu.ms) |"
+            echo "| release, static musl with mimalloc | $m | $(ratio "$m" "$c") | $(paste -sd' ' /tmp/musl.ms) |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   report:
@@ -225,7 +270,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      ISSUE_TITLE: "linux-portability: a Linux release binary is no longer static or no longer starts"
+      ISSUE_TITLE: "linux-portability: a Linux release binary no longer starts on an old or musl distribution"
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       VERDICT: ${{ needs.build.result == 'success' && needs.start.result == 'success' && needs.spec.result == 'success' && 'success' || 'failure' }}
     steps:
@@ -243,7 +288,7 @@ jobs:
           {
             echo "linux-portability.yml failed at \`${GITHUB_SHA::9}\` ($GITHUB_EVENT_NAME): $RUN_URL"
             echo
-            echo "A Linux binary built as release.yml builds it loads a shared library, or did not start, check or run a program in one of the distributions, or failed the spec corpus (#5411)."
+            echo "A Linux binary built as release.yml builds it needs a glibc newer than 2.28 or is not static, did not start, check or run a program in one of the distributions, failed the spec corpus, or install.sh picked the wrong archive (#5411)."
           } > /tmp/body.md
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body-file /tmp/body.md

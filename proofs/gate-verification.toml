@@ -1639,6 +1639,16 @@ varies = "#2163 (2026-09-21): the twin parity test read this twin DIVERGED from 
 blind = "UNMAPPED"
 
 [[gate]]
+path = "scripts/check-glibc-floor.sh"
+reads = "scalar"
+wired_by = ".github/workflows/release.yml, .github/workflows/linux-portability.yml"
+class = "NEGATIVE_TESTED"
+evidence = "#5411 landing (2026-12-15): run against the released almide 0.71.2 linux-x86_64 binary on Ubuntu 24.04 it exited 1 (needs glibc 2.39, floor 2.28), and against the static nautra 0.7.0 binary it exited 0; its --selftest, run first in every linux-portability.yml build job, refuses 2.39 and 2.29 under a 2.28 floor and accepts 2.28 and a binary with no glibc symbol, exiting 1 when a verdict comes out the other way"
+measures = "the newest GLIBC_ version a Linux binary's dynamic symbol versions refer to (readelf --version-info), against a floor"
+varies = "2026-12-15: almide 0.71.2 read 2.39 (built on ubuntu-latest, 24.04); nautra 0.7.0 read none (statically linked)"
+blind = "a binary that needs a newer glibc only through dlopen, or a newer kernel or other shared library than the old distributions carry -> .github/workflows/linux-portability.yml (runs the binary itself in rockylinux:8, debian:11, ubuntu:22.04 and debian:12)"
+
+[[gate]]
 path = "scripts/check-static-linux.sh"
 reads = "scalar"
 wired_by = ".github/workflows/release.yml, .github/workflows/linux-portability.yml"
@@ -1828,6 +1838,10 @@ reason = "the CI slice's selection library (sourced by the sliced gates and the 
 [[not_a_gate]]
 path = "scripts/lib/incomplete-verification.sh"
 reason = "the C-462 ledger reader (sourced by scripts/check-memory-traps.sh, scripts/check-js-host.sh, scripts/check-wasm-runtime-ratio.sh and the cross-target per-file loop): it prints --allow-incomplete-verification for a (route, file) proofs/incomplete-verification.toml lists and judges nothing — the compiler refuses an unlisted INCOMPLETE program, and scripts/check-incomplete-verification.sh judges a directory run's log"
+
+[[not_a_gate]]
+path = "tools/install.sh"
+reason = "the installer users run; linux-portability.yml reads its platform block to see which archive it would pick in each distribution, and the verdict is that step's comparison with the expected name, not the installer's exit"
 
 [[not_a_gate]]
 path = "scripts/lib/wasm-skip.sh"
