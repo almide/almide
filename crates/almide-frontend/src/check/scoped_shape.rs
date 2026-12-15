@@ -264,8 +264,9 @@ fn stmt_children(e: &ast::Expr) -> &[ast::Stmt] {
 fn stmt_exprs(s: &ast::Stmt) -> Vec<&ast::Expr> {
     match s {
         ast::Stmt::Let { value, .. } | ast::Stmt::Var { value, .. } | ast::Stmt::LetDestructure { value, .. }
-        | ast::Stmt::Assign { value, .. } | ast::Stmt::FieldAssign { value, .. } | ast::Stmt::Expr { expr: value, .. } => vec![value],
-        ast::Stmt::IndexAssign { index, value, .. } => vec![index, value],
+        | ast::Stmt::Assign { value, .. } | ast::Stmt::Expr { expr: value, .. } => vec![value],
+        ast::Stmt::FieldAssign { path, value, .. } => path.iter().filter_map(ast::PlaceStep::index).chain([value]).collect(),
+        ast::Stmt::IndexAssign { path, index, value, .. } => path.iter().filter_map(ast::PlaceStep::index).chain([&**index, value]).collect(),
         ast::Stmt::Guard { cond, else_, .. } => vec![cond, else_],
         ast::Stmt::GuardLet { scrutinee, else_, .. } => vec![scrutinee, else_],
         ast::Stmt::Comment { .. } | ast::Stmt::Error { .. } => Vec::new(),

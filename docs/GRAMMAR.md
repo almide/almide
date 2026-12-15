@@ -96,10 +96,10 @@ var_stmt    = "var" IDENT (":" type)? "=" expr
             | "var" "(" tuple_pat ")" "=" expr             (* the let patterns; every bound name is a var *)
             | "var" "{" IDENT ("," IDENT)* ","? "}" "=" expr
 tuple_pat   = (IDENT | "_" | "(" tuple_pat ("," tuple_pat)* ")") ("," tuple_pat)*
-assign      = IDENT ("." name)* ("[" expr "]")? "=" expr (":" type)?
-            (* targets: `x = v`, `s.f = v`, `o.inner.xs = v`, `xs[i] = v`, `o.m[k] = v`.
-               An index can only be the LAST step: `ps[0].n = v` is refused at the
-               target with the read-modify-store rewrite. The value's trailing
+assign      = IDENT ("." name | "[" expr "]")* "=" expr (":" type)?
+            (* targets: `x = v`, `s.f = v`, `o.inner.xs = v`, `xs[i] = v`, `o.m[k] = v`,
+               `g[i][j] = v`, `ps[i].n = v`, `o.ps[i].tags[j] = v`.
+               An index before the last step names a List element (E127). The value's trailing
                ascription (`s.xs = []: List[Int]`) is optional — the target's own
                type already fixes an empty literal. *)
 guard_stmt  = "guard" expr "else" expr
