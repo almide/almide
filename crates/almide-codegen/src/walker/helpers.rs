@@ -104,27 +104,6 @@ pub fn erase_named_typevars(ty: Ty) -> Ty {
     }
 }
 
-/// Replace every Fn type (at any depth) with Ty::Unknown (rendered as `_`).
-///
-/// Rust forbids `impl Trait` in the type of a variable binding (E0562), so a
-/// `let`/`var` whose type *contains* a closure type — e.g. a tuple element
-/// `(impl Fn() -> () + Clone, i64)`, a map value `HashMap<String, impl Fn..>`,
-/// or a record field — cannot be written literally. Erasing the Fn subtree to
-/// `_` lets Rust infer the concrete (unnameable) closure type from the RHS,
-/// while preserving the surrounding container shape (`(_, i64)`,
-/// `HashMap<String, _>`). The closure value itself is emitted unchanged and is
-/// `Clone` (captures are `Rc`/`Copy` clones), so later `g.clone()()` call sites
-/// keep working.
-///
-/// A top-level Fn is already mapped to `Ty::Unknown` by the binding code before
-/// this runs, so this only rewrites Fn types nested inside containers.
-pub fn erase_fn_types(ty: Ty) -> Ty {
-    match &ty {
-        Ty::Fn { .. } => Ty::Unknown,
-        _ => ty.map_children(&|child| erase_fn_types(child.clone())),
-    }
-}
-
 /// Indent each non-empty line by the given number of spaces.
 pub fn indent_lines(s: &str, spaces: usize) -> String {
     let prefix = " ".repeat(spaces);
@@ -132,6 +111,45 @@ pub fn indent_lines(s: &str, spaces: usize) -> String {
         .map(|line| if line.is_empty() { String::new() } else { format!("{}{}", prefix, line) })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub(crate) fn paren_head(s: String) -> String {
+    if head_has_struct_literal(&s) { format!("({s})") } else { s }
+}
+
+fn head_has_struct_literal(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' { i += 1; }
+                    i += 1;
+                }
+            }
+            b'\'' if i + 2 < b.len() && b[i + 2] == b'\'' => i += 2,
+            b'\'' if i + 3 < b.len() && b[i + 1] == b'\\' && b[i + 3] == b'\'' => i += 3,
+            b'(' | b'[' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'{' => {
+                if depth == 0 {
+                    let prev = s[..i].trim_end();
+                    let word: String = prev.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<Vec<_>>().into_iter().rev().collect();
+                    let ends_path = prev.ends_with('>') || !word.is_empty();
+                    if ends_path && !matches!(word.as_str(), "else" | "loop" | "unsafe" | "move" | "async" | "const") {
+                        return true;
+                    }
+                }
+                depth += 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Render the body of an expression as flat lines (unwrapping Block if present).

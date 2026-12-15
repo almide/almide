@@ -62,7 +62,7 @@ fn render_expr_var(ctx: &RenderContext, expr: &IrExpr) -> String {
 
 fn render_expr_if(ctx: &RenderContext, expr: &IrExpr) -> String {
     let IrExprKind::If { cond, then, else_ } = &expr.kind else { unreachable!() };
-    let cond_s = render_expr(ctx, cond);
+    let cond_s = super::helpers::paren_head(render_expr(ctx, cond));
     let then_content = render_body_content(ctx, then);
     let else_content = render_body_content(ctx, else_);
 

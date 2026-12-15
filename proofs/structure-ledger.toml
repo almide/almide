@@ -6,7 +6,7 @@
 #   orphan-fn    a function nothing names (value = lines)
 # Gated by tools/almide-gates structure: a count may not grow and a named row
 # may not be added. A shrink passes; take it up with --update.
-# pub-unused 728, split-file 95, orphan-file 3 (1231 lines), orphan-fn 12 (226 lines)
+# pub-unused 727, split-file 95, orphan-file 3 (1231 lines), orphan-fn 12 (226 lines)
 [[row]]
 kind  = "orphan-file"
 key   = "crates/almide-codegen/src/generated/matrix_desugar_gen.rs"
@@ -78,7 +78,7 @@ value = 21
 [[row]]
 kind  = "pub-unused"
 key   = "almide-codegen"
-value = 128
+value = 127
 [[row]]
 kind  = "pub-unused"
 key   = "almide-corpus"

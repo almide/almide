@@ -483,7 +483,7 @@ pub(crate) fn set_moving_args(
                 let inout = crate::native_inout::field_moves_out(func, at, base, take.trim_start_matches("std::mem::take(&mut ").trim_end_matches(')'));
                 let ok = payload_carrier(tys.get(&base).copied())
                     && (inout || carrier_dies_after_reading(func, at, base, borrow_arms, true))
-                    && reads.iter().all(|r| dying_after(func, at, *r, borrow_arms));
+                    && reads.iter().all(|r| dying_after(func, at, *r, borrow_arms) && !view_read_after(func, at, *r, tys));
                 ok.then(|| (v, payload_move(func, at, base, tys.get(&base).copied(), take)))
             })
             .collect(),
@@ -491,6 +491,22 @@ pub(crate) fn set_moving_args(
     };
     TAKEN_ARGS.with(|m| *m.borrow_mut() = taken);
     MOVING.with(|m| *m.borrow_mut() = moving);
+}
+
+fn view_read_after(func: &MirFunction, at: usize, src: ValueId, tys: &std::collections::BTreeMap<ValueId, NTy>) -> bool {
+    let view = |d: &ValueId| matches!(tys.get(d), Some(NTy::StrRef | NTy::VecRef | NTy::VecStrRef | NTy::RecRef(_)));
+    let mut derived = std::collections::BTreeSet::from([src]);
+    for op in &func.ops {
+        let into = match op {
+            Op::Prim { kind: crate::PrimKind::Handle | crate::PrimKind::ElemAddr, dst: Some(d), args } => args.first().filter(|a| derived.contains(a)).map(|_| *d),
+            Op::Prim { kind: crate::PrimKind::LoadHandle, dst: Some(d), args } => args.first().filter(|a| derived.contains(a) && view(d)).map(|_| *d),
+            Op::IntBinOp { dst, op: crate::IntOp::Add, a, b } => (derived.contains(a) || derived.contains(b)).then_some(*dst),
+            Op::Dup { dst, src: s } => derived.contains(s).then_some(*dst),
+            _ => None,
+        };
+        derived.extend(into);
+    }
+    derived.into_iter().filter(|d| *d != src && view(d)).any(|d| crate::mir_liveness::bound_read_after(func, at, d))
 }
 
 pub(crate) fn result_param_dies(func: &MirFunction, at: usize, base: ValueId) -> bool {

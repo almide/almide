@@ -49,34 +49,38 @@ impl Emitter<'_> {
         }
     }
 
-    pub(crate) fn emit_read_field_bytes_cow(&mut self, b: &IrExpr) -> Result<bool, EmitError> {
+    fn field_bytes_slot(&self, b: &IrExpr) -> Option<(VarId, u32, SliceTy, bool, u32)> {
         let IrExprKind::Member { object, field } = &b.kind else {
-            return Ok(false);
+            return None;
         };
         let IrExprKind::Var { id } = &object.kind else {
-            return Ok(false);
+            return None;
         };
-        let Some((idx, rty, global)) = self.mut_var(id) else {
-            return Ok(false);
-        };
+        let (idx, rty, global) = self.mut_var(id)?;
         let SliceTy::Named(ti) = rty else {
-            return Ok(false);
+            return None;
         };
-        let off = {
-            let crate::types_table::NamedDef::Record(r) = self.types.def(ti) else {
-                return Ok(false);
-            };
-            match r.fields.iter().find(|f| f.name == field.as_str()) {
-                Some(fi) if fi.ty == BYTES => fi.offset,
-                _ => return Ok(false),
-            }
+        let crate::types_table::NamedDef::Record(r) = self.types.def(ti) else {
+            return None;
+        };
+        r.fields.iter().find(|f| f.name == field.as_str() && f.ty == BYTES).map(|fi| (*id, idx, rty, global, fi.offset))
+    }
+
+    fn own_field_record(&mut self, id: VarId, idx: u32, rty: SliceTy, global: bool, rcow: u32) -> Result<u32, EmitError> {
+        let hr = self.hold_i32()?;
+        self.emit_read_mut_var(&id, idx, rty, global);
+        self.f.instructions().call(rcow).local_tee(hr);
+        self.emit_store_mut_var(id, idx, rty, global)?;
+        self.witness_mut_rebind(id, global);
+        Ok(hr)
+    }
+
+    pub(crate) fn emit_read_field_bytes_cow(&mut self, b: &IrExpr) -> Result<bool, EmitError> {
+        let Some((id, idx, rty, global, off)) = self.field_bytes_slot(b) else {
+            return Ok(false);
         };
         let (rcow, bcow) = (self.cow_fn_of(rty), self.cow_fn_of(BYTES));
-        let hr = self.hold_i32()?;
-        self.emit_read_mut_var(id, idx, rty, global);
-        self.f.instructions().call(rcow).local_tee(hr);
-        self.emit_store_mut_var(*id, idx, rty, global)?;
-        self.witness_mut_rebind(*id, global);
+        let hr = self.own_field_record(id, idx, rty, global, rcow)?;
         let scr = self.scr_i32_local;
         {
             let mut i = self.f.instructions();
@@ -86,6 +90,56 @@ impl Emitter<'_> {
         self.store_ty_slot(BYTES, off);
         self.f.instructions().local_get(scr);
         self.release_i32();
+        Ok(true)
+    }
+
+    fn field_bytes_path(&self, b: &IrExpr) -> Option<(VarId, u32, SliceTy, bool, Vec<(SliceTy, u32)>, u32)> {
+        let (id, path) = crate::list_mut::record_field_receiver(b)?;
+        let (idx, rty, global) = self.mut_var(&id)?;
+        let (leaf, inner) = path.split_last()?;
+        let mut cur = rty;
+        let mut steps = Vec::with_capacity(inner.len());
+        for field in inner {
+            let (fty, off) = self.record_field_slot(cur, field).ok()?;
+            steps.push((fty, off));
+            cur = fty;
+        }
+        let (fty, off) = self.record_field_slot(cur, leaf).ok()?;
+        (fty == BYTES).then_some((id, idx, rty, global, steps, off))
+    }
+
+    pub(crate) fn emit_push_field_bytes(&mut self, b: &IrExpr, v: &IrExpr) -> Result<bool, EmitError> {
+        let Some((id, idx, rty, global, steps, off)) = self.field_bytes_path(b) else {
+            return Ok(false);
+        };
+        self.lower_arg(v, Some(INT), ArgMode::Borrow)?;
+        let hv = self.hold_i64()?;
+        self.f.instructions().local_set(hv);
+        let rcow = self.cow_fn_of(rty);
+        let cows: Vec<(u32, u32)> = steps.iter().map(|&(fty, o)| (self.cow_fn_of(fty), o)).collect();
+        let bcow = self.cow_fn_of(BYTES);
+        let hr = self.own_field_record(id, idx, rty, global, rcow)?;
+        let mut parent = hr;
+        for &(cow, o) in &cows {
+            let h = self.hold_i32()?;
+            let mut i = self.f.instructions();
+            i.local_get(parent);
+            i.local_get(parent).i32_load(slot_memarg(o)).call(cow).local_tee(h);
+            i.i32_store(slot_memarg(o));
+            parent = h;
+        }
+        {
+            let mut i = self.f.instructions();
+            i.local_get(parent);
+            i.local_get(parent).i32_load(slot_memarg(off)).call(bcow);
+            i.local_get(hv).call(F_BYTES_PUSH);
+        }
+        self.store_ty_slot(BYTES, off);
+        for _ in &cows {
+            self.release_i32();
+        }
+        self.release_i32();
+        self.release_i64();
         Ok(true)
     }
 

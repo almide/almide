@@ -11,6 +11,8 @@ use super::pass::{NanoPass, PassResult, Target};
 mod take;
 #[path = "pass_borrow_lowering_match.rs"]
 mod ref_mut_match;
+#[path = "pass_borrow_lowering_capture.rs"]
+mod capture;
 
 #[derive(Debug)]
 pub struct BorrowLoweringPass;
@@ -37,14 +39,14 @@ impl NanoPass for BorrowLoweringPass {
                 None => f.name,
             })
             .collect();
-        let IrProgram { functions, modules, codegen_annotations, .. } = &mut program;
+        let IrProgram { functions, modules, codegen_annotations, var_table, .. } = &mut program;
         let module_fns = modules.iter_mut().flat_map(|m| m.functions.iter_mut());
         for func in functions.iter_mut().chain(module_fns) {
             for p in &func.params {
                 param_borrows.insert(p.var, p.borrow);
             }
             let matched_by_reference = ref_mut_match::params_matched_by_reference(func, codegen_annotations);
-            let mut lower = Lower { params: &func.params, ann: codegen_annotations, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference };
+            let mut lower = Lower { params: &func.params, ann: codegen_annotations, vt: var_table, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference };
             lower.visit_expr_mut(&mut func.body);
             lower.own_consumed_ref_mut(body_tail(&mut func.body));
             ref_binders.extend(lower.ref_binders);
@@ -52,7 +54,7 @@ impl NanoPass for BorrowLoweringPass {
         let top_lets = program.top_lets.iter_mut()
             .chain(program.modules.iter_mut().flat_map(|m| m.top_lets.iter_mut()));
         for tl in top_lets {
-            let mut lower = Lower { params: &[], ann: &program.codegen_annotations, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference: HashSet::new() };
+            let mut lower = Lower { params: &[], ann: &program.codegen_annotations, vt: &mut program.var_table, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference: HashSet::new() };
             lower.visit_expr_mut(&mut tl.value);
             ref_binders.extend(lower.ref_binders);
         }
@@ -89,6 +91,7 @@ impl almide_ir::visit::IrVisitor for GuardReads {
 struct Lower<'a> {
     params: &'a [IrParam],
     ann: &'a CodegenAnnotations,
+    vt: &'a mut VarTable,
     ir_fns: &'a HashSet<Sym>,
     counting_binders: HashSet<VarId>,
     ref_binders: HashSet<VarId>,
@@ -581,6 +584,7 @@ impl IrMutVisitor for Lower<'_> {
                 self.ref_binders.extend(bound);
             }
         }
+        self.copy_out_ref_captures(expr);
         walk_expr_mut(self, expr);
         match &expr.kind {
             IrExprKind::Var { .. } => self.lower_scalar_ref_read(expr),
