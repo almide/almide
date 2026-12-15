@@ -31,7 +31,7 @@ The decision replaces the charter's decision E (gates and a human approval for a
 
 ### D2. The log is checkable by anyone, in Go's shape
 
-The log is a Merkle tree with the hashing of RFC 6962, served as Go serves it: `/latest`, `/lookup/<key>@<tag>`, and tiles. The signed tree head is a note signed by the log's key. The compiler carries the verifier key and the log's name, checks the inclusion proof of every line it reads, keeps the last tree head it saw in its cache, and refuses a tree head that is not consistent with it.
+The log is a Merkle tree with the hashing of RFC 6962, served as Go serves it: `/latest`, `/lookup/<key>@<tag>`, and tiles. The signed tree head is a note signed by the log's two keys, one Ed25519 and one ML-DSA-44, as sum.golang.org signs its own and as the go command requires both since Go 1.28. The compiler carries both verifier keys and the log's name, refuses a tree head that lacks either signature, checks the inclusion proof of every line it reads, keeps the last tree head it saw in its cache, and refuses a tree head that is not consistent with it.
 
 Each release of the compiler also carries the tree head current at its build. A compiler on its first run then checks consistency from that point, not from nothing.
 
@@ -68,7 +68,7 @@ As in Go, a new tag published from a repository that someone took over is record
 
 - The charter's decision D moves from "when there are ten external packages" to now, by the owner's call, and decision E is replaced by D1.
 - A package outside the organization gets the same check as one inside it, from its first fetch.
-- The project runs one service and holds one signing key. Its cost is a domain and one small VM; the reading side is within a free tier.
+- The project runs one service and holds one pair of signing keys. Its cost is a domain and one small VM; the reading side is within a free tier.
 - A first fetch of a new dependency needs the network to the log, as it already needs the network to the host.
 
 ## Controls
