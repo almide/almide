@@ -58,6 +58,8 @@ pub mod media_grant;
 pub mod trust;
 pub mod git_source;
 pub mod package_tree;
+#[cfg(any(unix, windows))]
+pub mod sumlog;
 pub mod fetch;
 pub mod resolve;
 pub mod source_overlay;
