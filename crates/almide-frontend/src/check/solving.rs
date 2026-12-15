@@ -7,7 +7,9 @@ impl Checker {
     pub(super) fn solve_constraints(&mut self) {
         let constraints = std::mem::take(&mut self.constraints);
         self.errored_slots.clear();
+        let outside = self.letters.clone();
         for c in &constraints {
+            self.letters = c.letters.clone();
             if !self.unify_infer(&c.expected, &c.actual) {
                 self.note_errored_slots(c);
                 self.report_constraint_mismatch(c);
@@ -16,6 +18,7 @@ impl Checker {
                 self.report_type_budget_at(c.span, None);
             }
         }
+        self.letters = outside;
         self.join_operands_found_late();
         self.apply_lambda_channel_defaults();
         for (slot, declared) in std::mem::take(&mut self.result_slot_defaults) {
@@ -367,6 +370,7 @@ impl Checker {
 
     fn unify_structural(&mut self, a: &Ty, b: &Ty) -> bool {
         if *a == Ty::Unknown || *b == Ty::Unknown { return true; }
+        if let Some(out) = self.unify_type_parameter(a, b) { return out; }
         if let Some(out) = self.unify_composite(a, b) { return out; }
         if let Some(out) = self.unify_record_like(a, b) { return out; }
         if let Some(out) = self.unify_nominal(a, b) { return out; }
@@ -375,6 +379,26 @@ impl Checker {
             return same_number_type(a, b);
         }
         a.compatible(b)
+    }
+
+    fn unify_type_parameter(&self, expected: &Ty, actual: &Ty) -> Option<bool> {
+        let scoped = |t: &Ty| match t {
+            Ty::TypeVar(n) => self.letters.get(n),
+            _ => None,
+        };
+        if *expected == Ty::Never || *actual == Ty::Never {
+            return None;
+        }
+        let open = |t: &Ty| matches!(t, Ty::TypeVar(n) if !self.letters.contains_key(n));
+        match (scoped(expected), scoped(actual)) {
+            (None, None) => None,
+            _ if open(expected) || open(actual) => None,
+            (None, Some(Some(shape))) => {
+                let view = self.env.resolve_named(expected);
+                Some(matches!(view, Ty::OpenRecord { .. }) && view.compatible(shape))
+            }
+            _ => Some(false),
+        }
     }
 
     fn unify_composite(&mut self, a: &Ty, b: &Ty) -> Option<bool> {

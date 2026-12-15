@@ -1,4 +1,62 @@
 impl Checker {
+    fn validate_ctor_patterns(&mut self) {
+        for site in std::mem::take(&mut self.deferred_ctor_patterns) {
+            let matched = resolve_ty(&site.matched, &self.uf);
+            let known = self.env.resolve_named(&matched);
+            let scalar_or_shape = self.is_known_non_carrier(&matched)
+                || matches!(&known, Ty::TypeVar(n) if !n.as_str().starts_with('?'));
+            if !scalar_or_shape {
+                continue;
+            }
+            let bare = site.name.as_str().rsplit_once('.').map_or(site.name, |(_, b)| sym(b));
+            let owners = self.env.ctor_candidate_types(&bare);
+            let hint = match owners.first() {
+                Some(owner) => format!("`{}` is a case of `{}`, and the value is {}", site.name, owner, matched.display()),
+                None => format!("no type declares a case named `{}`. Write a lowercase name to bind the value, or `_` to match anything", site.name),
+            };
+            let mut diag = err(
+                format!("pattern `{}` is not a case of `{}`", site.shown, matched.display()),
+                hint,
+                "match pattern".to_string(),
+            ).with_code("E048");
+            if let Some(s) = site.span {
+                diag.file = self.source_file.clone();
+                diag.line = Some(s.line);
+                diag.col = Some(s.col);
+                if s.end_col > s.col { diag.end_col = Some(s.end_col); }
+            }
+            self.diagnostics.push(diag);
+        }
+    }
+
+    fn validate_key_instantiations(&mut self) {
+        propagate_reqs(&self.generic_calls, &mut self.key_reqs);
+        let mut found = Vec::new();
+        for call in &self.generic_calls {
+            for req in self.key_reqs.get(&call.callee).into_iter().flatten() {
+                let key = crate::types::substitute(&req.ty, &call.bindings);
+                if !mentions_rigid_generic(&key) && !mentions_unresolved(&key) && !self.env.is_hash(&key) {
+                    found.push((call.site.clone(), key));
+                }
+            }
+        }
+        for (site, key) in found {
+            let at = site.span.map_or((0, 0), |s| (s.line, s.col));
+            if !self.operand_reported.insert((site.file.clone(), at.0, at.1, sym("map key"))) {
+                continue;
+            }
+            let name = Self::type_display_name(&key);
+            let mut diag = Self::unhashable_key_diag(&self.env, &key, &name, "map key");
+            diag.message = format!("{}: {} uses its type parameter as a key", diag.message, site.label);
+            diag.file = site.file.clone();
+            if let Some(s) = site.span {
+                diag.line = Some(s.line);
+                diag.col = Some(s.col);
+            }
+            self.diagnostics.push(diag);
+        }
+    }
+
     fn validate_literal_patterns(&mut self) {
         for site in std::mem::take(&mut self.deferred_literal_patterns) {
             let matched = resolve_ty(&site.matched, &self.uf);
@@ -312,8 +370,12 @@ impl Checker {
         use std::collections::HashSet;
         let mut reported: HashSet<String> = HashSet::new();
         let checks = std::mem::take(&mut self.deferred_map_key_checks);
-        for (key_ty, span) in checks {
+        for (key_ty, span, in_fn) in checks {
             let resolved = resolve_ty(&key_ty, &self.uf);
+            if let Some(owner) = in_fn && mentions_rigid_generic(&resolved) {
+                let origin = InterpLoc { file: self.source_file.clone(), span, label: format!("`{}`", owner.as_str()) };
+                self.key_reqs.entry(owner).or_default().push(InterpReq { ty: resolved.clone(), origin, via: Vec::new() });
+            }
             if !self.env.is_hash(&resolved) {
                 let ty_name = Self::type_display_name(&resolved);
                 reported.insert(ty_name.clone());

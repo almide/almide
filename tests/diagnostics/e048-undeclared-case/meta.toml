@@ -1,0 +1,3 @@
+expects_code = "E048"
+expects_error = "pattern `Zero` is not a case of `Int`"
+hint_substring = "no type declares a case named `Zero`"

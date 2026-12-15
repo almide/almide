@@ -231,7 +231,8 @@ pub struct Checker {
     pub(crate) deferred_field_accesses: Vec<(Ty, almide_base::intern::Sym, Ty, Option<crate::ast::Span>)>,
     /// Map literal key types to validate after constraint solving.
     /// Each entry: (key_type, span) — checked via `is_hash()` once types are resolved.
-    pub(crate) deferred_map_key_checks: Vec<(Ty, Option<crate::ast::Span>)>,
+    pub(crate) deferred_map_key_checks: Vec<(Ty, Option<crate::ast::Span>, Option<Sym>)>,
+    pub(crate) key_reqs: std::collections::HashMap<Sym, Vec<InterpReq>>,
     /// Every interpolation segment, awaiting the post-solve string-form
     /// checks (`interp_string_form.rs`): the E089 "no defined string form"
     /// rejection (Bytes, Unit, Matrix, a raw pointer, a function value or a
@@ -250,6 +251,7 @@ pub struct Checker {
     /// under (`{module}.{name}` inside a module, bare in the entry), and its
     /// generic parameter names. `None` outside a fn body.
     pub(crate) current_fn: Option<(Sym, Vec<Sym>)>,
+    pub(crate) letters: types::ScopedLetters,
     /// #3250, checker-wide: the resolved call graph and extern set the
     /// `@pure` check (E092) closes over.
     pub(crate) purity: pure_attr::PurityFacts,
@@ -336,6 +338,7 @@ pub struct Checker {
     pub(crate) deferred_int_overflow_checks: Vec<IntOverflowSite>,
     pub(crate) deferred_float_overflow_checks: Vec<FloatOverflowSite>,
     pub(crate) deferred_literal_patterns: Vec<LiteralPatternSite>,
+    pub(crate) deferred_ctor_patterns: Vec<CtorPatternSite>,
     /// Un-annotated value bindings / discarded expression statements whose
     /// inferred type must be fully decidable. Each entry carries the binding's
     /// value `Ty` (with inference vars intact), an optional binding name (for the
@@ -466,6 +469,14 @@ pub(crate) struct FloatOverflowSite {
     /// Float32 context lives on the binding and must be pinned here (the same
     /// reason `IntOverflowSite` carries it).
     pub context_ty: Option<Ty>,
+    pub span: Option<crate::ast::Span>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CtorPatternSite {
+    pub name: Sym,
+    pub shown: String,
+    pub matched: Ty,
     pub span: Option<crate::ast::Span>,
 }
 
@@ -647,6 +658,9 @@ impl Checker {
             deferred_result_interp_checks: Vec::new(),
             deferred_generic_calls: Vec::new(),
             current_fn: None,
+            letters: Default::default(),
+            key_reqs: std::collections::HashMap::new(),
+            deferred_ctor_patterns: Vec::new(),
             purity: Default::default(),
             interp_reqs: std::collections::HashMap::new(),
             generic_calls: Vec::new(),
@@ -853,6 +867,7 @@ impl Checker {
             expected, actual, context: ctx,
             span: self.current_span,
             fix_hint,
+            letters: self.letters.clone(),
         });
     }
 

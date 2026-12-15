@@ -495,7 +495,11 @@ impl Checker {
                     let in_fn = self.generic_fn_key();
                     self.deferred_eq_checks.push(super::EqSite { ty: binding.clone(), span, what: format!("{qualified}()"), in_fn, generic_compare: true });
                 }
-                Cap::Eq => {}
+                Cap::Eq => {
+                    if let Some(in_fn) = self.generic_fn_key() {
+                        self.deferred_map_key_checks.push((binding.clone(), span, Some(in_fn)));
+                    }
+                }
                 Cap::Ord => self.deferred_ord_elem_checks.push((binding.clone(), span, qualified.to_string())),
             }
         }
@@ -1093,15 +1097,9 @@ impl Checker {
     }
 
     pub(crate) fn instantiate_type_generics(&mut self, type_name: &str) -> Vec<Ty> {
-        if let Some(ty_def) = self.env.types.get(&sym(type_name)).cloned() {
-            let mut type_vars = Vec::new();
-            crate::types::TypeEnv::collect_typevars(&ty_def, &mut type_vars);
-            type_vars.iter().map(|_| {
-                self.fresh_var()
-            }).collect()
-        } else {
-            vec![]
-        }
+        let Some(def) = self.env.types.get(&sym(type_name)) else { return Vec::new() };
+        let count = self.env.type_parameters(sym(type_name), def).len();
+        (0..count).map(|_| self.fresh_var()).collect()
     }
 
     pub(crate) fn instantiate_ctor_case(&mut self, type_key: &str) -> (Vec<Ty>, HashMap<Sym, Ty>) {
@@ -1109,12 +1107,8 @@ impl Checker {
         if generic_args.is_empty() {
             return (generic_args, HashMap::new());
         }
-        let subst = self.env.types.get(&sym(type_key)).cloned().map(|ty_def| {
-            let mut type_var_names = Vec::new();
-            crate::types::TypeEnv::collect_typevars(&ty_def, &mut type_var_names);
-            type_var_names.iter().zip(generic_args.iter())
-                .map(|(tv, fresh)| (*tv, fresh.clone()))
-                .collect()
+        let subst = self.env.types.get(&sym(type_key)).map(|def| {
+            self.env.type_parameters(sym(type_key), def).into_iter().zip(generic_args.iter().cloned()).collect()
         }).unwrap_or_default();
         (generic_args, subst)
     }
@@ -1130,7 +1124,11 @@ impl Checker {
         self.check_constructor_args(name, case, arg_tys);
         let (generic_args, subst) = self.instantiate_ctor_case(type_key);
         for (aty, ety) in arg_tys.iter().zip(Self::ctor_tuple_payload(case, &subst).iter()) {
-            self.unify_infer(aty, ety);
+            if self.letters.is_empty() {
+                self.unify_infer(aty, ety);
+            } else {
+                self.constrain(ety.clone(), aty.clone(), format!("constructor {}()", name));
+            }
         }
         Ty::Named(result_name, generic_args.into())
     }

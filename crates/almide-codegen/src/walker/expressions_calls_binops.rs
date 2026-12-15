@@ -479,8 +479,9 @@ fn render_enum_constructor(ctx: &RenderContext, ctor_name: &str, enum_name: &str
     let boxed_args: Vec<String> = args.iter().enumerate().map(|(i, a)| {
         let rendered = render_expr(ctx, a);
         let needs_box = ctx.ann.recursive_enums.contains(enum_name)
-            && (ty_contains_name(&a.ty, enum_name)
-                || ctx.ann.boxed_case_fields.contains(&(enum_name.to_string(), ctor_name.to_string(), format!("{}", i))));
+            && (ctx.ann.boxed_case_fields.contains(&(enum_name.to_string(), ctor_name.to_string(), format!("{}", i)))
+                || (ty_contains_name(&a.ty, enum_name)
+                    && !ctx.ann.boxed_case_fields.iter().any(|(declared, _, _)| declared == enum_name)));
         let is_rc_cow_var = matches!(&a.kind, IrExprKind::Var { id } if ctx.ann.is_rc_cow(id));
         let rendered = if is_rc_cow_var {
             format!("{}.into_inner()", rendered)

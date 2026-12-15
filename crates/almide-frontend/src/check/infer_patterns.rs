@@ -78,9 +78,14 @@ impl Checker {
             _ => vec![],
         };
         self.reject_foreign_ctor_case(name, bare_name, &resolved);
+        self.defer_ctor_pattern(*name, format!("{}{}", name, if args.is_empty() { "" } else { "(..)" }), ty);
         for (i, arg) in args.iter().enumerate() {
             self.bind_pattern(arg, payload_tys.get(i).unwrap_or(&Ty::Unknown));
         }
+    }
+
+    fn defer_ctor_pattern(&mut self, name: Sym, shown: String, ty: &Ty) {
+        self.deferred_ctor_patterns.push(super::CtorPatternSite { name, shown, matched: ty.clone(), span: self.current_span });
     }
 
     fn reject_foreign_ctor_case(&mut self, name: &Sym, bare_name: Sym, resolved: &Ty) {
@@ -133,6 +138,7 @@ impl Checker {
             }
             _ => {
                 self.reject_stdlib_shadow_pattern(&format!("{} {{ .. }}", name), &resolved);
+                self.defer_ctor_pattern(*name, format!("{name} {{ .. }}"), ty);
                 vec![]
             }
         };
@@ -213,7 +219,7 @@ impl Checker {
         self.reject_ctor_pattern_on_non_carrier(ctor.spelling(), ctor.wants(), resolved);
     }
 
-    fn is_known_non_carrier(&self, resolved: &Ty) -> bool {
+    pub(super) fn is_known_non_carrier(&self, resolved: &Ty) -> bool {
         let named = self.env.resolve_named(resolved);
         match &named {
             Ty::Applied(TypeConstructorId::Option | TypeConstructorId::Result, _) => false,

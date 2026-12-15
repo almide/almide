@@ -212,6 +212,7 @@ pub struct CodegenAnnotations {
     /// Some module `var`'s type has room for a closure, so any fn may run one
     /// it was never handed.
     pub var_global_holds_fn: bool,
+    pub static_generics: bool,
     /// User-defined record/enum names that transitively contain an
     /// `Rc`-backed value — a closure, or a `Bytes` / `Matrix` (`AlmideRcCow`).
     /// A value of one is neither `Send` nor `Sync`, so a top-level `let` of it

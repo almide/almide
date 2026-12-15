@@ -20,7 +20,10 @@ pub(crate) struct Constraint {
     /// specialize `try:` snippets — e.g. the name of the trailing `let`
     /// binding in a fn body that caused a Unit-leak E001.
     pub fix_hint: Option<FixHint>,
+    pub letters: ScopedLetters,
 }
+
+pub(crate) type ScopedLetters = std::sync::Arc<std::collections::HashMap<crate::intern::Sym, Option<Ty>>>;
 
 /// Context-specific info captured at constraint emission time, surfaced
 /// back at diagnostic emission time to turn generic snippets into

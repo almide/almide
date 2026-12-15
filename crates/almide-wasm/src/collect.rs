@@ -311,7 +311,7 @@ fn collect_binds_data_b(
         }
         IrExprKind::Call { target, args, .. } => {
             if let almide_ir::CallTarget::Computed { callee } = target
-                && !matches!(callee.kind, IrExprKind::Lambda { .. } | IrExprKind::Call { .. })
+                && !matches!(callee.kind, IrExprKind::Lambda { .. })
             {
                 collect_binds(callee, out, seen, types)?;
             }

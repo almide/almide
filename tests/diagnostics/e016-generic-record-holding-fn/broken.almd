@@ -1,0 +1,5 @@
+type Box[A] = { item: A }
+
+fn same(x: Box[(Int) -> Int], y: Box[(Int) -> Int]) -> Bool = x == y
+
+fn main() -> Unit = println("${same(Box { item: (n) => n }, Box { item: (n) => n })}")

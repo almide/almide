@@ -589,8 +589,11 @@ impl TypeEnv {
                 }
                 ty.children().iter().all(|child| self.is_eq_inner(child, seen))
             }
-            Ty::Named(name, _) => {
+            Ty::Named(name, args) => {
                 let name = &self.canonical_named(*name);
+                if !self.judged_arguments(*name, args).into_iter().all(|arg| self.is_eq_inner(arg, seen)) {
+                    return false;
+                }
                 if !seen.insert(*name) {
                     return true;
                 }
@@ -624,8 +627,11 @@ impl TypeEnv {
                 }
                 ty.children().iter().all(|child| self.is_hash_inner(child, seen))
             }
-            Ty::Named(name, _) => {
+            Ty::Named(name, args) => {
                 let name = &self.canonical_named(*name);
+                if !self.judged_arguments(*name, args).into_iter().all(|arg| self.is_hash_inner(arg, seen)) {
+                    return false;
+                }
                 if !seen.insert(*name) {
                     return true;
                 }
@@ -664,8 +670,11 @@ impl TypeEnv {
                 }
                 ty.children().iter().find_map(|child| self.hash_blocker_inner(child, seen))
             }
-            Ty::Named(name, _) => {
+            Ty::Named(name, args) => {
                 let name = &self.canonical_named(*name);
+                if let Some(found) = self.judged_arguments(*name, args).into_iter().find_map(|arg| self.hash_blocker_inner(arg, seen)) {
+                    return Some(found);
+                }
                 if !seen.insert(*name) {
                     return None;
                 }
@@ -718,8 +727,11 @@ impl TypeEnv {
                 self.declares_ord(*name)
                     && ty.children().iter().all(|child| self.is_ord_inner(child, seen))
             }
-            Ty::Named(name, _) => {
+            Ty::Named(name, args) => {
                 let name = &self.canonical_named(*name);
+                if !self.judged_arguments(*name, args).into_iter().all(|arg| self.is_ord_inner(arg, seen)) {
+                    return false;
+                }
                 if !seen.insert(*name) {
                     return true;
                 }
@@ -1078,11 +1090,9 @@ impl TypeEnv {
                     if args.is_empty() {
                         resolved.clone()
                     } else {
-                        let mut param_names = Vec::new();
-                        Self::collect_typevars(resolved, &mut param_names);
-                        let bindings: std::collections::HashMap<_, _> = param_names.iter()
-                            .zip(args.iter())
-                            .map(|(name, arg)| (*name, arg.clone()))
+                        let bindings: std::collections::HashMap<_, _> = self.type_parameters(*name, resolved)
+                            .into_iter()
+                            .zip(args.iter().cloned())
                             .collect();
                         if bindings.is_empty() { resolved.clone() } else { substitute(resolved, &bindings) }
                     }
@@ -1092,6 +1102,31 @@ impl TypeEnv {
             }
             _ => ty.clone(),
         }
+    }
+
+    pub(crate) fn type_parameters(&self, name: Sym, def: &Ty) -> Vec<Sym> {
+        let mut used = Vec::new();
+        Self::collect_typevars(def, &mut used);
+        let declared: Vec<Sym> = crate::canonicalize::resolve::declared_type_params(name.as_str(), &self.types)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|p| match p {
+                Ty::TypeVar(letter) => Some(*letter),
+                _ => None,
+            })
+            .collect();
+        if used.iter().all(|letter| declared.contains(letter)) { declared } else { used }
+    }
+
+    fn judged_arguments<'t>(&self, name: Sym, args: &'t [Ty]) -> Vec<&'t Ty> {
+        let Some(def) = self.named_def(name) else { return Vec::new() };
+        let mut used = Vec::new();
+        Self::collect_typevars(def, &mut used);
+        self.type_parameters(name, def)
+            .iter()
+            .zip(args)
+            .filter_map(|(letter, arg)| used.contains(letter).then_some(arg))
+            .collect()
     }
 
     /// Collect unique TypeVar names from a type in the order they first appear.

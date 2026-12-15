@@ -196,7 +196,7 @@ fn annotate_bind_lambda(ctx: &RenderContext, params: &[(VarId, Ty)], body: &IrEx
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let body_str = render_expr(ctx, body);
+    let body_str = super::expressions::typed_open_body(ctx, body, render_expr(ctx, body));
     ctx.templates.render_with("lambda_single", None, &[], &[("params", params_str.as_str()), ("body", body_str.as_str())])
         .unwrap_or_else(|| format!("move |{}| {}", params_str, body_str))
 }
