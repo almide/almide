@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 
 if [ "${1:-}" = "--selftest" ]; then
   here="$(cd "$(dirname "$0")" && pwd)"
