@@ -460,7 +460,7 @@
 6	1	96	6	spec/wasm_cross/kernel_conformance.almd
 4217	4130	56492	4217	spec/wasm_cross/koka_hqueens.almd
 21	13	149	21	spec/wasm_cross/lambda_captures_mut_param.almd
-123	110	1788	123	spec/wasm_cross/lambda_failure_channel.almd
+120	107	1740	120	spec/wasm_cross/lambda_failure_channel.almd
 765	749	7836	765	spec/wasm_cross/leak_free_list_rest_exit.almd
 767	744	9255	767	spec/wasm_cross/leak_free_map_walk_exit.almd
 43	37	483	43	spec/wasm_cross/leak_free_propagating_literal_operand.almd
@@ -613,10 +613,10 @@
 26	15	235	26	spec/wasm_cross/mg_rebuild_two_phase.almd
 8	2	57	8	spec/wasm_cross/module_global_const.almd
 5	2	100	5	spec/wasm_cross/module_var_alias_cow.almd
-78	54	1469	78	spec/wasm_cross/mut_call_hoisted_args_distinct.almd
+68	45	1316	68	spec/wasm_cross/mut_call_hoisted_args_distinct.almd
 15	8	184	15	spec/wasm_cross/mut_call_hoisted_args_in_branch.almd
 29	13	335	29	spec/wasm_cross/mut_call_nested_read_before.almd
-20	10	246	20	spec/wasm_cross/mut_call_two_mut_args_read.almd
+19	10	214	19	spec/wasm_cross/mut_call_two_mut_args_read.almd
 55	15	475	55	spec/wasm_cross/mut_heap_param.almd
 54	38	368	54	spec/wasm_cross/mut_list_param_read_by_range_ops.almd
 19	7	200	19	spec/wasm_cross/mut_map_param.almd

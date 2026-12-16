@@ -460,7 +460,7 @@
 2472	spec/wasm_cross/kernel_conformance.almd
 3514	spec/wasm_cross/koka_hqueens.almd
 3335	spec/wasm_cross/lambda_captures_mut_param.almd
-17792	spec/wasm_cross/lambda_failure_channel.almd
+17741	spec/wasm_cross/lambda_failure_channel.almd
 4843	spec/wasm_cross/leak_free_list_rest_exit.almd
 9499	spec/wasm_cross/leak_free_map_walk_exit.almd
 5361	spec/wasm_cross/leak_free_propagating_literal_operand.almd
@@ -613,10 +613,10 @@
 5583	spec/wasm_cross/mg_rebuild_two_phase.almd
 2570	spec/wasm_cross/module_global_const.almd
 5091	spec/wasm_cross/module_var_alias_cow.almd
-11910	spec/wasm_cross/mut_call_hoisted_args_distinct.almd
+12354	spec/wasm_cross/mut_call_hoisted_args_distinct.almd
 4668	spec/wasm_cross/mut_call_hoisted_args_in_branch.almd
 9431	spec/wasm_cross/mut_call_nested_read_before.almd
-6621	spec/wasm_cross/mut_call_two_mut_args_read.almd
+6623	spec/wasm_cross/mut_call_two_mut_args_read.almd
 5140	spec/wasm_cross/mut_heap_param.almd
 5432	spec/wasm_cross/mut_list_param_read_by_range_ops.almd
 9713	spec/wasm_cross/mut_map_param.almd
@@ -654,7 +654,7 @@
 6459	spec/wasm_cross/mutable_global_bytes_arena.almd
 4382	spec/wasm_cross/mutable_global_bytes_copy_from.almd
 9644	spec/wasm_cross/mutable_global_field_mut_arg.almd
-5778	spec/wasm_cross/mutable_global_mut_arg_callee_touches_global.almd
+5784	spec/wasm_cross/mutable_global_mut_arg_callee_touches_global.almd
 3623	spec/wasm_cross/mutable_global_repeat_writes.almd
 2052	spec/wasm_cross/mutable_global_scalar_assign.almd
 13122	spec/wasm_cross/mutator_writeback_releases_old_block.almd
