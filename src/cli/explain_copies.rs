@@ -14,13 +14,13 @@ pub(super) fn report(entry: &str, all: bool) {
             file.map(|f| (f, s))
         })
         .collect();
-    let (checks, always): (Vec<_>, Vec<_>) = mine.into_iter().partition(|(_, s)| s.reason.only_if_shared());
+    let (checks, always): (Vec<_>, Vec<_>) = mine.into_iter().partition(|(_, s)| s.only_if_shared);
     if always.is_empty() {
         err("copies: no place in this program always copies a whole block");
     } else {
         err(&format!("copies: {} place{} always {} a whole block", always.len(), plural(always.len()), verb(always.len())));
         for (file, s) in &always {
-            err(&format!("  {file}:{}:{}  in {}: {}", s.line, s.col, s.func, s.reason.text()));
+            err(&format!("  {file}:{}:{}  in {}: {}", s.line, s.col, s.func, s.why));
         }
     }
     if checks.is_empty() {
@@ -42,7 +42,7 @@ pub(super) fn report(entry: &str, all: bool) {
     ));
     if all {
         for (file, s) in &checks {
-            err(&format!("  {file}:{}:{}  in {}: {}", s.line, s.col, s.func, s.reason.text()));
+            err(&format!("  {file}:{}:{}  in {}: {}", s.line, s.col, s.func, s.why));
         }
         return;
     }

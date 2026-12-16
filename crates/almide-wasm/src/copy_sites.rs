@@ -3,41 +3,28 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use almide_base::span::Span;
 
-/// Why a site may copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Reason {
-    /// A write to a list or buffer copies it first when it is shared.
+pub(crate) enum Reason {
     WriteShared,
-    /// As `WriteShared`, checked once each time a loop is entered.
     WriteSharedOncePerLoop,
-    /// As `WriteShared`, checked once before a loop or at function entry.
     WriteSharedHoisted,
-    /// A `mut` argument is copied before the call when it is shared.
     MutArgShared,
-    /// A `mut` argument the callee can also reach through a global is
-    /// always copied before the call.
     MutArgReachable,
-    /// A write through a field path copies each shared record or buffer on
-    /// the path.
     FieldPathShared,
-    /// An edit (`set`, `drop_end`, `swap`, …) that cannot reuse its source
-    /// builds a new block.
-    EditCopies,
-    /// `++` or a concatenation builds a new block from both sides.
+    BlockCopy,
     Concat,
-    /// `slice` copies the range out.
     Slice,
 }
 
 impl Reason {
-    pub fn only_if_shared(self) -> bool {
+    fn only_if_shared(self) -> bool {
         matches!(
             self,
             Reason::WriteShared | Reason::WriteSharedOncePerLoop | Reason::WriteSharedHoisted | Reason::MutArgShared | Reason::FieldPathShared
         )
     }
 
-    pub fn text(self) -> &'static str {
+    fn text(self) -> &'static str {
         match self {
             Reason::WriteShared => "a write copies the whole block first if it is shared",
             Reason::WriteSharedOncePerLoop => "a write copies the whole block if it is shared, checked once each time the loop is entered",
@@ -45,7 +32,7 @@ impl Reason {
             Reason::MutArgShared => "a `mut` argument is copied before the call if it is shared",
             Reason::MutArgReachable => "a `mut` argument is always copied before the call: the callee can also reach it through a global",
             Reason::FieldPathShared => "a write through a field copies each shared record or buffer on the path",
-            Reason::EditCopies => "this edit cannot reuse its source and builds a new block",
+            Reason::BlockCopy => "copies a whole block into a new one",
             Reason::Concat => "builds a new block from both sides",
             Reason::Slice => "copies the range into a new block",
         }
@@ -61,7 +48,9 @@ pub struct CopySite {
     pub col: u32,
     /// The function being emitted (`main` for top-level initialisers).
     pub func: String,
-    pub reason: Reason,
+    pub why: &'static str,
+    /// The copy happens only when the block is shared.
+    pub only_if_shared: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +72,7 @@ thread_local! {
     static UNITS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static AS: Cell<Option<Reason>> = const { Cell::new(None) };
     static FILES: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
+    static CALLS: RefCell<Vec<Vec<(usize, usize)>>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn note_unit_file(module: &str, path: &str) {
@@ -153,8 +143,10 @@ pub(crate) fn framed<T>(name: &str, ok: impl FnOnce(&T) -> bool, lower: impl FnO
     }
     let prev = FUNC.with(|f| f.replace(Some((name.to_string(), Vec::new()))));
     let spans = SPANS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    let calls = CALLS.with(|c| std::mem::take(&mut *c.borrow_mut()));
     let out = lower();
     SPANS.with(|s| *s.borrow_mut() = spans);
+    CALLS.with(|c| *c.borrow_mut() = calls);
     let done = FUNC.with(|f| f.replace(prev));
     if let Some((_, sites)) = done {
         if ok(&out) {
@@ -166,10 +158,12 @@ pub(crate) fn framed<T>(name: &str, ok: impl FnOnce(&T) -> bool, lower: impl FnO
 }
 
 pub(crate) fn note(space: u32, reason: Reason) {
-    if !on() {
-        return;
+    if on() {
+        push(space, AS.with(Cell::get).unwrap_or(reason));
     }
-    let reason = AS.with(Cell::get).unwrap_or(reason);
+}
+
+fn push(space: u32, reason: Reason) {
     let at = SPANS.with(|s| s.borrow().iter().rev().find_map(|x| *x));
     let Some((line, col)) = at else { return };
     FUNC.with(|f| {
@@ -177,6 +171,71 @@ pub(crate) fn note(space: u32, reason: Reason) {
             sites.push(Raw { space, line, col, func: func.clone(), reason });
         }
     });
+}
+
+pub(crate) fn open_call() {
+    if on() {
+        CALLS.with(|c| c.borrow_mut().push(Vec::new()));
+    }
+}
+
+impl crate::emitter::Emitter<'_> {
+    pub(crate) fn close_copy_call(&mut self, from: usize, module: &str, ok: bool) {
+        if !on() {
+            return;
+        }
+        let to = self.f.byte_len();
+        let inner = CALLS.with(|c| {
+            let mut c = c.borrow_mut();
+            let inner = c.pop().unwrap_or_default();
+            if let Some(outer) = c.last_mut() {
+                outer.push((from, to));
+            }
+            inner
+        });
+        if !ok || !matches!(module, "bytes" | "list") {
+            return;
+        }
+        if let Some(reason) = self.copy_between(from, to, &inner, module == "bytes") {
+            push(self.var_space, reason);
+        }
+    }
+
+    fn copy_between(&self, from: usize, to: usize, inner: &[(usize, usize)], bytes: bool) -> Option<Reason> {
+        let raw = self.f.clone().into_raw_body();
+        let mut ops = wasmparser::FunctionBody::new(wasmparser::BinaryReader::new(&raw, 0)).get_operators_reader().ok()?;
+        let helpers = self.work.helpers.borrow();
+        let base = self.work.helper_base.get();
+        let (mut edit, mut concat, mut alloc, mut moved) = (false, false, false, false);
+        while !ops.eof() {
+            let at = ops.original_position() as usize;
+            let op = ops.read().ok()?;
+            if at < from || inner.iter().any(|&(a, b)| (a..b).contains(&at)) {
+                continue;
+            }
+            if at >= to {
+                break;
+            }
+            match op {
+                wasmparser::Operator::Call { function_index: crate::F_CONCAT } => concat = true,
+                wasmparser::Operator::Call { function_index: crate::F_BLOCK_COPY } => edit = true,
+                wasmparser::Operator::Call { function_index: crate::F_ALLOC } => alloc = true,
+                wasmparser::Operator::Call { function_index } => {
+                    let h = function_index.checked_sub(base).and_then(|i| helpers.get(i as usize));
+                    edit |= matches!(h, Some(crate::work::Helper::CopyElems { .. } | crate::work::Helper::CopyEntries { .. }));
+                }
+                wasmparser::Operator::MemoryCopy { .. } => moved = bytes,
+                _ => {}
+            }
+        }
+        if concat {
+            Some(Reason::Concat)
+        } else if edit {
+            Some(Reason::BlockCopy)
+        } else {
+            (alloc && moved).then_some(Reason::Slice)
+        }
+    }
 }
 
 pub(crate) fn begin_pass(pass: usize) {
@@ -215,7 +274,8 @@ pub fn take() -> Vec<CopySite> {
             line: r.line,
             col: r.col,
             func: r.func,
-            reason: r.reason,
+            why: r.reason.text(),
+            only_if_shared: r.reason.only_if_shared(),
         })
         .collect();
     set.into_iter().collect()

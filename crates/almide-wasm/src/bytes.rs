@@ -138,7 +138,6 @@ impl Emitter<'_> {
 
     fn lower_bytes_set_arm(&mut self, b: &IrExpr, idx: &IrExpr, v: &IrExpr) -> ArmResult {
         if self.owned_reuse_source(b, &[idx, v], Some(BYTES))?.is_none() {
-            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::EditCopies);
             self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
             self.f.instructions().call(F_BLOCK_COPY);
         }
@@ -166,7 +165,6 @@ impl Emitter<'_> {
 
     fn lower_bytes_drop_end(&mut self, b: &IrExpr, n: &IrExpr) -> ArmResult {
         if self.owned_reuse_source(b, &[n], Some(BYTES))?.is_none() {
-            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::EditCopies);
             self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
             self.f.instructions().call(F_BLOCK_COPY);
         }
@@ -198,7 +196,6 @@ impl Emitter<'_> {
     }
 
     fn lower_bytes_slice(&mut self, b: &IrExpr, s: &IrExpr, e: &IrExpr) -> ArmResult {
-        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::Slice);
         self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
         let hb = self.hold_i32()?;
         self.f.instructions().local_set(hb);
@@ -247,7 +244,6 @@ impl Emitter<'_> {
     fn lower_bytes_concat(&mut self, a: &IrExpr, b: &IrExpr) -> ArmResult {
         self.lower_arg(a, Some(BYTES), ArgMode::Borrow)?;
         self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
-        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::Concat);
         self.f.instructions().call(F_CONCAT);
         Ok(Some(Lowered::owned(BYTES)))
     }

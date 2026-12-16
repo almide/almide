@@ -1,14 +1,15 @@
 diff --git a/crates/almide-wasm/src/emitter_vars.rs b/crates/almide-wasm/src/emitter_vars.rs
-index 2463ab2..77bf7d5 100644
+index 0336f27..a2e4e88 100644
 --- a/crates/almide-wasm/src/emitter_vars.rs
 +++ b/crates/almide-wasm/src/emitter_vars.rs
-@@ -55,8 +55,7 @@ impl Emitter<'_> {
+@@ -55,9 +55,8 @@ impl Emitter<'_> {
          self.emit_read_mut_var(id, idx, ty, global);
          if matches!(ty, SliceTy::List(_) | SliceTy::Scalar(Scalar::Bytes)) {
              let scr = self.scr_i32_local;
 -            let cow = self.cow_fn_of(ty);
--            self.f.instructions().call(cow);
 +            let _ = self.cow_fn_of(ty);
+             crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
+-            self.f.instructions().call(cow);
              crate::witness::bounds::judge(self.f);
              self.f.instructions().local_set(scr);
              self.f.instructions().local_get(scr);

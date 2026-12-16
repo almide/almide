@@ -46,7 +46,6 @@ impl Emitter<'_> {
             other => return unsup(&format!("list-{what}-of:{other:?}")),
         };
         let copy = self.copy_fn_of(SliceTy::List(h));
-        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::EditCopies);
         self.f.instructions().call(copy);
         Ok(h)
     }
