@@ -9,8 +9,8 @@ fn owned_arg(want: NTy, code: &str, got: NTy) -> Option<String> {
         (NTy::I64, NTy::F64) => format!("{code}.to_bits() as i64"),
         (NTy::Str, NTy::Str) => format!("{code}.clone()"),
         (NTy::Str, NTy::StrRef) => format!("AlmideString::from({code})"),
-        (NTy::Vec, NTy::Vec | NTy::VecRef) => format!("{code}.to_list()"),
-        (NTy::VecStr, NTy::VecStr | NTy::VecStrRef) => format!("{code}.to_list()"),
+        (NTy::Vec, NTy::Vec | NTy::VecRef) => crate::render_native_addr::owned_list(code),
+        (NTy::VecStr, NTy::VecStr | NTy::VecStrRef) => crate::render_native_addr::owned_list(code),
         (a @ (NTy::Opt | NTy::Res | NTy::ResStr), b) if a == b => format!("{code}.clone()"),
         (NTy::Rec(i), NTy::Rec(j) | NTy::RecRef(j)) if i == j => format!("{code}.clone()"),
         _ => match float_carrier_recode(want, code, got) {
@@ -227,7 +227,13 @@ fn borrowed_list_arg(cx: &CallCx, elem: ListElem, code: &str, got: NTy) -> Optio
 fn owned_list_arg(cx: &CallCx, elem: ListElem, code: &str, got: &NTy, dying_here: bool) -> Result<String, LowerError> {
     let borrowed = borrowed_list_arg(cx, elem, code, *got).ok_or_else(cx.mismatch)?;
     let moves = dying_here && borrowed == format!("&{code}") && matches!(got, NTy::Vec | NTy::VecStr | NTy::Rec(_));
-    Ok(if moves { crate::render_native_move::take_expr(code) } else { format!("({borrowed}).to_list()") })
+    Ok(if moves {
+        crate::render_native_move::take_expr(code)
+    } else if borrowed == code {
+        crate::render_native_addr::owned_list(code)
+    } else {
+        format!("({borrowed}).to_list()")
+    })
 }
 
 fn runtime_type_arg(by_ref: bool, code: &str, got: &NTy, dying_here: bool) -> String {

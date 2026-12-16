@@ -1245,7 +1245,7 @@ operation, with the same host witness id and capabilities. The native adapter
 uses this sequential implementation when it cannot establish an effect-free
 callback, preserving the accepted closure-value route's observable order.
 The twin's signature and dependency closure are checked separately; its host
-semantics remain trusted like those of the original runtime implementation.
+semantics are those of the runtime implementation, which the review record `stdlib/review/fs.toml` covers.
 Under `[permissions] fs`, both native generators use the same source-derived
 scoped twin and path guards (`almide-codegen::fs_scope`). The certified render
 includes their runtime dependencies before binding the generated artifact.
@@ -1254,20 +1254,23 @@ path traversal and access refusals remain trusted host behavior, checked by
 `tests/fs_scope_test.rs` and the runtime's deterministic symlink-race tests.
 `tests/native_fs_host_calls_test.rs` holds this list, `host_ops::NATIVE_FS_HOST_CALLS`,
 `NativeCalls.native_fs_host_calls` and almide-verify's copy to one list.
-TRUSTED: the runtime fs code itself (tested on both legs by the cross-target
-corpus, not proven). The optional raw-byte read extends this named set using the same host-call
+The runtime fs code itself is not trusted here: it is held to the review record `stdlib/review/fs.toml`
+(ADR-0046 D3), signed by the SDK maintainers' key, as any package's native code
+is held to its own. The optional raw-byte read extends this named set using the same host-call
 contract as the optional text read: one borrowed path, a fresh owned
 `Result<Option<Bytes>, String>`, and `FsRead`. Its runtime keeps NotFound as
 None, raw bytes unchanged, and other errors labelled with the actual API.
-The filesystem operation and those host error semantics remain trusted;
-this does not claim a proof of the native filesystem implementation.
+The filesystem operation and those host error semantics are the runtime's,
+covered by the review record `stdlib/review/fs.toml`; this does not claim a proof of the native
+filesystem implementation.
 The optional line reader and metadata query extend that same named host
 boundary: borrowed path, fresh owned Result, and FsRead. Optional lines keep
 absence distinct from an empty file and other errors, using the bounded UTF-8
 reader and its line semantics. Metadata maps the runtime record to the checked
 four scalar slots (size, is_dir, is_file, modified), with booleans encoded as
 0/1 and modified in Unix seconds. Field labels, types, order and the runtime
-return type must agree. Filesystem behavior remains trusted in both additions.
+return type must agree. Filesystem behavior in both additions is the runtime's,
+covered by the review record `stdlib/review/fs.toml`.
 The four streaming callback entries use the existing declared runtime adapter
 contract: the path and captured environment are borrowed; a runtime-owned
 accumulator and each fresh line are lent to the checked callback, which
@@ -1277,18 +1280,17 @@ native-calls host set, and capability reach includes FsRead and the retained
 callback's transitive effects. Only the callback definition gets a static
 adapter; the fs module and its platform gates remain intact. The runtime
 keeps incremental reads, line-ending semantics and first-error termination.
-Host IO and callback scheduling are trusted, not proved by the ownership
-checker; callback bodies and call adapters still undergo their existing checks.
+Host IO and callback scheduling are the runtime's, covered by
+the review record `stdlib/review/fs.toml`, not proved by the ownership checker; callback bodies and call adapters still undergo their existing checks.
 A program built under `[permissions] fs` takes the
 standard build, whose fs calls the scope wraps.
-
-**Range and chunked line folds.** The range and chunked line folds use the
-runtime's existing generic `Fn` parameter directly after checking its full
-argument and result signature. The original runtime generic constraints,
-including chunked Clone/Send/Sync, remain in the generated Rust. Range
-ownership of lines, byte partitioning, worker scheduling and IO behavior
-remain trusted runtime semantics. The selected original host symbol is
-retained in the native-calls witness.
+The range and chunked line folds use the runtime's existing generic `Fn`
+parameter directly after checking its full argument and result signature. The
+original runtime generic constraints, including chunked Clone/Send/Sync,
+remain in the generated Rust. Range ownership of lines, byte partitioning,
+worker scheduling and IO behavior are the runtime's, covered by
+the review record `stdlib/review/fs.toml`. The selected original host symbol is retained in the
+native-calls witness.
 
 **Native unix host calls.** (Owner ruling 2026-11-10, moved before rc1 on
 2026-11-13.) A program on the certified native render calls the runtime's
