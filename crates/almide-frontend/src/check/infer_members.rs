@@ -558,12 +558,13 @@ impl Checker {
                         if !matches!(field_ty, Ty::Unknown) {
                             Ty::option(field_ty)
                         } else {
+                            let hint = match self.call_spelling(&inner_ty, field) {
+                                Some(call) => format!("`?.` reads a field. To call a function on the value inside, write `.map((v) => v{call})`"),
+                                None => "Optional chaining requires a record type inside Option".to_string(),
+                            };
                             self.emit(super::err(
                                 format!("cannot access field '{}' on type {}", field, resolve_ty(&inner_ty, &self.uf).display()),
-                                match self.call_spelling(&inner_ty, field) {
-                                    Some(call) => format!("`?.` reads a field. To call a function on the value inside, write `.map((v) => v{call})`"),
-                                    None => "Optional chaining requires a record type inside Option".to_string(),
-                                },
+                                hint,
                                 format!("field {}", field),
                             ).with_code("E013"));
                             Ty::Unknown

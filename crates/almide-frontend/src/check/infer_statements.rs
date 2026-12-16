@@ -261,7 +261,7 @@ impl Checker {
         target: &Sym,
         path: &[ast::PlaceStep],
         value: &ast::Expr,
-        slot: impl FnOnce(&Checker, &Ty) -> Ty,
+        slot: impl FnOnce(&mut Checker, &Ty) -> Ty,
     ) {
         let mut holds_lambda = false;
         ast::visit_expr(value, &mut |e| holds_lambda |= matches!(e.kind, ast::ExprKind::Lambda { .. }));

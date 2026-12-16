@@ -1210,7 +1210,7 @@ impl Checker {
                 }
                 let mut all_arg_tys: Vec<Ty> = vec![left_ty];
                 self.pending_call_ret = right_expect;
-                all_arg_tys.extend(self.infer_call_arg_tys(callee, args, &call_sig));
+                all_arg_tys.extend(self.infer_call_arg_tys(callee, args, &call_sig, std::collections::HashMap::new()));
                 self.record_purity_args(callee, Some(&**left), args, named_args);
                 self.pending_call_ret = None;
                 self.arg_spans = std::iter::once(left_span).chain(args.iter().map(|a| a.span)).collect();

@@ -224,18 +224,23 @@ impl Parser {
         self.expect_closing(TokenType::RParen, open.line, open.col, "lambda parameters")?;
         self.expect(TokenType::FatArrow)?;
         self.skip_newlines();
-        let mut body = self.parse_expr()?;
-        if !opened.is_empty() {
-            let span = body.span;
-            body = Expr::new(self.next_id(), span, ExprKind::Block { stmts: opened, expr: Some(Box::new(body)) });
-        }
+        let body = self.parse_lambda_body(opened)?;
         Ok(Expr::new(self.next_id(), span, ExprKind::Lambda {
             params, body: Box::new(body),
         }))
     }
 
 
-    fn parse_lambda_param(&mut self, opened: &mut Vec<Stmt>) -> Result<LambdaParam, String> {
+    pub(crate) fn parse_lambda_body(&mut self, opened: Vec<Stmt>) -> Result<Expr, String> {
+        let body = self.parse_expr()?;
+        if opened.is_empty() {
+            return Ok(body);
+        }
+        let span = body.span;
+        Ok(Expr::new(self.next_id(), span, ExprKind::Block { stmts: opened, expr: Some(Box::new(body)) }))
+    }
+
+    pub(crate) fn parse_lambda_param(&mut self, opened: &mut Vec<Stmt>) -> Result<LambdaParam, String> {
         if self.check(TokenType::LParen) {
             self.advance();
             let mut names = Vec::new();

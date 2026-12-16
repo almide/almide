@@ -567,11 +567,13 @@ fn fmt_expr_lambda(out: &mut String, expr: &Expr, depth: usize) {
         out.push_str(ctor);
         return;
     }
-    let (mut opened, mut body): (&[Stmt], &Expr) = (&[], body);
+    let mut opened: &[Stmt] = &[];
+    let mut body: &Expr = body;
     if let ExprKind::Block { stmts, expr: Some(value) } = &body.kind
         && params.iter().flat_map(|p| p.tuple_names.iter().flatten()).any(|n| n.as_str().starts_with(almide_lang::ast::TUPLE_SLOT))
     {
-        (opened, body) = (stmts, value);
+        opened = stmts;
+        body = value;
     }
     out.push('(');
     for (i, p) in params.iter().enumerate() {

@@ -83,16 +83,17 @@ impl Parser {
 
     fn parse_pipe_closure_rest(&mut self, empty: bool, span: Option<Span>) -> Result<Expr, String> {
         let mut params = Vec::new();
+        let mut opened = Vec::new();
         if !empty {
-            params.push(self.parse_lambda_param()?);
+            params.push(self.parse_lambda_param(&mut opened)?);
             while self.check(TokenType::Comma) {
                 self.advance();
-                params.push(self.parse_lambda_param()?);
+                params.push(self.parse_lambda_param(&mut opened)?);
             }
             self.expect(TokenType::Pipe)?;
         }
         self.skip_newlines();
-        let body = self.parse_expr()?;
+        let body = self.parse_lambda_body(opened)?;
         Ok(Expr::new(self.next_id(), span, ExprKind::Lambda { params, body: Box::new(body) }))
     }
 
