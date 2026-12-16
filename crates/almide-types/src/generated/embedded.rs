@@ -1460,6 +1460,7 @@ fn skip(b: Bytes, pos: Int, n: Int) -> Int = _
 /// Copy of start..end, each clamped to 0..len; empty if start >= end.
 @intrinsic("almide_rt_bytes_slice")
 @sized_by(b)
+@reads_only(b)
 fn slice(b: Bytes, start: Int, end: Int) -> Bytes = _
 
 /// Pieces between sep matches; [b] for an empty sep.
