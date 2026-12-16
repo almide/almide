@@ -29,7 +29,7 @@ impl Emitter<'_> {
             self.witness_arg(a, want);
         } else {
             if fresh {
-                if self.borrowed_temps.len() as u32 >= crate::emitter::BORROW_POOL {
+                if self.borrowed_temps.len() as u32 >= self.borrow_pool {
                     return Err(EmitError::Unsupported("borrow-depth".into()));
                 }
                 let h = self.borrow_base + self.borrowed_temps.len() as u32;

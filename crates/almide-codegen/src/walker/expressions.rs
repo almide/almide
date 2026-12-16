@@ -25,12 +25,18 @@ fn render_lambda(ctx: &RenderContext, params: &[(VarId, Ty)], body: &IrExpr, ann
     render_lambda_with(ctx, params, body, annotate, borrowed)
 }
 
+fn names_a_case(callee: &str) -> bool {
+    callee.rsplit('.').next().and_then(|name| name.chars().next()).is_some_and(char::is_uppercase)
+}
+
 fn leaves_type_open(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::ResultOk { .. } | IrExprKind::ResultErr { .. } | IrExprKind::OptionNone => true,
-        IrExprKind::Call { target: CallTarget::Named { .. }, args, .. } => {
-            args.is_empty() && matches!(&e.ty, Ty::Named(_, params) if !params.is_empty())
+        IrExprKind::Call { target: CallTarget::Named { name }, args, .. } => {
+            (args.is_empty() || names_a_case(name.as_str())) && matches!(&e.ty, Ty::Named(_, params) if !params.is_empty())
         }
+        IrExprKind::OptionSome { expr } => leaves_type_open(expr),
+        IrExprKind::List { elements } | IrExprKind::Tuple { elements } => elements.iter().any(leaves_type_open),
         IrExprKind::Block { expr: Some(tail), .. } => leaves_type_open(tail),
         IrExprKind::If { then, else_, .. } => leaves_type_open(then) && leaves_type_open(else_),
         IrExprKind::Match { arms, .. } => arms.iter().all(|arm| leaves_type_open(&arm.body)),
@@ -125,7 +131,11 @@ fn render_expr_lit_float(ctx: &RenderContext, expr: &IrExpr, value: f64) -> Stri
 
 fn render_expr_match(ctx: &RenderContext, expr: &IrExpr) -> String {
     let IrExprKind::Match { subject, arms } = &expr.kind else { unreachable!() };
-    let subj = super::helpers::paren_head(render_expr(ctx, subject));
+    let mut subj = render_expr(ctx, subject);
+    if !matches!(subject.kind, IrExprKind::Tuple { .. }) {
+        subj = typed_open_body(ctx, subject, subj);
+    }
+    let subj = super::helpers::paren_head(subj);
     let borrowed = super::statements::subject_is_borrowed(ctx, subject);
     let mut arms_raw = arms.iter()
         .map(|arm| render_match_arm(ctx, arm, &expr.ty, &subject.ty, borrowed))
@@ -353,7 +363,7 @@ fn render_expr_try(ctx: &RenderContext, inner: &IrExpr) -> String {
 }
 
 fn render_expr_unwrap_or(ctx: &RenderContext, inner: &IrExpr, fallback: &IrExpr) -> String {
-    let s = render_expr(ctx, inner);
+    let s = super::helpers::paren_head(render_expr(ctx, inner));
     let f = render_expr(ctx, fallback);
     let when_type = if inner.ty.is_option() { Some("Option") } else { None };
     ctx.templates.render_with("unwrap_or_expr", when_type, &[], &[("inner", s.as_str()), ("fallback", f.as_str())])

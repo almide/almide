@@ -664,7 +664,7 @@ fn almide_items(src: &str) -> BTreeMap<String, String> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();
     for (at, line) in lines.iter().enumerate() {
         let mut l = *line;
-        while let Some(r) = ["pub ", "effect ", "mod "].iter().find_map(|p| l.strip_prefix(p)) {
+        while let Some(r) = ["pub ", "local ", "effect ", "mod "].iter().find_map(|p| l.strip_prefix(p)) {
             l = r;
         }
         let Some(rest) = l.strip_prefix("fn ").or_else(|| l.strip_prefix("type ")) else { continue };
@@ -1340,6 +1340,12 @@ fn h(xs: List[Int]) -> List[Int] = list.map(xs, __inc)
 
 fn __inc(x: Int) -> Int = x + 1
 
+fn i(x: Int) -> Int = __near(x)
+
+local fn __near(x: Int) -> Int = __far(x) + 3
+
+local effect fn __far(x: Int) -> Int = x + 9
+
 /// The shared helper.
 fn __h1(x: Int) -> Int = __h2(x) + 1
 
@@ -1374,7 +1380,7 @@ fn other(x: i64) -> i64 { let s = \"}\"; x }
 
 pub fn almide_rt_m_f(x: i64) -> i64 { x.other() }
 ";
-    let fns = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let fns = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
     let fps = |files: &[(&str, &str)]| -> BTreeMap<&str, String> {
         let dir = tempfile::tempdir().expect("tempdir");
         for (p, text) in files {
@@ -1395,6 +1401,8 @@ pub fn almide_rt_m_f(x: i64) -> i64 { x.other() }
         ("__lone_twin", ("stdlib/m.almd", "fn __lone_twin(xs: List[Int]) -> Int = 0", "fn __lone_twin(xs: List[Int]) -> Int = 1"), &["g"]),
         ("len", ("stdlib/m.almd", "fn len(xs: List[Int]) -> Int = 0", "fn len(xs: List[Int]) -> Int = 2"), &[]),
         ("__inc", ("stdlib/m.almd", "x + 1\n", "x + 2\n"), &["h"]),
+        ("a local fn", ("stdlib/m.almd", "__far(x) + 3", "__far(x) + 4"), &["i"]),
+        ("a local effect fn", ("stdlib/m.almd", "x + 9", "x + 10"), &["i"]),
         ("a doc line", ("stdlib/m.almd", "/// The shared helper.", "/// The shared helper, reworded."), &[]),
         ("__g", ("stdlib/m_impl.almd", "x + 7", "x + 8"), &["f"]),
         ("__unused", ("stdlib/m_impl.almd", "fn __unused(x: Int) -> Int = x", "fn __unused(x: Int) -> Int = x - 1"), &[]),

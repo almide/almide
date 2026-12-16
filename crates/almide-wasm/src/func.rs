@@ -175,9 +175,10 @@ pub(crate) fn lower_fn(
     local_decls.push((HOLD_I64_POOL, ValType::I64));
     local_decls.push((HOLD_F64_POOL, ValType::F64));
     let borrow_base = hold_f64_base + HOLD_F64_POOL;
-    local_decls.push((BORROW_POOL, ValType::I32));
+    let borrow_pool = crate::borrow_need::borrow_pool_of(std::iter::once(body).chain(top_lets.iter().map(|il| &il.tl.value)));
+    local_decls.push((borrow_pool, ValType::I32));
     let mut deferred_ranges: HashMap<VarId, (u32, u32, bool)> = HashMap::new();
-    let mut next_extra = borrow_base + BORROW_POOL;
+    let mut next_extra = borrow_base + borrow_pool;
     let region_depth_entry = if region_saved_var.is_some() {
         local_decls.push((1, ValType::I32));
         let l = next_extra;
@@ -228,6 +229,7 @@ pub(crate) fn lower_fn(
             region_parked: None,
             exit_ledger: Vec::new(), arm_rests: Default::default(),
             borrow_base,
+            borrow_pool,
             table: ctx.table,
             types: ctx.types,
             calls: &mut calls,

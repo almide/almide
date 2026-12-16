@@ -315,6 +315,9 @@ impl Lower<'_> {
         let args = match &mut expr.kind {
             IrExprKind::Call { target: CallTarget::Named { name }, args, .. }
             | IrExprKind::TailCall { target: CallTarget::Named { name }, args } if self.ir_fns.contains(name) => args,
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
+            | IrExprKind::TailCall { target: CallTarget::Module { module, func, .. }, args }
+                if self.ir_fns.contains(&sym(&super::walker::module_fn_symbol(func.as_str(), &almide_base::names::module_ident(module.as_str())))) => args,
             IrExprKind::RuntimeCall { symbol, args } if self.ir_fns.contains(symbol) => args,
             _ => return,
         };

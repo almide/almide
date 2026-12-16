@@ -25,6 +25,9 @@ partial def Expr.unbind (cut n : Nat) (e : Expr) : Expr :=
   | .matchE e arms => .matchE (u e) (arms.unbind cut n)
   | .orElse e d => .orElse (u e) (u d)
   | .prop e => .prop (u e)
+  | .propOpt r e => .propOpt r (u e)
+  | .scope lift e => .scope lift (u e)
+  | .tryHof o e f => .tryHof o (u e) (u f)
   | .call f ts e => .call f ts (u e)
   | .cons a b => .cons (u a) (u b)
   | .len e => .len (u e)
@@ -79,6 +82,8 @@ partial def Expr.smaller (e : Expr) : List Expr :=
     | .matchE e arms => e :: arms.bodies ++ e.smaller.map (.matchE · arms) ++ arms.smaller.map (.matchE e ·)
     | .orElse e d => two .orElse e d
     | .prop e => one .prop e
+    | .propOpt r e => one (.propOpt r) e
+    | .tryHof o e f => e :: e.smaller.map (.tryHof o · f) ++ (f.smaller.filter (·.isTry)).map (.tryHof o e)
     | .call f ts e => (packedSmaller e).map (.call f ts)
     | .mapVals e f => two .mapVals e f
     | .sift e f => two .sift e f
@@ -90,6 +95,8 @@ partial def Expr.smaller (e : Expr) : List Expr :=
     | .data k c a b e => (packedSmaller e).map (.data k c a b)
     | .field e i m => one (.field · i m) e
     | .update e i m v => two (fun a b => .update a i m b) e v
+    | .lam a (.scope lift b) =>
+      b.unbind 0 1 :: (b.smaller.filter (·.bangs)).flatMap fun b => [.lam a (.scope lift b), .lam a (.scope (!lift) b)]
     | .lam a b => b.unbind 0 1 :: b.smaller.map (.lam a)
     | .app f e => two .app f e
     | _ => []
@@ -115,14 +122,14 @@ def Prog.smaller (p : Prog) (accepted : Bool := true) : List Prog :=
   let mains := p.main.smaller.map fun e => { p with main := e }
   let rets := simpleTys.filterMap fun t => if p.ret = t then none else some { p with ret := t }
   let retyped := rets.flatMap fun q => p.main.smaller.map fun e => { q with main := e }
-  let bodies := W.fns.zipIdx.flatMap fun (f, i) =>
+  let bodies := (W.fns.zipIdx.filter (·.1.firstErrorOf = none)).flatMap fun (f, i) =>
     f.body.smaller.map fun e => let q := withFn i { f with body := e }; { q with world := q.world.least }
   let dropFn := if W.fns.isEmpty then [] else [{ p with world := { W with fns := W.fns.dropLast } }]
   let dropDecl := if W.decls.isEmpty then [] else [{ p with world := { W with decls := W.decls.dropLast } }]
   let dropCase := W.decls.zipIdx.filterMap fun (d, i) =>
     if d.cases.length > 1 then some { p with world := { W with decls := W.decls.set i { d with cases := d.cases.dropLast } } }
     else none
-  (dropFn ++ dropDecl ++ dropCase ++ mains ++ retyped ++ bodies).filter (·.accepts = accepted)
+  ((dropFn ++ dropDecl ++ dropCase ++ mains ++ retyped ++ bodies).map Prog.settle).filter (·.accepts = accepted)
 
 def Prog.answer (p : Prog) (pre : String) : String :=
   if !p.accepts then "refuse\t" else

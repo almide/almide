@@ -33,6 +33,7 @@ pub(crate) struct Emitter<'a> {
     pub(crate) region_site: Option<usize>,
     pub(crate) region_parked: Option<u32>,
     pub(crate) borrow_base: u32,
+    pub(crate) borrow_pool: u32,
     pub(crate) exit_ledger: Vec<crate::exit_plan::ExitRecord>,
     pub(crate) arm_rests: crate::patterns::arm_rests::ArmRests,
     pub(crate) table: &'a FnTable,

@@ -133,7 +133,7 @@ fn applied_builtin_of(
         }
         (TypeConstructorId::Map, [a, b]) => {
             let k = slice_ty_of(a, types)?;
-            if !crate::equality::has_structural_eq(k) {
+            if !crate::equality::has_structural_eq(k) && !matches!(k, SliceTy::Fn(_)) {
                 return None;
             }
             let v = slice_ty_of(b, types)?;

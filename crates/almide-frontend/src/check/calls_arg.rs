@@ -15,14 +15,8 @@ impl Checker {
     }
 
     pub(crate) fn caller_letters_apart_from(&self, sig: &crate::types::FnSig) -> Vec<Sym> {
-        let Some((key, letters)) = &self.current_fn else { return Vec::new() };
+        let Some((_, letters)) = &self.current_fn else { return Vec::new() };
         if letters.is_empty() || sig.generics.is_empty() {
-            return Vec::new();
-        }
-        let is_self = self.env.functions.get(key).is_some_and(|cur| {
-            cur.generics == sig.generics && cur.params == sig.params && cur.ret == sig.ret
-        });
-        if is_self {
             return Vec::new();
         }
         letters.iter().copied().filter(|l| sig.generics.contains(l)).collect()

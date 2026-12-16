@@ -91,6 +91,10 @@ pub fn is_inference_var(ty: &Ty) -> Option<TyVarId> {
     None
 }
 
+pub(crate) fn is_undecided(ty: &Ty) -> bool {
+    matches!(ty, Ty::Unknown) || is_inference_var(ty).is_some()
+}
+
 /// Disjoint-set (Union-Find) structure for type variable equivalence classes.
 /// Each type variable is a node. `union` merges equivalence classes;
 /// `find` returns the canonical representative. Concrete types are bound

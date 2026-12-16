@@ -160,6 +160,7 @@ pub(crate) fn build_helper_body(
             exit_ledger: Vec::new(),
             arm_rests: Default::default(),
             borrow_base: 0,
+            borrow_pool: crate::emitter::BORROW_POOL,
             table,
             types,
             calls: &mut calls,

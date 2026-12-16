@@ -474,6 +474,7 @@ pub(crate) struct FloatOverflowSite {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CtorPatternSite {
+    pub record: bool,
     pub name: Sym,
     pub shown: String,
     pub matched: Ty,
@@ -1004,7 +1005,9 @@ impl Checker {
             }
         }
         let n_twins =
-            fallible_user_hof::normalize_fallible_user_hofs(program, &self.fallible_marker_fns);
+            fallible_user_hof::normalize_fallible_user_hofs(program, &self.fallible_marker_fns, &|name| {
+                self.env.import_table.resolve(name.as_str()).is_some()
+            });
         if n_twins > 0 {
             let start = program.decls.len() - n_twins;
             for decl in &program.decls[start..] {
