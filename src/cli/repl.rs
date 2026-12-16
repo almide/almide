@@ -1,4 +1,7 @@
 use std::io::{self, BufRead};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::Duration;
+use crate::lexer::{Lexer, TokenType};
 use std::path::PathBuf;
 use crate::{out, out_no_nl, err};
 
@@ -16,20 +19,12 @@ pub fn run_repl() {
     }
 
     let mut session = Session::new();
-    let stdin = io::stdin();
+    let mut lines = Lines::new();
 
     loop {
-        if interactive {
-            out_no_nl(&format!(">>> "));
-            crate::flush_out();
-        }
-
-        let mut line = String::new();
-        if stdin.lock().read_line(&mut line).unwrap_or(0) == 0 {
-            break;
-        }
-        let input = line.trim();
-        if input.is_empty() { continue; }
+        let Some(unit) = read_unit(&mut lines, interactive) else { break };
+        let input = unit.trim();
+        if input.is_empty() || only_comments(input) { continue; }
 
         if input.starts_with(':') {
             match input {
@@ -44,6 +39,114 @@ pub fn run_repl() {
 
         session.eval(input);
     }
+}
+
+const PASTE_WAIT: Duration = Duration::from_millis(50);
+
+struct Lines {
+    read: Receiver<String>,
+    held: Option<String>,
+}
+
+impl Lines {
+    fn new() -> Self {
+        let (send, read) = channel();
+        std::thread::spawn(move || {
+            for line in io::stdin().lock().lines() {
+                let Ok(line) = line else { return };
+                if send.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Lines { read, held: None }
+    }
+
+    fn next(&mut self) -> Option<String> {
+        self.held.take().or_else(|| self.read.recv().ok())
+    }
+
+    fn take_if(&mut self, wanted: impl Fn(&str) -> bool) -> Option<String> {
+        let line = self.held.take().or_else(|| self.read.recv_timeout(PASTE_WAIT).ok())?;
+        if wanted(&line) {
+            return Some(line);
+        }
+        self.held = Some(line);
+        None
+    }
+}
+
+fn read_unit(lines: &mut Lines, interactive: bool) -> Option<String> {
+    let prompt = |text: &str| {
+        if interactive {
+            out_no_nl(text);
+            crate::flush_out();
+        }
+    };
+    prompt(">>> ");
+    let mut unit = lines.next()?;
+    if unit.trim().is_empty() || unit.trim_start().starts_with(':') {
+        return Some(unit);
+    }
+    loop {
+        let more = if is_incomplete(&unit) {
+            prompt("... ");
+            lines.next()
+        } else {
+            lines.take_if(|line| continues(&unit, line))
+        };
+        match more {
+            Some(line) if line.starts_with(':') => return Some(line),
+            Some(line) => {
+                unit.push('\n');
+                unit.push_str(&line);
+            }
+            None => return Some(unit),
+        }
+    }
+}
+
+fn only_comments(text: &str) -> bool {
+    Lexer::tokenize(text).iter().all(|t| matches!(t.token_type, TokenType::Comment | TokenType::Newline | TokenType::EOF))
+}
+
+fn is_incomplete(text: &str) -> bool {
+    if text.matches("\"\"\"").count() % 2 == 1 {
+        return true;
+    }
+    let mut open = 0i64;
+    let mut last = None;
+    for token in Lexer::tokenize(text) {
+        match token.token_type {
+            TokenType::LBrace | TokenType::LParen | TokenType::LBracket => open += 1,
+            TokenType::RBrace | TokenType::RParen | TokenType::RBracket => open -= 1,
+            TokenType::Comment | TokenType::Newline | TokenType::EOF => continue,
+            _ => {}
+        }
+        last = Some(token.token_type);
+    }
+    open > 0 || last.is_some_and(|t| awaits_operand(&t))
+}
+
+fn awaits_operand(t: &TokenType) -> bool {
+    use TokenType::*;
+    matches!(
+        t,
+        Eq | Then | Else | Not | And | Or | In | Comma | Dot | Colon | Arrow | FatArrow | Pipe | PipeArrow | ComposeArrow
+            | AmpAmp | PipePipe | EqEq | BangEq | LtEq | GtEq | LAngle | RAngle | Plus | Minus | Star | Slash | Percent
+            | PlusPlus | Caret | QuestionDot | QuestionQuestion | DotDot | DotDotEq | DotDotDot | DotDotLt
+    )
+}
+
+fn continues(unit: &str, line: &str) -> bool {
+    let Some(first) = Lexer::tokenize(line).into_iter().next() else { return false };
+    matches!(first.token_type, TokenType::Else | TokenType::Then | TokenType::Pipe | TokenType::PipeArrow | TokenType::ComposeArrow | TokenType::Dot | TokenType::QuestionDot | TokenType::QuestionQuestion | TokenType::AmpAmp | TokenType::PipePipe | TokenType::Eq)
+        || (line.starts_with([' ', '\t']) && !line.trim().is_empty() && is_top_level_prefix(unit.trim_start()))
+}
+
+fn defines_main(t: &str) -> bool {
+    let rest = t.strip_prefix("effect ").map_or(t, str::trim_start);
+    rest.strip_prefix("fn ").map(str::trim_start).and_then(|r| r.strip_prefix("main")).is_some_and(|r| r.trim_start().starts_with('('))
 }
 
 enum Kind { TopLevel, Body, Expr }
@@ -104,6 +207,7 @@ impl Session {
     fn eval(&mut self, input: &str) {
         self.history.push(input.to_string());
         match classify(input) {
+            Kind::TopLevel if defines_main(input) => self.run(&main_program(&self.top, input)),
             Kind::TopLevel => self.eval_top(input),
             Kind::Body => self.eval_body(input),
             Kind::Expr => self.eval_expr(input),
@@ -129,8 +233,26 @@ impl Session {
     }
 
     fn eval_expr(&mut self, input: &str) {
-        let source = build_program(&self.top, &self.body, Some(input));
-        match self.run_wasm_fast(&source) {
+        let shown = build_program(&self.top, &self.body, Some(input));
+        if self.has_no_value(&shown) {
+            let mut body = self.body.clone();
+            body.push(input.to_string());
+            self.run(&build_program(&self.top, &body, None));
+        } else {
+            self.run(&shown);
+        }
+    }
+
+    fn has_no_value(&self, source: &str) -> bool {
+        use crate::types::Ty;
+        let path = self.source_path();
+        path.to_str()
+            .and_then(|path| super::lsp::type_of_main_let(source, path, "__r"))
+            .is_some_and(|ty| matches!(ty, Ty::Unit | Ty::Never))
+    }
+
+    fn run(&self, source: &str) {
+        match self.run_wasm_fast(source) {
             Some(Ok(result)) => {
                 let result = result.trim();
                 if !result.is_empty() {
@@ -146,7 +268,7 @@ impl Session {
             }
             None => {}
         }
-        match self.compile_and_run(&source) {
+        match self.compile_and_run(source) {
             Ok(result) => {
                 let result = result.trim();
                 if !result.is_empty() {
@@ -222,6 +344,17 @@ impl Session {
         self.body.clear();
         out(&format!("Session cleared."));
     }
+}
+
+fn main_program(top: &[String], main: &str) -> String {
+    let mut s = String::from("import io\n");
+    for decl in top {
+        s.push_str(decl);
+        s.push('\n');
+    }
+    s.push_str(main);
+    s.push('\n');
+    s
 }
 
 fn build_program(top: &[String], body: &[String], expr: Option<&str>) -> String {

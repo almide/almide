@@ -107,14 +107,39 @@ for fname in sorted(os.listdir(wasm_src)):
 reg_calls = [(m.group(1), m.group(2)) for m in REG_CALL.finditer(_registry)]
 
 
+def owner(names, candidate):
+    while candidate not in names:
+        candidate, _, shape = candidate.rpartition("_")
+        if not shape and not candidate:
+            return None
+    return candidate
+
+
+for names, candidate, want in [
+    ({"drop", "drop_end"}, "drop", "drop"),
+    ({"drop", "drop_end"}, "drop_str", "drop"),
+    ({"drop", "drop_end"}, "drop_end", "drop_end"),
+    ({"drop", "drop_end"}, "drop_end_str", "drop_end"),
+    ({"drop", "drop_end"}, "dropped", None),
+    ({"__call_start", "__call_start_to"}, "__call_start_to", "__call_start_to"),
+    ({"__call_start"}, "__call_start_json", "__call_start"),
+]:
+    got = owner(names, candidate)
+    if got != want:
+        sys.exit(f"impl-count-enumerate: owner self-check failed on {candidate!r} among {sorted(names)}: got {got!r}, want {want!r}")
+
+holes_of = {}
+for module, name, _ in holes:
+    holes_of.setdefault(module, set()).add(name)
+
+
 def count_emitter(module, name):
-    exact = f"{module}_{name}"
-    prefix = exact + "_"
-    return sum(1 for n in lower_names if n == exact or n.startswith(prefix))
+    prefix = module + "_"
+    return sum(1 for n in lower_names if n.startswith(prefix) and owner(holes_of[module], n[len(prefix):]) == name)
 
 
 def count_selfhost(module, name):
-    return sum(1 for (m, c) in reg_calls if m == module and (c == name or c.startswith(name + "_")))
+    return sum(1 for (m, c) in reg_calls if m == module and owner(holes_of[module], c) == name)
 
 
 rows = []

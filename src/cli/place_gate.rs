@@ -64,7 +64,7 @@ impl PlaceKind {
     }
 
     pub fn line(self, items: &[String]) -> String {
-        let list = items.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(", ");
+        let list = items.iter().map(|i| crate::project::toml_quoted(i)).collect::<Vec<_>>().join(", ");
         match self {
             PlaceKind::FsRead | PlaceKind::FsWrite => format!("fs = {{ {} = [{list}] }}", self.key()),
             _ => format!("{} = [{list}]", self.key()),
@@ -410,6 +410,10 @@ pub(crate) fn net_place_written(place: &str) -> String {
     if place == EVERY_PLACE { place.to_string() } else { written(PlaceKind::Net, place) }
 }
 
+pub(crate) fn shown_text(s: &str) -> String {
+    almide_base::err_text::almide_rt_errtext_escape(s)
+}
+
 fn written(kind: PlaceKind, place: &str) -> String {
     match kind {
         PlaceKind::Net => {
@@ -479,7 +483,7 @@ fn judge_stores(bound: &Bound<'_>, mine: &[&PlaceUse], verdict: &mut PlaceVerdic
             None => verdict.items.push(format!("  {}{at}: the store's name is not a string literal, so [{}] kv cannot hold it", u.callee, bound.table)),
             Some(name) if !listed(name) && !judged.contains(&name) => {
                 judged.push(name);
-                verdict.items.push(format!("  {}(\"{name}\"){at}: `{name}` is not in [{}] kv", u.callee, bound.table));
+                verdict.items.push(format!("  {2}(\"{0}\"){at}: `{0}` is not in [{1}] kv", shown_text(name), bound.table, u.callee));
             }
             Some(_) => {}
         }
@@ -487,7 +491,7 @@ fn judge_stores(bound: &Bound<'_>, mine: &[&PlaceUse], verdict: &mut PlaceVerdic
     let exact = bound.stores.exact.unwrap_or_default();
     let known = |name: &str| named.contains(name) || bound.stores.also_named.iter().any(|u| u.kind == PlaceKind::Kv && u.place.as_deref() == Some(name));
     for entry in exact.iter().filter(|e| e.as_str() != EVERY_PLACE && !known(e.as_str())) {
-        verdict.items.push(format!("  [{}] kv lists `{entry}`, which this package does not name: a store list is exact, so remove it", bound.table));
+        verdict.items.push(format!("  [{}] kv lists `{}`, which this package does not name: a store list is exact, so remove it", bound.table, shown_text(entry)));
     }
     if verdict.items.len() > before {
         let held_elsewhere = |name: &str| listed(name) && !exact.iter().any(|e| e == name);
@@ -572,17 +576,17 @@ pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, ex
                 continue;
             }
             if let Some(excepted) = kind.excepted(except).iter().find(|e| covers(kind, root, e, place)) {
-                verdict.items.push(format!("  {}(\"{place}\"){at}: `{excepted}` is excepted by [permissions.except]", u.callee));
+                verdict.items.push(format!("  {}(\"{}\"){at}: `{}` is excepted by [permissions.except]", u.callee, shown_text(place), shown_text(excepted)));
                 continue;
             }
             let outside = |places: &Places| kind.list(places).is_some_and(|l| !l.iter().any(|e| covers(kind, root, e, place)));
             if outside(bound.places) {
-                verdict.items.push(format!("  {}(\"{place}\"){at}: `{}` is not in [{}] {}", u.callee, written(kind, place), bound.table, kind.shown()));
+                verdict.items.push(format!("  {}(\"{}\"){at}: `{}` is not in [{}] {}", u.callee, shown_text(place), shown_text(&written(kind, place)), bound.table, kind.shown()));
                 if !verdict.wanted.iter().any(|w| w.kind == kind) {
                     verdict.wanted.push(wanted());
                 }
             } else if kind != PlaceKind::Proc && program.is_some_and(outside) {
-                verdict.items.push(format!("  {}(\"{place}\"){at}: `{}` is not in [permissions] {}", u.callee, written(kind, place), kind.shown()));
+                verdict.items.push(format!("  {}(\"{}\"){at}: `{}` is not in [permissions] {}", u.callee, shown_text(place), shown_text(&written(kind, place)), kind.shown()));
             }
         }
     }

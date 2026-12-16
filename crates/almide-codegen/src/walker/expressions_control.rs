@@ -393,10 +393,21 @@ fn unwrap_err_coerce_attr(ctx: &RenderContext, inner_ty: &Ty) -> Option<&'static
     }
 }
 
+fn unwraps_a_constructor(expr: &IrExpr) -> bool {
+    matches!(&expr.kind, IrExprKind::Unwrap { expr: inner } | IrExprKind::Try { expr: inner }
+        if matches!(inner.kind, IrExprKind::ResultOk { .. } | IrExprKind::OptionSome { .. }))
+}
+
 fn render_expr_try_or_unwrap(ctx: &RenderContext, expr: &IrExpr) -> String {
     let rendered = match &expr.kind {
         IrExprKind::Try { expr: inner } => render_expr_try(ctx, inner),
         _ => render_expr_unwrap(ctx, expr),
+    };
+    let rendered = if ctx.bang_aborts && !unwraps_a_constructor(expr) {
+        let err = ctx.fn_err_ty.as_ref().map_or_else(|| "AlmideString".to_string(), |ty| render_type(ctx, ty));
+        format!("(match (|| Ok::<_, {err}>({rendered}))() {{ Ok(__v) => __v, Err(__e) => almide_abort(__e) }})")
+    } else {
+        rendered
     };
     if expr.ty == Ty::Never { format!("{{ {rendered}; unreachable!() }}") } else { rendered }
 }
@@ -590,6 +601,9 @@ fn render_expr_borrow(ctx: &RenderContext, expr: &IrExpr) -> String {
             && !matches!(&value.kind, IrExprKind::Member { object, field } if super::record_field_is_boxed(ctx, &object.ty, field.as_str()))
         {
             return format!("&*({})", render_expr(ctx, value));
+        }
+        if matches!(inner.kind, IrExprKind::Try { .. } | IrExprKind::Unwrap { .. }) && rc_cow_needs_glue(&inner.ty) {
+            return format!("&*&{}", render_expr(ctx, inner));
         }
         format!("&{}", render_expr(ctx, inner))
     }
