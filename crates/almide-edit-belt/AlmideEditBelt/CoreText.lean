@@ -133,6 +133,9 @@ def Expr.split : Nat → Expr → List Expr
   | n + 2, .pair a b => a :: b.split (n + 1)
   | _ + 2, e => [e]
 
+def Hof.text : Hof → String
+  | .map => "list.map" | .filter => "list.filter" | .vals => "map.map" | .sift => "map.filter"
+
 def itemTy : Option Ty → Option Ty
   | some (.list t) => some t
   | _ => none
@@ -203,7 +206,7 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
   | .matchE e arms =>
     s!"(match {e.text N Γ none} " ++ "{ " ++ arms.text N Γ want ++ " })"
   | .orElse e d => s!"({e.text N Γ none} ?? {d.text N Γ none})"
-  | .prop e => s!"({e.text N Γ none})!"
+  | .prop e | .propOpt _ e => s!"({e.text N Γ none})!"
   | .call f _ e =>
     let tys := (N.world.fns[f]?.map (·.params)).getD []
     let args := (e.split tys.length).zipIdx.map fun (a, i) =>
@@ -241,6 +244,13 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
       | some (.fn _ b) => some b
       | _ => none
     s!"((x{Γ.length}: {a.text N}) => {body.text N (some a :: Γ) inner})"
+  | .scope lift body =>
+    let inner := match lift, want with
+      | false, t => t
+      | true, some (.res t) => some t
+      | _, _ => none
+    body.text N Γ inner
+  | .tryHof o e f => s!"{o.text}({e.text N Γ none}, {f.text N Γ none})"
   | .app f e =>
     match f with
     | .var i => s!"{nameOf Γ i}({e.text N Γ none})"
