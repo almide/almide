@@ -690,6 +690,23 @@ fn lsp_try_fix_reaches_client_as_code_action() {
 }
 
 #[test]
+fn lsp_reports_nothing_of_a_bundled_module_on_the_document() {
+    let mut c = LspClient::start();
+    c.open_file(TEST_URI, "import http\n\nfn main() -> Unit = println(http.body(http.response(200, \"x\")))\n");
+    let clean = c.recv();
+    assert_eq!(clean["params"]["diagnostics"].as_array().map(Vec::len), Some(0), "{clean}");
+    c.shutdown();
+
+    let mut c = LspClient::start();
+    c.open_file(TEST_URI, "import http\n\nfn bad() -> Int = http.body(http.response(200, \"x\"))\n");
+    let own = c.recv();
+    let own = own["params"]["diagnostics"].as_array().cloned().unwrap_or_default();
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert_eq!(own[0]["range"]["start"]["line"], 2, "{own:?}");
+    c.shutdown();
+}
+
+#[test]
 fn lsp_diagnostics_type_error() {
     let mut c = LspClient::start();
     let src = "fn bad() -> Int = \"hello\"\n";

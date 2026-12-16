@@ -1,5 +1,7 @@
-pub(super) fn is_rustc_ice(stderr: &str) -> bool {
-    stderr.contains("the compiler unexpectedly panicked") || stderr.contains("internal compiler error")
+pub(super) fn is_stale_session_failure(stderr: &str) -> bool {
+    stderr.contains("the compiler unexpectedly panicked")
+        || stderr.contains("internal compiler error")
+        || stderr.lines().any(|l| l.contains("error: unable to copy ") && l.replace('\\', "/").contains("/incremental/"))
 }
 
 pub(super) fn clear_incremental_sessions(project_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
@@ -29,7 +31,7 @@ pub(super) fn build_recovering_from_ice(
 ) -> Result<std::path::PathBuf, String> {
     let first = build();
     let Err(first_err) = &first else { return first };
-    if !is_rustc_ice(first_err) {
+    if !is_stale_session_failure(first_err) {
         return first;
     }
     let cleared = clear_incremental_sessions(project_dir);
@@ -40,7 +42,7 @@ pub(super) fn build_recovering_from_ice(
         Ok(bin) => {
             let names = cleared.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
             crate::err(&format!(
-                "note: rustc crashed on a stale incremental session; cleared {} and rebuilt successfully",
+                "note: rustc failed on a stale incremental session; cleared {} and rebuilt successfully",
                 names
             ));
             Ok(bin)
@@ -51,19 +53,26 @@ pub(super) fn build_recovering_from_ice(
 
 #[cfg(test)]
 mod tests {
-    use super::{build_recovering_from_ice, clear_incremental_sessions, is_rustc_ice};
+    use super::{build_recovering_from_ice, clear_incremental_sessions, is_stale_session_failure};
 
     const ICE: &str = "thread 'rustc' panicked at compiler/rustc_codegen_ssa/src/back/write.rs:2290:29:\n\
         failed to open bitcode file `.../incremental/almide_out-1/s-2-working/3.pre-lto.bc`: No such file or directory\n\
         error: the compiler unexpectedly panicked. This is a bug\n";
 
+    const LOST_COPY: &str = "error: unable to copy /r/target/debug/incremental/almide_v1_rt-1/s-2-3/4.pre-lto.bc to \
+        /r/target/debug/incremental/almide_v1_rt-1/s-5-6-working/4.pre-lto.bc: No such file or directory (os error 2)\n\
+        error: could not compile `almide_v1_rt` (lib) due to 1 previous error\n";
+
     #[test]
-    fn the_ice_banner_is_the_only_trigger() {
-        assert!(is_rustc_ice(ICE));
-        assert!(is_rustc_ice("error: internal compiler error: unexpected panic"));
-        assert!(is_rustc_ice(&super::super::cargo_build::wrap_codegen_leak(format!("{ICE}\nerror: could not compile `almide-out`"))));
-        assert!(!is_rustc_ice("error[E0599]: no method named `foo`\nerror: could not compile `almide-out`"));
-        assert!(!is_rustc_ice("thread 'main' panicked at src/main.rs:3:5"));
+    fn the_ice_banner_and_a_failed_session_copy_are_the_only_triggers() {
+        assert!(is_stale_session_failure(ICE));
+        assert!(is_stale_session_failure("error: internal compiler error: unexpected panic"));
+        assert!(is_stale_session_failure(&super::super::cargo_build::wrap_codegen_leak(format!("{ICE}\nerror: could not compile `almide-out`"))));
+        assert!(!is_stale_session_failure("error[E0599]: no method named `foo`\nerror: could not compile `almide-out`"));
+        assert!(!is_stale_session_failure("thread 'main' panicked at src/main.rs:3:5"));
+        assert!(is_stale_session_failure(LOST_COPY));
+        assert!(is_stale_session_failure(&LOST_COPY.replace('/', "\\")));
+        assert!(!is_stale_session_failure("error: unable to copy /a/b.o to /c/b.o: No such file or directory (os error 2)"));
     }
 
     fn scripted(outcomes: Vec<Result<&'static str, &'static str>>) -> (impl FnMut() -> Result<std::path::PathBuf, String>, std::rc::Rc<std::cell::Cell<usize>>) {

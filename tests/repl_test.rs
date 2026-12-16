@@ -56,3 +56,37 @@ fn session_state_and_language_rendering() {
     assert!(!out.contains("\"Hello, world\""), "Debug-quoted string leaked back:\n{out}");
     assert!(out.contains("[1, 2, 3]"), "list rendering missing:\n{out}");
 }
+
+fn answers(session: &str, expected: &str) {
+    if Command::new(almide_bin()).arg("--version").output().is_err() {
+        return;
+    }
+    let (out, _) = repl(session);
+    assert_eq!(out, expected, "session:\n{session}");
+}
+
+#[test]
+fn a_pasted_program_runs_as_its_file_does() {
+    answers(
+        "// FizzBuzz\nfn main() -> Unit =\n  for i in 1...5 {\n    if i % 5 == 0 then println(\"Buzz\")\n    else if i % 3 == 0 then println(\"Fizz\")\n    else println(int.to_string(i))\n  }\n1 + 1\n:q\n",
+        "1\n2\nFizz\n4\nBuzz\n2\n",
+    );
+}
+
+#[test]
+fn an_open_input_is_read_to_its_end() {
+    answers(
+        "type Shape =\n  | Circle(Int)\n  | Dot\n\nfn area(s: Shape) -> Int = match s {\n  Circle(r) => r * r,\n\n  Dot => 0,\n}\narea(Circle(3))\nlet t = \"\"\"\na\nb\n\"\"\"\nstring.len(t)\n[1, 2]\n  |> list.map((x) => x * 2)\n1 +\n2\n:q\n",
+        "9\n3\n[2, 4]\n3\n",
+    );
+}
+
+#[test]
+fn a_unit_expression_runs_without_an_answer() {
+    answers("println(\"hi\")\nif 1 > 2 then println(\"yes\")\nelse println(\"no\")\n:q\n", "hi\nno\n");
+}
+
+#[test]
+fn a_command_drops_an_input_left_open() {
+    answers("fn f() -> Int = {\n:clear\n1 + 2\n:q\n", "Session cleared.\n3\n");
+}

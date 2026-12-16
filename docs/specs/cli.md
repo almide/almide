@@ -147,17 +147,19 @@ stderr を取り込む呼び出し（テストやパイプ）には出さない�
   テスト: `tests/build_cache_private_test.rs`
 
 - **退避**: ヒットのたびにバイナリの mtime を更新し、7 日間使われなかった `almide-<hash>`
-  （と `deps/` に残る同じ世代の `almide_out-*` オブジェクト）を、次のミス時にロックの下で削除する。
+  （と `deps/` に残る同じ世代の `almide_out-*` オブジェクト。cargo 1.100 の配置では
+  `build/almide-out/<hash>/` の dir ごと）を、次のミス時にロックの下で削除する。
   この掃引は 1 日 1 回（`.almide-evict-stamp`）。incremental セッションには触れない。
 - **サイズ上限**(#2608): 同じ `almide-<hash>` と `almide_out-*` の合計が `ALMIDE_CACHE_MAX_BYTES`
   （既定 `4G`、`0`/`off` で無効）を超えたら、mtime の古い順に同じロックの下で削除する。直近 2 分以内に
   使われたものは残す。この掃引は 1 分に 1 回（`.almide-size-stamp`）。依存 crate の rlib と
   incremental セッションは対象外。既定値は開発機での実測（プログラムごとの成果物 2.0 GB）の 2 倍。
 - **rustc ICE からの復旧**: 中断されたビルド（ENOSPC、kill）が rustc の incremental セッションを
-  壊すと、以後その形のビルドは `the compiler unexpectedly panicked` で毎回落ちる。失敗した
-  ビルドの出力にこの banner があれば、同じロックの下で `target/*/incremental` を消して 1 回だけ
+  壊すと、以後その形のビルドは `the compiler unexpectedly panicked`（rustc 1.100 では
+  `unable to copy …/incremental/…`）で毎回落ちる。失敗した
+  ビルドの出力にこのどちらかがあれば、同じロックの下で `target/*/incremental` を消して 1 回だけ
   再ビルドし、成功したら stderr に
-  `note: rustc crashed on a stale incremental session; cleared … and rebuilt successfully` を
+  `note: rustc failed on a stale incremental session; cleared … and rebuilt successfully` を
   1 行出す。再ビルドも失敗したら元のエラーをそのまま報告する（ループしない）。
 - **`almide clean`** がこの dir を空にする（下記）。
 
@@ -1379,6 +1381,14 @@ it prints the grouped help and exits 0 (#4590).
 ```bash
 almide repl
 ```
+
+- An input is read to its end: while a `{` `(` `[` or `"""` is open, or a line ends in `=`, `then`,
+  `else`, `,` or an operator, the next line belongs to it (the prompt is `... `). A pasted line that
+  starts with `|`, `|>`, `else` or `.`, or an indented line after a declaration, continues it too.
+  A line starting with `:` drops what is open and is taken as a command.
+- A pasted `main` is run at once, with the session's declarations around it. It is not kept, and it does
+  not see the session's `let`s.
+- An expression of type `Unit` is run and prints no answer of its own.
 
 Tests: `tests/repl_test.rs`
 

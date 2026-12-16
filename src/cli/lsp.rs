@@ -62,7 +62,13 @@ impl AnalyzedDoc {
 
         for (name, mod_prog, _) in &resolved_modules {
             let mut mod_prog_clone = mod_prog.clone();
-            checker.infer_module(&mut mod_prog_clone, name);
+            let before = checker.diagnostics.len();
+            if crate::stdlib::is_bundled_module(name) {
+                almide::wasm_leg::check_bundled_module(&mut checker, name, &mut mod_prog_clone);
+            } else {
+                checker.infer_module(&mut mod_prog_clone, name);
+            }
+            checker.diagnostics.truncate(before);
         }
 
         let check_diags = checker.infer_program(&mut program);
@@ -81,6 +87,21 @@ impl AnalyzedDoc {
             lsp_diagnostics: diags,
         }
     }
+}
+
+pub(super) fn type_of_main_let(source: &str, path: &str, name: &str) -> Option<crate::types::Ty> {
+    let doc = AnalyzedDoc::analyze(source, Some(path), &[]);
+    doc.program.decls.iter().find_map(|decl| {
+        let crate::ast::Decl::Fn { name: f, body: Some(body), .. } = decl else { return None };
+        let crate::ast::ExprKind::Block { stmts, .. } = &body.kind else { return None };
+        if f.as_str() != "main" {
+            return None;
+        }
+        stmts.iter().find_map(|s| match s {
+            crate::ast::Stmt::Let { name: n, value, .. } if n.as_str() == name => doc.checker.type_map.get(&value.id).cloned(),
+            _ => None,
+        })
+    })
 }
 
 enum Located {
