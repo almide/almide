@@ -31,12 +31,6 @@ def Ty.open : Ty → Bool
   | .pair a b | .data _ a b | .fn a b | .dict a b => a.open || b.open
   | _ => false
 
-def Ty.mentions (i : Nat) : Ty → Bool
-  | .tv j => i = j
-  | .opt t | .res t | .list t => t.mentions i
-  | .pair a b | .data _ a b | .fn a b | .dict a b => a.mentions i || b.mentions i
-  | _ => false
-
 def Ty.text (N : Names) : Ty → String
   | .unit => "Unit"
   | .int => "Int"

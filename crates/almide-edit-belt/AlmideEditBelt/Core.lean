@@ -236,6 +236,28 @@ def Arms.handled (slots : Nat → Option Taker) (i : Nat) : Arms → Nat
   | .cons p e rest => e.handled slots (i + p.binders) + rest.handled slots i
 end
 
+mutual
+def Expr.calls : Expr → List (Nat × List Ty)
+  | .call f ts e => (f, ts) :: e.calls
+  | .op _ a b | .and a b | .or a b | .pair a b | .orElse a b | .cons a b | .get a b | .map a b
+  | .filter a b | .mapVals a b | .sift a b | .app a b | .tryHof _ a b
+  | .assign _ a b | .update a _ _ b | .letE _ _ a b => a.calls ++ b.calls
+  | .ite a b c | .each a _ b c => a.calls ++ b.calls ++ c.calls
+  | .un _ e | .some e | .ok e | .err _ e | .fst e | .snd e | .len e | .data _ _ _ _ e
+  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e | .lam _ e => e.calls
+  | .matchE e arms => e.calls ++ arms.calls
+  | _ => []
+def Arms.calls : Arms → List (Nat × List Ty)
+  | .nil => []
+  | .cons _ e rest => e.calls ++ rest.calls
+end
+
+def Ty.mentions (i : Nat) : Ty → Bool
+  | .tv j => i = j
+  | .opt a | .res a | .list a => a.mentions i
+  | .pair a b | .fn a b | .dict a b | .data _ a b => a.mentions i || b.mentions i
+  | _ => false
+
 def forwarded (a : Ty) (i : Nat) : Expr :=
   .lam a (.scope true (.prop (.app (.var (i + 1)) (.var 0))))
 
@@ -343,8 +365,26 @@ def World.firstError (W : World) (k : Nat) : Option Fn :=
       firstErrorOf := some k
       slot := none }
 
+structure Flow where
+  source : Nat × Nat
+  target : Nat × Nat
+  grows : Bool
+
+def World.flows (W : World) : List Flow :=
+  W.fns.zipIdx.flatMap fun (g, k) => g.body.calls.flatMap fun (f, ts) =>
+    let vars := ((W.fns[f]?).map (·.vars)).getD 0
+    (ts.take vars).zipIdx.flatMap fun (t, j) =>
+      ((List.range g.vars).filter (t.mentions ·)).map fun i => ⟨(k, i), (f, j), decide (t ≠ .tv i)⟩
+
+def reaches (flows : List Flow) (a b : Nat × Nat) : Bool :=
+  (flows.foldl (fun seen _ =>
+    flows.foldl (fun seen f => if f.source ∈ seen ∧ f.target ∉ seen then f.target :: seen else seen) seen) [a]).contains b
+
+def World.growsForever (W : World) : Bool :=
+  W.flows.any fun f => f.grows && reaches W.flows f.target f.source
+
 def World.firstErrorsOk (W : World) : Bool :=
-  decide (W.fns.map (·.slot) = W.slots) && W.fns.all fun g =>
+  !W.growsForever && decide (W.fns.map (·.slot) = W.slots) && W.fns.all fun g =>
     match g.firstErrorOf with
     | some k => decide (W.firstError k = some g)
     | none => true

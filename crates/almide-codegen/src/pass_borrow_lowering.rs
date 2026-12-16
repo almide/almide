@@ -46,7 +46,7 @@ impl NanoPass for BorrowLoweringPass {
                 param_borrows.insert(p.var, p.borrow);
             }
             let matched_by_reference = ref_mut_match::params_matched_by_reference(func, codegen_annotations);
-            let mut lower = Lower { params: &func.params, ann: codegen_annotations, vt: var_table, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference };
+            let mut lower = Lower { params: &func.params, ann: codegen_annotations, vt: var_table, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), places_by_ref: HashSet::new(), matched_by_reference };
             lower.visit_expr_mut(&mut func.body);
             lower.own_consumed_ref_mut(body_tail(&mut func.body));
             ref_binders.extend(lower.ref_binders);
@@ -54,7 +54,7 @@ impl NanoPass for BorrowLoweringPass {
         let top_lets = program.top_lets.iter_mut()
             .chain(program.modules.iter_mut().flat_map(|m| m.top_lets.iter_mut()));
         for tl in top_lets {
-            let mut lower = Lower { params: &[], ann: &program.codegen_annotations, vt: &mut program.var_table, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference: HashSet::new() };
+            let mut lower = Lower { params: &[], ann: &program.codegen_annotations, vt: &mut program.var_table, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), places_by_ref: HashSet::new(), matched_by_reference: HashSet::new() };
             lower.visit_expr_mut(&mut tl.value);
             ref_binders.extend(lower.ref_binders);
         }
@@ -95,6 +95,7 @@ struct Lower<'a> {
     ir_fns: &'a HashSet<Sym>,
     counting_binders: HashSet<VarId>,
     ref_binders: HashSet<VarId>,
+    places_by_ref: HashSet<VarId>,
     matched_by_reference: HashSet<VarId>,
 }
 
@@ -231,6 +232,18 @@ fn is_temporary(e: &IrExpr) -> bool {
     }
 }
 
+fn ends_in_bare_lambda(e: &IrExpr) -> bool {
+    match &e.kind {
+        IrExprKind::Block { expr: Some(tail), .. } => matches!(tail.kind, IrExprKind::Lambda { .. }) || ends_in_bare_lambda(tail),
+        _ => false,
+    }
+}
+
+fn borrows_a_place(e: &IrExpr) -> bool {
+    matches!(&e.kind, IrExprKind::Borrow { expr, as_str: false, mutable: false }
+        if matches!(expr.kind, IrExprKind::IndexAccess { .. } | IrExprKind::Member { .. } | IrExprKind::TupleIndex { .. }))
+}
+
 fn field_ref_twin(symbol: Sym) -> Option<&'static str> {
     match symbol.as_str() {
         "almide_rt_value_field" => Some("almide_rt_value_field_ref"),
@@ -253,6 +266,7 @@ impl Lower<'_> {
         if !as_str && !mutable
             && matches!(inner.ty, Ty::Fn { .. })
             && !matches!(inner.kind, IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. } | IrExprKind::Deref { .. })
+            && !ends_in_bare_lambda(inner)
         {
             let value = std::mem::replace(inner.as_mut(), mk(IrExprKind::Unit, Ty::Unit, None));
             let ty = value.ty.clone();
@@ -268,7 +282,8 @@ impl Lower<'_> {
         if !as_str && !mutable
             && let Some(id) = var_id(inner)
             && ((self.ann.borrowed_loop_vars.contains(&id) && param_mode(self.params, id).is_none() && !self.counting_binders.contains(&id))
-                || self.ref_binders.contains(&id))
+                || self.ref_binders.contains(&id)
+                || self.places_by_ref.contains(&id))
         {
             expr.kind = std::mem::replace(&mut inner.kind, IrExprKind::Unit);
             return;
@@ -616,6 +631,11 @@ impl IrMutVisitor for Lower<'_> {
             pattern_binders(pattern, &mut bound);
             self.ref_binders.insert(id);
             self.ref_binders.extend(bound);
+        }
+        if let IrStmtKind::Bind { var, value, .. } = &stmt.kind
+            && borrows_a_place(value)
+        {
+            self.places_by_ref.insert(*var);
         }
         match &mut stmt.kind {
             IrStmtKind::Bind { value, .. } | IrStmtKind::Assign { value, .. }
