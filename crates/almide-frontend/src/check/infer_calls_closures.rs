@@ -724,7 +724,7 @@ impl Checker {
             inner_ty
         } else if matches!(&resolved, Ty::Unknown) {
             Ty::Unknown
-        } else if matches!(&resolved, Ty::TypeVar(_)) {
+        } else if super::types::is_undecided(&resolved) {
             self.fresh_var()
         } else if self.is_effect_call_expr(inner) {
             t
@@ -770,7 +770,7 @@ impl Checker {
         let written = super::types::resolve_ty_keeping_literals(&t, &self.uf);
         let inner_ty = if let Some(ty) = written.option_inner().or_else(|| written.result_ok_ty()) {
             ty
-        } else if matches!(&resolved, Ty::Unknown | Ty::TypeVar(_)) {
+        } else if super::types::is_undecided(&resolved) {
             ft.clone()
         } else {
             self.emit(super::err(
@@ -807,7 +807,7 @@ impl Checker {
                 .with_code("E056"),
             );
             self.opened(&t)
-        } else if matches!(&resolved, Ty::Unknown | Ty::TypeVar(_)) {
+        } else if super::types::is_undecided(&resolved) {
             Ty::option(self.fresh_var())
         } else {
             self.emit(super::err(
@@ -819,7 +819,7 @@ impl Checker {
         }
     }
 
-    fn normalize_fallible_hof_callback(&mut self, callee: &mut ast::Expr, args: &mut [ast::Expr]) {
+    fn normalize_fallible_hof_callback(&mut self, callee: &mut ast::Expr, args: &[ast::Expr]) {
         if self.env.in_test_block {
             return;
         }
@@ -834,16 +834,8 @@ impl Checker {
             return;
         }
         let mut fallible = false;
-        for a in args.iter_mut() {
-            match &mut a.kind {
-                ExprKind::Lambda { body, .. }
-                    if matches!(body.kind, ExprKind::Unwrap { .. }) =>
-                {
-                    let ExprKind::Unwrap { expr: inner } = &mut body.kind else { unreachable!() };
-                    let mut stripped = (**inner).clone();
-                    std::mem::swap(&mut **body, &mut stripped);
-                    fallible = true;
-                }
+        for a in args {
+            match &super::fallible_user_hof::unparenthesized(a).kind {
                 ExprKind::Lambda { body, .. } => {
                     if super::fallible_user_hof::body_has_own_bang(body) {
                         fallible = true;

@@ -36,6 +36,8 @@
 # value each one prints on native against the model.
 # 2026-12-16: lowered from 71 after #5446. CI run 49675371175 counted 37
 # programs over the 18 test targets of that shard, so at most 20 are its own.
+# 2026-12-16 (#5468): fallible_callback_spelling_test added, measured by CI run
+# 49725862891.
 # cli-walls<TAB>programs<TAB>test target
 cli-walls	2	almide
 cli-walls	1	bash
@@ -51,6 +53,7 @@ cli-walls	5	distinct_records_test
 cli-walls	1	effect_fn_list_set_result_elem_test
 cli-walls	3	effect_fn_type_carrier_test
 cli-walls	3	extern_rust_abi_test
+cli-walls	1	fallible_callback_spelling_test
 cli-walls	1	fan_acceptance_test
 cli-walls	8	fan_arm_bang_test
 cli-walls	9	fan_arm_channel_test

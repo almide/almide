@@ -182,7 +182,7 @@ impl Checker {
                 return result;
             }
         }
-        if !tv.as_str().starts_with('?') && self.env.generic_protocol_bounds.contains_key(tv) {
+        if !tv.as_str().starts_with('?') {
             return Ty::Unknown;
         }
         let field_sym = almide_base::intern::sym(field);
@@ -219,17 +219,14 @@ impl Checker {
             self.unify_infer(&result, &field_ty);
             field_ty
         } else {
-            if tv.as_str().starts_with('?') {
-                let result = self.fresh_var();
-                self.deferred_field_accesses.push((
-                    ty.clone(),
-                    almide_base::intern::sym(field),
-                    result.clone(),
-                    self.current_span,
-                ));
-                return result;
-            }
-            Ty::Unknown
+            let result = self.fresh_var();
+            self.deferred_field_accesses.push((
+                ty.clone(),
+                almide_base::intern::sym(field),
+                result.clone(),
+                self.current_span,
+            ));
+            result
         }
     }
 

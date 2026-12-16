@@ -70,8 +70,11 @@ partial def genTy (E : Env) (n : Nat) : G Ty := do
 
 partial def genAnyTy (E : Env) (n : Nat) : G Ty := do
   let fnTy : G Ty := do return .fn (← genTy E 1) (← genTy E 1)
-  match ← below 11 with
+  match ← below 15 with
   | 0 | 1 => fnTy
+  | 11 | 12 => return .fn (← genTy E 1) (.res (← genTy E 1))
+  | 13 => return .res (.list (← genTy E 1))
+  | 14 => return .res (.dict (← pick [.int, .str]) (← genTy E 1))
   | 2 => do return .list (← fnTy)
   | 3 =>
     match ← below 5 with
@@ -229,7 +232,30 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
   let tyAt (i : Nat) : Ty := (Γ[i]?.map (·.ty)).getD .int
   let lambda (a b : Ty) : G Expr := do
     return .lam a (← genExpr { E with scope := { E.scope with ret := none } } (n - 1) (⟨.fixed, a⟩ :: captured Γ) b)
-  match ← below 27 with
+  let tryLambda (a b : Ty) : G Expr := do
+    let E := { E with scope := { E.scope with ret := some (.res b) } }
+    let Γ := ⟨.fixed, a⟩ :: captured Γ
+    let want : Ty := if !b.isRes ∧ (← below 2) = 0 then b else .res b
+    let propagated (Γ : Ctx) (t : Ty) : G Expr := do
+      if (← below 3) = 0 then return .propOpt true (← genExpr E (n - 1) Γ (.opt t))
+      return .prop (← genExpr E (n - 1) Γ (.res t))
+    let body ← match ← below 3 with
+      | 0 => do
+        let e ← propagated Γ b
+        pure (if want.isRes then .ok e else e)
+      | 1 => genExpr E (n - 1) Γ want
+      | _ => pure .unit
+    let body ← if body.bangs then pure body else do
+      let c ← genTy E 1
+      pure (.letE false none (← propagated Γ c) (← genExpr E (n - 1) (⟨.fixed, c⟩ :: Γ) want))
+    let found := check { W with fns := sigs } { E.scope with ret := some (.res .unit) } Γ body
+    return .lam a (.scope (!(found.getD want).isRes) body)
+  let callback (a b : Ty) : G Expr := do
+    if (← below 3) = 0 then
+      let f ← sub Γ (.fn a b)
+      if !f.isTry then return f
+    lambda a b
+  match ← below 32 with
   | 0 | 1 | 2 | 3 =>
     let s ← genAnyTy E 2
     let ann := if (← below 3) = 0 then none else some s
@@ -270,12 +296,16 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
     if (← below 2) = 0 then return .fst (← sub Γ (.pair t s))
     else return .snd (← sub Γ (.pair s t))
   | 15 => return .orElse (← sub Γ (if (← below 2) = 0 then .opt t else .res t)) (← sub Γ t)
-  | 16 =>
-    let slipped ← match E.scope.ret with
-      | some (.res _) => pure true
-      | some _ => slip "propagate-outside-result" 3
-      | none => pure false
-    if slipped then return .prop (← sub Γ (.res t)) else genLeaf W Γ t
+  | 16 | 27 | 28 | 29 =>
+    match E.scope.ret with
+    | some (.res _) =>
+      if (← below 3) = 0 then return .propOpt true (← sub Γ (.opt t)) else return .prop (← sub Γ (.res t))
+    | some r =>
+      if ← slip "propagate-outside-result" 3 then return .prop (← sub Γ (.res t))
+      match r with
+      | .opt _ => return .propOpt false (← sub Γ (.opt t))
+      | _ => genLeaf W Γ t
+    | none => genLeaf W Γ t
   | 17 | 18 =>
     let bare := E.again.map (·.1)
     let calls := (List.range sigs.length).filter fun i =>
@@ -297,7 +327,11 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
             pure (if holds E g j u then u else .int)
       if (List.range g.vars).any (fun j => (solve g.ret t j).isSome && !holds E g j (ts.getD j .int)) then genLeaf W Γ t
       else if g.params.any fun p => !((p.sub (inst ts)).formed ds E.scope) then genLeaf W Γ t
-      else return .call f ts (packed (← g.params.mapM fun p => sub Γ (p.sub (inst ts))))
+      else return .call f ts (packed (← g.params.mapM fun p => do
+        match p, p.sub (inst ts) with
+        | .fn _ (.res _), t => sub Γ t
+        | .fn _ _, .fn a b => callback a b
+        | _, t => sub Γ t))
   | 19 | 20 =>
     let here := slotsOf Γ fun s => match s.ty with
       | .fn _ b => decide (b = t)
@@ -361,7 +395,19 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
         return .op .look (← sub Γ (.dict k s)) (← sub Γ k)
       if (← below 2) = 0 then return .get (← sub Γ (.list s)) (← sub Γ .int)
       return .some (← sub Γ s)
-    | .res s => return .ok (← sub Γ s)
+    | .res s =>
+      if (← below 3) = 0 then return .ok (← sub Γ s)
+      match s with
+      | .list u =>
+        if (← below 2) = 0 then return .tryHof .filter (← sub Γ s) (← tryLambda u .bool)
+        let a ← genTy E 1
+        return .tryHof .map (← sub Γ (.list a)) (← tryLambda a u)
+      | .dict k v =>
+        if !k.keyOk ds E.scope then return ← genLeaf W Γ t
+        if (← below 2) = 0 then return .tryHof .sift (← sub Γ s) (← tryLambda (.pair k v) .bool)
+        let a ← genTy E 1
+        return .tryHof .vals (← sub Γ (.dict k a)) (← tryLambda a v)
+      | _ => return .ok (← sub Γ s)
     | .pair a b => return .pair (← sub Γ a) (← sub Γ b)
     | .list s =>
       match ← below 8 with
@@ -374,9 +420,11 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
         else return .un .vals (← sub Γ (.dict .int s))
       | 0 | 1 =>
         let a ← genTy E 1
-        return .map (← sub Γ (.list a)) (← if (← below 3) = 0 then sub Γ (.fn a s) else lambda a s)
+        if ← slip "fallible-callback-as-plain" 2 then
+          return .tryHof .map (← sub Γ (.list a)) (← tryLambda a s)
+        return .map (← sub Γ (.list a)) (← callback a s)
       | 2 =>
-        return .filter (← sub Γ t) (← if (← below 3) = 0 then sub Γ (.fn s .bool) else lambda s .bool)
+        return .filter (← sub Γ t) (← callback s .bool)
       | 3 => return .op .cat (← sub Γ t) (← sub Γ t)
       | _ => return .cons (← sub Γ s) (← sub Γ t)
     | .tv _ => genLeaf W Γ t
@@ -387,7 +435,7 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
       | 2 => return .op .drop (← sub Γ t) (← sub Γ a)
       | 3 =>
         let c ← genTy E 1
-        return .mapVals (← sub Γ (.dict a c)) (← if (← below 3) = 0 then sub Γ (.fn c b) else lambda c b)
+        return .mapVals (← sub Γ (.dict a c)) (← callback c b)
       | 4 => return .sift (← sub Γ t) (← lambda (.pair a b) .bool)
       | 5 => return .un .build (← sub Γ (.list (.pair a b)))
       | _ =>
@@ -404,7 +452,10 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
         let cases := (ds[k]?.map (·.cases)).getD []
         let c ← below cases.length
         return .data k c a b (packed (← ((cases.getD c []).map (·.sub (args a b))).mapM (sub Γ)))
-    | .fn a b => lambda a b
+    | .fn a b =>
+      match b with
+      | .res u => if (← below 3) = 0 then lambda a b else tryLambda a u
+      | _ => lambda a b
 
 def World.least (W : World) : World :=
   let ok (fns : List Fn) : Bool := fns.all (fnOk { W with fns := fns })
@@ -444,6 +495,7 @@ def genGroup (W : World) : G World := do
     let more ← (List.range (← below 3)).mapM fun _ => genAnyTy E0 1
     let own := (List.range vars).map Ty.tv
     let ret ← genAnyTy E0 2
+    let ret ← if (← below 4) = 0 then pure (if ret.isRes then ret else .res ret) else pure ret
     return (⟨vars, flags, flags, head ++ own ++ more, ret, .unit⟩ : Fn)
   let all := W.fns ++ sigs
   let mut fns := W.fns
@@ -499,6 +551,7 @@ def genProg : G Prog := do
     W ← genGroup W
   let E : Env := { world := W, sigs := W.fns }
   let ret ← genTy E 2
+  let ret ← if (← below 3) = 0 then pure (if ret.isRes then ret else .res ret) else pure ret
   return ⟨W, ret, ← genExpr { E with scope := ⟨some ret, [], []⟩ } 4 [] ret⟩
 
 def progAt (seed : Nat) : Prog × String :=
