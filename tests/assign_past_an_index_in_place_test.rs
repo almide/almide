@@ -70,6 +70,32 @@ fn a_write_into_bytes_through_a_field_does_not_copy_them() {
     check(&long_row("var r = Buf { b: bytes.zeros(1000000), n: list.len(row) }", "r.b[k] = k % 7", "r.b[199999]"), "2\n");
 }
 
+const TAKEN_OUT_BY_HAND: &str = r#"type P = { n: Int, tags: List[String] }
+
+type B = { ps: List[P], k: Int }
+
+effect fn main() -> Unit = {
+  var b = B { ps: [P { n: 1, tags: ["x", "y"] }], k: 1 }
+  let joined = b.ps[0].tags[0] + "!"
+  var ps = b.ps
+  var rec = ps[0]
+  var tags = rec.tags
+  b.ps = []
+  rec.tags = []
+  ps[0] = rec
+  tags[1] = joined
+  rec.tags = tags
+  ps[0] = rec
+  b.ps = ps
+  println("${b.ps[0].tags} ${b.ps[0].n}")
+}
+"#;
+
+#[test]
+fn a_record_read_out_of_a_moved_list_outlives_a_write_to_the_list() {
+    check(TAKEN_OUT_BY_HAND, "[\"x\", \"x!\"] 1\n");
+}
+
 const READS_ITSELF: &str = r#"type P = { n: Int, tags: List[String] }
 
 type Board = { rows: List[List[Int]], ps: List[P], m: Map[String, List[Int]] }
