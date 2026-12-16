@@ -14,7 +14,7 @@ impl Parser {
         };
         let name = match rest {
             [name, next, ..] if name.token_type == TokenType::Ident
-                && matches!(next.token_type, TokenType::Eq | TokenType::Colon) => sym(&name.value),
+                && next.token_type != TokenType::Ident => sym(&name.value),
             _ => return Stmt::Error { span },
         };
         let value = Expr::new(self.next_id(), span, ExprKind::Error);

@@ -10,7 +10,14 @@ impl Parser {
         if self.check(TokenType::Guard) { return self.parse_guard_stmt(); }
         if let Some(found) = self.foreign_statement() {
             let tok = self.current();
-            return Err(format!("{} at line {}:{}\n  Hint: {}", found.message, tok.line, tok.col, found.hint));
+            let said = format!("{} at line {}:{}\n  Hint: {}", found.message, tok.line, tok.col, found.hint);
+            if self.peek_at(1).is_none_or(|t| t.token_type != TokenType::Colon) {
+                return Err(said);
+            }
+            let diag = self.string_to_diagnostic(&said);
+            self.errors.push(diag);
+            self.advance();
+            self.advance();
         }
 
         let assign_target = self.check(TokenType::Ident) || self.check(TokenType::TypeName);
