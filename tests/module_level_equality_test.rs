@@ -1,6 +1,10 @@
 use std::path::Path;
 use std::process::Command;
 
+#[path = "support/verifier.rs"]
+mod support_verifier;
+use support_verifier::path_with_verifier;
+
 const REASSIGNED: &str = r#"type P = { n: Int, s: String }
 
 type Shape = | Dot | Line(String, Int)
@@ -100,6 +104,7 @@ fn almide(args: &[&str], file: &Path) -> (bool, String, String) {
         .arg(args[0])
         .arg(file)
         .args(&args[1..])
+        .env("PATH", path_with_verifier(None))
         .output()
         .expect("run almide");
     (
