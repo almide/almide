@@ -98,3 +98,32 @@ fn check_abort(expression: &str, served: &str, message: &str) {
     );
     assert!(!stderr.contains("panicked"), "no Rust panic banner:\n{stderr}");
 }
+
+const GRID_SERVER: &str = r#"import http
+
+var grid = [[10, 20, 30]]
+
+effect fn main() -> Unit =
+  http.serve(PORT, (req) => {
+    grid[0][string.len(http.body(req))] = 7
+    http.response(200, "val=${grid}")
+  })
+"#;
+
+#[test]
+fn an_abort_in_a_write_past_an_index_leaves_the_list_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = free_port();
+    std::fs::write(dir.path().join("s.almd"), GRID_SERVER.replace("PORT", &port.to_string())).unwrap();
+    let app = dir.path().join("server");
+    let built = Command::new(env!("CARGO_BIN_EXE_almide"))
+        .args(["build", "s.almd", "-o"]).arg(&app).current_dir(dir.path()).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let child = Command::new(&app).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("spawn the server");
+    let _server = Server(child);
+    wait_up(port);
+    let bad = request(port, "XXXXX").expect("the aborting request is answered");
+    assert!(bad.starts_with("HTTP/1.1 500"), "{bad}");
+    let after = request(port, "X").expect("the server survives the abort");
+    assert!(after.ends_with("val=[[10, 7, 30]]"), "{after}");
+}

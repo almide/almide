@@ -228,8 +228,12 @@ fn lower_place_write(
         (holder, holder_ty) = (tmp, ty);
     }
     let mut innermost = write(ctx, holder);
-    for operand in almide_ir::call_writes::own_place_operands(&mut innermost).map_or_else(Vec::new, |(_, o)| o) {
-        if almide_ir::call_writes::only_reads(operand) {
+    let detaches = levels.iter().any(|l| emptied(ctx, &l.ty, span).is_some());
+    let indexed = matches!(innermost, IrStmtKind::IndexAssign { .. });
+    let operands = almide_ir::call_writes::own_place_operands(&mut innermost).map_or_else(Vec::new, |(_, o)| o);
+    for (nth, operand) in operands.into_iter().enumerate() {
+        let read_twice = indexed && nth == 0 && !matches!(operand.kind, IrExprKind::Var { .. } | IrExprKind::LitInt { .. });
+        if almide_ir::call_writes::only_reads(operand) && !(detaches && (read_twice || reads_a_container(operand))) {
             continue;
         }
         let ty = operand.ty.clone();
@@ -239,19 +243,72 @@ fn lower_place_write(
     }
     let mut stmts = operands_first;
     stmts.append(&mut reads);
+    if detaches && let IrStmtKind::IndexAssign { target, index, value } = &innermost {
+        let object = Box::new(mk(IrExprKind::Var { id: *target }, ctx.var_table.get(*target).ty.clone()));
+        let read = mk(IrExprKind::IndexAccess { object, index: Box::new(index.clone()) }, value.ty.clone());
+        let old = ctx.var_table.alloc_fresh("__place_old", value.ty.clone(), Mutability::Let, span);
+        stmts.push(bind(old, Mutability::Let, value.ty.clone(), read));
+    }
+    detach_levels(ctx, &levels, span, &mut stmts);
     stmts.push(IrStmt { kind: innermost, span });
-    for PlaceLevel { holder, slot, tmp, ty } in levels.into_iter().rev() {
-        let value = mk(IrExprKind::Var { id: tmp }, ty);
-        let kind = match slot {
-            Slot::Field(field) => IrStmtKind::FieldAssign { target: holder, field, value },
-            Slot::Element(at) => {
-                let index = mk(IrExprKind::Var { id: at }, ctx.var_table.get(at).ty.clone());
-                IrStmtKind::IndexAssign { target: holder, index, value }
-            }
-        };
-        stmts.push(IrStmt { kind, span });
+    for level in levels.iter().rev() {
+        let value = mk(IrExprKind::Var { id: level.tmp }, level.ty.clone());
+        stmts.push(store_level(ctx, level, value, span));
     }
     IrStmtKind::Expr { expr: mk(IrExprKind::Block { stmts, expr: None }, Ty::Unit) }
+}
+
+fn store_level(ctx: &LowerCtx, level: &PlaceLevel, value: IrExpr, span: Option<almide_base::Span>) -> IrStmt {
+    let kind = match level.slot {
+        Slot::Field(field) => IrStmtKind::FieldAssign { target: level.holder, field, value },
+        Slot::Element(at) => {
+            let index = IrExpr { kind: IrExprKind::Var { id: at }, ty: ctx.var_table.get(at).ty.clone(), span, def_id: None };
+            IrStmtKind::IndexAssign { target: level.holder, index, value }
+        }
+    };
+    IrStmt { kind, span }
+}
+
+fn emptied(ctx: &LowerCtx, ty: &Ty, span: Option<almide_base::Span>) -> Option<IrExpr> {
+    let ty = ctx.env.resolve_named(ty);
+    let kind = match &ty {
+        Ty::Applied(TypeConstructorId::List, _) => IrExprKind::List { elements: Vec::new() },
+        Ty::Applied(TypeConstructorId::Map, _) => IrExprKind::EmptyMap,
+        Ty::Bytes => IrExprKind::Call {
+            target: CallTarget::Module { module: sym("bytes"), func: sym("zeros"), def_id: None },
+            args: vec![IrExpr { kind: IrExprKind::LitInt { value: 0 }, ty: Ty::Int, span, def_id: None }],
+            type_args: Vec::new(),
+        },
+        _ => return None,
+    };
+    Some(IrExpr { kind, ty, span, def_id: None })
+}
+
+fn detach_levels(ctx: &LowerCtx, levels: &[PlaceLevel], span: Option<almide_base::Span>, stmts: &mut Vec<IrStmt>) {
+    let mut kept = 0;
+    for (n, level) in levels.iter().enumerate() {
+        let Some(empty) = emptied(ctx, &level.ty, span) else { continue };
+        stmts.push(store_level(ctx, level, empty, span));
+        for outer in levels[kept..n].iter().rev() {
+            let value = IrExpr { kind: IrExprKind::Var { id: outer.tmp }, ty: outer.ty.clone(), span, def_id: None };
+            stmts.push(store_level(ctx, outer, value, span));
+        }
+        kept = n + 1;
+    }
+}
+
+fn reads_a_container(e: &IrExpr) -> bool {
+    struct Scan(bool);
+    impl almide_ir::visit::IrVisitor for Scan {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            self.0 |= matches!(e.kind, IrExprKind::Var { .. })
+                && !matches!(e.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::String);
+            almide_ir::visit::walk_expr(self, e);
+        }
+    }
+    let mut scan = Scan(false);
+    almide_ir::visit::IrVisitor::visit_expr(&mut scan, e);
+    scan.0
 }
 
 pub(super) fn stmt_span(stmt: &ast::Stmt) -> Option<ast::Span> {
