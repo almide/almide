@@ -141,7 +141,7 @@ crates/almide-frontend/src/type_env.rs	TypeEnv::all_visible_names	other	names of
 crates/almide-frontend/src/type_env.rs	TypeEnv::ctor_owner_visible	other	type naming/visibility: stdlib types keep bare keys; bundled ctors visible without import
 crates/almide-frontend/src/type_env.rs	TypeEnv::entry_owns_stdlib_type	other	type naming/visibility: stdlib types keep bare keys; bundled ctors visible without import
 crates/almide-frontend/src/type_env.rs	TypeEnv::owner_qualified	other	type naming/visibility: stdlib types keep bare keys; bundled ctors visible without import
-crates/almide-ir/src/call_writes.rs	writes_no_variable	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
+crates/almide-ir/src/call_writes.rs	runs_no_program_code	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
 crates/almide-ir/src/mut_args.rs	MutParamTable::of	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
 crates/almide-ir/src/mut_args.rs	MutParamTable::writes	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
 crates/almide-ir/src/mut_args.rs	is_bundled_intrinsic_symbol	other	value-semantics write analysis: stdlib positions declared
