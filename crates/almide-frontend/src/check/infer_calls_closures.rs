@@ -839,7 +839,7 @@ impl Checker {
         }
     }
 
-    fn passes_failing_callback(&self, args: &[ast::Expr]) -> bool {
+    pub(super) fn passes_failing_callback(&self, args: &[ast::Expr]) -> bool {
         args.iter().any(|a| match &super::fallible_user_hof::unparenthesized(a).kind {
             ExprKind::Lambda { body, .. } => super::fallible_user_hof::body_has_own_bang(body),
             ExprKind::Ident { name, .. } => {
