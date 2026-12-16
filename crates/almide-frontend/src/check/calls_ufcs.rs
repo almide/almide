@@ -362,14 +362,15 @@ impl Checker {
         } else if let Some(key) = self.env.opaque_alias_key(name, self.current_module_prefix.as_deref()) {
             self.check_type_name_opaque_alias(name, key, arg_tys)
         } else {
+            let hint = match name {
+                "Float" => "A type is not a conversion: `float.from(n)` from an Int, `float.parse(s)!` from a String".to_string(),
+                "Int" => "A type is not a conversion: `int.from(x)` from a Float, `int.parse(s)!` from a String".to_string(),
+                "String" => "A type is not a conversion: write the value in a string, `\"${x}\"`".to_string(),
+                _ => format!("No type, variant constructor, or opaque alias named '{}' is in scope. Check the spelling or add the missing import.", name),
+            };
             self.emit(super::err(
                 format!("unknown type or constructor '{}' in call position", name),
-                match name {
-                    "Float" => "A type is not a conversion: `float.from(n)` from an Int, `float.parse(s)!` from a String".to_string(),
-                    "Int" => "A type is not a conversion: `int.from(x)` from a Float, `int.parse(s)!` from a String".to_string(),
-                    "String" => "A type is not a conversion: write the value in a string, `\"${x}\"`".to_string(),
-                    _ => format!("No type, variant constructor, or opaque alias named '{}' is in scope. Check the spelling or add the missing import.", name),
-                },
+                hint,
                 format!("call to {}()", name),
             ).with_code("E003"));
             Ty::Named(sym(name), Default::default())
