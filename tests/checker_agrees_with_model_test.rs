@@ -126,3 +126,81 @@ fn a_field_read_on_a_type_parameter_is_not_taken_from_another_type() {
         assert!(!passed && said.contains("no field"), "{source}: {said}");
     }
 }
+
+#[test]
+fn every_arm_is_compared_when_the_first_is_an_error() {
+    for (ret, arms) in [
+        ("Result[Int, String]", "1 => err(\"b\"), 2 => ok(1), _ => ok(\"a\")"),
+        ("Result[Int, String]", "1 => err(\"b\"), 2 => ok(1), _ => \"a\""),
+        ("Result[Int, String]", "1 => err(\"b\"), 2 => err(\"c\"), 3 => ok(1), _ => ok(true)"),
+    ] {
+        let (passed, said) = check(&format!("fn f(x: Int) -> {ret} = match x {{ {arms} }}"));
+        assert!(!passed && said.contains("error[E001]"), "{arms}: {said}");
+    }
+    for (ret, arms) in [
+        ("Result[Int, String]", "1 => err(\"b\"), 2 => ok(1), _ => ok(2)"),
+        ("Result[List[Int], String]", "1 => err(\"b\"), 2 => ok([1]), _ => ok([])"),
+        ("Result[List[Int], String]", "1 => err(\"b\"), 2 => ok([]), _ => ok([])"),
+        ("Result[Map[Int, Int], String]", "1 => err(\"b\"), 2 => err(\"c\"), 3 => ok([:]), _ => ok([:])"),
+        ("Result[Int, String]", "1 => err(\"b\"), _ => err(\"c\")"),
+    ] {
+        let (passed, said) = check(&format!("fn f(x: Int) -> {ret} = match x {{ {arms} }}"));
+        assert!(passed, "{arms}: {said}");
+    }
+}
+
+#[test]
+fn a_case_binds_a_type_parameter_once() {
+    const TYPES: &str = "type P[A] = | P2(A, A)\ntype T[A] = | L | N(A, T[A])\n";
+    for source in [
+        "fn f() -> P[Int] = P2(1, \"a\")",
+        "fn f() -> Int = { let _ = P2(1, true); 1 }",
+        "fn f(t: T[String]) -> T[Int] = N(1, t)",
+        "fn f(t: T[String]) -> T[String] = N(\"a\", N(1, t))",
+        "fn f() -> T[String] = N(\"a\", N(1, L))",
+        "fn f[B](b: B) -> P[B] = P2(b, 1)",
+    ] {
+        let (passed, said) = check(&format!("{TYPES}{source}"));
+        assert!(!passed && said.contains("error["), "{source}: {said}");
+    }
+    for source in [
+        "fn f() -> P[Int] = P2(1, 2)",
+        "fn f() -> P[Float] = P2(1.0, 2.5)",
+        "fn f(a: Int8) -> P[Int8] = P2(1, a)",
+        "fn f() -> P[List[Int]] = P2([], [1])",
+        "fn f() -> P[(Int) -> Int] = P2((x) => x, (x) => x + 1)",
+        "fn f() -> T[String] = N(\"a\", N(\"b\", L))",
+        "fn f[B](b: B) -> T[B] = N(b, N(b, L))",
+        "fn f() -> List[P[Int]] = list.map([1, 2], (x) => P2(x, x))",
+    ] {
+        let (passed, said) = check(&format!("{TYPES}{source}"));
+        assert!(passed, "{source}: {said}");
+    }
+}
+
+#[test]
+fn a_record_pattern_takes_its_own_type() {
+    const TYPES: &str = "type R = { a: Int }\ntype S = { a: Int, b: Int }\ntype Same = { a: Int }\ntype V = | K { a: Int } | L\ntype G[A] = { a: A }\ntype Also = R\n";
+    for (ty, pattern) in [("S", "R { a: y }"), ("Same", "R { a: y }"), ("V", "R { a: y }"), ("G[Int]", "R { a: y }"), ("R", "S { a: y, .. }")] {
+        let (passed, said) = check(&format!("{TYPES}fn f(x: {ty}) -> Int = match x {{ {pattern} => y, _ => 2 }}"));
+        assert!(!passed && said.contains("error[E0"), "{ty} {pattern}: {said}");
+    }
+    for (ty, pattern) in [("R", "R { a: y }"), ("Also", "R { a: y }"), ("R", "Also { a: y }"), ("G[Int]", "G { a: y }"), ("S", "S { a: y, .. }")] {
+        let (passed, said) = check(&format!("{TYPES}fn f(x: {ty}) -> Int = match x {{ {pattern} => y }}"));
+        assert!(passed, "{ty} {pattern}: {said}");
+    }
+    let (passed, said) = check(&format!("{TYPES}fn f(x: V) -> Int = match x {{ K {{ a: y }} => y, L => 2 }}"));
+    assert!(passed, "{said}");
+}
+
+#[test]
+fn a_record_pattern_takes_no_option_and_no_result() {
+    for ty in ["Option[Int]", "Result[Int, String]", "Option[R]", "Result[R, String]", "Int", "List[R]", "R2"] {
+        let (passed, said) = check(&format!(
+            "type R = {{ a: Int }}\ntype R2 = | K(Int) | L\nfn f(x: {ty}) -> Int = match x {{ R {{ a: y }} => y, _ => 2 }}"
+        ));
+        assert!(!passed && said.contains("error[E0"), "{ty}: {said}");
+    }
+    let (passed, said) = check("type R = { a: Int }\nfn f(x: Option[R]) -> Int = match x { some(R { a: y }) => y, none => 2 }");
+    assert!(passed, "{said}");
+}

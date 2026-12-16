@@ -13,6 +13,7 @@ struct HofCandidate {
     param_idx: usize,
     cb_name: Sym,
     decl_idx: usize,
+    method: bool,
 }
 
 /// Returns the number of twin decls appended to `program.decls` (all at the
@@ -20,6 +21,7 @@ struct HofCandidate {
 pub fn normalize_fallible_user_hofs(
     program: &mut ast::Program,
     fallible_marker_fns: &HashSet<Sym>,
+    is_module: &dyn Fn(Sym) -> bool,
 ) -> usize {
     let candidates = collect_candidates(program);
     if candidates.is_empty() {
@@ -29,7 +31,7 @@ pub fn normalize_fallible_user_hofs(
     for decl in program.decls.iter() {
         let Decl::Fn { body: Some(body), .. } = decl else { continue };
         ast::visit_expr(body, &mut |e| {
-            if let Some(name) = fallible_slot_call(e, &candidates, fallible_marker_fns) {
+            if let Some(name) = fallible_slot_call(e, &candidates, is_module, fallible_marker_fns) {
                 needed.insert(name);
             }
         });
@@ -73,23 +75,43 @@ pub fn normalize_fallible_user_hofs(
             span: span.clone(),
         });
     }
+    let n = twins.len();
+    program.decls.extend(twins);
     for decl in program.decls.iter_mut() {
         let Decl::Fn { body: Some(body), .. } = decl else { continue };
         ast::visit_expr_mut(body, &mut |e| {
-            let Some(name) = fallible_slot_call(e, &candidates, fallible_marker_fns) else {
+            let Some(name) = fallible_slot_call(e, &candidates, is_module, fallible_marker_fns) else {
                 return;
             };
-            if !needed.contains(&name) {
-                return;
+            if let Some(callee) = called_mut(e) {
+                *callee = twin_name(name);
             }
-            let ExprKind::Call { callee, .. } = &mut e.kind else { unreachable!() };
-            let ExprKind::Ident { name: callee_name } = &mut callee.kind else { unreachable!() };
-            *callee_name = twin_name(name);
         });
     }
-    let n = twins.len();
-    program.decls.extend(twins);
     n
+}
+
+fn piped_call(right: &mut Expr) -> &mut Expr {
+    if !matches!(right.kind, ExprKind::Unwrap { .. } | ExprKind::Try { .. }) {
+        return right;
+    }
+    let (ExprKind::Unwrap { expr } | ExprKind::Try { expr }) = &mut right.kind else { unreachable!() };
+    piped_call(expr)
+}
+
+fn called_mut(e: &mut Expr) -> Option<&mut Sym> {
+    let call = if matches!(e.kind, ExprKind::Pipe { .. }) {
+        let ExprKind::Pipe { right, .. } = &mut e.kind else { unreachable!() };
+        piped_call(right)
+    } else {
+        e
+    };
+    let ExprKind::Call { callee, .. } = &mut call.kind else { return None };
+    match &mut callee.kind {
+        ExprKind::Ident { name } => Some(name),
+        ExprKind::Member { field, .. } => Some(field),
+        _ => None,
+    }
 }
 
 fn collect_candidates(program: &ast::Program) -> BTreeMap<Sym, HofCandidate> {
@@ -121,27 +143,104 @@ fn collect_candidates(program: &ast::Program) -> BTreeMap<Sym, HofCandidate> {
         if !cb_used_only_as_callee(body, cb_name) {
             continue;
         }
-        if cb_called_inside_loop_or_lambda(body, cb_name) {
+        if cb_called_inside_loop_or_lambda(body, cb_name) || leaves_early(body) {
             continue;
         }
-        out.insert(*name, HofCandidate { param_idx, cb_name, decl_idx });
+        out.insert(*name, HofCandidate { param_idx, cb_name, decl_idx, method: !is_member_name(program, *name) });
     }
     out
+}
+
+fn is_member_name(program: &ast::Program, name: Sym) -> bool {
+    let suffix = format!(".{}", name.as_str());
+    almide_lang::fallible_hofs::FALLIBLE_HOFS.iter().any(|&(_, hof)| hof == name.as_str())
+        || !crate::stdlib::resolve_ufcs_candidates(name.as_str()).is_empty()
+        || program.decls.iter().any(|d| match d {
+            Decl::Fn { name: other, .. } => other.as_str().ends_with(&suffix),
+            Decl::Type { ty, .. } => declares_field(ty, name),
+            Decl::Protocol { methods, .. } => methods.iter().any(|m| m.name == name),
+            _ => false,
+        })
+}
+
+fn declares_field(ty: &TypeExpr, name: Sym) -> bool {
+    let has = |fields: &[ast::FieldType]| fields.iter().any(|f| f.name == name);
+    match ty {
+        TypeExpr::Record { fields } | TypeExpr::OpenRecord { fields } => has(fields),
+        TypeExpr::Variant { cases, .. } => {
+            cases.iter().any(|c| matches!(c, ast::VariantCase::Record { fields, .. } if has(fields)))
+        }
+        _ => false,
+    }
+}
+
+fn names_a_module(object: &Expr, is_module: &dyn Fn(Sym) -> bool) -> bool {
+    match &object.kind {
+        ExprKind::Ident { name } => is_module(*name),
+        ExprKind::TypeName { .. } => true,
+        _ => false,
+    }
+}
+
+fn leaves_early(body: &Expr) -> bool {
+    let mut in_lambda: HashSet<*const ast::Stmt> = HashSet::new();
+    ast::visit_expr(body, &mut |e| {
+        if let ExprKind::Lambda { body: inner, .. } = &e.kind {
+            ast::visit_expr(inner, &mut |c| {
+                if let ExprKind::Block { stmts, .. } = &c.kind {
+                    in_lambda.extend(stmts.iter().map(|s| s as *const ast::Stmt));
+                }
+            });
+        }
+    });
+    let mut found = body_has_own_bang(body);
+    ast::visit_expr(body, &mut |e| {
+        let ExprKind::Block { stmts, .. } = &e.kind else { return };
+        for s in stmts {
+            let (ast::Stmt::Guard { else_, .. } | ast::Stmt::GuardLet { else_, .. }) = s else { continue };
+            let stays = matches!(unparenthesized(else_).kind, ExprKind::Unit | ExprKind::Break | ExprKind::Continue);
+            if !stays && !in_lambda.contains(&(s as *const ast::Stmt)) {
+                found = true;
+            }
+        }
+    });
+    found
 }
 
 fn fallible_slot_call(
     e: &Expr,
     candidates: &BTreeMap<Sym, HofCandidate>,
+    is_module: &dyn Fn(Sym) -> bool,
     fallible_marker_fns: &HashSet<Sym>,
 ) -> Option<Sym> {
-    let ExprKind::Call { callee, args, named_args, .. } = &e.kind else { return None };
+    let (call, piped) = match &e.kind {
+        ExprKind::Pipe { right, .. } => (through_postfix(right), true),
+        _ => (e, false),
+    };
+    let ExprKind::Call { callee, args, named_args, .. } = &call.kind else { return None };
     if !named_args.is_empty() {
         return None;
     }
-    let ExprKind::Ident { name } = &callee.kind else { return None };
+    let (name, before) = match &callee.kind {
+        ExprKind::Ident { name } => (name, usize::from(piped)),
+        ExprKind::Member { field, .. } if !piped => (field, 1),
+        _ => return None,
+    };
     let c = candidates.get(name)?;
-    let arg = args.get(c.param_idx)?;
+    if let ExprKind::Member { object, .. } = &callee.kind
+        && (!c.method || names_a_module(object, is_module))
+    {
+        return None;
+    }
+    let arg = args.get(c.param_idx.checked_sub(before)?)?;
     arg_is_fallible(arg, fallible_marker_fns).then_some(*name)
+}
+
+fn through_postfix(e: &Expr) -> &Expr {
+    match &e.kind {
+        ExprKind::Unwrap { expr } | ExprKind::Try { expr } => through_postfix(expr),
+        _ => e,
+    }
 }
 
 fn is_direct_cb_call(e: &Expr, cb: Sym) -> bool {

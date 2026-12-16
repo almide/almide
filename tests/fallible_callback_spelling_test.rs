@@ -124,3 +124,62 @@ fn a_function_that_cannot_take_a_failing_callback_is_not_blamed_for_it() {
         assert!(!said.contains("__fallible") && said.matches("error[").count() == 1, "{source}\n{said}");
     }
 }
+
+#[test]
+fn every_spelling_of_a_call_stops_at_the_first_error() {
+    for (call, expected) in [
+        ("[1, 3].map((x) => f(x)!)", "[err(\"big\")]"),
+        ("[1, 2].map((x: Int) => f(x)! + 1)", "[ok([2, 3])]"),
+        ("[1, 2].filter(((x: Int) => f(x)! > 1))", "[ok([2])]"),
+        ("[1, 3].map((x) => f(x)!) ?? [0]", "[[0]]"),
+        ("[1, 2].map((x) => x + 1)", "[[2, 3]]"),
+        ("some(1).map((x) => f(x)!)", "[ok(some(1))]"),
+        ("[1: 3].map((x) => f(x)!)", "[err(\"big\")]"),
+        ("1 |> h((x: Int) => f(x)!)", "[ok(2)]"),
+        ("3 |> h((x: Int) => f(x)!)", "[err(\"big\")]"),
+        ("1.h((x: Int) => f(x)!)", "[ok(2)]"),
+        ("1.h((x: Int) => x)", "[2]"),
+        ("1 |> h((x: Int) => x)", "[2]"),
+        ("[1, 2].map((x) => f(x)!) |> result.is_ok", "[true]"),
+    ] {
+        prints(
+            &format!("fn h(n: Int, g: (Int) -> Int) -> Int = g(n) + 1\neffect fn main() -> Unit = println(\"${{[{call}]}}\")\n"),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn a_function_with_a_librarys_name_does_not_take_the_librarys_calls() {
+    prints(
+        "fn map(n: Int, g: (Int) -> Int) -> Int = g(n)\neffect fn main() -> Unit = println(\"${[list.map([1], (x) => f(x)!)]} ${[[1].map((x) => f(x)!)]} ${[map(1, (x: Int) => f(x)!)]}\")\n",
+        "[ok([1])] [ok([1])] [ok(1)]",
+    );
+}
+
+#[test]
+fn a_failing_callback_inside_a_function_that_takes_one() {
+    let fns = "fn h(g: (Int) -> Int) -> Int = g(1) + 1\nfn k(n: Int, g: (Int) -> Int) -> Int = g(n) + (h((x: Int) => f(x)!) ?? 0)\n";
+    prints(
+        &format!("{fns}effect fn main() -> Unit = println(\"${{[k(1, (x: Int) => f(x)!), k(3, (x: Int) => f(x)!)]}} ${{[k(1, (x: Int) => x)]}}\")\n"),
+        "[ok(3), err(\"big\")] [3]",
+    );
+}
+
+#[test]
+fn a_function_that_leaves_early_takes_no_failing_callback() {
+    for (body, ret) in [
+        ("{ let b = o!; some(g(b)) }", "Option[Int]"),
+        ("{ guard o != none else none; some(g(1)) }", "Option[Int]"),
+        ("{ guard let b = o else 0; g(b) }", "Int"),
+    ] {
+        let source = format!("{FNS}fn h(g: (Int) -> Int, o: Option[Int]) -> {ret} = {body}\nfn main() -> Unit = {{\n  let r = h((x: Int) => f(x)!, none)\n  ()\n}}\n");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("program.almd");
+        std::fs::write(&file, &source).expect("write");
+        let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg("check").arg(&file).output().expect("run almide");
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success() && said.contains("error[E005]: argument 'g' expects"), "{source}\n{said}");
+        assert!(!said.contains("__fallible"), "{source}\n{said}");
+    }
+}

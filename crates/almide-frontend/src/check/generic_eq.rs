@@ -188,9 +188,16 @@ impl Checker {
 }
 
 fn propagate_reqs(calls: &[GenericCall], reqs_by_fn: &mut std::collections::HashMap<Sym, Vec<InterpReq>>) {
+    if reqs_by_fn.is_empty() {
+        return;
+    }
+    let endless = endlessly_growing_calls(calls);
     loop {
         let mut added: Vec<(Sym, InterpReq)> = Vec::new();
-        for call in calls {
+        for (i, call) in calls.iter().enumerate() {
+            if endless.contains(&i) {
+                continue;
+            }
             let Some(caller) = call.caller else { continue };
             let Some(reqs) = reqs_by_fn.get(&call.callee) else { continue };
             for req in reqs {

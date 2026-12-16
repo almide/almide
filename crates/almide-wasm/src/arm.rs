@@ -52,7 +52,7 @@ impl crate::emitter::Emitter<'_> {
         let is_static = matches!(a.kind, almide_ir::IrExprKind::LitStr { .. });
         let park = mode == ArgMode::Borrow && !is_static && self.rc_droppable(got) && self.rc_owned_result(a);
         if park {
-            if self.borrowed_temps.len() as u32 >= crate::emitter::BORROW_POOL {
+            if self.borrowed_temps.len() as u32 >= self.borrow_pool {
                 return Err(crate::EmitError::Unsupported("borrow-depth".into()));
             }
             let h = self.borrow_base + self.borrowed_temps.len() as u32;

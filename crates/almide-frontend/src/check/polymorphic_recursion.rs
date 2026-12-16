@@ -1,25 +1,10 @@
 impl Checker {
     fn validate_polymorphic_recursion(&mut self, start: usize) {
-        type Node = (Sym, Sym);
-        let mut edges: Vec<(Node, Node, bool, usize)> = Vec::new();
-        for (i, call) in self.generic_calls.iter().enumerate() {
-            let Some(caller) = call.caller else { continue };
-            for (param, ty) in &call.bindings {
-                let mut seen: Vec<Sym> = Vec::new();
-                collect_rigid_vars(ty, &mut seen);
-                for tv in seen {
-                    let growing = !matches!(ty, Ty::TypeVar(n) if *n == tv);
-                    edges.push(((caller, tv), (call.callee, *param), growing, i));
-                }
-            }
-        }
+        let edges = type_flow(&self.generic_calls);
         if !edges.iter().any(|e| e.2 && e.3 >= start) {
             return;
         }
-        let mut adj: std::collections::HashMap<Node, Vec<(Node, usize)>> = std::collections::HashMap::new();
-        for (from, to, _, i) in &edges {
-            adj.entry(*from).or_default().push((*to, *i));
-        }
+        let adj = flow_targets(&edges);
         let mut reported: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
         for (from, to, growing, i) in &edges {
             if !*growing || *i < start {
@@ -74,6 +59,45 @@ impl Checker {
             self.diagnostics.push(diag);
         }
     }
+}
+
+type TypeNode = (Sym, Sym);
+
+fn type_flow(calls: &[GenericCall]) -> Vec<(TypeNode, TypeNode, bool, usize)> {
+    let mut edges = Vec::new();
+    for (i, call) in calls.iter().enumerate() {
+        let Some(caller) = call.caller else { continue };
+        for (param, ty) in &call.bindings {
+            let mut seen: Vec<Sym> = Vec::new();
+            collect_rigid_vars(ty, &mut seen);
+            for tv in seen {
+                let growing = !matches!(ty, Ty::TypeVar(n) if *n == tv);
+                edges.push(((caller, tv), (call.callee, *param), growing, i));
+            }
+        }
+    }
+    edges
+}
+
+fn flow_targets(edges: &[(TypeNode, TypeNode, bool, usize)]) -> std::collections::HashMap<TypeNode, Vec<(TypeNode, usize)>> {
+    let mut adj: std::collections::HashMap<TypeNode, Vec<(TypeNode, usize)>> = std::collections::HashMap::new();
+    for (from, to, _, i) in edges {
+        adj.entry(*from).or_default().push((*to, *i));
+    }
+    adj
+}
+
+fn endlessly_growing_calls(calls: &[GenericCall]) -> std::collections::HashSet<usize> {
+    let edges = type_flow(calls);
+    if !edges.iter().any(|e| e.2) {
+        return std::collections::HashSet::new();
+    }
+    let adj = flow_targets(&edges);
+    edges
+        .iter()
+        .filter(|(from, to, growing, _)| *growing && find_path(&adj, *to, *from).is_some())
+        .map(|e| e.3)
+        .collect()
 }
 
 fn collect_rigid_vars(ty: &Ty, out: &mut Vec<Sym>) {

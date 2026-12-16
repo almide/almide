@@ -353,7 +353,7 @@ fn render_expr_try(ctx: &RenderContext, inner: &IrExpr) -> String {
 }
 
 fn render_expr_unwrap_or(ctx: &RenderContext, inner: &IrExpr, fallback: &IrExpr) -> String {
-    let s = render_expr(ctx, inner);
+    let s = super::helpers::paren_head(render_expr(ctx, inner));
     let f = render_expr(ctx, fallback);
     let when_type = if inner.ty.is_option() { Some("Option") } else { None };
     ctx.templates.render_with("unwrap_or_expr", when_type, &[], &[("inner", s.as_str()), ("fallback", f.as_str())])

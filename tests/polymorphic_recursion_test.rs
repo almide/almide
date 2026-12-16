@@ -65,6 +65,26 @@ const REFUSED: &[(&str, &str, &str)] = &[
         "fn a[T](x: T, n: Int) -> Int =\n  if n <= 0 then 0 else b(x, n - 1)\n\nfn b[U](y: U, n: Int) -> Int =\n  if n <= 0 then 0 else c(some(y), n - 1)\n\nfn c[V](z: V, n: Int) -> Int =\n  if n <= 0 then 0 else 1 + a(z, n - 1)\n\neffect fn main() -> Unit = {\n  println(int.to_string(a(1, 5)))\n}\n",
         "at a growing type: `c`'s `V` is `Option[U]`",
     ),
+    (
+        "compared",
+        "fn f[A: Eq](x: A, n: Int) -> Bool = if n < 1 then x == x else f([x], n - 1)\n\neffect fn main() -> Unit = println(\"${f(1, 2)}\")\n",
+        "`f` calls itself at a growing type: its `A` is `List[A]`",
+    ),
+    (
+        "printed",
+        "fn f[A](x: A, n: Int) -> String = if n < 1 then \"${x}\" else f([x], n - 1)\n\neffect fn main() -> Unit = println(f(1, 2))\n",
+        "`f` calls itself at a growing type: its `A` is `List[A]`",
+    ),
+    (
+        "map-key",
+        "fn f[A: Hash](x: A, n: Int) -> Int = if n < 1 then map.len([x: 1]) else f([x], n - 1)\n\neffect fn main() -> Unit = println(\"${f(1, 2)}\")\n",
+        "`f` calls itself at a growing type: its `A` is `List[A]`",
+    ),
+    (
+        "mutual-compared",
+        "fn f[A: Eq](x: A, n: Int) -> Bool = if n < 1 then x == x else g([x], n)\n\nfn g[B: Eq](x: B, n: Int) -> Bool = f(x, n - 1)\n\neffect fn main() -> Unit = println(\"${f(1, 2)}\")\n",
+        "`f` reaches itself through `g` at a growing type",
+    ),
 ];
 
 const ACCEPTED: &[(&str, &str, &str)] = &[
