@@ -102,3 +102,25 @@ fn a_callback_that_ends_in_a_propagation_reads_like_one_that_names_the_value() {
         );
     }
 }
+
+#[test]
+fn a_function_that_cannot_take_a_failing_callback_is_not_blamed_for_it() {
+    for (body, answer) in [
+        ("{ let k = (x: Int) => g(x); k(1) + 1 }", "Int"),
+        ("option.map(some(3), (x) => g(x)) ?? 0", "Int"),
+        ("list.sum(list.map([1, 2], (x) => g(x)))", "Int"),
+        ("(x) => g(x)", "(Int) -> Int"),
+        ("ok(g(1))", "Result[Int, String]"),
+        ("{ var s = 0; for i in [1, 2] { s = s + g(i) }; s }", "Int"),
+    ] {
+        let source = format!("{FNS}fn h(g: (Int) -> Int) -> {answer} = {body}\nfn t() -> Unit = {{\n  let r = h((x: Int) => f(x)! + 1)\n  ()\n}}\nfn main() -> Unit = t()\n");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("program.almd");
+        std::fs::write(&file, &source).expect("write");
+        let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg("check").arg(&file).output().expect("run almide");
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success(), "{source}");
+        assert!(said.contains("error[E005]: argument 'g' expects"), "{source}\n{said}");
+        assert!(!said.contains("__fallible") && said.matches("error[").count() == 1, "{source}\n{said}");
+    }
+}
