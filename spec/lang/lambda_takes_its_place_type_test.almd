@@ -32,6 +32,14 @@ fn lens[B](xs: List[B], f: (B) -> String) -> List[Int] = xs.map((x) => f(x).len(
 
 fn small(n: Int) -> Int! = if n > 2 then err("big") else n
 
+fn bumped(xs: List[Int]) -> Result[List[Int], String] = xs.map((x) => small(x)! + 1)
+
+fn kept(xs: List[Int]) -> Result[List[Int], String] = xs.filter((x) => small(x)! > 1)
+
+fn parsed(xs: List[String]) -> Result[List[Int], String] = xs.map((s) => int.parse(s)!)
+
+fn summed(xs: List[String]) -> Int! = list.sum(xs.map((s) => int.parse(s)!)!)
+
 test "a method call in a callback of a method" {
   let xs = ["ab", "c"]
   assert_eq(xs.map((v) => v.len()), [2, 1])
@@ -41,7 +49,16 @@ test "a method call in a callback of a method" {
   assert_eq(xs.any((v) => v.contains("b")), true)
   assert_eq(xs.sort_by((v) => v.len()), ["c", "ab"])
   assert_eq(xs.enumerate().map(((i, s)) => i + s.len()), [2, 2])
-  assert_eq([[1, 2], [3]].map((r) => r.map((x) => x.to_string())), [["1", "2"], ["3"]])
+  assert_eq(
+    [
+      [1, 2],
+      [3]
+    ].map((r) => r.map((x) => x.to_string())),
+    [
+      ["1", "2"],
+      ["3"]
+    ],
+  )
   assert_eq(WORDS.map((v) => v.len()), [2, 1])
   assert_eq(list.reverse(xs).map((v) => v.len()), [1, 2])
 }
@@ -61,7 +78,9 @@ test "a callback on an Option, a Result, a Map and a Set" {
 }
 
 test "a callback on a value of a declared type" {
-  assert_eq([P { s: "a", xs: [1] }].map((p) => p.size() + p.s.len()), [2])
+  assert_eq([
+    P { s: "a", xs: [1] }
+  ].map((p) => p.size() + p.s.len()), [2])
   let o: P? = some(P { s: "a", xs: [1] })
   assert_eq(o.map((p) => p.size()), some(1))
 }
@@ -80,9 +99,13 @@ test "a place with a declared type" {
   assert_eq(g("ab"), 3)
   g = (v) => v.len() + 2
   assert_eq(g("ab"), 4)
-  let picked: (String) -> Int = if f("a") == 1 then (s) => s.len() else (s) => 0
+  let picked: (String) -> Int = if f("a") == 1 then (s) => s.len()
+  else (s) => 0
   assert_eq(picked("ab"), 2)
-  let table: List[(String) -> Int] = [(s) => s.len(), (s) => 0]
+  let table: List[(String) -> Int] = [
+    (s) => s.len(),
+    (s) => 0
+  ]
   assert_eq(table[0]("ab"), 2)
   let pair: (Int, (String) -> Int) = (1, (s) => s.len())
   assert_eq((pair.1)("ab"), 2)
@@ -99,17 +122,16 @@ test "a record field, a case, a default and a result" {
   assert_eq(curried((a) => (b) => a.len() + b.len()), 3)
   assert_eq(defaulted("abc"), 3)
   assert_eq(made()("ab"), 3)
-  assert_eq(match Go((s) => s.len()) { Go(g) => g("ab"), Stop => 0 }, 2)
+  assert_eq(match Go((s) => s.len()) {
+    Go(g) => g("ab"),
+    Stop => 0,
+  }, 2)
 }
 
 test "a propagating callback of a method" {
-  let xs = [1, 2]
-  let mapped: Result[List[Int], String] = xs.map((x) => small(x)! + 1)
-  assert_eq(mapped, ok([2, 3]))
-  let failed: Result[List[Int], String] = [1, 5].map((x) => small(x)! + 1)
-  assert_eq(failed, err("big"))
-  let kept: Result[List[Int], String] = xs.filter((x) => small(x)! > 1)
-  assert_eq(kept, ok([2]))
-  let parsed: Result[List[Int], String] = ["1", "2"].map((s) => int.parse(s)!)
-  assert_eq(parsed, ok([1, 2]))
+  assert_eq(bumped([1, 2]), ok([2, 3]))
+  assert_eq(bumped([1, 5]), err("big"))
+  assert_eq(kept([1, 2]), ok([2]))
+  assert_eq(parsed(["1", "2"]), ok([1, 2]))
+  assert_eq(summed(["1", "2"]), ok(3))
 }

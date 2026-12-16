@@ -3,7 +3,14 @@ test "a for head takes nested tuples apart" {
   for (a, (b, (c, _))) in [(1, (2, (3, 4))), (5, (6, (7, 8)))] {
     seen = seen + [a, b, c]
   }
-  assert_eq(seen, [1, 2, 3, 5, 6, 7])
+  assert_eq(seen, [
+    1,
+    2,
+    3,
+    5,
+    6,
+    7
+  ])
 }
 
 test "the first slot of a for head is a tuple" {
@@ -33,6 +40,8 @@ test "a lambda parameter takes nested tuples apart" {
 test "a map entry whose value is a tuple" {
   let m = ["k": (1, 2)]
   var total = 0
-  for (_, (a, b)) in m { total = total + a + b }
+  for (_, (a, b)) in m {
+    total = total + a + b
+  }
   assert_eq(total, 3)
 }
