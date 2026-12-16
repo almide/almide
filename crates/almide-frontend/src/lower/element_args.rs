@@ -124,6 +124,23 @@ fn read_levels(
     levels
 }
 
+fn read_held(ctx: &mut LowerCtx, e: &Element, span: Option<Span>) -> IrExpr {
+    let through = |ctx: &LowerCtx, from: VarId, steps: &[(Slot, Ty)]| {
+        steps.iter().fold(read(ctx, from, span), |value, (slot, ty)| slot_read(ctx, value, slot, ty, span))
+    };
+    let indexes = e.steps.iter().filter(|(slot, _)| matches!(slot, Slot::Element(_))).count();
+    if indexes < 3 {
+        return through(ctx, e.root, &e.steps);
+    }
+    let (outer, last) = e.steps.split_at(e.steps.len() - 1);
+    let mut stmts = Vec::new();
+    let levels = read_levels(ctx, e.root, outer, None, span, &mut stmts);
+    let holder = levels.last().map_or(e.root, |l| l.tmp);
+    let value = through(ctx, holder, last);
+    let ty = value.ty.clone();
+    node(IrExprKind::Block { stmts, expr: Some(Box::new(value)) }, ty, span)
+}
+
 fn store_levels(ctx: &LowerCtx, levels: &[PlaceLevel], span: Option<Span>, stmts: &mut Vec<IrStmt>) {
     for level in levels.iter().rev() {
         let value = read(ctx, level.tmp, span);
@@ -212,10 +229,7 @@ pub(super) fn close(ctx: &mut LowerCtx, opened: Vec<OpenPlace>, mut call: IrExpr
             detach_levels(ctx, &detached, span, &mut stmts);
             continue;
         }
-        let mut value = read(ctx, e.root, span);
-        for (slot, ty) in &e.steps {
-            value = slot_read(ctx, value, slot, ty, span);
-        }
+        let value = read_held(ctx, e, span);
         let kind = IrStmtKind::Bind { var: e.held, mutability: Mutability::Var, ty: value.ty.clone(), value };
         stmts.push(IrStmt { kind, span });
     }
