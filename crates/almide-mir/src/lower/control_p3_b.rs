@@ -137,6 +137,7 @@ impl LowerCtx {
         let mut vars: Vec<VarId> = Vec::new();
         collect_heap_reassign_vars(body, &mut vars);
         self.precopy_borrowed_vars(vars);
+        self.precopy_frame_mutated_params(body);
     }
 
     pub(crate) fn precopy_borrowed_vars(&mut self, vars: Vec<VarId>) {
