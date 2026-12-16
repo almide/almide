@@ -58,6 +58,20 @@ fn fill(mut g: List[List[Int]], n: Int) -> Unit = {
   }
 }
 
+fn store_each(mut g: List[List[Int]], n: Int) -> Unit = {
+  for i in 0..<n {
+    g[i] = [i]
+  }
+}
+
+fn store_while(mut g: List[List[Int]], n: Int) -> Unit = {
+  var i = 0
+  while i < n {
+    g[i] = [i, i]
+    i = i + 1
+  }
+}
+
 var shelf: List[List[Int]] = [
   [1],
   [2]
@@ -266,5 +280,27 @@ test "a list inside a tuple" {
   incr(ts[0].0[0])
   assert_eq(ts, [
     ([2, 5], 2)
+  ])
+}
+
+test "a loop that stores whole rows into a mut list" {
+  var g = [
+    [5],
+    [6]
+  ]
+  let first = g
+  store_each(g, 2)
+  assert_eq(g, [
+    [0],
+    [1]
+  ])
+  store_while(g, 1)
+  assert_eq(g, [
+    [0, 0],
+    [1]
+  ])
+  assert_eq(first, [
+    [5],
+    [6]
   ])
 }
