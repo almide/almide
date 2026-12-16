@@ -103,7 +103,7 @@ fn owns_final_read(iterable: &IrExpr, body: &[IrStmt], ctx: &CloneCtx) -> bool {
 
 pub(crate) fn insert_clones_for_in(var: VarId, var_tuple: Option<Vec<VarId>>, iterable: IrExpr, body: Vec<IrStmt>, ctx: &mut CloneCtx) -> IrExprKind {
     let owns_head = owns_final_read(&iterable, &body, ctx);
-    let new_iterable = strip_list_iterable_clone(insert_clones_live(iterable, ctx), &body);
+    let new_iterable = keep_rewritten_source(strip_list_iterable_clone(insert_clones_live(iterable, ctx), &body), &body);
     let fresh = loop_fresh_vars(Some(var), var_tuple.as_deref(), &body);
     ctx.loops.binders.insert(var);
     ctx.loops.binders.extend(var_tuple.iter().flatten().copied());
@@ -143,6 +143,15 @@ fn strip_list_iterable_clone(iterable: IrExpr, body: &[IrStmt]) -> IrExpr {
         }
         kind => IrExpr { kind, ..iterable },
     }
+}
+
+fn keep_rewritten_source(iterable: IrExpr, body: &[IrStmt]) -> IrExpr {
+    let is_list = matches!(&iterable.ty, Ty::Applied(TypeConstructorId::List, _));
+    if !is_list || !iterable_root(&iterable).is_some_and(|id| body_writes_var(body, id)) {
+        return iterable;
+    }
+    let (ty, span) = (iterable.ty.clone(), iterable.span);
+    IrExpr { kind: IrExprKind::Clone { expr: Box::new(iterable) }, ty, span, def_id: None }
 }
 
 fn iterable_root(expr: &IrExpr) -> Option<VarId> {
