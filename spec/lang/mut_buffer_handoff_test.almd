@@ -164,3 +164,19 @@ test "a view of the buffer made in the same call keeps its own bytes" {
   assert_eq(write_then_read_beside(m, same(m)), 1)
   assert_eq(bytes.get_u8(m, 0) ?? -1, 1)
 }
+
+fn grow_one(mut b: Bytes) -> Unit = bytes.push(b, 7)
+
+fn grow_two(mut b: Bytes) -> Unit = {
+  grow_one(b)
+  grow_one(b)
+}
+
+test "a buffer grown through two layers grows twice and its alias stays short" {
+  var b = bytes.zeros(1)
+  let a = b
+  grow_two(b)
+  assert_eq(bytes.len(b), 3)
+  assert_eq(bytes.len(a), 1)
+  assert_eq(bytes.get_u8(b, 2) ?? -1, 7)
+}

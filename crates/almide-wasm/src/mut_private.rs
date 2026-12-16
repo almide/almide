@@ -418,6 +418,28 @@ impl Uses<'_> {
         }
     }
 
+    fn lowered_call(&mut self, target: &CallTarget, args: &[IrExpr], ty: &almide_types::types::Ty) -> bool {
+        let CallTarget::Module { module, func, .. } = target else { return false };
+        let (module, func) = (module.as_str(), func.as_str());
+        if *ty != almide_types::types::Ty::Unit || self.table.by_name.contains_key(&format!("{module}.{func}")) {
+            return false;
+        }
+        let Some(muts) = almide_ir::mut_args::stdlib_mut_positions(module, func) else { return false };
+        for (k, a) in args.iter().enumerate() {
+            match self.watched_var(a) {
+                Some(v) if self.twice(args, v) => {
+                    self.leaked.insert(v);
+                }
+                Some(_) if muts.contains(&k) || crate::bytes_rw::borrows_buffer(module, func, k) => {}
+                Some(v) => {
+                    self.leaked.insert(v);
+                }
+                None => self.visit_expr(a),
+            }
+        }
+        true
+    }
+
     fn byte_call(&mut self, target: &CallTarget, args: &[IrExpr]) -> bool {
         let CallTarget::Module { module, func, .. } = target else { return false };
         let (module, func) = (module.as_str(), func.as_str());
@@ -581,7 +603,7 @@ impl IrVisitor for Uses<'_> {
     fn visit_expr(&mut self, e: &IrExpr) {
         match &e.kind {
             IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args } => {
-                if self.byte_call(target, args) || self.user_call(target, args) {
+                if self.byte_call(target, args) || self.user_call(target, args) || self.lowered_call(target, args, &e.ty) {
                     return;
                 }
             }
