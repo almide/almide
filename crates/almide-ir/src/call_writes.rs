@@ -358,8 +358,8 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
                 return;
             }
             let handed = match &e.kind {
-                IrExprKind::Call { target: CallTarget::Module { module, .. }, .. }
-                    if almide_lang::stdlib_info::is_bundled_module(module.as_str()) =>
+                IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
+                    if writes_no_variable(module.as_str(), func.as_str(), args) =>
                 {
                     false
                 }
