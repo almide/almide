@@ -229,8 +229,11 @@ impl<'a> BranchLifter<'a> {
             .into_iter()
             .filter(|v| !self.globals.contains(v))
             .collect();
-        let names_type_param = |t: &Ty| matches!(t, Ty::TypeVar(_)) || t.any_child_recursive(&|c| matches!(c, Ty::TypeVar(_)));
-        if names_type_param(&ty) || names_type_param(&value.ty) || params.iter().any(|&v| names_type_param(&self.vt.get(v).ty)) {
+        if names_type_param(&ty)
+            || params.iter().any(|&v| names_type_param(&self.vt.get(v).ty))
+            || almide_ir::free_vars::bound_vars(value).iter().any(|&v| names_type_param(&self.vt.get(v).ty))
+            || holds_type_param(value)
+        {
             return;
         }
 
@@ -301,6 +304,25 @@ impl<'a> BranchLifter<'a> {
             def_id: None,
         };
     }
+}
+
+fn names_type_param(ty: &Ty) -> bool {
+    matches!(ty, Ty::TypeVar(_)) || ty.any_child_recursive(&|child| matches!(child, Ty::TypeVar(_)))
+}
+
+fn holds_type_param(value: &IrExpr) -> bool {
+    struct V(bool);
+    impl visit::IrVisitor for V {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            self.0 = self.0 || names_type_param(&e.ty);
+            if !self.0 {
+                visit::walk_expr(self, e);
+            }
+        }
+    }
+    let mut v = V(false);
+    visit::IrVisitor::visit_expr(&mut v, value);
+    v.0
 }
 
 fn is_var_selection(e: &IrExpr) -> bool {
