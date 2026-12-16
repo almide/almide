@@ -132,14 +132,12 @@ test "an element past fields and indexes" {
   ]
   cube[0][1].push(5)
   incr(cube[0][0][1])
-  assert_eq(cube, [
-    [
-      [1, 3],
-      [3, 5]
-    ],
-    [
-      [4]
-    ]
+  assert_eq(cube[0], [
+    [1, 3],
+    [3, 5]
+  ])
+  assert_eq(cube[1], [
+    [4]
   ])
 }
 
