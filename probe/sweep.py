@@ -1,14 +1,16 @@
 import sys,subprocess,tempfile,re,collections,gzip,concurrent.futures as cf
 alm=sys.argv[1]
 def run(*a):
-    p=subprocess.run([alm,*a],capture_output=True,text=True,timeout=300); return p.returncode,p.stdout,p.stderr
+    try: p=subprocess.run([alm,*a],capture_output=True,text=True,timeout=20)
+    except subprocess.TimeoutExpired: return 99,'','error: HANG '+a[0]
+    return p.returncode,p.stdout,p.stderr
 def judge(r):
     f=tempfile.mkdtemp()+'/p.almd'
     open(f,'w').write('fn okay[T](x: T) -> Result[T, String] = ok(x)\n'+r[4].replace('\\n','\n')+f'\neffect fn main() -> Unit = println(p{r[0]}show())\n')
     c,o,e=run('check',f)
     if c:
-        if r[2]=='refuse': return r,'agree',''
-        return r,'REFUSED',' | '.join(sorted(set(re.findall(r'^error.*',o+e,re.M))))[:400]
+        if r[2]=='refuse' and c!=99: return r,'agree',''
+        return r,'HANG' if c==99 else 'REFUSED',' | '.join(sorted(set(re.findall(r'^error.*',o+e,re.M))))[:400]
     if r[2]=='refuse': return r,'ACCEPT',r[1]
     c,o,e=run('run',f,'--target','wasm','--allow-incomplete-verification')
     if r[2]=='abort': return r,'agree' if c==1 else 'VALUE',''
