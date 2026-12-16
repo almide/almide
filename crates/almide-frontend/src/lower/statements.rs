@@ -160,16 +160,17 @@ fn module_place_root(ctx: &mut LowerCtx, module: almide_base::intern::Sym, path:
     crate::lower::expressions::module_top_let_var(ctx, module, first, &ty).map(|(var, _)| var)
 }
 
-enum Slot {
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
     Field(almide_base::intern::Sym),
     Element(VarId),
 }
 
-struct PlaceLevel {
-    holder: VarId,
-    slot: Slot,
-    tmp: VarId,
-    ty: Ty,
+pub(super) struct PlaceLevel {
+    pub(super) holder: VarId,
+    pub(super) slot: Slot,
+    pub(super) tmp: VarId,
+    pub(super) ty: Ty,
 }
 
 fn lower_place_write(
@@ -249,7 +250,7 @@ fn lower_place_write(
     IrStmtKind::Expr { expr: mk(IrExprKind::Block { stmts, expr: None }, Ty::Unit) }
 }
 
-fn store_level(ctx: &LowerCtx, level: &PlaceLevel, value: IrExpr, span: Option<almide_base::Span>) -> IrStmt {
+pub(super) fn store_level(ctx: &LowerCtx, level: &PlaceLevel, value: IrExpr, span: Option<almide_base::Span>) -> IrStmt {
     let kind = match level.slot {
         Slot::Field(field) => IrStmtKind::FieldAssign { target: level.holder, field, value },
         Slot::Element(at) => {
@@ -260,11 +261,12 @@ fn store_level(ctx: &LowerCtx, level: &PlaceLevel, value: IrExpr, span: Option<a
     IrStmt { kind, span }
 }
 
-fn emptied(ctx: &LowerCtx, ty: &Ty, span: Option<almide_base::Span>) -> Option<IrExpr> {
+pub(super) fn emptied(ctx: &LowerCtx, ty: &Ty, span: Option<almide_base::Span>) -> Option<IrExpr> {
     let ty = ctx.env.resolve_named(ty);
     let kind = match &ty {
         Ty::Applied(TypeConstructorId::List, _) => IrExprKind::List { elements: Vec::new() },
         Ty::Applied(TypeConstructorId::Map, _) => IrExprKind::EmptyMap,
+        Ty::String => IrExprKind::LitStr { value: String::new() },
         Ty::Bytes => IrExprKind::Call {
             target: CallTarget::Module { module: sym("bytes"), func: sym("zeros"), def_id: None },
             args: vec![IrExpr { kind: IrExprKind::LitInt { value: 0 }, ty: Ty::Int, span, def_id: None }],
@@ -275,7 +277,7 @@ fn emptied(ctx: &LowerCtx, ty: &Ty, span: Option<almide_base::Span>) -> Option<I
     Some(IrExpr { kind, ty, span, def_id: None })
 }
 
-fn detach_levels(ctx: &LowerCtx, levels: &[PlaceLevel], span: Option<almide_base::Span>, stmts: &mut Vec<IrStmt>) {
+pub(super) fn detach_levels(ctx: &LowerCtx, levels: &[PlaceLevel], span: Option<almide_base::Span>, stmts: &mut Vec<IrStmt>) {
     let mut kept = 0;
     for (n, level) in levels.iter().enumerate() {
         let Some(empty) = emptied(ctx, &level.ty, span) else { continue };
@@ -288,7 +290,7 @@ fn detach_levels(ctx: &LowerCtx, levels: &[PlaceLevel], span: Option<almide_base
     }
 }
 
-fn reads_a_container(e: &IrExpr) -> bool {
+pub(super) fn reads_a_container(e: &IrExpr) -> bool {
     struct Scan(bool);
     impl almide_ir::visit::IrVisitor for Scan {
         fn visit_expr(&mut self, e: &IrExpr) {

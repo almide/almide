@@ -8,6 +8,10 @@ mod json;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct ExprId(pub u32);
 
+impl ExprId {
+    pub fn written_place(self) -> ExprId { ExprId(self.0 | 1 << 31) }
+}
+
 /// Generator for fresh ExprIds. Used by parser and sub-parsers.
 #[derive(Debug, Clone)]
 pub struct ExprIdGen {

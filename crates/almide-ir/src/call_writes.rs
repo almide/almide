@@ -239,7 +239,7 @@ impl<'a> CallWrites<'a> {
     }
 }
 
-fn stays(e: &IrExpr) -> bool {
+pub fn stays(e: &IrExpr) -> bool {
     matches!(
         e.kind,
         IrExprKind::LitInt { .. }
@@ -262,7 +262,7 @@ struct Hoister<'a, 'b> {
     own_places_only: bool,
 }
 
-fn can_raise(e: &IrExpr) -> bool {
+pub fn can_raise(e: &IrExpr) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
         fn visit_expr(&mut self, e: &IrExpr) {
