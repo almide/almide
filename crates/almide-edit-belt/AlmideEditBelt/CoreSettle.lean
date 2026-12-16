@@ -125,12 +125,6 @@ def World.least (W : World) : World :=
     if ok next then next else fns
   if ok W.fns then { W with fns := drops.foldl (fun fns (f, i, equality) => drop fns f i equality) W.fns } else W
 
-def World.copied (W : World) : World :=
-  { W with fns := W.fns.map fun g =>
-      match g.firstErrorOf with
-      | some k => ((W.fns[k]?.bind (·.firstError k))).getD g
-      | none => g }
-
 def World.bounded (W : World) : World :=
   let open' (g : Fn) : Fn := { g with eq := List.replicate g.vars true, key := List.replicate g.vars true }
   let all : World := { W with fns := W.fns.map open' }
@@ -141,10 +135,12 @@ def World.bounded (W : World) : World :=
       if next.fns.all (fnOk next) then next else W
     ((List.range 2).foldl without all).least
 
+def World.settleBodies (W : World) : World :=
+  ({ W with fns := W.fns.map fun g =>
+      if g.firstErrorOf.isSome then g else { g with body := g.body.settle W ⟨some g.ret, g.eq, g.key⟩ (fixed g.params) } } : World).withFirstErrors
+
 def World.settle (W : World) : World :=
-  let fns := W.fns.map fun g =>
-    if g.firstErrorOf.isSome then g else { g with body := g.body.settle W ⟨some g.ret, g.eq, g.key⟩ (fixed g.params) }
-  ({ W with fns := fns } : World).copied.bounded.copied
+  W.withFirstErrors.settleBodies.settleBodies.bounded.copied
 
 def Prog.settle (p : Prog) : Prog :=
   let W := p.world.settle

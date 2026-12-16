@@ -3,17 +3,19 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use almide_base::intern::{sym, Sym};
 use almide_lang::ast::{self, Decl, Expr, ExprId, ExprKind, TypeExpr, Visibility};
 
-fn twin_name(hof: Sym) -> Sym {
+use super::forwarded_callback::Received;
+
+pub(super) fn twin_name(hof: Sym) -> Sym {
     sym(&format!("__fallible{}{}", almide_ir::AST_SYNTH_SEP, hof.as_str()))
 }
 
 const ALIAS_DEPTH: usize = 16;
 
-struct HofCandidate {
-    param_idx: usize,
-    cb_name: Sym,
+pub(super) struct HofCandidate {
+    pub(super) param_idx: usize,
+    pub(super) cb_name: Sym,
     decl_idx: usize,
-    method: bool,
+    pub(super) method: bool,
 }
 
 /// Returns the number of twin decls appended to `program.decls` (all at the
@@ -23,15 +25,15 @@ pub fn normalize_fallible_user_hofs(
     fallible_marker_fns: &HashSet<Sym>,
     is_module: &dyn Fn(Sym) -> bool,
 ) -> usize {
-    let candidates = collect_candidates(program);
+    let candidates = collect_candidates(program, is_module);
     if candidates.is_empty() {
         return 0;
     }
     let mut needed: BTreeSet<Sym> = BTreeSet::new();
     for decl in program.decls.iter() {
-        let Decl::Fn { body: Some(body), .. } = decl else { continue };
+        let Decl::Fn { params, body: Some(body), .. } = decl else { continue };
         ast::visit_expr(body, &mut |e| {
-            if let Some(name) = fallible_slot_call(e, &candidates, is_module, fallible_marker_fns) {
+            if let Some(name) = fallible_slot_call(e, &candidates, is_module, fallible_marker_fns, params) {
                 needed.insert(name);
             }
         });
@@ -39,6 +41,7 @@ pub fn normalize_fallible_user_hofs(
     if needed.is_empty() {
         return 0;
     }
+    add_forwarded(program, &mut needed, &candidates, is_module);
     let mut next_id = max_expr_id(program) + 1;
     let mut twins: Vec<Decl> = Vec::new();
     for hof in &needed {
@@ -59,7 +62,7 @@ pub fn normalize_fallible_user_hofs(
         };
         let mut twin_body = body.clone();
         renumber_expr_ids(&mut twin_body, &mut next_id);
-        unwrap_direct_cb_calls(&mut twin_body, c.cb_name, &mut next_id);
+        Received::new(c, params, body, &candidates, is_module).propagate(&mut twin_body, &mut next_id);
         twins.push(Decl::Fn {
             name: twin_name(*hof),
             effect: *effect,
@@ -78,9 +81,9 @@ pub fn normalize_fallible_user_hofs(
     let n = twins.len();
     program.decls.extend(twins);
     for decl in program.decls.iter_mut() {
-        let Decl::Fn { body: Some(body), .. } = decl else { continue };
+        let Decl::Fn { params, body: Some(body), .. } = decl else { continue };
         ast::visit_expr_mut(body, &mut |e| {
-            let Some(name) = fallible_slot_call(e, &candidates, is_module, fallible_marker_fns) else {
+            let Some(name) = fallible_slot_call(e, &candidates, is_module, fallible_marker_fns, params) else {
                 return;
             };
             if let Some(callee) = called_mut(e) {
@@ -99,7 +102,7 @@ fn piped_call(right: &mut Expr) -> &mut Expr {
     piped_call(expr)
 }
 
-fn called_mut(e: &mut Expr) -> Option<&mut Sym> {
+pub(super) fn called_mut(e: &mut Expr) -> Option<&mut Sym> {
     let call = if matches!(e.kind, ExprKind::Pipe { .. }) {
         let ExprKind::Pipe { right, .. } = &mut e.kind else { unreachable!() };
         piped_call(right)
@@ -114,7 +117,7 @@ fn called_mut(e: &mut Expr) -> Option<&mut Sym> {
     }
 }
 
-fn collect_candidates(program: &ast::Program) -> BTreeMap<Sym, HofCandidate> {
+fn collect_candidates(program: &ast::Program, is_module: &dyn Fn(Sym) -> bool) -> BTreeMap<Sym, HofCandidate> {
     let mut out = BTreeMap::new();
     for (decl_idx, decl) in program.decls.iter().enumerate() {
         let Decl::Fn { name, effect, extern_attrs, params, return_type, body: Some(body), .. } =
@@ -140,15 +143,44 @@ fn collect_candidates(program: &ast::Program) -> BTreeMap<Sym, HofCandidate> {
             continue;
         }
         let cb_name = params[param_idx].name;
-        if !cb_used_only_as_callee(body, cb_name) {
-            continue;
-        }
-        if cb_called_inside_loop_or_lambda(body, cb_name) || leaves_early(body) {
+        if leaves_early(body) {
             continue;
         }
         out.insert(*name, HofCandidate { param_idx, cb_name, decl_idx, method: !is_member_name(program, *name) });
     }
+    while let Some(name) = out.iter().find(|(_, c)| !passes_every_failure_on(program, c, &out, is_module)).map(|(n, _)| *n) {
+        out.remove(&name);
+    }
     out
+}
+
+fn passes_every_failure_on(
+    program: &ast::Program,
+    c: &HofCandidate,
+    candidates: &BTreeMap<Sym, HofCandidate>,
+    is_module: &dyn Fn(Sym) -> bool,
+) -> bool {
+    let Decl::Fn { params, body: Some(body), .. } = &program.decls[c.decl_idx] else { return false };
+    let received = Received::new(c, params, body, candidates, is_module);
+    !received.rebinds_the_callback(body) && received.only_called_or_forwarded(body)
+}
+
+fn add_forwarded(
+    program: &ast::Program,
+    needed: &mut BTreeSet<Sym>,
+    candidates: &BTreeMap<Sym, HofCandidate>,
+    is_module: &dyn Fn(Sym) -> bool,
+) {
+    let mut open: Vec<Sym> = needed.iter().copied().collect();
+    while let Some(name) = open.pop() {
+        let c = &candidates[&name];
+        let Decl::Fn { params, body: Some(body), .. } = &program.decls[c.decl_idx] else { continue };
+        for next in Received::new(c, params, body, candidates, is_module).forwarded_to(body) {
+            if needed.insert(next) {
+                open.push(next);
+            }
+        }
+    }
 }
 
 fn is_member_name(program: &ast::Program, name: Sym) -> bool {
@@ -174,7 +206,7 @@ fn declares_field(ty: &TypeExpr, name: Sym) -> bool {
     }
 }
 
-fn names_a_module(object: &Expr, is_module: &dyn Fn(Sym) -> bool) -> bool {
+pub(super) fn names_a_module(object: &Expr, is_module: &dyn Fn(Sym) -> bool) -> bool {
     match &object.kind {
         ExprKind::Ident { name } => is_module(*name),
         ExprKind::TypeName { .. } => true,
@@ -212,7 +244,9 @@ fn fallible_slot_call(
     candidates: &BTreeMap<Sym, HofCandidate>,
     is_module: &dyn Fn(Sym) -> bool,
     fallible_marker_fns: &HashSet<Sym>,
+    params: &[ast::Param],
 ) -> Option<Sym> {
+    let is_param = |name: &Sym| params.iter().any(|p| p.name == *name);
     let (call, piped) = match &e.kind {
         ExprKind::Pipe { right, .. } => (through_postfix(right), true),
         _ => (e, false),
@@ -222,7 +256,7 @@ fn fallible_slot_call(
         return None;
     }
     let (name, before) = match &callee.kind {
-        ExprKind::Ident { name } => (name, usize::from(piped)),
+        ExprKind::Ident { name } if !is_param(name) => (name, usize::from(piped)),
         ExprKind::Member { field, .. } if !piped => (field, 1),
         _ => return None,
     };
@@ -233,6 +267,9 @@ fn fallible_slot_call(
         return None;
     }
     let arg = args.get(c.param_idx.checked_sub(before)?)?;
+    if matches!(&unparenthesized(arg).kind, ExprKind::Ident { name } if is_param(name)) {
+        return None;
+    }
     arg_is_fallible(arg, fallible_marker_fns).then_some(*name)
 }
 
@@ -243,43 +280,12 @@ fn through_postfix(e: &Expr) -> &Expr {
     }
 }
 
-fn is_direct_cb_call(e: &Expr, cb: Sym) -> bool {
+pub(super) fn is_direct_cb_call(e: &Expr, cb: Sym) -> bool {
     matches!(
         &e.kind,
         ExprKind::Call { callee, .. }
             if matches!(&callee.kind, ExprKind::Ident { name } if *name == cb)
     )
-}
-
-fn cb_used_only_as_callee(body: &Expr, cb: Sym) -> bool {
-    let mut ident_uses = 0usize;
-    let mut callee_uses = 0usize;
-    ast::visit_expr(body, &mut |e| {
-        if matches!(&e.kind, ExprKind::Ident { name } if *name == cb) {
-            ident_uses += 1;
-        }
-        if is_direct_cb_call(e, cb) {
-            callee_uses += 1;
-        }
-    });
-    ident_uses == callee_uses
-}
-
-fn cb_called_inside_loop_or_lambda(body: &Expr, cb: Sym) -> bool {
-    let mut found = false;
-    ast::visit_expr(body, &mut |e| {
-        if found {
-            return;
-        }
-        if matches!(&e.kind, ExprKind::ForIn { .. } | ExprKind::While { .. } | ExprKind::Lambda { .. }) {
-            ast::visit_expr(e, &mut |c| {
-                if is_direct_cb_call(c, cb) {
-                    found = true;
-                }
-            });
-        }
-    });
-    found
 }
 
 fn arg_is_fallible(arg: &Expr, fallible_marker_fns: &HashSet<Sym>) -> bool {
@@ -327,29 +333,11 @@ pub(crate) fn body_has_own_bang(body: &Expr) -> bool {
     found
 }
 
-fn unwrap_direct_cb_calls(body: &mut Expr, cb: Sym, next_id: &mut u32) {
-    let mut done: HashSet<ExprId> = HashSet::new();
-    ast::visit_expr_mut(body, &mut |e| {
-        if done.contains(&e.id) {
-            return;
-        }
-        if !is_direct_cb_call(e, cb) {
-            return;
-        }
-        done.insert(e.id);
-        let span = e.span.clone();
-        let inner = std::mem::replace(
-            e,
-            Expr { id: ExprId(*next_id), span: span.clone(), kind: ExprKind::Unit },
-        );
-        *next_id += 1;
-        *e = Expr {
-            id: ExprId(*next_id),
-            span,
-            kind: ExprKind::Unwrap { expr: Box::new(inner) },
-        };
-        *next_id += 1;
-    });
+pub(super) fn wrap_in_unwrap(e: &mut Expr, next_id: &mut u32) {
+    let span = e.span;
+    let inner = std::mem::replace(e, Expr { id: ExprId(*next_id), span, kind: ExprKind::Unit });
+    *e = Expr { id: ExprId(*next_id + 1), span, kind: ExprKind::Unwrap { expr: Box::new(inner) } };
+    *next_id += 2;
 }
 
 fn renumber_expr_ids(body: &mut Expr, next_id: &mut u32) {

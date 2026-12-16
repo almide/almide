@@ -264,8 +264,10 @@ test "fallible lambdas (in fn bodies — test bodies keep unwrap semantics, L9)"
   err("none")(L4)・値 tail は ok(...) に lift(L5)
 - **test ブロック内は例外**: lambda の `!` は unwrap のまま、HOF dispatch も
   総形のまま(L9 — test 世界は pre-#1108 意味論を丸ごと保持)
-- 素の `(A) -> B` slot への bit 透過(user HOF)は未実装 — E005 が
-  2 つの解決綴りを名指しする targeted hint を運ぶ(Phase 2b-iii)
+- 素の `(A) -> B` slot も `!` つきの callback を受け取る。callback を 1 つ取る関数が、それを
+  直接呼ぶか、同じ規則に従う関数か標準の HOF へそのまま渡すだけなら、呼び出しは最初の err で
+  止まり `Result` を返す。ループや lambda の中で使う・別の名前に束縛する・自分が `Result` を
+  返す・途中で抜ける関数には流れず、E005 が 2 つの解決綴りを名指しする
 
 テスト: `spec/lang/fallible_lambda_test.almd`(L1〜L9 のピン)、
 `spec/lang/typed_error_callback_channel_test.almd`(L3 — #2601 の全綴り・型付き slot・型付き `let`)、

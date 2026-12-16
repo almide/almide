@@ -114,7 +114,7 @@ fn check_closure(closure: &ast::Expr, test_locals: &[String], found: &mut Vec<Ab
     });
 }
 
-fn collect_binders(root: &ast::Expr, out: &mut Vec<String>) {
+pub(super) fn collect_binders(root: &ast::Expr, out: &mut Vec<String>) {
     ast::visit_expr(root, &mut |e| match &e.kind {
         ast::ExprKind::Lambda { params, .. } => {
             for p in params {
