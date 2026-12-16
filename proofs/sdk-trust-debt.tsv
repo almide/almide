@@ -32,7 +32,7 @@
 # stays: the scoped twin and path guards are code generator output
 # (almide-codegen fs_scope), outside the record. 16 rows over 13 modules.
 #
-# debt_ceiling = "19"
+# debt_ceiling = "16"
 # runtime_core_modules = "bool bytes float float32 float64 ffi int int8 int16 int32 int64 list map option result set string uint8 uint16 uint32 uint64 value"
 id	module	trusted	where
 fs-scope	fs	descriptor-relative path traversal and access refusals of the [permissions] fs scoped twin and path guards (almide-codegen fs_scope)	Native fs host calls (#4006 class E)
