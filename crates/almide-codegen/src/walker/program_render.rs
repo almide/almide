@@ -258,6 +258,8 @@ pub fn render_program(ctx: &RenderContext, program: &IrProgram) -> String {
         auto_unwrap: ctx.auto_unwrap,
         is_test: ctx.is_test,
         bang_unwraps: ctx.bang_unwraps,
+        in_abort_site: ctx.in_abort_site,
+        bang_aborts: ctx.bang_aborts,
         ann: std::rc::Rc::new(ann),
         type_aliases: std::rc::Rc::new(type_aliases),
         generic_types: std::rc::Rc::new(generic_types),

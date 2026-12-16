@@ -244,6 +244,9 @@ fn slot_load_handle(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bo
             crate::render_native_bounds::access(slot);
             if let (true, Some((t, spelled, whole))) = (st.borrow_reads.contains(d), borrowed_kind(e)) {
                 tys.insert(*d, t);
+                if matches!(t, NTy::VecRef | NTy::VecStrRef) && !st.moved_index_reads.contains(d) {
+                    note_field(*d, ad.base, format!("{}[{ix}]", var(ad.base)));
+                }
                 line!("let mut {}: {spelled} = &{}[{ix}]{whole};", var(*d), var(ad.base));
                 return Ok(true);
             }

@@ -198,9 +198,13 @@ pub(crate) fn bound_build_artifacts_now(project_dir: &Path, cap: u64, now: Syste
         collect(&dir, "almide-");
         collect(&dir.join("deps"), "almide_out-");
     }
+    for profile in ["debug", "release", "wasm"] {
+        let units = super::build_dir::program_units(&project_dir.join("target").join(profile));
+        files.extend(units.into_iter().filter_map(|u| Some((u.dir, u.newest?, u.bytes))));
+    }
     lru_victims(&files, cap, now, EVICT_GRACE)
         .into_iter()
-        .filter(|path| std::fs::remove_file(path).is_ok())
+        .filter(|path| if path.is_dir() { std::fs::remove_dir_all(path).is_ok() } else { std::fs::remove_file(path).is_ok() })
         .count()
 }
 

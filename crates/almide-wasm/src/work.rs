@@ -148,6 +148,7 @@ pub(crate) struct FnWork {
     pub(crate) region_pure: crate::region::RegionPure,
     pub(crate) global_reach: std::cell::RefCell<Vec<crate::global_reach::Reach>>,
     pub(crate) runs_kept_closures: Vec<bool>,
+    pub(crate) private_mut: Vec<Vec<bool>>,
     pub(crate) frozen_globals: std::collections::HashSet<crate::GVar>,
     pub(crate) region_used: std::cell::Cell<bool>,
     pub(crate) meter_reads_pending: std::cell::Cell<u32>,
