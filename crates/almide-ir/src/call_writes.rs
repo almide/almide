@@ -347,13 +347,6 @@ pub fn only_reads(e: &IrExpr) -> bool {
     s.0
 }
 
-/// Whether `e` holds a call that is handed one of `roots` (#5507). Such an
-/// operand is bound before the call that writes the root: evaluating it
-/// inside the argument list kept its reference to the root alive while the
-/// writing call ran, and whether that reference was taken depended on facts
-/// about the rest of the program, so the same call copied the whole buffer
-/// in one program and not in another. Bound first, the read is over before
-/// the place is lent, in every program.
 fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
     struct Scan<'r> {
         roots: &'r HashSet<u32>,
@@ -364,8 +357,6 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
             if self.found {
                 return;
             }
-            // A bundled stdlib function reads its buffer in place and takes
-            // no reference to it; only a call to user code can.
             let handed = match &e.kind {
                 IrExprKind::Call { target: CallTarget::Module { module, .. }, .. }
                     if almide_lang::stdlib_info::is_bundled_module(module.as_str()) =>

@@ -1,13 +1,3 @@
-//! #5507: a call that writes a buffer it is lent `mut` and reads the same
-//! buffer through a user function in another argument,
-//! `set_x(m, t, peek(m, a, w))`, must take the same reference-count steps in
-//! every program. It did not: whether `m` was handed to `set_x` without a
-//! second reference depended on whether some other module had a function of
-//! the same name as one `peek` calls, so adding an unrelated module made
-//! every write in `set_x` copy the whole buffer. The read is now bound before
-//! the call, so the frame of the function holding that call is the same with
-//! and without the other module.
-
 use std::path::Path;
 
 const CPU: &str = r#"import self.table
@@ -39,7 +29,6 @@ fn at(m: Bytes, a: Int) -> Int = {
 }
 "#;
 
-/// Another `word`, which keeps the buffer it reads in a global.
 const OTHER: &str = r#"var SEEN: Bytes = bytes.new()
 
 fn word(m: Bytes, a: Int) -> Int = {
@@ -81,7 +70,6 @@ fn write_project(root: &Path, with_other: bool) -> std::path::PathBuf {
     entry
 }
 
-/// The ownership certificate of every frame whose name ends in `single`.
 fn single_frames(with_other: bool) -> Vec<String> {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = write_project(dir.path(), with_other);
@@ -98,8 +86,6 @@ fn single_frames(with_other: bool) -> Vec<String> {
 
 #[test]
 fn a_read_through_a_user_call_beside_a_mut_buffer_takes_the_same_steps_in_every_program() {
-    // The inliner would fold `single` away in a program this small; the
-    // program that found #5507 kept it a call.
     // SAFETY: this test binary holds this one test, so no other thread reads
     // the environment while it is set.
     unsafe { std::env::set_var("ALMIDE_INLINE_OFF", "1") };
