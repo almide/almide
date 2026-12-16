@@ -140,9 +140,11 @@ inductive Expr where
   | app (f e : Expr)
   | scope (lift : Bool) (body : Expr)
   | tryHof (o : Hof) (e f : Expr)
+deriving DecidableEq
 inductive Arms where
   | nil
   | cons (p : Pat) (e : Expr) (rest : Arms)
+deriving DecidableEq
 end
 
 instance : Inhabited Expr := ⟨.int 0⟩
@@ -171,6 +173,79 @@ def Ty.isRes : Ty → Bool
   | .res _ => true
   | _ => false
 
+def Pat.binders : Pat → Nat
+  | .bind => 1
+  | .some p | .ok p | .err p | .ctor _ _ p => p.binders
+  | .pair p q | .cons p q => p.binders + q.binders
+  | _ => 0
+
+def Expr.split : Nat → Expr → List Expr
+  | 0, _ => []
+  | 1, e => [e]
+  | n + 2, .pair a b => a :: b.split (n + 1)
+  | _ + 2, e => [e]
+
+mutual
+def Expr.direct (here : Bool) (i : Nat) : Expr → Bool
+  | .var j => i ≠ j
+  | .app (.var j) e => (i ≠ j || here) && e.direct here i
+  | .op _ a b | .and a b | .or a b | .pair a b | .orElse a b | .cons a b | .get a b | .map a b
+  | .filter a b | .mapVals a b | .sift a b | .app a b | .tryHof _ a b
+  | .assign _ a b | .update a _ _ b => a.direct here i && b.direct here i
+  | .letE _ _ a b => a.direct here i && b.direct here (i + 1)
+  | .ite a b c => a.direct here i && b.direct here i && c.direct here i
+  | .each a _ b c => a.direct false i && b.direct false (i + 1) && c.direct here i
+  | .un _ e | .some e | .ok e | .err _ e | .fst e | .snd e | .call _ _ e | .len e | .data _ _ _ _ e
+  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e => e.direct here i
+  | .lam _ e => e.direct false (i + 1)
+  | .matchE e arms => e.direct here i && arms.direct here i
+  | _ => true
+def Arms.direct (here : Bool) (i : Nat) : Arms → Bool
+  | .nil => true
+  | .cons p e rest => e.direct here (i + p.binders) && rest.direct here i
+end
+
+mutual
+def Expr.passing (i : Nat) : Expr → Expr
+  | .app (.var j) e => if i = j then .prop (.app (.var j) (e.passing i)) else .app (.var j) (e.passing i)
+  | .op o a b => .op o (a.passing i) (b.passing i)
+  | .un o e => .un o (e.passing i)
+  | .and a b => .and (a.passing i) (b.passing i)
+  | .or a b => .or (a.passing i) (b.passing i)
+  | .ite c a b => .ite (c.passing i) (a.passing i) (b.passing i)
+  | .letE mu ann e b => .letE mu ann (e.passing i) (b.passing (i + 1))
+  | .assign j e b => .assign j (e.passing i) (b.passing i)
+  | .each xs j e b => .each xs j e (b.passing i)
+  | .some e => .some (e.passing i)
+  | .ok e => .ok (e.passing i)
+  | .err t e => .err t (e.passing i)
+  | .pair a b => .pair (a.passing i) (b.passing i)
+  | .fst e => .fst (e.passing i)
+  | .snd e => .snd (e.passing i)
+  | .matchE e arms => .matchE (e.passing i) (arms.passing i)
+  | .orElse e d => .orElse (e.passing i) (d.passing i)
+  | .prop e => .prop (e.passing i)
+  | .propOpt toRes e => .propOpt toRes (e.passing i)
+  | .call f ts e => .call f ts (e.passing i)
+  | .cons a b => .cons (a.passing i) (b.passing i)
+  | .len e => .len (e.passing i)
+  | .get e j => .get (e.passing i) (j.passing i)
+  | .map e f => .map (e.passing i) (f.passing i)
+  | .filter e f => .filter (e.passing i) (f.passing i)
+  | .mapVals e f => .mapVals (e.passing i) (f.passing i)
+  | .sift e f => .sift (e.passing i) (f.passing i)
+  | .data k c a b e => .data k c a b (e.passing i)
+  | .field e j n => .field (e.passing i) j n
+  | .update e j n v => .update (e.passing i) j n (v.passing i)
+  | .app f e => .app (f.passing i) (e.passing i)
+  | .scope lift e => .scope lift (e.passing i)
+  | .tryHof o e f => .tryHof o (e.passing i) (f.passing i)
+  | e => e
+def Arms.passing (i : Nat) : Arms → Arms
+  | .nil => .nil
+  | .cons p e rest => .cons p (e.passing (i + p.binders)) (rest.passing i)
+end
+
 structure Fn where
   vars : Nat
   eq : List Bool
@@ -178,11 +253,45 @@ structure Fn where
   params : List Ty
   ret : Ty
   body : Expr
-deriving Inhabited
+  firstErrorOf : Option Nat := none
+deriving DecidableEq, Inhabited
+
+def Ty.isFn : Ty → Bool
+  | .fn _ _ => true
+  | _ => false
+
+def Fn.callback (g : Fn) : Option Nat :=
+  match (List.range g.params.length).filter fun i => (g.params.getD i .unit).isFn with
+  | [i] =>
+    match g.params.getD i .unit with
+    | .fn _ b =>
+      if g.firstErrorOf = none ∧ !b.isRes ∧ !g.ret.isRes ∧ !g.body.bangs ∧ g.body.direct true i then some i else none
+    | _ => none
+  | _ => none
+
+def Fn.firstError (g : Fn) (k : Nat) : Option Fn :=
+  g.callback.map fun i =>
+    let body := g.body.passing i
+    { g with
+      params := g.params.modify i fun | .fn a b => .fn a (.res b) | t => t
+      ret := .res g.ret
+      body := if body.bangs then .scope true body else .ok body
+      firstErrorOf := some k }
+
+def Fn.takes (g : Fn) (e : Expr) : Bool :=
+  match g.callback with
+  | some i => ((e.split g.params.length)[i]?.map (·.isTry)).getD false = false
+  | none => true
 
 structure World where
   decls : List Decl
   fns : List Fn
+
+def World.firstErrorsOk (W : World) : Bool :=
+  W.fns.all fun g =>
+    match g.firstErrorOf with
+    | some k => decide ((W.fns[k]?.bind (·.firstError k)) = some g)
+    | none => true
 
 def World.caseTy (W : World) (k c : Nat) (a b : Ty) : Option Ty :=
   W.decls[k]?.bind fun d => d.cases[c]?.map fun ts => (payload ts).sub (args a b)
@@ -614,7 +723,7 @@ def check (W : World) (S : Scope) (Γ : Ctx) : Expr → Option Ty
   | .call f ts e =>
     match W.fns[f]?, check W S Γ e with
     | some g, some t =>
-      if (payload g.params).sub (inst ts) = t ∧ boundsOk W S g ts then some (g.ret.sub (inst ts)) else none
+      if (payload g.params).sub (inst ts) = t ∧ boundsOk W S g ts ∧ g.takes e then some (g.ret.sub (inst ts)) else none
     | _, _ => none
   | .nil t => some (.list t)
   | .cons a b =>
@@ -2406,7 +2515,7 @@ structure Prog where
 
 def Prog.accepts (p : Prog) : Bool :=
   p.world.decls.zipIdx.all (fun (d, k) => p.world.declOk k d) && p.world.fns.all (fnOk p.world) &&
-    decide (check p.world ⟨some p.ret, [], []⟩ [] p.main = some p.ret)
+    p.world.firstErrorsOk && decide (check p.world ⟨some p.ret, [], []⟩ [] p.main = some p.ret)
 
 def Prog.run (p : Prog) (fuel : Nat) : Out := (eval p.world fuel [] .nil p.main).returned
 
@@ -2414,10 +2523,10 @@ theorem accepted_program_runs (p : Prog) (h : p.accepts = true) (fuel : Nat) :
     (∃ heap v Ψ, p.run fuel = .val heap v ∧ fits p.world Ψ v (.ty p.ret)) ∨
       p.run fuel = .abort ∨ p.run fuel = .timeout := by
   simp only [Prog.accepts, Bool.and_eq_true, decide_eq_true_eq] at h
-  have hf : FnsOk p.world := fun _ f hk => List.all_eq_true.mp h.1.2 f (List.mem_of_getElem? hk)
+  have hf : FnsOk p.world := fun _ f hk => List.all_eq_true.mp h.1.1.2 f (List.mem_of_getElem? hk)
   have hd : DeclsOk p.world := by
     intro k d hk hr
-    have := List.all_eq_true.mp h.1.1 (d, k) (List.mem_zipIdx_iff_getElem?.mpr (by simpa using hk))
+    have := List.all_eq_true.mp h.1.1.1 (d, k) (List.mem_zipIdx_iff_getElem?.mpr (by simpa using hk))
     simp only [World.declOk, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
     rcases this.1.1 with h' | h'
     · simp [hr] at h'

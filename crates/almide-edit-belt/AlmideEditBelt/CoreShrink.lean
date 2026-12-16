@@ -122,14 +122,14 @@ def Prog.smaller (p : Prog) (accepted : Bool := true) : List Prog :=
   let mains := p.main.smaller.map fun e => { p with main := e }
   let rets := simpleTys.filterMap fun t => if p.ret = t then none else some { p with ret := t }
   let retyped := rets.flatMap fun q => p.main.smaller.map fun e => { q with main := e }
-  let bodies := W.fns.zipIdx.flatMap fun (f, i) =>
+  let bodies := (W.fns.zipIdx.filter (·.1.firstErrorOf = none)).flatMap fun (f, i) =>
     f.body.smaller.map fun e => let q := withFn i { f with body := e }; { q with world := q.world.least }
   let dropFn := if W.fns.isEmpty then [] else [{ p with world := { W with fns := W.fns.dropLast } }]
   let dropDecl := if W.decls.isEmpty then [] else [{ p with world := { W with decls := W.decls.dropLast } }]
   let dropCase := W.decls.zipIdx.filterMap fun (d, i) =>
     if d.cases.length > 1 then some { p with world := { W with decls := W.decls.set i { d with cases := d.cases.dropLast } } }
     else none
-  (dropFn ++ dropDecl ++ dropCase ++ mains ++ retyped ++ bodies).filter (·.accepts = accepted)
+  ((dropFn ++ dropDecl ++ dropCase ++ mains ++ retyped ++ bodies).map Prog.settle).filter (·.accepts = accepted)
 
 def Prog.answer (p : Prog) (pre : String) : String :=
   if !p.accepts then "refuse\t" else

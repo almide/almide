@@ -134,7 +134,7 @@ fn the_checker_accepts_exactly_what_the_proved_model_accepts() {
     let rows = table();
     assert!(of(&rows, "refuse").len() > 120);
     assert!(of(&rows, "value").len() > 350);
-    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result", "fallible-callback-as-plain", "compare-functions", "key-without-equality"] {
+    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result", "fallible-callback-as-plain", "fallible-callback-to-a-plain-function", "compare-functions", "key-without-equality"] {
         assert!(rows.iter().any(|r| r.slip == slip && r.verdict == "refuse"), "no refused row for {slip}");
     }
     let walls = walls("check");
@@ -222,6 +222,32 @@ fn a_changed_row_is_reported() {
 fn check(source: &str) -> String {
     let (_dir, file) = written(source);
     text(&almide(&["check"], &file))
+}
+
+#[test]
+fn both_targets_build_deep_calls_and_a_map_type_named_by_a_function_type() {
+    let pick = "fn pick[A](a: A, b: List[Int], c: (A) -> List[Int], d: List[Int]) -> A = a\n";
+    let mut deep = "[1, 2]".to_string();
+    for _ in 0..5 {
+        deep = format!("pick({deep}, [3] + [4], (x: List[Int]) => [5], [6] + [7])");
+    }
+    let mut late = "[8] + [9]".to_string();
+    for _ in 0..5 {
+        late = format!("pick([1] + [2], [3] + [4], (x: List[Int]) => [5], {late})");
+    }
+    for (source, expected) in [
+        (format!("{pick}effect fn main() -> Unit = println(\"${{{deep}}} ${{{late}}}\")\n"), "[1, 2] [1, 2]"),
+        (
+            "fn f[A](x: A) -> Int = {\n  let g: (Map[A, Bool]) -> Int = (m: Map[A, Bool]) => map.len(m) + 2\n  g([:])\n}\neffect fn main() -> Unit = println(\"${f((x: Int) => x)}\")\n".to_string(),
+            "2",
+        ),
+    ] {
+        let (_dir, file) = written(&source);
+        for target in ["rust", "wasm"] {
+            let out = almide(&["run", "--target", target, "--allow-incomplete-verification"], &file);
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected, "{target}: {}\n{source}", text(&out));
+        }
+    }
 }
 
 #[test]

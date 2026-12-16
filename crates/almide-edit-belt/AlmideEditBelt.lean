@@ -14,5 +14,6 @@ import AlmideEditBelt.Flow
 import AlmideEditBelt.FlowTable
 import AlmideEditBelt.Core
 import AlmideEditBelt.CoreText
+import AlmideEditBelt.CoreSettle
 import AlmideEditBelt.CoreGen
 import AlmideEditBelt.CoreShrink

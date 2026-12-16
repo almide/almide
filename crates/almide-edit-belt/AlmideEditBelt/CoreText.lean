@@ -100,12 +100,6 @@ partial def Pat.text (N : Names) (n : Nat) (p : Pat) (k : Nat) : String × Nat :
     let (ss, k) := many (p.split (N.arity j c)) k
     (shapeText N j c ss, k)
 
-def Pat.binders : Pat → Nat
-  | .bind => 1
-  | .some p | .ok p | .err p | .ctor _ _ p => p.binders
-  | .pair p q | .cons p q => p.binders + q.binders
-  | _ => 0
-
 def Op.text : Op → String
   | .add => "+" | .sub => "-" | .mul => "*" | .div => "/"
   | .cat => "+" | .eq => "==" | .ne => "!=" | .lt => "<"
@@ -126,12 +120,6 @@ def pairsOf : Expr → Option (List (Expr × Expr))
 
 def ascribed (N : Names) (t : Ty) (s : String) : String :=
   "{ let t: " ++ t.text N ++ " = " ++ s ++ "; t }"
-
-def Expr.split : Nat → Expr → List Expr
-  | 0, _ => []
-  | 1, e => [e]
-  | n + 2, .pair a b => a :: b.split (n + 1)
-  | _ + 2, e => [e]
 
 def Hof.text : Hof → String
   | .map => "list.map" | .filter => "list.filter" | .vals => "map.map" | .sift => "map.filter"
@@ -211,7 +199,7 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
     let tys := (N.world.fns[f]?.map (·.params)).getD []
     let args := (e.split tys.length).zipIdx.map fun (a, i) =>
       a.text N Γ (match tys[i]? with | some t => if t.open then none else some t | none => none)
-    s!"{N.pre}f{f}({commas args})"
+    s!"{N.pre}f{((N.world.fns[f]?).bind (·.firstErrorOf)).getD f}({commas args})"
   | .nil t => if want = some (.list t) then "[]" else ascribed N (.list t) "[]"
   | .cons a b =>
     let rec spine : Expr → List Expr × Expr
@@ -348,7 +336,7 @@ def declText (N : Names) (k : Nat) (d : Decl) : String :=
 def Prog.lines (p : Prog) (pre : String) : List String :=
   let N : Names := ⟨pre, p.world⟩
   let types := p.world.decls.zipIdx.flatMap fun (d, k) => [declText N k d, showData N k d]
-  let defs := p.world.fns.zipIdx.map fun (f, k) =>
+  let defs := (p.world.fns.zipIdx.filter (·.1.firstErrorOf = none)).map fun (f, k) =>
     let vars := (List.range f.vars).map fun i => varName i ++ if f.eq.getD i false then ": Eq" else ""
     let n := f.params.length
     let params := f.params.zipIdx.map fun (t, i) => s!"x{n - 1 - i}: {t.text N}"
