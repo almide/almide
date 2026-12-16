@@ -2836,9 +2836,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A hung test must be a fast red, not a 6h grind (the trust-spine #921
     # lesson): the Windows leg sat 4h20m inside a single blocked lsp_test
-    # before being cancelled by hand (#1008). Cold build + full workspace
-    # tests fit well inside this.
-    timeout-minutes: 60
+    # before being cancelled by hand (#1008). A cold build plus the full
+    # workspace tests took 57 minutes on macOS for v0.72.0-rc1 and was cut
+    # off at 60 twice for rc2, so the limit leaves room for that and still
+    # turns a hang red long before the 6h default.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
