@@ -24,7 +24,7 @@ fn the_emitted_rust_builds_and_moves_nothing_it_still_lends() {
     let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg(&source).args(["--target", "rust"]).output().expect("run almide");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let emitted = String::from_utf8_lossy(&out.stdout);
-    assert!(emitted.contains("for y in s.iter()"), "a loop that keeps its list does not copy it");
+    assert!(emitted.contains("for y in s.into_iter()"), "a loop that keeps its list does not copy it");
     std::fs::write(&rust, emitted.as_bytes()).expect("write");
     let built = Command::new("rustc").args(["--edition", "2021", "-o"]).arg(&bin).arg(&rust).output().expect("run rustc");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
