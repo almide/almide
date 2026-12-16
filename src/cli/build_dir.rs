@@ -308,6 +308,37 @@ pub(crate) fn touch_used(path: &std::path::Path) {
     }
 }
 
+pub(super) struct ProgramUnit {
+    pub dir: std::path::PathBuf,
+    pub newest: Option<std::time::SystemTime>,
+    pub bytes: u64,
+}
+
+pub(super) fn program_units(profile_dir: &std::path::Path) -> Vec<ProgramUnit> {
+    let Ok(units) = std::fs::read_dir(profile_dir.join("build").join("almide-out")) else { return Vec::new() };
+    units
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| {
+            let mut unit = ProgramUnit { dir: e.path(), newest: None, bytes: 0 };
+            let mut pending = vec![e.path()];
+            while let Some(dir) = pending.pop() {
+                let Ok(entries) = std::fs::read_dir(dir) else { continue };
+                for entry in entries.flatten() {
+                    let Ok(meta) = entry.metadata() else { continue };
+                    if meta.is_dir() {
+                        pending.push(entry.path());
+                    } else {
+                        unit.bytes += meta.len();
+                        unit.newest = unit.newest.max(meta.modified().ok());
+                    }
+                }
+            }
+            unit
+        })
+        .collect()
+}
+
 pub(super) fn evict_stale_artifacts(project_dir: &std::path::Path) {
     if !sweep_due(project_dir) {
         return;
@@ -333,6 +364,11 @@ pub(super) fn evict_stale_artifacts(project_dir: &std::path::Path) {
         let dir = project_dir.join("target").join(profile);
         sweep(&dir, "almide-");
         sweep(&dir.join("deps"), "almide_out-");
+        for unit in program_units(&dir) {
+            if unit.newest.is_some_and(|t| now.duration_since(t).is_ok_and(|age| age > CACHE_MAX_AGE)) {
+                let _ = std::fs::remove_dir_all(&unit.dir);
+            }
+        }
     }
     stamp_sweep(project_dir);
 }

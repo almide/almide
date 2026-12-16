@@ -231,7 +231,7 @@ fn owned_from(code: &str, t: NTy) -> Option<String> {
         }
         NTy::Str | NTy::Vec | NTy::VecStr | NTy::Rec(_) => crate::render_native_move::take_expr(code),
         NTy::StrRef => format!("AlmideString::from({code})"),
-        NTy::VecRef | NTy::VecStrRef => format!("{code}.to_list()"),
+        NTy::VecRef | NTy::VecStrRef => owned_list(code),
         NTy::RecRef(_) => format!("{code}.clone()"),
         _ => return None,
     })
@@ -255,6 +255,14 @@ pub(crate) fn rebound_next(func: &MirFunction, at: usize, b: ValueId) -> bool {
 
 pub(crate) fn str_field_of(v: ValueId) -> Option<String> {
     STR_FIELDS.with(|m| m.borrow().get(&v).map(|p| p.1.clone()))
+}
+
+pub(crate) fn owned_list(code: &str) -> String {
+    let place = code.strip_prefix('v').and_then(|n| n.parse::<u32>().ok()).and_then(|n| str_field_of(ValueId(n)));
+    match place {
+        Some(place) => format!("{place}.clone()"),
+        None => format!("{code}.to_list()"),
+    }
 }
 
 pub(crate) fn field_of(v: ValueId) -> Option<(ValueId, String)> {

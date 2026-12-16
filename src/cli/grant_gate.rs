@@ -105,7 +105,7 @@ impl Wanted {
     }
 
     pub fn lines(&self) -> Vec<String> {
-        let list = |key: &str, items: &[String]| format!("{key} = [{}]", items.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "));
+        let list = |key: &str, items: &[String]| format!("{key} = [{}]", items.iter().map(|n| crate::project::toml_quoted(n)).collect::<Vec<_>>().join(", "));
         let yours = |p: &WantedPlace| p.open || !p.everything.is_empty();
         let shown = |p: &WantedPlace| {
             let items: Vec<String> = p.items.iter().cloned().chain(yours(p).then(|| "…".to_string())).collect();
@@ -664,6 +664,10 @@ pub(crate) fn print_as(refusals: &[Refusal], manifest: &std::path::Path, level: 
             for line in w.lines() {
                 super::err(&format!("    {line}"));
             }
+        }
+        let unwritable = |p: &WantedPlace| p.items.iter().any(|i| i.chars().any(almide_base::err_text::almide_rt_errtext_is_escaped));
+        if r.wanted.iter().any(|w| w.places.iter().any(unwritable)) {
+            super::err("  note: almide.toml refuses an entry that holds a control or bidi character: write one that covers it, such as its directory");
         }
     }
 }

@@ -61,9 +61,11 @@ pub(super) fn render_lambda_with(ctx: &RenderContext, params: &[(VarId, Ty)], bo
         Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => Some(args[1].clone()),
         _ => ctx.fn_err_ty.clone(),
     };
-    let bang_unwraps = ctx.is_test && !body.ty.is_result() && !body.ty.is_option();
-    let lambda_ctx = (fn_err_ty != ctx.fn_err_ty || bang_unwraps != ctx.bang_unwraps)
-        .then(|| super::RenderContext { bang_unwraps, ..super::with_fn_err_ty(ctx, fn_err_ty) });
+    let no_failure_channel = !body.ty.is_result() && !body.ty.is_option();
+    let bang_unwraps = ctx.is_test && no_failure_channel;
+    let bang_aborts = ctx.in_abort_site && no_failure_channel;
+    let lambda_ctx = (fn_err_ty != ctx.fn_err_ty || bang_unwraps != ctx.bang_unwraps || bang_aborts != ctx.bang_aborts)
+        .then(|| super::RenderContext { bang_unwraps, bang_aborts, ..super::with_fn_err_ty(ctx, fn_err_ty) });
     let ctx = lambda_ctx.as_ref().unwrap_or(ctx);
     let mut body_str = if let IrExprKind::Var { id } = &body.kind {
         if ctx.ann.is_rc_cow(id) {
@@ -386,9 +388,23 @@ fn render_expr_deref(ctx: &RenderContext, inner: &IrExpr) -> String {
         .unwrap_or_else(|| format!("(*{})", name_s))
 }
 
+fn render_diverging_lambda(ctx: &RenderContext, params: &[(VarId, Ty)], body: &IrExpr, ret: &Ty) -> String {
+    let rendered = render_lambda(ctx, params, body, true);
+    let body_at = rendered.find('|').and_then(|open| rendered[open + 1..].find('|').map(|close| open + close + 2));
+    match body_at {
+        Some(at) => format!("{} -> {} {{ {} }}", &rendered[..at], render_type(ctx, ret), rendered[at..].trim_start()),
+        None => rendered,
+    }
+}
+
 fn render_expr_rc_wrap(ctx: &RenderContext, inner: &IrExpr, cast_ty: &Option<Box<Ty>>, wrap: almide_ir::FnBox) -> String {
     let s = if let IrExprKind::Lambda { params, body, .. } = &inner.kind {
-        render_lambda(ctx, params, body, true)
+        match cast_ty.as_deref() {
+            Some(Ty::Fn { ret, .. }) if almide_ir::diverge::diverges(body) && !ret.has_unresolved_deep() => {
+                render_diverging_lambda(ctx, params, body, ret)
+            }
+            _ => render_lambda(ctx, params, body, true),
+        }
     } else {
         render_expr(ctx, inner)
     };

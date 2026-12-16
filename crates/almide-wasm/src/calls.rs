@@ -394,6 +394,12 @@ impl Emitter<'_> {
         let Some((idx, ty, global)) = self.mut_var(id) else {
             return Ok(false);
         };
+        if !global && self.cow_prejudged.contains(id) && !self.cells.contains(id) {
+            self.emit_read_mut_var(id, idx, ty, false);
+            self.witness_judged_earlier(idx);
+            self.witness_mut_rebind(*id, false);
+            return Ok(true);
+        }
         self.emit_read_mut_var_cow(id, idx, ty, global)?;
         Ok(true)
     }
