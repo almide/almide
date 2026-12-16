@@ -1,0 +1,2 @@
+expects_error = "one `let` binds one name"
+hint_substring = "one per line"

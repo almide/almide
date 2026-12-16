@@ -350,6 +350,7 @@ impl Checker {
                 self.env.mutable_decl.insert(sym(&p.name), crate::type_env::MutableDecl::Param);
             }
             if let Some(ref mut default_expr) = p.default {
+                self.expect_expr(default_expr, &ty);
                 let dty = self.infer_expr(default_expr);
                 self.record_int_literal_context(default_expr, &ty);
                 self.constrain(ty, dty, format!("default arg '{}'", p.name));
@@ -508,6 +509,10 @@ impl Checker {
         if mutable {
             self.env.mutable_vars.insert(sym(name));
             self.env.mutable_decl.insert(sym(name), crate::type_env::MutableDecl::TopLevel);
+        }
+        if let Some(te) = ty {
+            let declared = self.resolve_type_expr(te);
+            self.expect_expr(value, &declared);
         }
         let ity = self.infer_expr(value);
         if let Some(te) = ty {

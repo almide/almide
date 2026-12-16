@@ -1,0 +1,2 @@
+expects_error = "a `let` takes its value where it is written"
+hint_substring = "`let a = ...`"

@@ -1,7 +1,7 @@
 use crate::lexer::TokenType;
 use crate::ast::*;
 use crate::ast::ExprKind;
-use crate::intern::sym;
+use crate::intern::{sym, Sym};
 use super::Parser;
 
 impl Parser {
@@ -83,16 +83,17 @@ impl Parser {
 
     fn parse_pipe_closure_rest(&mut self, empty: bool, span: Option<Span>) -> Result<Expr, String> {
         let mut params = Vec::new();
+        let mut opened = Vec::new();
         if !empty {
-            params.push(self.parse_lambda_param()?);
+            params.push(self.parse_lambda_param(&mut opened)?);
             while self.check(TokenType::Comma) {
                 self.advance();
-                params.push(self.parse_lambda_param()?);
+                params.push(self.parse_lambda_param(&mut opened)?);
             }
             self.expect(TokenType::Pipe)?;
         }
         self.skip_newlines();
-        let body = self.parse_expr()?;
+        let body = self.parse_lambda_body(opened)?;
         Ok(Expr::new(self.next_id(), span, ExprKind::Lambda { params, body: Box::new(body) }))
     }
 
@@ -482,15 +483,29 @@ impl Parser {
         }))
     }
 
+    pub(crate) fn parse_tuple_slot(&mut self, at: usize, opened: &mut Vec<Stmt>) -> Result<Sym, String> {
+        if !self.check(TokenType::LParen) {
+            return self.expect_ident_or_underscore();
+        }
+        let span = Some(self.current_span());
+        let pattern = self.nested(|p| p.parse_destructure_tuple())?;
+        let slot = sym(&format!("{TUPLE_SLOT}{at}"));
+        let value = Expr::new(self.next_id(), span, ExprKind::Ident { name: slot });
+        opened.push(Stmt::LetDestructure { pattern, value, mutable: false, span });
+        Ok(slot)
+    }
+
     fn parse_for_expr(&mut self) -> Result<Expr, String> {
         let span = Some(self.current_span());
         self.advance();
+        let mut stmts = Vec::new();
         let (var_name, var_tuple) = if self.check(TokenType::LParen) {
             self.advance();
-            let mut names = vec![self.expect_ident_or_underscore()?];
+            let mut names = vec![self.parse_tuple_slot(0, &mut stmts)?];
             while self.check(TokenType::Comma) {
                 self.advance();
-                names.push(self.expect_ident_or_underscore()?);
+                let slot = self.parse_tuple_slot(stmts.len(), &mut stmts)?;
+                names.push(slot);
             }
             self.expect(TokenType::RParen)?;
             (names[0], Some(names))
@@ -504,7 +519,6 @@ impl Parser {
         let iterable = self.parse_block_head(|p| p.parse_expr())?;
         let open_for = self.current().clone();
         self.expect(TokenType::LBrace)?;
-        let mut stmts = Vec::new();
         self.skip_newlines_into_stmts(&mut stmts);
         while !self.check(TokenType::RBrace) {
             stmts.push(self.parse_stmt()?);

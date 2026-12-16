@@ -1,0 +1,2 @@
+expects_error = "a pattern in a `let` takes no type"
+hint_substring = "`let (a, b) = (value: (Int, String))`"

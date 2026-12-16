@@ -130,6 +130,7 @@ pub struct Checker {
     /// Set by `check_named_call_with_type_args`, consumed by callers
     /// that have access to argument expressions for mutability validation.
     pub(crate) last_mut_params: Vec<usize>,
+    pub(crate) known_receiver: Option<crate::types::Ty>,
     /// Argument spans for the current call. Set before `check_named_call_*`
     /// so E005 can point at the exact argument expression.
     pub(crate) arg_spans: Vec<Option<crate::ast::Span>>,
@@ -637,6 +638,7 @@ impl Checker {
             call_span_hint: None,
             member_call_type_args: None,
             last_mut_params: Vec::new(),
+            known_receiver: None,
             arg_spans: Vec::new(),
             shadowed_receiver: None,
             named_arg_meta: None,

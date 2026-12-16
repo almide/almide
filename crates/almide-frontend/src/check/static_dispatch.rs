@@ -314,7 +314,7 @@ impl Checker {
         Some(self.check_named_call_with_type_args(&key, arg_tys, type_args.as_deref()))
     }
 
-    fn resolve_dotted_module(&self, kind: &ExprKind) -> Option<String> {
+    pub(super) fn resolve_dotted_module(&self, kind: &ExprKind) -> Option<String> {
         match kind {
             ExprKind::Member { object, field, .. } => {
                 if let ExprKind::Ident { name: root, .. } = &object.kind {

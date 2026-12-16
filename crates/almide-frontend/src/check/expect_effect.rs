@@ -33,6 +33,10 @@ impl Checker {
         self.type_holds(t, 0, &mut Expanded::new(), &|v| matches!(v, Ty::Fn { is_effect: true, .. }))
     }
 
+    fn holds_fn(&self, t: &Ty) -> bool {
+        self.type_holds(t, 0, &mut Expanded::new(), &|v| v.is_fn())
+    }
+
     fn type_holds(&self, t: &Ty, depth: usize, seen: &mut Expanded, hit: &dyn Fn(&Ty) -> bool) -> bool {
         if depth > MAX_DEPTH {
             return false;
@@ -48,9 +52,10 @@ impl Checker {
     }
 
     pub(crate) fn expect_expr(&mut self, expr: &ast::Expr, expected: &Ty) {
-        if !self.holds_effect_fn(expected) {
+        if !self.holds_fn(expected) {
             return;
         }
+        let holds_effect = self.holds_effect_fn(expected);
         let t = self.expect_view(expected);
         match &expr.kind {
             ExprKind::Lambda { .. } if matches!(t, Ty::Fn { .. }) => {
@@ -64,14 +69,17 @@ impl Checker {
             ExprKind::Match { arms, .. } => arms.iter().for_each(|a| self.expect_expr(&a.body, &t)),
             ExprKind::UnwrapOr { expr: inner, fallback } => {
                 self.expect_expr(inner, &Ty::option(t.clone()));
-                self.qq_fallback_expect.insert(fallback.id, t);
+                if holds_effect {
+                    self.qq_fallback_expect.insert(fallback.id, t);
+                }
             }
-            ExprKind::Call { .. } => {
+            ExprKind::Call { .. } if holds_effect => {
                 self.call_expect.insert(expr.id, t);
             }
-            ExprKind::Pipe { right, .. } if matches!(right.kind, ExprKind::Call { .. }) => {
+            ExprKind::Pipe { right, .. } if holds_effect && matches!(right.kind, ExprKind::Call { .. }) => {
                 self.call_expect.insert(right.id, t);
             }
+            ExprKind::Call { .. } | ExprKind::Pipe { .. } => {}
             _ => self.expect_data(expr, &t),
         }
     }
@@ -154,6 +162,21 @@ impl Checker {
         self.type_holds(t, 0, &mut Expanded::new(), &pure)
     }
 
+    pub(crate) fn expect_spread_fields(&mut self, base: &Ty, fields: &[ast::FieldInit]) {
+        if let Ty::Record { fields: decl } | Ty::OpenRecord { fields: decl } = self.expect_view(base) {
+            self.expect_fields(fields, &decl);
+        }
+    }
+
+    pub(crate) fn expect_constructor_arg(&mut self, name: almide_base::intern::Sym, at: usize, arg: &ast::Expr) {
+        let case = self.env.lookup_ctor_in(&name, self.current_module_prefix.as_deref()).map(|(_, case)| case);
+        if let Some(crate::types::VariantCase { payload: crate::types::VariantPayload::Tuple(tys), .. }) = case
+            && let Some(ty) = tys.get(at).cloned()
+        {
+            self.expect_expr(arg, &ty);
+        }
+    }
+
     pub(crate) fn take_lambda_expect(&mut self, id: ast::ExprId) -> Option<Ty> {
         self.lambda_expect.remove(&id)
     }
@@ -167,10 +190,16 @@ impl Checker {
         ret_expect: &mut Option<Ty>,
         param_hint: &mut Option<Vec<Option<Ty>>>,
     ) -> bool {
-        let Some(Ty::Fn { params, ret, is_effect }) = self.take_lambda_expect(id) else {
+        let Some(expected) = self.take_lambda_expect(id) else {
             return slot_effect;
         };
-        *ret_expect = Some(*ret);
+        let holds_effect = self.holds_effect_fn(&expected);
+        let Ty::Fn { params, ret, is_effect } = expected else {
+            return slot_effect;
+        };
+        if holds_effect || (ret_expect.is_none() && self.holds_fn(&ret)) {
+            *ret_expect = Some(*ret);
+        }
         if param_hint.is_none() && !params.iter().any(Ty::contains_typevar) {
             *param_hint = Some(params.into_iter().map(Some).collect());
         }

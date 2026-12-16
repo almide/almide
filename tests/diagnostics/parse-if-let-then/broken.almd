@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let a: Int? = some(1)
+  if let x = a then println("${x}") else println("no")
+}

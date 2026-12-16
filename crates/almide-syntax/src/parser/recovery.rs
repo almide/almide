@@ -1,7 +1,30 @@
+use almide_base::intern::sym;
+use crate::ast::{Expr, ExprKind, Span, Stmt};
 use crate::lexer::TokenType;
 use super::Parser;
 
 impl Parser {
+    pub(crate) fn failed_statement(&mut self, start: usize, span: Option<Span>) -> Stmt {
+        let written = &self.tokens[start..self.pos.max(start)];
+        let (mutable, rest) = match written.iter().map(|t| t.token_type).take(2).collect::<Vec<_>>()[..] {
+            [TokenType::Let, TokenType::Mut] => (true, &written[2..]),
+            [TokenType::Let, _] => (false, &written[1..]),
+            [TokenType::Var, _] => (true, &written[1..]),
+            _ => return Stmt::Error { span },
+        };
+        let name = match rest {
+            [name, next, ..] if name.token_type == TokenType::Ident
+                && next.token_type != TokenType::Ident => sym(&name.value),
+            _ => return Stmt::Error { span },
+        };
+        let value = Expr::new(self.next_id(), span, ExprKind::Error);
+        if mutable {
+            Stmt::Var { name, ty: None, value, span }
+        } else {
+            Stmt::Let { name, ty: None, value, span }
+        }
+    }
+
     pub(crate) fn recover_to_sync_point(&mut self, in_block: bool) {
         loop {
             let tt = &self.current().token_type;

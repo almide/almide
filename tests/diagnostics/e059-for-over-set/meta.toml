@@ -1,0 +1,3 @@
+expects_code = "E059"
+expects_error = "`for` cannot iterate"
+hint_substring = "`set.to_list(...)`"

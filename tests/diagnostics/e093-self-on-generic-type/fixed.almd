@@ -1,0 +1,6 @@
+type Box[T] = { v: T }
+fn Box.get[T](b: Box[T]) -> T = b.v
+
+fn main() -> Unit = {
+  println("${Box { v: 1 }.get()}")
+}

@@ -14,7 +14,10 @@ pub(super) fn lower_body(ctx: &mut LowerCtx, body: &ast::Expr) -> IrExpr {
 }
 
 pub(super) fn lower_expr(ctx: &mut LowerCtx, expr: &ast::Expr) -> IrExpr {
-    let mut e = lower_expr_dispatch(ctx, expr);
+    let mut e = match super::element_args::is_written(ctx, expr).then(|| super::element_args::open(ctx, expr)).flatten() {
+        Some(place) => return place,
+        None => lower_expr_dispatch(ctx, expr),
+    };
     if matches!(e.kind, IrExprKind::List { .. } | IrExprKind::If { .. } | IrExprKind::Match { .. }) {
         let own = e.ty.clone();
         super::statements::coerce_literal_to_sized(&mut e, &own, ctx.env);
@@ -278,6 +281,13 @@ fn lower_expr_control(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option
 }
 
 fn lower_expr_call(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option<ast::Span>) -> Option<IrExpr> {
+    let outer = std::mem::take(&mut ctx.open_places);
+    let call = lower_expr_call_form(ctx, expr, ty, span);
+    let opened = std::mem::replace(&mut ctx.open_places, outer);
+    call.map(|call| super::element_args::close(ctx, opened, call))
+}
+
+fn lower_expr_call_form(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option<ast::Span>) -> Option<IrExpr> {
     Some(match &expr.kind {
         ast::ExprKind::Call { callee, args, named_args, type_args, .. } => {
             lower_call(ctx, callee, super::calls::CallArgs {

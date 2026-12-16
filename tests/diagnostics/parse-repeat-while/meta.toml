@@ -1,0 +1,2 @@
+expects_error = "Almide has no `repeat`"
+hint_substring = "`while true { ...; if not (cond) then break }`"

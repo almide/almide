@@ -101,14 +101,17 @@ impl Checker {
             _ => None,
         }
     }
-    pub(crate) fn check_call_with_type_args(&mut self, callee: &mut ast::Expr, args: &mut [ast::Expr], type_args: Option<&[Ty]>) -> Ty {
+    pub(crate) fn check_call_with_type_args(&mut self, callee: &mut ast::Expr, args: &mut [ast::Expr], type_args: Option<&[Ty]>, receiver: Option<Ty>) -> Ty {
         self.warn_if_deprecated(callee);
         self.reject_unopted_memory_unsafe_callee(callee);
         if let [argument] = args {
             self.reject_exit_literal(callee, argument);
         }
-        let call_sig = self.lookup_call_sig(callee);
-        let mut arg_tys = self.infer_call_arg_tys(callee, args, &call_sig);
+        let (call_sig, bindings) = match (&receiver, &callee.kind) {
+            (Some(ty), ExprKind::Member { field, .. }) => self.method_sig_after_receiver(ty, field),
+            _ => (self.lookup_call_sig(callee), HashMap::new()),
+        };
+        let mut arg_tys = self.infer_call_arg_tys(callee, args, &call_sig, bindings);
         let callee_span_snapshot = callee.span;
         let callee_id = callee.id;
         match &mut callee.kind {
@@ -141,6 +144,7 @@ impl Checker {
             }
             ExprKind::Member { object, field, .. } => {
                 self.member_call_type_args = type_args.map(<[Ty]>::to_vec);
+                self.known_receiver = receiver;
                 self.check_call_target_member(object, field, args, &arg_tys, callee_span_snapshot)
             }
             _ => {
@@ -169,11 +173,11 @@ impl Checker {
             }
         }
     }
-    pub(crate) fn infer_call_arg_tys(&mut self, callee: &ast::Expr, args: &mut [ast::Expr], call_sig: &Option<crate::types::FnSig>) -> Vec<Ty> {
-        let mut bindings: HashMap<Sym, Ty> = HashMap::new();
+    pub(crate) fn infer_call_arg_tys(&mut self, callee: &ast::Expr, args: &mut [ast::Expr], call_sig: &Option<crate::types::FnSig>, mut bindings: HashMap<Sym, Ty>) -> Vec<Ty> {
         let seeds = self.bindings_from_expected_ret(call_sig.as_ref());
-        let mut tys: Vec<Ty> = Vec::with_capacity(args.len());
-        for (i, a) in args.iter_mut().enumerate() {
+        let mut tys: Vec<Ty> = vec![Ty::Unknown; args.len()];
+        for i in self.arg_inference_order(args, call_sig.as_ref(), &bindings) {
+            let a = &mut args[i];
             if let Some(sig) = call_sig.as_ref() {
                 self.regroup_tuple_lambda_arg(a, sig, i, &bindings);
             }
@@ -212,6 +216,8 @@ impl Checker {
             if let Some((_, pty)) = call_sig.as_ref().and_then(|sig| sig.params.get(i)) {
                 let view = self.expected_bindings_view(&seeds, &bindings);
                 self.expect_expr(a, &crate::types::substitute(pty, &view));
+            } else if let ExprKind::TypeName { name } | ExprKind::Ident { name } = &callee.kind {
+                self.expect_constructor_arg(*name, i, a);
             }
             let slot = Self::fn_value_slot_for_arg(a, call_sig, i, &bindings);
             let prev_fn_slot = std::mem::replace(&mut self.fn_value_slot, slot);
@@ -231,9 +237,19 @@ impl Checker {
                     Self::unify_apart(pty, &written, &apart, &mut bindings);
                 }
             }
-            tys.push(aty);
+            tys[i] = aty;
         }
         tys
+    }
+
+    fn arg_inference_order(&self, args: &[ast::Expr], sig: Option<&crate::types::FnSig>, bindings: &HashMap<Sym, Ty>) -> Vec<usize> {
+        let waits = |i: usize| {
+            is_lambda_arg(&args[i])
+                && sig.and_then(|sig| self.lambda_pin_for_arg(sig, i, bindings)).is_some_and(|pin| pin.iter().any(Option::is_none))
+        };
+        let (late, mut order): (Vec<usize>, Vec<usize>) = (0..args.len()).partition(|&i| waits(i));
+        order.extend(late);
+        order
     }
 
     fn regroup_tuple_lambda_arg(&mut self, a: &mut ast::Expr, sig: &crate::types::FnSig, i: usize, bindings: &HashMap<Sym, Ty>) {
@@ -1194,6 +1210,8 @@ fn is_dotted_ident_char(c: char) -> bool {
 
 include!("calls_ufcs.rs");
 
+include!("method_receiver.rs");
+
 include!("calls_arg.rs");
 
 fn lambda_params_mut(a: &mut ast::Expr) -> Option<&mut Vec<ast::LambdaParam>> {
@@ -1204,7 +1222,7 @@ fn lambda_params_mut(a: &mut ast::Expr) -> Option<&mut Vec<ast::LambdaParam>> {
     }
 }
 
-fn is_lambda_arg(a: &ast::Expr) -> bool {
+pub(crate) fn is_lambda_arg(a: &ast::Expr) -> bool {
     match &a.kind {
         ExprKind::Lambda { .. } => true,
         ExprKind::Paren { expr } => is_lambda_arg(expr),

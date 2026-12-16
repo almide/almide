@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let f = float.from(3) / 2.0
+  println("${f}")
+}

@@ -176,6 +176,9 @@ impl Parser {
     pub(crate) fn expect(&mut self, token_type: TokenType) -> Result<&Token, String> {
         if !self.check(token_type.clone()) {
             let tok = self.current();
+            if let Some(found) = self.foreign_expected(&token_type) {
+                return Err(format!("{} at line {}:{}\n  Hint: {}", found.message, tok.line, tok.col, found.hint));
+            }
             let hint = self.hint_for_expected(&token_type, tok);
             let mut msg = format!(
                 "Expected {:?} at line {}:{} (got {:?} '{}')",
@@ -361,6 +364,12 @@ impl Parser {
             return Ok(self.advance_and_get_sym());
         }
         let tok = self.current();
+        if tok.token_type == TokenType::Colon && self.back(1).is_some_and(|t| t.value == "self") {
+            return Err(format!(
+                "`self` is written without a type at line {}:{}\n  Hint: It is the type before the dot. To name that type's parameters, name the parameter too: `fn Box.get[T](b: Box[T]) -> T`.",
+                tok.line, tok.col
+            ));
+        }
         let special = super::caseless::name_position_hint(tok).map(|h| format!("\n  Hint: {h}"));
         let hint = if let Some(h) = special.as_deref() {
             h
@@ -379,6 +388,10 @@ impl Parser {
 
     pub(crate) fn expect_closing(&mut self, close: TokenType, open_line: usize, open_col: usize, context: &str) -> Result<&Token, String> {
         if self.check(close.clone()) { return Ok(self.advance()); }
+        if let Some(found) = self.foreign_expected(&close) {
+            let tok = self.current();
+            return Err(format!("{} at line {}:{}\n  Hint: {}", found.message, tok.line, tok.col, found.hint));
+        }
         let (tok_line, tok_col) = (self.current().line, self.current().col);
 
         if close == TokenType::RParen && self.check(TokenType::FatArrow) {

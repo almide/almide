@@ -1,0 +1,3 @@
+expects_code = "E032"
+expects_error = "a slice of `xs` is a new value"
+hint_substring = "`var part = xs[a..<b]`"

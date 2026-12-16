@@ -1,0 +1,2 @@
+expects_error = "Almide has no key path"
+hint_substring = "`(v) => v.x`"

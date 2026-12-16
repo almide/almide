@@ -1,0 +1,2 @@
+expects_error = "`self` is written without a type"
+hint_substring = "(b: Box[T])"

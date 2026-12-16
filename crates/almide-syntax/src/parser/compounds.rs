@@ -213,29 +213,40 @@ impl Parser {
         let open = self.current().clone();
         self.expect(TokenType::LParen)?;
         let mut params = Vec::new();
+        let mut opened = Vec::new();
         if !self.check(TokenType::RParen) {
-            params.push(self.parse_lambda_param()?);
+            params.push(self.parse_lambda_param(&mut opened)?);
             while self.check(TokenType::Comma) {
                 self.advance();
-                params.push(self.parse_lambda_param()?);
+                params.push(self.parse_lambda_param(&mut opened)?);
             }
         }
         self.expect_closing(TokenType::RParen, open.line, open.col, "lambda parameters")?;
         self.expect(TokenType::FatArrow)?;
         self.skip_newlines();
-        let body = self.parse_expr()?;
+        let body = self.parse_lambda_body(opened)?;
         Ok(Expr::new(self.next_id(), span, ExprKind::Lambda {
             params, body: Box::new(body),
         }))
     }
 
 
-    pub(crate) fn parse_lambda_param(&mut self) -> Result<LambdaParam, String> {
+    pub(crate) fn parse_lambda_body(&mut self, opened: Vec<Stmt>) -> Result<Expr, String> {
+        let body = self.parse_expr()?;
+        if opened.is_empty() {
+            return Ok(body);
+        }
+        let span = body.span;
+        Ok(Expr::new(self.next_id(), span, ExprKind::Block { stmts: opened, expr: Some(Box::new(body)) }))
+    }
+
+    pub(crate) fn parse_lambda_param(&mut self, opened: &mut Vec<Stmt>) -> Result<LambdaParam, String> {
         if self.check(TokenType::LParen) {
             self.advance();
             let mut names = Vec::new();
             while !self.check(TokenType::RParen) {
-                names.push(self.expect_ident_or_underscore()?);
+                let slot = self.parse_tuple_slot(opened.len(), opened)?;
+                names.push(slot);
                 if self.check(TokenType::Comma) { self.advance(); }
             }
             self.expect(TokenType::RParen)?;

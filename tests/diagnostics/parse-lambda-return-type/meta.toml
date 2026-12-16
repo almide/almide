@@ -1,0 +1,2 @@
+expects_error = "a lambda does not write its return type"
+hint_substring = "`let f: (Int) -> Int = (x) => ...`"

@@ -114,9 +114,7 @@ impl LowerCtx {
                  a modeled (non-executable) frame"
             )));
         }
-        let rebinds = matches!(&value.ty, Ty::String) || crate::lower::is_value_ty(&value.ty)
-            || (crate::lower::owned_tco_slots() && is_heap_ty(&value.ty));
-        if rebinds && crate::lower::is_heap_ty(&gty) {
+        if is_heap_ty(&value.ty) && is_heap_ty(&gty) {
             return self.lower_heap_elem_index_rebind(target, index, value);
         }
         if is_heap_ty(&value.ty)

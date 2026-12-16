@@ -1,0 +1,6 @@
+fn main() -> Unit = {
+  for x in [1, 2, 3, 4] {
+    guard x % 2 == 0 else continue
+    println("${x}")
+  }
+}

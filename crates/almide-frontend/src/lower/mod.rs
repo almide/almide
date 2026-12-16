@@ -16,6 +16,7 @@ mod auto_try;
 mod declared_repr;
 mod secret_eq;
 mod effect_slot_sweep;
+mod element_args;
 mod ir_signatures;
 pub mod place_guard;
 pub use ir_signatures::{entry_fn_ir_signatures, stdlib_fn_ir_signatures};
@@ -88,6 +89,7 @@ pub struct LowerCtx<'a> {
     /// module's (#3504); empty for the stdlib.
     escaped_fns: std::collections::HashSet<Sym>,
     declaring_modules: HashMap<Sym, Option<String>>,
+    open_places: Vec<element_args::OpenPlace>,
 }
 
 impl<'a> LowerCtx<'a> {
@@ -118,6 +120,7 @@ impl<'a> LowerCtx<'a> {
             abort_sites: Vec::new(),
             escaped_fns: std::collections::HashSet::new(),
             declaring_modules: HashMap::new(),
+            open_places: Vec::new(),
         }
     }
 

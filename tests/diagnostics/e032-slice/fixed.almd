@@ -1,0 +1,6 @@
+fn main() -> Unit = {
+  var xs = [1, 2, 3]
+  var part = xs[0..<2]
+  list.push(part, 9)
+  println("${xs} ${part}")
+}

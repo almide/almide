@@ -36,6 +36,10 @@ impl Parser {
 
     fn parse_ternary_rest(&mut self, cond: Expr) -> Result<Expr, String> {
         if !self.ternary_follows() { return Ok(cond); }
+        if let Some(found) = self.foreign_optional_index() {
+            let tok = self.current();
+            return Err(format!("{} at line {}:{}\n  Hint: {}", found.message, tok.line, tok.col, found.hint));
+        }
         let span = cond.span;
         let diag = self.diag_error(
             "'c ? a : b' is not Almide: use 'if c then a else b'",

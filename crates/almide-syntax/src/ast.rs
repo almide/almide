@@ -8,6 +8,10 @@ mod json;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct ExprId(pub u32);
 
+impl ExprId {
+    pub fn written_place(self) -> ExprId { ExprId(self.0 ^ 1 << 30) }
+}
+
 /// Generator for fresh ExprIds. Used by parser and sub-parsers.
 #[derive(Debug, Clone)]
 pub struct ExprIdGen {
@@ -21,6 +25,26 @@ impl ExprIdGen {
 }
 
 pub use almide_base::span::Span;
+
+pub const TUPLE_SLOT: &str = "__tuple_slot";
+
+pub fn tuple_slot_patterns<'a>(names: &[Sym], body: &'a [Stmt]) -> (Vec<Option<&'a Pattern>>, &'a [Stmt]) {
+    let mut rest = body;
+    let patterns = names
+        .iter()
+        .map(|name| match rest.split_first() {
+            Some((Stmt::LetDestructure { pattern, value, .. }, tail))
+                if name.as_str().starts_with(TUPLE_SLOT)
+                    && matches!(&value.kind, ExprKind::Ident { name: opened } if opened == name) =>
+            {
+                rest = tail;
+                Some(pattern)
+            }
+            _ => None,
+        })
+        .collect();
+    (patterns, rest)
+}
 
 /// Simplified type tag resolved by the checker.
 /// Emitters use this for correct codegen (e.g. Float vs Int arithmetic).
