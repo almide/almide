@@ -1,0 +1,19 @@
+name: Probe programs
+on:
+  push:
+    branches: [probe/whole-programs]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$(cat probe/run)" -n almide-linux -D bin -R "$GITHUB_REPOSITORY"
+          chmod +x bin/almide
+          python3 probe/sweep.py bin/almide
