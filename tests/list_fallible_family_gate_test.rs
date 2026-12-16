@@ -257,7 +257,7 @@ fn every_fallible_cell_runs_in_the_cross_target_matrix() {
 #[test]
 fn the_e005_hint_names_the_cells_it_accepts() {
     let src = "fn p(x: Int) -> Bool! = ok(x > 1)\n\
-               fn keep(xs: List[Int], f: (Int) -> Bool) -> List[Int] = list.filter(xs, f)\n\
+               fn keep(xs: List[Int], f: (Int) -> Bool) -> List[Int] = { let g = f; list.filter(xs, g) }\n\
                fn probe() -> List[Int] = keep([1], (x) => p(x)!)\n\
                fn main() -> Unit = ()\n";
     let errs = errors_of(src);

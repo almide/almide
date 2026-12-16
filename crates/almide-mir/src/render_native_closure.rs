@@ -83,17 +83,20 @@ pub(crate) fn sig_key(ps: &[NativeSigKind], moved: &[bool], ret: Option<NativeSi
 
 pub(crate) fn demand_borrowed_dispatch(params: &[NTy], ret: Option<NTy>) -> String {
     let ps: Vec<_> = params.iter().copied().map(arg_kind).collect();
-    let ret = ret.map(arg_kind);
-    let modes = vec![false; ps.len()];
-    let key = sig_key(&ps, &modes, ret).unwrap_or_else(|| ps.len().to_string());
-    DEMANDED.with(|d| d.borrow_mut().insert(key.clone(), (ps, modes, ret)));
-    key
+    demand_dispatch(&ps, ret.map(arg_kind))
 }
 
 pub(crate) fn demand_handed_dispatch(ps: &[NativeSigKind], handed: &[bool], ret: Option<NativeSigKind>) -> Option<String> {
     let key = sig_key(ps, handed, ret)?;
     DEMANDED.with(|d| d.borrow_mut().insert(key.clone(), (ps.to_vec(), handed.to_vec(), ret)));
     Some(key)
+}
+
+pub(crate) fn demand_dispatch(ps: &[NativeSigKind], ret: Option<NativeSigKind>) -> String {
+    let lent = vec![false; ps.len()];
+    let key = sig_key(ps, &lent, ret).unwrap_or_else(|| ps.len().to_string());
+    DEMANDED.with(|d| d.borrow_mut().insert(key.clone(), (ps.to_vec(), lent, ret)));
+    key
 }
 
 pub(crate) fn lambda_moves(f: &MirFunction) -> Vec<bool> {

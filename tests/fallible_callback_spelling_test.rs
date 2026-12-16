@@ -265,3 +265,17 @@ fn a_parameter_named_like_a_failing_function_is_the_parameter() {
         "2 [ok(1)]",
     );
 }
+
+#[test]
+fn a_callback_no_closure_of_the_program_fits_still_builds() {
+    for types in ["(Int, Int) -> Int", "(Int, Int) -> Int, n: Int"] {
+        prints(
+            &format!("fn h(xs: List[Int], g: {types}) -> Int = list.fold(xs, 0, g)\neffect fn main() -> Unit = println(\"a\")\n"),
+            "a",
+        );
+    }
+    prints(
+        "fn h(xs: List[String], g: (String, String) -> String) -> String = list.fold(xs, \"\", g)\neffect fn main() -> Unit = println(\"a\")\n",
+        "a",
+    );
+}
