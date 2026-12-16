@@ -4,7 +4,8 @@ impl Checker {
             let matched = resolve_ty(&site.matched, &self.uf);
             let known = self.env.resolve_named(&matched);
             let scalar_or_shape = self.is_known_non_carrier(&matched)
-                || matches!(&known, Ty::TypeVar(n) if !n.as_str().starts_with('?'));
+                || matches!(&known, Ty::TypeVar(n) if !n.as_str().starts_with('?'))
+                || (site.record && (known.is_option() || known.is_result()));
             if !scalar_or_shape {
                 continue;
             }

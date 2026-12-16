@@ -839,26 +839,20 @@ impl Checker {
         if !known {
             return;
         }
-        let mut fallible = false;
-        for a in args {
-            match &super::fallible_user_hof::unparenthesized(a).kind {
-                ExprKind::Lambda { body, .. } => {
-                    if super::fallible_user_hof::body_has_own_bang(body) {
-                        fallible = true;
-                    }
-                }
-                ExprKind::Ident { name, .. }
-                    if self.fallible_marker_fns.contains(name) && self.env.lookup_var(name.as_str()).is_none() =>
-                {
-                    fallible = true;
-                }
-                _ => {}
-            }
-        }
-        if fallible {
+        if self.passes_failing_callback(args) {
             *field = almide_base::intern::sym(&format!("__fallible_{}", field.as_str()));
             self.hof_rewritten_calls.insert(object.id);
         }
+    }
+
+    pub(super) fn passes_failing_callback(&self, args: &[ast::Expr]) -> bool {
+        args.iter().any(|a| match &super::fallible_user_hof::unparenthesized(a).kind {
+            ExprKind::Lambda { body, .. } => super::fallible_user_hof::body_has_own_bang(body),
+            ExprKind::Ident { name, .. } => {
+                self.fallible_marker_fns.contains(name) && self.env.lookup_var(name.as_str()).is_none()
+            }
+            _ => false,
+        })
     }
 
     pub(crate) fn check_effect_fn_args(&mut self, args: &[ast::Expr], slot_params: Option<&[Ty]>) {

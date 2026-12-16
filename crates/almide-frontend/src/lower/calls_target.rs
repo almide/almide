@@ -192,6 +192,7 @@ fn lower_call_target_builtin_module(ctx: &mut LowerCtx, object: &ast::Expr, fiel
         let key = format!("{}.{}", module, field);
         if ctx.env.functions.contains_key(&sym(&key))
             || crate::stdlib::resolve_ufcs_candidates(field).contains(&module)
+            || almide_lang::fallible_hofs::is_fallible_carrier(module, field)
         {
             let ir_obj = lower_expr(ctx, object);
             return Some(CallTarget::Method { object: Box::new(ir_obj), method: sym(&key) });

@@ -994,9 +994,7 @@ impl Checker {
     fn try_unresolved_call_ctor_or_var(&mut self, name: &str, arg_tys: &[Ty]) -> Option<Ty> {
         if let Some((type_name, case)) = self.env.lookup_ctor_in(&sym(name), self.current_module_prefix.as_deref()) {
             self.report_ambiguous_ctor(name);
-            self.check_constructor_args(name, &case, arg_tys);
-            let generic_args = self.instantiate_type_generics(type_name.as_str());
-            return Some(Ty::Named(type_name, generic_args.into()));
+            return Some(self.check_positional_ctor_call(name, &case, arg_tys, type_name.as_str(), type_name));
         }
         let ty = match self.env.lookup_var(name).cloned() {
             Some(ty) => ty,
@@ -1139,8 +1137,9 @@ impl Checker {
     pub(crate) fn check_positional_ctor_call(&mut self, name: &str, case: &crate::types::VariantCase, arg_tys: &[Ty], type_key: &str, result_name: Sym) -> Ty {
         self.check_constructor_args(name, case, arg_tys);
         let (generic_args, subst) = self.instantiate_ctor_case(type_key);
-        for (aty, ety) in arg_tys.iter().zip(Self::ctor_tuple_payload(case, &subst).iter()) {
-            if self.letters.is_empty() {
+        let declared = Self::ctor_tuple_payload(case, &HashMap::new());
+        for ((aty, ety), written) in arg_tys.iter().zip(Self::ctor_tuple_payload(case, &subst).iter()).zip(&declared) {
+            if self.letters.is_empty() && written == ety {
                 self.unify_infer(aty, ety);
             } else {
                 self.constrain(ety.clone(), aty.clone(), format!("constructor {}()", name));

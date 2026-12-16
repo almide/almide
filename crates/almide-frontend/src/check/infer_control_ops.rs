@@ -324,7 +324,11 @@ impl Checker {
             }
             None => (types, peers),
         };
-        let (anchor, declared) = self.pick_join_anchor(expect, &types);
+        let (picked, declared) = self.pick_join_anchor(expect, &types);
+        let anchor = match &types[picked] {
+            Ty::Never => types.iter().position(|t| !matches!(t, Ty::Never)).unwrap_or(picked),
+            _ => picked,
+        };
         let first = types[anchor].clone();
         for (i, aty) in types.iter().enumerate() {
             if i == anchor { continue; }

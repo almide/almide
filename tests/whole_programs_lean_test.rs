@@ -134,7 +134,7 @@ fn the_checker_accepts_exactly_what_the_proved_model_accepts() {
     let rows = table();
     assert!(of(&rows, "refuse").len() > 120);
     assert!(of(&rows, "value").len() > 350);
-    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result", "fallible-callback-as-plain", "compare-functions", "key-without-equality"] {
+    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result", "fallible-callback-as-plain", "fallible-callback-to-a-plain-function", "compare-functions", "key-without-equality"] {
         assert!(rows.iter().any(|r| r.slip == slip && r.verdict == "refuse"), "no refused row for {slip}");
     }
     let walls = walls("check");
@@ -222,6 +222,66 @@ fn a_changed_row_is_reported() {
 fn check(source: &str) -> String {
     let (_dir, file) = written(source);
     text(&almide(&["check"], &file))
+}
+
+#[test]
+fn a_grown_argument_leaves_the_parameter_to_the_later_ones() {
+    for (body, seed, expected) in [
+        ("fn f(n: Int, k: String, m: Map[String, Int]) -> String = if n < 1 then \"${m} ${k}\" else f(n - 1, k + \"a\", map.set(m, k, n))", "\"b\", [:]", "[\"b\": 3, \"ba\": 2, \"baa\": 1] baaa"),
+        ("fn f(n: Int, j: String, k: String) -> String = if n < 1 then \"${j} ${k}\" else f(n - 1, j + k, k + j)", "\"x\", \"b\"", "xbbxbxxb bxxbxbbx"),
+        ("fn f(n: Int, k: List[Int], j: Int) -> String = if n < 1 then \"${k} ${j}\" else f(n - 1, k + [list.len(k)], j + list.len(k))", "[1], 0", "[1, 1, 2, 3] 6"),
+        ("fn f(n: Int, k: List[Int], j: Int) -> String = if n < 1 then \"${k} ${j}\" else f(n - 1, [j] + k, j + list.len(k))", "[1], 0", "[3, 1, 0, 1] 6"),
+    ] {
+        let (_dir, file) = written(&format!("{body}\neffect fn main() -> Unit = println(f(3, {seed}))\n"));
+        for target in ["rust", "wasm"] {
+            let out = almide(&["run", "--target", target, "--allow-incomplete-verification"], &file);
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected, "{target}: {}\n{body}", text(&out));
+        }
+    }
+}
+
+#[test]
+fn a_record_written_in_place_is_matched_and_unwrapped() {
+    let types = "type T = | L | N(Int, T)\ntype R = { a: T, b: Bool }\ntype Box = { r: R }\ntype O = { a: Option[Int], b: (Int) -> Int }\n";
+    for (body, expected) in [
+        ("match R { a: N(1, N(7, L)), b: true } { R { a: N(_, t), b: _ } => match t { N(x, _) => x, L => 0 }, _ => 9 }", "7"),
+        ("match R { a: N(1, N(7, L)), b: true } { R { a: N(_, t), b: _ } => match t { N(7, _) => 3, N(x, _) => x, L => 0 }, _ => 9 }", "3"),
+        ("match Box { r: R { a: N(1, N(8, L)), b: true } } { Box { r: R { a: N(_, t), .. } } => match t { N(x, _) => x, L => 0 }, _ => 9 }", "8"),
+        ("match some(R { a: N(1, N(7, L)), b: true }) { some(R { a: N(_, t), .. }) => match t { N(x, _) => x, L => 0 }, _ => 9 }", "7"),
+        ("(O { a: { let t: Option[Int] = none; t }, b: (k: Int) => k }).a ?? ((k: Int) => k + 1)(4)", "5"),
+    ] {
+        let (_dir, file) = written(&format!("{types}fn f() -> Int = {body}\neffect fn main() -> Unit = println(\"${{f()}}\")\n"));
+        for target in ["rust", "wasm"] {
+            let out = almide(&["run", "--target", target, "--allow-incomplete-verification"], &file);
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected, "{target}: {}\n{body}", text(&out));
+        }
+    }
+}
+
+#[test]
+fn both_targets_build_deep_calls_and_a_map_type_named_by_a_function_type() {
+    let pick = "fn pick[A](a: A, b: List[Int], c: (A) -> List[Int], d: List[Int]) -> A = a\n";
+    let mut deep = "[1, 2]".to_string();
+    for _ in 0..5 {
+        deep = format!("pick({deep}, [3] + [4], (x: List[Int]) => [5], [6] + [7])");
+    }
+    let mut late = "[8] + [9]".to_string();
+    for _ in 0..5 {
+        late = format!("pick([1] + [2], [3] + [4], (x: List[Int]) => [5], {late})");
+    }
+    for (source, expected) in [
+        (format!("{pick}effect fn main() -> Unit = println(\"${{{deep}}} ${{{late}}}\")\n"), "[1, 2] [1, 2]"),
+        (
+            "fn f[A](x: A) -> Int = {\n  let g: (Map[A, Bool]) -> Int = (m: Map[A, Bool]) => map.len(m) + 2\n  g([:])\n}\neffect fn main() -> Unit = println(\"${f((x: Int) => x)}\")\n".to_string(),
+            "2",
+        ),
+    ] {
+        let (_dir, file) = written(&source);
+        for target in ["rust", "wasm"] {
+            let out = almide(&["run", "--target", target, "--allow-incomplete-verification"], &file);
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected, "{target}: {}\n{source}", text(&out));
+        }
+    }
 }
 
 #[test]

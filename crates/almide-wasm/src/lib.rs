@@ -110,6 +110,7 @@ mod fan_par;
 pub mod decline_site;
 mod imports;
 mod param_borrow;
+mod borrow_need;
 mod bytes_rw;
 mod bytes_decl;
 mod equal_run;
@@ -265,7 +266,7 @@ mod value_set_path;
 mod whitelist;
 
 use collect::collect_binds;
-use emitter::{BORROW_POOL, HOLD_F64_POOL, HOLD_I32_POOL, HOLD_I64_POOL};
+use emitter::{HOLD_F64_POOL, HOLD_I32_POOL, HOLD_I64_POOL};
 use runtime::*;
 use runtime_str::*;
 use types_table::TypeTable;

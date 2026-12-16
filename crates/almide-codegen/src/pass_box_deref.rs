@@ -246,8 +246,37 @@ fn collect_scope(
     deref_vars: &mut HashSet<VarId>,
 ) {
     let bodies = functions.iter().map(|f| &f.body).chain(top_lets.iter().map(|tl| &tl.value));
+    let holders = types_holding(recursive_enums, type_decls);
     for body in bodies {
-        collect_from_expr(body, recursive_enums, type_decls, name_to_var, deref_vars);
+        DerefCollector { recursive_enums, holders: &holders, type_decls, name_to_var, deref_vars }.visit_expr(body);
+    }
+}
+
+fn types_holding(recursive_enums: &HashSet<String>, type_decls: &[IrTypeDecl]) -> HashSet<String> {
+    let mut holders = recursive_enums.clone();
+    if holders.is_empty() {
+        return holders;
+    }
+    loop {
+        let before = holders.len();
+        for td in type_decls {
+            let held = |ty: &Ty| walker::ty_contains_any_recursive(ty, &holders);
+            let holds = match &td.kind {
+                IrTypeDeclKind::Record { fields } => fields.iter().any(|f| held(&f.ty)),
+                IrTypeDeclKind::Variant { cases, .. } => cases.iter().any(|c| match &c.kind {
+                    IrVariantKind::Unit => false,
+                    IrVariantKind::Tuple { fields } => fields.iter().any(held),
+                    IrVariantKind::Record { fields } => fields.iter().any(|f| held(&f.ty)),
+                }),
+                IrTypeDeclKind::Alias { target } => held(target),
+            };
+            if holds {
+                holders.insert(td.name.to_string());
+            }
+        }
+        if holders.len() == before {
+            return holders;
+        }
     }
 }
 
@@ -278,12 +307,9 @@ fn insert_derefs(expr: IrExpr, deref_ids: &HashSet<VarId>) -> IrExpr {
     }
 }
 
-fn collect_from_expr(expr: &IrExpr, recursive_enums: &HashSet<String>, type_decls: &[IrTypeDecl], name_to_var: &std::collections::HashMap<String, Vec<VarId>>, deref_vars: &mut HashSet<VarId>) {
-    DerefCollector { recursive_enums, type_decls, name_to_var, deref_vars }.visit_expr(expr);
-}
-
 struct DerefCollector<'a> {
     recursive_enums: &'a HashSet<String>,
+    holders: &'a HashSet<String>,
     type_decls: &'a [IrTypeDecl],
     name_to_var: &'a std::collections::HashMap<String, Vec<VarId>>,
     deref_vars: &'a mut HashSet<VarId>,
@@ -292,7 +318,7 @@ struct DerefCollector<'a> {
 impl IrVisitor for DerefCollector<'_> {
     fn visit_expr(&mut self, expr: &IrExpr) {
         if let IrExprKind::Match { subject, arms } = &expr.kind
-            && walker::ty_contains_any_recursive(&subject.ty, self.recursive_enums)
+            && walker::ty_contains_any_recursive(&subject.ty, self.holders)
         {
             for arm in arms {
                 self.collect_wrapped(&arm.pattern);
@@ -303,7 +329,7 @@ impl IrVisitor for DerefCollector<'_> {
 
     fn visit_stmt(&mut self, stmt: &IrStmt) {
         if let IrStmtKind::BindDestructure { pattern, value } = &stmt.kind
-            && walker::ty_contains_any_recursive(&value.ty, self.recursive_enums)
+            && walker::ty_contains_any_recursive(&value.ty, self.holders)
         {
             self.collect_wrapped(pattern);
         }

@@ -2,7 +2,7 @@ impl Checker {
     pub(super) fn check_call_target_member(
         &mut self,
         object: &mut ast::Expr,
-        field: &Sym,
+        field: &mut Sym,
         args: &[ast::Expr],
         arg_tys: &[Ty],
         callee_span_snapshot: Option<ast::Span>,
@@ -57,12 +57,17 @@ impl Checker {
             None => self.infer_expr(object),
         };
         let obj_concrete = resolve_ty(&obj_ty, &self.uf);
-        let field = field.clone();
-
-        if let Some(ty) = self.check_call_target_record_field(&obj_concrete, &field, arg_tys) {
+        if let Some(ty) = self.check_call_target_record_field(&obj_concrete, field, arg_tys) {
             return ty;
         }
         let builtin_module = builtin_module_for_type(&obj_concrete);
+        if !self.env.in_test_block
+            && builtin_module.is_some_and(|m| almide_lang::fallible_hofs::is_fallible_hof(m, field.as_str()))
+            && self.passes_failing_callback(args)
+        {
+            *field = sym(&format!("__fallible_{}", field.as_str()));
+        }
+        let field = field.clone();
         if let Some(ty) = self.check_call_target_builtin_ufcs(builtin_module, &field, &obj_ty, arg_tys, object, args, callee_span_snapshot) {
             return ty;
         }
@@ -156,6 +161,7 @@ impl Checker {
         let key = format!("{}.{}", module, field);
         if self.env.functions.contains_key(&sym(&key))
             || crate::stdlib::resolve_ufcs_candidates(field).contains(&module)
+            || almide_lang::fallible_hofs::is_fallible_carrier(module, field)
         {
             let method_span = callee_span.and_then(|s| {
                 let start = s.end_col.checked_sub(field.as_str().chars().count())?;
