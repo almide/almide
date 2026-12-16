@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use almide_base::intern::{sym, Sym};
 use almide_lang::ast::{self, Expr, ExprId, ExprKind, LambdaParam, TypeExpr};
 
-use super::abort_site_check::collect_binders;
+use super::collect_binders;
 use super::fallible_user_hof::{
     called_mut, is_direct_cb_call, names_a_module, twin_name, unparenthesized, wrap_in_unwrap, HofCandidate,
 };
