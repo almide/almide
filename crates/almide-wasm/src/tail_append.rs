@@ -145,6 +145,16 @@ impl Emitter<'_> {
     }
 }
 
+pub(crate) fn grown_param_is_read_later(a: &IrExpr, later: &[IrExpr]) -> bool {
+    use almide_ir::BinOp::{ConcatList, ConcatStr};
+    let append = |op| crate::stmts_append::concat_operands(a, op).map(|(left, _)| left);
+    let grown = [append(ConcatStr), append(ConcatList), prepend_operands(a).map(|(_, right)| right)];
+    grown.into_iter().flatten().any(|g| match &g.kind {
+        IrExprKind::Var { id } => later.iter().any(|o| crate::rc_ownership::rc_mentions_var(o, *id)),
+        _ => false,
+    })
+}
+
 pub(crate) fn prepend_operands(a: &IrExpr) -> Option<(&IrExpr, &IrExpr)> {
     let op = almide_ir::BinOp::ConcatList;
     match &a.kind {

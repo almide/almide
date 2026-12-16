@@ -231,6 +231,7 @@ impl Emitter<'_> {
                 }
                 for (k, (a, want)) in args.iter().zip(params).enumerate() {
                     let self_tail = append_window_ok;
+                    let self_tail = self_tail && !crate::tail_append::grown_param_is_read_later(a, &args[k + 1..]);
                     if self.tail_str_append_arg(k, a, want, self_tail)?
                         || self.tail_list_append_arg(k, a, want, self_tail)?
                         || self.tail_list_prepend_arg(k, a, want, self_tail)?
