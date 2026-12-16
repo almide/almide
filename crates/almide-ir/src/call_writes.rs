@@ -347,6 +347,68 @@ pub fn only_reads(e: &IrExpr) -> bool {
     s.0
 }
 
+/// Whether `e` holds a call that is handed one of `roots` (#5507). Such an
+/// operand is bound before the call that writes the root: evaluating it
+/// inside the argument list kept its reference to the root alive while the
+/// writing call ran, and whether that reference was taken depended on facts
+/// about the rest of the program, so the same call copied the whole buffer
+/// in one program and not in another. Bound first, the read is over before
+/// the place is lent, in every program.
+fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
+    struct Scan<'r> {
+        roots: &'r HashSet<u32>,
+        found: bool,
+    }
+    impl IrVisitor for Scan<'_> {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            if self.found {
+                return;
+            }
+            // A bundled stdlib function reads its buffer in place and takes
+            // no reference to it; only a call to user code can.
+            let handed = match &e.kind {
+                IrExprKind::Call { target: CallTarget::Module { module, .. }, .. }
+                    if almide_lang::stdlib_info::is_bundled_module(module.as_str()) =>
+                {
+                    false
+                }
+                IrExprKind::Call { args, .. } => args.iter().any(|a| mentions(a, self.roots)),
+                _ => false,
+            };
+            if handed {
+                self.found = true;
+            } else {
+                walk_expr(self, e)
+            }
+        }
+    }
+    let mut s = Scan { roots, found: false };
+    s.visit_expr(e);
+    s.found
+}
+
+fn mentions(e: &IrExpr, roots: &HashSet<u32>) -> bool {
+    struct Scan<'r> {
+        roots: &'r HashSet<u32>,
+        found: bool,
+    }
+    impl IrVisitor for Scan<'_> {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            if let IrExprKind::Var { id } = &e.kind {
+                if self.roots.contains(&id.0) {
+                    self.found = true;
+                }
+            }
+            if !self.found {
+                walk_expr(self, e)
+            }
+        }
+    }
+    let mut s = Scan { roots, found: false };
+    s.visit_expr(e);
+    s.found
+}
+
 fn writes_no_variable(module: &str, func: &str, args: &[IrExpr]) -> bool {
     use almide_lang::types::Ty;
     let runs_or_hides_code = |t: &Ty| t.is_fn() || matches!(t, Ty::Unknown);
@@ -408,7 +470,9 @@ impl IrMutVisitor for Hoister<'_, '_> {
             .collect();
         let raise_reads_a_place = places.iter().any(|(_, r)| self.raise_reads.contains(r))
             && args.iter().enumerate().any(|(j, a)| !is_place(j) && can_raise(a));
-        if !raise_reads_a_place && !places.iter().any(|(_, r)| written.contains(&r.0)) {
+        let roots: HashSet<u32> = places.iter().map(|(_, r)| r.0).collect();
+        let calls_read_a_place = args.iter().enumerate().any(|(j, a)| !is_place(j) && calls_with(a, &roots));
+        if !raise_reads_a_place && !calls_read_a_place && !places.iter().any(|(_, r)| written.contains(&r.0)) {
             return;
         }
         let IrExprKind::Call { args, .. } = &mut e.kind else { return };
