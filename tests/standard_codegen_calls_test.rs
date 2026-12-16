@@ -57,6 +57,42 @@ effect fn main() -> Unit = {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "{\"a\":1}\n8\n8\nhi\n");
 }
 
+#[test]
+fn a_bytes_choice_is_lent_to_another_modules_function() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"lent\"\nversion = \"0.1.0\"\n").expect("write");
+    std::fs::create_dir_all(dir.path().join("src/deep")).expect("create");
+    let tape = r#"fn told(n: Int) -> Option[Bytes] = if n < 0 then none else some(bytes.from_list([n]))
+
+fn parted(data: Bytes) -> Int = bytes.len(data)
+
+fn rows(m: Matrix) -> Int = matrix.rows(m)
+
+fn loud(data: Bytes, n: Int) -> Int = if n == 0 then bytes.len(data) else loud(if n > 1 then data else bytes.new(), n - 1)
+"#;
+    std::fs::write(dir.path().join("src/tape.almd"), tape).expect("write");
+    std::fs::write(dir.path().join("src/deep/tape.almd"), tape).expect("write");
+    let rust = emitted(
+        &dir.path().join("src"),
+        r#"import self.tape
+import self.deep.tape as deep
+
+fn chosen(n: Int) -> Int = deep.parted(if n > 0 then bytes.from_list([1, 2]) else bytes.new())
+fn blocked(n: Int) -> Int = tape.parted({ let b = bytes.from_list([n, n, n]); b })
+fn matched(o: Option[Bytes]) -> Int = deep.parted(match o { some(b) => b, none => bytes.new() })
+
+effect fn main() -> Unit = {
+  println("${tape.parted(tape.told(3) ?? bytes.new())} ${deep.parted(deep.told(-3) ?? bytes.new())}")
+  println("${chosen(1)} ${blocked(4)} ${matched(none)} ${deep.loud(deep.told(1) ?? bytes.new(), 2)}")
+  println("${tape.rows(if chosen(1) > 0 then matrix.zeros(2, 3) else matrix.zeros(1, 1))}")
+}
+"#,
+    );
+    let out = built(dir.path(), &rust, false).output().expect("run");
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "1 0\n2 3 0 0\n2\n");
+}
+
 const ABORT_SITES: &str = r#"import testing
 
 effect fn checked(n: Int) -> Result[Int, String] = if n > 1 then err("too big: ${n}") else ok(n)
