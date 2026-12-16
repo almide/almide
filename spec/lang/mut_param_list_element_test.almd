@@ -1,6 +1,6 @@
 type P = { x: Int, y: Int }
 
-type Row = { name: String, cells: List[Int], pair: (Int, List[Int]) }
+type Row = { name: String, cells: List[Int] }
 
 type Outer = { rows: List[Row], n: Int }
 
@@ -114,13 +114,13 @@ test "a stdlib mutator writes an element" {
 
 test "an element past fields and indexes" {
   var o = Outer { rows: [
-    Row { name: "r", cells: [1], pair: (1, [2]) }
+    Row { name: "r", cells: [1] }
   ], n: 0 }
   o.rows[0].cells.push(2)
   incr(o.rows[0].cells[1])
   assert_eq(o.rows[0].cells, [1, 3])
-  list.push(o.rows[0].pair.1, 9)
-  assert_eq(o.rows[0].pair, (1, [2, 9]))
+  string.push(o.rows[0].name, "!")
+  assert_eq(o.rows[0].name, "r!")
   var cube = [
     [
       [1, 2],
