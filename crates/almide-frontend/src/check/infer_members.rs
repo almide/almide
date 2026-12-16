@@ -495,7 +495,7 @@ impl Checker {
                 let resolved = resolve_ty(&t, &self.uf);
                 let inner_ty = if let Some(ty) = self.opened(&t).option_inner() {
                     self.opened(&ty)
-                } else if matches!(&resolved, Ty::Unknown | Ty::TypeVar(_)) {
+                } else if super::types::is_undecided(&resolved) {
                     return self.fresh_var();
                 } else {
                     let hint = if resolved.is_result() {

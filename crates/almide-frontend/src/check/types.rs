@@ -80,6 +80,10 @@ pub(crate) struct TailExpect {
 pub enum IfArm { Then, Else }
 
 /// Check if a Ty is an inference variable (?N).
+pub fn is_undecided(ty: &Ty) -> bool {
+    matches!(ty, Ty::Unknown) || is_inference_var(ty).is_some()
+}
+
 pub fn is_inference_var(ty: &Ty) -> Option<TyVarId> {
     if let Ty::TypeVar(name) = ty {
         if name.starts_with('?') {
