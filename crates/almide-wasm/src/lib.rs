@@ -138,6 +138,7 @@ mod net_call;
 mod calls_modules;
 pub mod cells;
 mod global_reach;
+mod mut_private;
 mod stride;
 mod unroll;
 mod collect;
