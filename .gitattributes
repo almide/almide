@@ -1,0 +1,8 @@
+# A review record binds the bytes under a package's native/ (src/review.rs
+# tree_sum); a fetched package arrives as the committed blobs. These fixtures
+# are read straight from the checkout, so git must not rewrite their line
+# endings on any platform (core.autocrlf on Windows did, and every record
+# fixture then failed to match).
+tests/diagnostics/**/native/** -text
+tests/decision-probes/**/native/** -text
+tests/native_musl/**/native/** -text
