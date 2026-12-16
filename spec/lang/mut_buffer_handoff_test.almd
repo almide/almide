@@ -1,0 +1,119 @@
+fn poke(mut b: Bytes, at: Int, v: Int) -> Unit = bytes.put_u8(b, at, v)
+
+fn bump(mut b: Bytes) -> Unit = poke(b, 0, (bytes.get_u8(b, 0) ?? 0) + 1)
+
+fn bump_twice(mut b: Bytes) -> Unit = {
+  bump(b)
+  bump(b)
+}
+
+fn bump_if(mut b: Bytes, yes: Bool) -> Unit = {
+  if yes then bump(b)
+  poke(b, 1, 6)
+}
+
+fn keep_then_poke(mut b: Bytes) -> Bytes = {
+  let kept = b
+  poke(b, 0, 9)
+  kept
+}
+
+fn poke_and_hand(mut b: Bytes) -> Bytes = {
+  poke(b, 0, 7)
+  b
+}
+
+fn hand_then_poke(mut b: Bytes) -> Int = {
+  let r = poke_and_hand(b)
+  poke(b, 2, 5)
+  bytes.get_u8(r, 2) ?? -1
+}
+
+fn poke_and_count(mut b: Bytes) -> Int = {
+  poke(b, 3, 1)
+  bytes.len(b)
+}
+
+fn count_then_poke(mut b: Bytes) -> Int = {
+  let n = poke_and_count(b)
+  bump(b)
+  n + (bytes.get_u8(b, 3) ?? 0)
+}
+
+fn poke_then_read_later(mut b: Bytes) -> List[Int] = {
+  poke(b, 0, 1)
+  list.range(0, 2) |> list.map((k) => bytes.get_u8(b, k) ?? 0)
+}
+
+fn read_later_then_poke(mut b: Bytes) -> Int = {
+  let seen = poke_then_read_later(b)
+  poke(b, 1, 8)
+  list.get(seen, 1) ?? -1
+}
+
+fn push_one(mut xs: List[Int]) -> Unit = {
+  xs[0] = (list.get(xs, 0) ?? 0) + 1
+}
+
+fn push_twice(mut xs: List[Int]) -> Unit = {
+  push_one(xs)
+  push_one(xs)
+}
+
+test "a handed-on buffer is written through every layer" {
+  var b = bytes.zeros(4)
+  bump_twice(b)
+  assert_eq(bytes.get_u8(b, 0) ?? -1, 2)
+}
+
+test "an alias taken before a handed-on write keeps the old bytes" {
+  var b = bytes.zeros(4)
+  let a = b
+  bump_twice(b)
+  assert_eq(bytes.get_u8(a, 0) ?? -1, 0)
+  assert_eq(bytes.get_u8(b, 0) ?? -1, 2)
+}
+
+test "a write on one branch and after it both land" {
+  var b = bytes.zeros(4)
+  let a = b
+  bump_if(b, true)
+  bump_if(b, false)
+  assert_eq(bytes.get_u8(b, 0) ?? -1, 1)
+  assert_eq(bytes.get_u8(b, 1) ?? -1, 6)
+  assert_eq(bytes.get_u8(a, 1) ?? -1, 0)
+}
+
+test "a callee that keeps an alias sees the bytes from before its write" {
+  var b = bytes.zeros(4)
+  let kept = keep_then_poke(b)
+  assert_eq(bytes.get_u8(kept, 0) ?? -1, 0)
+  assert_eq(bytes.get_u8(b, 0) ?? -1, 9)
+}
+
+test "a buffer returned as the result does not see later writes" {
+  var b = bytes.zeros(4)
+  assert_eq(hand_then_poke(b), 0)
+  assert_eq(bytes.get_u8(b, 0) ?? -1, 7)
+  assert_eq(bytes.get_u8(b, 2) ?? -1, 5)
+}
+
+test "a result next to the written-back buffer stays apart from it" {
+  var b = bytes.zeros(4)
+  assert_eq(count_then_poke(b), 5)
+  assert_eq(bytes.get_u8(b, 0) ?? -1, 1)
+}
+
+test "what a closure read before a later write stays as it was read" {
+  var b = bytes.zeros(4)
+  assert_eq(read_later_then_poke(b), 0)
+  assert_eq(bytes.get_u8(b, 1) ?? -1, 8)
+}
+
+test "a handed-on list is written through every layer and its alias is not" {
+  var xs = [0, 0]
+  let ys = xs
+  push_twice(xs)
+  assert_eq(xs, [2, 0])
+  assert_eq(ys, [0, 0])
+}
