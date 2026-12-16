@@ -164,6 +164,7 @@ fn module_place_root(ctx: &mut LowerCtx, module: almide_base::intern::Sym, path:
 pub(super) enum Slot {
     Field(almide_base::intern::Sym),
     Element(VarId),
+    Part(usize),
 }
 
 pub(super) struct PlaceLevel {
@@ -256,6 +257,20 @@ pub(super) fn store_level(ctx: &LowerCtx, level: &PlaceLevel, value: IrExpr, spa
         Slot::Element(at) => {
             let index = IrExpr { kind: IrExprKind::Var { id: at }, ty: ctx.var_table.get(at).ty.clone(), span, def_id: None };
             IrStmtKind::IndexAssign { target: level.holder, index, value }
+        }
+        Slot::Part(part) => {
+            let held = ctx.var_table.get(level.holder).ty.clone();
+            let Ty::Tuple(tys) = ctx.env.resolve_named(&held) else { unreachable!("the checker reads a part of a tuple only") };
+            let node = |kind: IrExprKind, ty: Ty| IrExpr { kind, ty, span, def_id: None };
+            let mut value = Some(value);
+            let elements = tys.iter().enumerate().map(|(index, ty)| match value.take_if(|_| index == part) {
+                Some(value) => value,
+                None => {
+                    let object = Box::new(node(IrExprKind::Var { id: level.holder }, held.clone()));
+                    node(IrExprKind::TupleIndex { object, index }, ty.clone())
+                }
+            }).collect();
+            IrStmtKind::Assign { var: level.holder, value: node(IrExprKind::Tuple { elements }, held.clone()) }
         }
     };
     IrStmt { kind, span }

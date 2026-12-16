@@ -84,7 +84,7 @@ impl Checker {
                 }
             }
         }
-        if places.iter().any(|(_, arg)| passes_an_index(arg)) {
+        if places.iter().any(|(_, arg)| passes_an_index(arg) || passes_a_tuple(arg)) {
             for (_, arg) in &places {
                 self.type_map.insert(arg.id.written_place(), Ty::Unit);
             }
@@ -103,7 +103,6 @@ impl Checker {
     }
 
     fn unwritable_element(&self, arg: &ast::Expr) -> Option<(String, String)> {
-        let mut indexed = false;
         let mut cur = arg;
         loop {
             cur = match &cur.kind {
@@ -127,15 +126,7 @@ impl Checker {
                             "Only a `List` element can be passed to a `mut` parameter. Copy the value into a `var` and pass that".to_string(),
                         )),
                     }
-                    indexed = true;
                     object
-                }
-                ast::ExprKind::TupleIndex { object, index } if indexed => {
-                    let label = place_label(object);
-                    return Some((
-                        format!("`{label}.{index}` is an element of a tuple, which cannot be written through"),
-                        format!("Take it out, change it and build the tuple again: `var part = {label}.{index}` — or use a record, whose fields can be written"),
-                    ));
                 }
                 ast::ExprKind::Member { object, .. } | ast::ExprKind::TupleIndex { object, .. } => object,
                 _ => return None,
@@ -195,6 +186,14 @@ fn passes_an_index(expr: &ast::Expr) -> bool {
     match &expr.kind {
         ast::ExprKind::IndexAccess { .. } => true,
         ast::ExprKind::Member { object, .. } | ast::ExprKind::TupleIndex { object, .. } => passes_an_index(object),
+        _ => false,
+    }
+}
+
+fn passes_a_tuple(expr: &ast::Expr) -> bool {
+    match &expr.kind {
+        ast::ExprKind::TupleIndex { .. } => true,
+        ast::ExprKind::Member { object, .. } => passes_a_tuple(object),
         _ => false,
     }
 }

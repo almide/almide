@@ -55,19 +55,17 @@ pub(super) fn open(ctx: &mut LowerCtx, expr: &ast::Expr) -> Option<IrExpr> {
     };
     path.pop();
     path.reverse();
-    let indexed = path.iter().rposition(|e| matches!(e.kind, ast::ExprKind::IndexAccess { .. }));
-    let Some(last_index) = indexed else {
+    if path.iter().all(|e| matches!(e.kind, ast::ExprKind::Member { .. })) {
         ctx.open_places.push(OpenPlace::Plain(root));
         return None;
-    };
-    let by_tuple = path.iter().any(|e| matches!(e.kind, ast::ExprKind::TupleIndex { .. }));
-    let through = path.split_off(if by_tuple { last_index + 1 } else { path.len() });
+    }
 
     let mut indexes = Vec::new();
     let mut steps = Vec::new();
     for step in path {
         let slot = match &step.kind {
             ast::ExprKind::Member { field, .. } => Slot::Field(*field),
+            ast::ExprKind::TupleIndex { index, .. } => Slot::Part(*index),
             ast::ExprKind::IndexAccess { index, .. } => {
                 let value = lower_expr(ctx, index);
                 let (at, stmt) = bind(ctx, "__place_index", Mutability::Let, value);
@@ -84,23 +82,14 @@ pub(super) fn open(ctx: &mut LowerCtx, expr: &ast::Expr) -> Option<IrExpr> {
         ctx.annotated_result_vars.insert(held);
     }
     ctx.open_places.push(OpenPlace::Element(Element { held, root, indexes, steps }));
-    let mut value = node(IrExprKind::Var { id: held }, held_ty, expr.span);
-    for step in through {
-        let object = Box::new(value);
-        let kind = match &step.kind {
-            ast::ExprKind::Member { field, .. } => IrExprKind::Member { object, field: *field },
-            ast::ExprKind::TupleIndex { index, .. } => IrExprKind::TupleIndex { object, index: *index },
-            _ => return None,
-        };
-        value = node(kind, ctx.expr_ty(step), step.span);
-    }
-    Some(value)
+    Some(node(IrExprKind::Var { id: held }, held_ty, expr.span))
 }
 
 fn slot_read(ctx: &LowerCtx, object: IrExpr, slot: &Slot, ty: &Ty, span: Option<Span>) -> IrExpr {
     let object = Box::new(object);
     let kind = match *slot {
         Slot::Field(field) => IrExprKind::Member { object, field },
+        Slot::Part(index) => IrExprKind::TupleIndex { object, index },
         Slot::Element(at) => IrExprKind::IndexAccess { object, index: Box::new(read(ctx, at, span)) },
     };
     node(kind, ty.clone(), span)

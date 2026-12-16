@@ -251,3 +251,21 @@ test "inside a closure" {
     [1, 2, 3]
   ])
 }
+
+test "a list inside a tuple" {
+  var t = (1, [2], "a")
+  list.push(t.1, 9)
+  incr(t.0)
+  incr(t.1[0])
+  assert_eq(t, (2, [3, 9], "a"))
+  set_both(t.0, t.1[1])
+  assert_eq(t, (7, [3, 8], "a"))
+  var ts = [
+    ([1], 2)
+  ]
+  ts[0].0.push(5)
+  incr(ts[0].0[0])
+  assert_eq(ts, [
+    ([2, 5], 2)
+  ])
+}
