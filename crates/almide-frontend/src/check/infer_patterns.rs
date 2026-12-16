@@ -125,9 +125,11 @@ impl Checker {
         }
         let resolved = self.env.resolve_named(&self.opened(ty));
         let bare_name = name.as_str().rsplit_once('.').map(|(_, b)| sym(b)).unwrap_or(*name);
+        self.match_record_pattern_type(name, &resolved, ty);
         let field_tys: Vec<(Sym, Ty)> = match &resolved {
             Ty::Record { fields } | Ty::OpenRecord { fields } => fields.clone(),
             Ty::Variant { cases, .. } => {
+                self.reject_foreign_ctor_case(name, bare_name, &resolved);
                 cases.iter()
                     .find(|c| c.name == bare_name)
                     .and_then(|c| match &c.payload {
@@ -147,6 +149,22 @@ impl Checker {
             if let Some(ref p) = f.pattern { self.bind_pattern(p, &ft); }
             else { self.env.define_var(&f.name, ft); }
         }
+    }
+
+    fn match_record_pattern_type(&mut self, name: &Sym, resolved: &Ty, ty: &Ty) {
+        let matched = resolve_ty(ty, &self.uf);
+        let Ty::Named(found, _) = &matched else { return };
+        if !matches!(resolved, Ty::Record { .. })
+            || self.env.lookup_ctor_written(name.as_str(), self.current_module_prefix.as_deref()).is_some()
+        {
+            return;
+        }
+        let head = self.record_type_canon(name);
+        if self.record_type_canon(found) == head || !matches!(self.env.types.get(&head), Some(Ty::Record { .. })) {
+            return;
+        }
+        let args = self.instantiate_type_generics(head.as_str());
+        self.constrain(matched, Ty::Named(head, args.into()), "record pattern");
     }
 
     fn bind_pattern_tuple(&mut self, elements: &[ast::Pattern], ty: &Ty) {

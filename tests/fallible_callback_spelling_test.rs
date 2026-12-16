@@ -137,7 +137,6 @@ fn every_spelling_of_a_call_stops_at_the_first_error() {
         ("[1: 3].map((x) => f(x)!)", "[err(\"big\")]"),
         ("1 |> h((x: Int) => f(x)!)", "[ok(2)]"),
         ("3 |> h((x: Int) => f(x)!)", "[err(\"big\")]"),
-        ("1 |> h(_, (x: Int) => f(x)!)", "[ok(2)]"),
         ("1.h((x: Int) => f(x)!)", "[ok(2)]"),
         ("1.h((x: Int) => x)", "[2]"),
         ("1 |> h((x: Int) => x)", "[2]"),

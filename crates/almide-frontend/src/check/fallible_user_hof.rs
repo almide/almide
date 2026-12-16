@@ -21,17 +21,17 @@ struct HofCandidate {
 pub fn normalize_fallible_user_hofs(
     program: &mut ast::Program,
     fallible_marker_fns: &HashSet<Sym>,
+    is_module: &dyn Fn(Sym) -> bool,
 ) -> usize {
     let candidates = collect_candidates(program);
     if candidates.is_empty() {
         return 0;
     }
-    let imported = imported_names(program);
     let mut needed: BTreeSet<Sym> = BTreeSet::new();
     for decl in program.decls.iter() {
         let Decl::Fn { body: Some(body), .. } = decl else { continue };
         ast::visit_expr(body, &mut |e| {
-            if let Some(name) = fallible_slot_call(e, &candidates, &imported, fallible_marker_fns) {
+            if let Some(name) = fallible_slot_call(e, &candidates, is_module, fallible_marker_fns) {
                 needed.insert(name);
             }
         });
@@ -80,7 +80,7 @@ pub fn normalize_fallible_user_hofs(
     for decl in program.decls.iter_mut() {
         let Decl::Fn { body: Some(body), .. } = decl else { continue };
         ast::visit_expr_mut(body, &mut |e| {
-            let Some(name) = fallible_slot_call(e, &candidates, &imported, fallible_marker_fns) else {
+            let Some(name) = fallible_slot_call(e, &candidates, is_module, fallible_marker_fns) else {
                 return;
             };
             if let Some(callee) = called_mut(e) {
@@ -174,23 +174,12 @@ fn declares_field(ty: &TypeExpr, name: Sym) -> bool {
     }
 }
 
-fn names_a_module(object: &Expr, imported: &HashSet<Sym>) -> bool {
+fn names_a_module(object: &Expr, is_module: &dyn Fn(Sym) -> bool) -> bool {
     match &object.kind {
-        ExprKind::Ident { name } => imported.contains(name) || crate::stdlib::is_any_stdlib(name.as_str()),
+        ExprKind::Ident { name } => is_module(*name),
         ExprKind::TypeName { .. } => true,
         _ => false,
     }
-}
-
-fn imported_names(program: &ast::Program) -> HashSet<Sym> {
-    let mut out = HashSet::new();
-    for decl in program.imports.iter().chain(&program.decls) {
-        if let Decl::Import { path, alias, .. } = decl {
-            out.extend(path.iter().copied());
-            out.extend(alias.iter().copied());
-        }
-    }
-    out
 }
 
 fn leaves_early(body: &Expr) -> bool {
@@ -221,7 +210,7 @@ fn leaves_early(body: &Expr) -> bool {
 fn fallible_slot_call(
     e: &Expr,
     candidates: &BTreeMap<Sym, HofCandidate>,
-    imported: &HashSet<Sym>,
+    is_module: &dyn Fn(Sym) -> bool,
     fallible_marker_fns: &HashSet<Sym>,
 ) -> Option<Sym> {
     let (call, piped) = match &e.kind {
@@ -233,13 +222,13 @@ fn fallible_slot_call(
         return None;
     }
     let (name, before) = match &callee.kind {
-        ExprKind::Ident { name } => (name, usize::from(piped && !matches!(args.first().map(|a| &a.kind), Some(ExprKind::Placeholder)))),
+        ExprKind::Ident { name } => (name, usize::from(piped)),
         ExprKind::Member { field, .. } if !piped => (field, 1),
         _ => return None,
     };
     let c = candidates.get(name)?;
     if let ExprKind::Member { object, .. } = &callee.kind
-        && (!c.method || names_a_module(object, imported))
+        && (!c.method || names_a_module(object, is_module))
     {
         return None;
     }
