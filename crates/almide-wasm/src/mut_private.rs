@@ -42,6 +42,7 @@ fn places_handed(
     struct Sites<'a> {
         table: &'a FnTable,
         cur_module: Option<&'a str>,
+        locals: HashSet<VarId>,
         out: HashSet<(usize, usize)>,
     }
     impl Sites<'_> {
@@ -49,7 +50,21 @@ fn places_handed(
             for j in callees {
                 let info = &self.table.infos[j];
                 for (k, a) in args.iter().enumerate() {
-                    if info.param_mut_decl.get(k) == Some(&true) && !matches!(a.kind, IrExprKind::Var { .. }) {
+                    if info.param_mut_decl.get(k) != Some(&true) {
+                        continue;
+                    }
+                    let IrExprKind::Var { id } = a.kind else {
+                        self.out.insert((j, k));
+                        continue;
+                    };
+                    let mut seen = Mentions(HashSet::new());
+                    for (m, other) in args.iter().enumerate() {
+                        if m != k {
+                            seen.visit_expr(other);
+                        }
+                    }
+                    let calls = args.iter().enumerate().any(|(m, other)| m != k && calls_any(other));
+                    if seen.0.contains(&id) || (!self.locals.contains(&id) && calls) {
                         self.out.insert((j, k));
                     }
                 }
@@ -83,15 +98,54 @@ fn places_handed(
             walk_expr(self, e);
         }
     }
-    let mut sites = Sites { table, cur_module: None, out: HashSet::new() };
+    let mut sites = Sites { table, cur_module: None, locals: HashSet::new(), out: HashSet::new() };
     for e in outside {
+        sites.locals = binders(e, &[]);
         sites.visit_expr(e);
     }
     for (f, qual, _) in program_fns {
         sites.cur_module = crate::emit::fn_module(qual.as_deref(), f);
+        sites.locals = binders(&f.body, &f.params.iter().map(|p| p.var).collect::<Vec<_>>());
         sites.visit_expr(&f.body);
     }
     sites.out
+}
+
+fn binders(body: &IrExpr, params: &[VarId]) -> HashSet<VarId> {
+    struct Binders(HashSet<VarId>);
+    impl IrVisitor for Binders {
+        fn visit_stmt(&mut self, s: &IrStmt) {
+            if let IrStmtKind::Bind { var, .. } = &s.kind {
+                self.0.insert(*var);
+            }
+            walk_stmt(self, s);
+        }
+        fn visit_pattern(&mut self, p: &IrPattern) {
+            if let IrPattern::Bind { var, .. } | IrPattern::As { var, .. } = p {
+                self.0.insert(*var);
+            }
+            walk_pattern(self, p);
+        }
+    }
+    let mut b = Binders(params.iter().copied().collect());
+    b.visit_expr(body);
+    b.0
+}
+
+fn calls_any(e: &IrExpr) -> bool {
+    struct Calls(bool);
+    impl IrVisitor for Calls {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            if matches!(e.kind, IrExprKind::Call { .. } | IrExprKind::TailCall { .. } | IrExprKind::RuntimeCall { .. }) {
+                self.0 = true;
+                return;
+            }
+            walk_expr(self, e);
+        }
+    }
+    let mut c = Calls(false);
+    c.visit_expr(e);
+    c.0
 }
 
 fn is_buffer(t: SliceTy) -> bool {
