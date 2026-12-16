@@ -59,8 +59,12 @@ partial def Expr.settle (W : World) (S : Scope) (Γ : Ctx) (e : Expr) : Expr :=
     let e := go e
     .matchE e (arms.settle W S Γ ((ty e).getD .unit))
   | .orElse e d => .orElse (go e) (go d)
-  | .prop e => .prop (go e)
-  | .propOpt r e => .propOpt r (go e)
+  | .prop e | .propOpt _ e =>
+    let toRes := match S.ret with | some (.opt _) => false | _ => true
+    let e := go e
+    match ty e with
+    | some (.opt _) => .propOpt toRes e
+    | _ => .prop e
   | .scope lift b =>
     let S := { S with ret := some (.res .unit) }
     let b := b.settle W S (captured Γ)
