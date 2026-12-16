@@ -8,6 +8,7 @@ impl Checker {
         callee_span_snapshot: Option<ast::Span>,
     ) -> Ty {
         self.arg_spans = args.iter().map(|a| a.span).collect();
+        let known_receiver = self.known_receiver.take();
         let type_args = self.member_call_type_args.take();
         let shadowed_by_local = self.object_shadowed_by_local(object);
         self.shadowed_receiver = None;
@@ -51,7 +52,10 @@ impl Checker {
             self.callee_span_hint = prev;
             return ty;
         }
-        let obj_ty = self.infer_expr(object);
+        let obj_ty = match known_receiver {
+            Some(ty) => ty,
+            None => self.infer_expr(object),
+        };
         let obj_concrete = resolve_ty(&obj_ty, &self.uf);
         let field = field.clone();
 
@@ -360,7 +364,12 @@ impl Checker {
         } else {
             self.emit(super::err(
                 format!("unknown type or constructor '{}' in call position", name),
-                format!("No type, variant constructor, or opaque alias named '{}' is in scope. Check the spelling or add the missing import.", name),
+                match name {
+                    "Float" => "A type is not a conversion: `float.from(n)` from an Int, `float.parse(s)!` from a String".to_string(),
+                    "Int" => "A type is not a conversion: `int.from(x)` from a Float, `int.parse(s)!` from a String".to_string(),
+                    "String" => "A type is not a conversion: write the value in a string, `\"${x}\"`".to_string(),
+                    _ => format!("No type, variant constructor, or opaque alias named '{}' is in scope. Check the spelling or add the missing import.", name),
+                },
                 format!("call to {}()", name),
             ).with_code("E003"));
             Ty::Named(sym(name), Default::default())

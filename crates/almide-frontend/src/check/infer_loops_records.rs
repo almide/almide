@@ -22,9 +22,14 @@ impl Checker {
             Ty::Never => Ty::Unknown,
             other if super::types::is_undecided(other) => Ty::Unknown,
             other => {
+                let hint = match other {
+                    Ty::Applied(TypeConstructorId::Set, _) => "Take the elements as a list: `for x in set.to_list(...) { ... }`",
+                    Ty::String => "Take the characters as a list: `for c in string.to_list(...) { ... }`",
+                    _ => "Iterate a collection: a List (`for x in xs`), a range (`for i in 0...n`), or a Map (`for (k, v) in m`)",
+                };
                 self.emit(super::err(
                     format!("`for` cannot iterate `{}` — the loop head must be a List or a Map", resolve_ty(other, &self.uf).display()),
-                    "Iterate a collection: a List (`for x in xs`), a range (`for i in 0...n`), or a Map (`for (k, v) in m`)".to_string(),
+                    hint.to_string(),
                     "for loop head".to_string()).with_code("E059"));
                 Ty::Unknown
             }

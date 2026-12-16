@@ -213,8 +213,9 @@ fn main() -> Unit = {
   println("${n} ${bytes.to_list(buf)}")
 }
 ```
-Caller must pass a `var` binding (`let`, a non-`mut` parameter or a temporary
-is E032). `mut` can be on any parameter, any position. This is how every
+Caller must pass a `var` binding, a field of one, or an element of a `List` in
+one (`list.push(grid[0], 1)`, `users[i].rename("ada")`); a `let`, a non-`mut`
+parameter, a `Map` entry or a temporary is E032. `mut` can be on any parameter, any position. This is how every
 in-place stdlib op works (`list.push`, `list.pop`, `list.clear`, `map.clear`,
 `string.push`, `string.clear`, and the whole `bytes` writer family — `push`, `append_*`,
 `put_*`, `fill`, `clear`, `copy_from`): the receiver is a `mut`
@@ -590,6 +591,10 @@ for (k, v) in config {
 
 for key in m {
   println(key)           // iterates keys only
+}
+
+for (i, (name, score)) in list.enumerate(pairs) {   // tuples nest, as in `let`
+  println("${i} ${name} ${score}")
 }
 ```
 ### While loop

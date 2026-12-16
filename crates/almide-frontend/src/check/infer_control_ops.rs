@@ -125,6 +125,7 @@ impl Checker {
                 let base_ty = self.infer_expr(base);
                 let concrete_base = resolve_ty(&base_ty, &self.uf);
                 self.reject_foreign_opaque_record(&concrete_base, "update the fields of");
+                self.expect_spread_fields(&concrete_base, fields);
                 for f in fields.iter_mut() { self.infer_expr(&mut f.value); }
                 self.reject_foreign_opaque_record(&resolve_ty(&base_ty, &self.uf), "build a record update of");
                 let shaped: Vec<Sym> = self.env.structural_bounds.keys().copied().collect();
@@ -554,7 +555,14 @@ impl Checker {
     }
 
     fn report_undefined_variable(&mut self, name: &str) -> Ty {
-                let (hint, fix): (String, Option<String>) = if crate::stdlib::is_import_suggestable(name) {
+                let foreign = match name {
+                    "nil" | "null" => Some("Almide writes an absent value as `none`, and a present one as `some(x)`"),
+                    "defer" => Some("Almide has no `defer`: write the call where it must run, after the lines it follows"),
+                    _ => None,
+                };
+                let (hint, fix): (String, Option<String>) = if let Some(hint) = foreign {
+                    (hint.to_string(), None)
+                } else if crate::stdlib::is_import_suggestable(name) {
                     let desc = crate::stdlib::module_description(name);
                     (format!("Add `import {}` (stdlib: {})\nOr run `almide fmt` to auto-add missing imports", name, desc),
                      Some(format!("import {}", name)))

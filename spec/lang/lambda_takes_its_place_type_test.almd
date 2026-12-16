@@ -1,0 +1,115 @@
+type P = { s: String, xs: List[Int] }
+
+type Held = { f: (String) -> Int, n: Int }
+
+type Step = | Go((String) -> Int) | Stop
+
+let WORDS = ["ab", "c"]
+
+fn P.size(self) -> Int = self.xs.len()
+
+fn made() -> (String) -> Int = {
+  let k = 1
+  (s) => s.len() + k
+}
+
+fn defaulted(x: String, f: (String) -> Int = (s) => s.len()) -> Int = f(x)
+
+fn run(h: Held) -> Int = (h.f)("ab")
+
+fn run_opt(f: ((String) -> Int)?) -> Int = match f {
+  some(g) => g("ab"),
+  none => 0,
+}
+
+fn curried(f: (String) -> (String) -> Int) -> Int = f("a")("bc")
+
+fn applied[A, B](x: A, f: (A) -> B) -> B = f(x)
+
+fn late[A](f: (A) -> Int, x: A) -> Int = f(x)
+
+fn lens[B](xs: List[B], f: (B) -> String) -> List[Int] = xs.map((x) => f(x).len())
+
+fn small(n: Int) -> Int! = if n > 2 then err("big") else n
+
+test "a method call in a callback of a method" {
+  let xs = ["ab", "c"]
+  assert_eq(xs.map((v) => v.len()), [2, 1])
+  assert_eq(xs.filter((v) => v.len() > 1).map((v) => v.to_upper()), ["AB"])
+  assert_eq(xs.fold(0, (n, v) => n + v.len()), 3)
+  assert_eq(xs.find((v) => v.len() == 1), some("c"))
+  assert_eq(xs.any((v) => v.contains("b")), true)
+  assert_eq(xs.sort_by((v) => v.len()), ["c", "ab"])
+  assert_eq(xs.enumerate().map(((i, s)) => i + s.len()), [2, 2])
+  assert_eq([[1, 2], [3]].map((r) => r.map((x) => x.to_string())), [["1", "2"], ["3"]])
+  assert_eq(WORDS.map((v) => v.len()), [2, 1])
+  assert_eq(list.reverse(xs).map((v) => v.len()), [1, 2])
+}
+
+test "a callback on an Option, a Result, a Map and a Set" {
+  let o: String? = some(" ab ")
+  assert_eq(o.map((v) => v.trim()).map((v) => v.to_upper()), some("AB"))
+  assert_eq(o.filter((v) => v.len() > 5), none)
+  let r: Result[String, String] = ok("ab")
+  assert_eq(r.map((v) => v.len()), ok(2))
+  let e: Result[Int, String] = err("abc")
+  assert_eq(e.map_err((m) => m.len()), err(3))
+  let m = ["a": "xy"]
+  assert_eq(m.filter((k, v) => v.len() > 1), ["a": "xy"])
+  assert_eq(m["a"].map((v) => v.len()), some(2))
+  assert_eq(set.from_list(["ab"]).map((v) => v.len()), set.from_list([2]))
+}
+
+test "a callback on a value of a declared type" {
+  assert_eq([P { s: "a", xs: [1] }].map((p) => p.size() + p.s.len()), [2])
+  let o: P? = some(P { s: "a", xs: [1] })
+  assert_eq(o.map((p) => p.size()), some(1))
+}
+
+test "a callback of a generic function" {
+  assert_eq("ab".applied((v) => v.len()), 2)
+  assert_eq(late((v) => v.len(), "ab"), 2)
+  assert_eq(lens([1, 22], (n) => n.to_string()), [1, 2])
+  assert_eq("ab" |> (v) => v.len(), 2)
+}
+
+test "a place with a declared type" {
+  let f: (String) -> Int = (v) => v.len()
+  assert_eq(f("ab"), 2)
+  var g: (String) -> Int = (v) => v.len() + 1
+  assert_eq(g("ab"), 3)
+  g = (v) => v.len() + 2
+  assert_eq(g("ab"), 4)
+  let picked: (String) -> Int = if f("a") == 1 then (s) => s.len() else (s) => 0
+  assert_eq(picked("ab"), 2)
+  let table: List[(String) -> Int] = [(s) => s.len(), (s) => 0]
+  assert_eq(table[0]("ab"), 2)
+  let pair: (Int, (String) -> Int) = (1, (s) => s.len())
+  assert_eq((pair.1)("ab"), 2)
+  assert_eq(((s) => s.len(): (String) -> Int)("ab"), 2)
+}
+
+test "a record field, a case, a default and a result" {
+  var h = Held { f: (s) => s.len(), n: 1 }
+  assert_eq(run(h), 2)
+  h.f = (s) => s.len() + 5
+  assert_eq(run(h), 7)
+  assert_eq(run({ ...h, f: (s) => s.len() + 1 }), 3)
+  assert_eq(run_opt(some((s) => s.len())), 2)
+  assert_eq(curried((a) => (b) => a.len() + b.len()), 3)
+  assert_eq(defaulted("abc"), 3)
+  assert_eq(made()("ab"), 3)
+  assert_eq(match Go((s) => s.len()) { Go(g) => g("ab"), Stop => 0 }, 2)
+}
+
+test "a propagating callback of a method" {
+  let xs = [1, 2]
+  let mapped: Result[List[Int], String] = xs.map((x) => small(x)! + 1)
+  assert_eq(mapped, ok([2, 3]))
+  let failed: Result[List[Int], String] = [1, 5].map((x) => small(x)! + 1)
+  assert_eq(failed, err("big"))
+  let kept: Result[List[Int], String] = xs.filter((x) => small(x)! > 1)
+  assert_eq(kept, ok([2]))
+  let parsed: Result[List[Int], String] = ["1", "2"].map((s) => int.parse(s)!)
+  assert_eq(parsed, ok([1, 2]))
+}

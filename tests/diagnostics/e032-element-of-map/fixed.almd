@@ -1,0 +1,7 @@
+fn main() -> Unit = {
+  var m = ["a": [1]]
+  var row = m["a"] ?? []
+  list.push(row, 2)
+  m["a"] = row
+  println("${m}")
+}

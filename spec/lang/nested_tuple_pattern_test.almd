@@ -1,0 +1,38 @@
+test "a for head takes nested tuples apart" {
+  var seen: List[Int] = []
+  for (a, (b, (c, _))) in [(1, (2, (3, 4))), (5, (6, (7, 8)))] {
+    seen = seen + [a, b, c]
+  }
+  assert_eq(seen, [1, 2, 3, 5, 6, 7])
+}
+
+test "the first slot of a for head is a tuple" {
+  var seen: List[String] = []
+  for ((a, b), name) in [((1, 2), "x")] {
+    seen = seen + ["${a}${b}${name}"]
+  }
+  assert_eq(seen, ["12x"])
+}
+
+test "nested loops keep their own names" {
+  var total = 0
+  for (a, (b, c)) in [(1, (2, 3))] {
+    for (d, (e, f)) in [(4, (5, 6))] {
+      total = total + a + b + c + d + e + f
+    }
+  }
+  assert_eq(total, 21)
+}
+
+test "a lambda parameter takes nested tuples apart" {
+  let rows = [("a", 1), ("b", 2)]
+  assert_eq(rows.enumerate().map(((i, (name, n))) => "${i}${name}${n}"), ["0a1", "1b2"])
+  assert_eq(list.map([((1, 2), 3)], (((a, b), c)) => a + b + c), [6])
+}
+
+test "a map entry whose value is a tuple" {
+  let m = ["k": (1, 2)]
+  var total = 0
+  for (_, (a, b)) in m { total = total + a + b }
+  assert_eq(total, 3)
+}

@@ -29,6 +29,11 @@ impl Parser {
 
     pub(crate) fn unknown_char_error(&mut self, value: &str, line: usize, col: usize) -> String {
         let ch = value.chars().next().unwrap_or('\u{FFFD}');
+        if let Some(found) = self.foreign_character(ch) {
+            let diag = self.diag_error(found.message, found.hint, "unknown-char");
+            self.errors.push(diag);
+            return format!("{} at line {}:{}", found.message, line, col);
+        }
         let msg = format!("Unexpected character '{}' (U+{:04X})", ch, ch as u32);
         let compat = super::caseless::compatibility_hint(ch);
         let hint = if ch == '`' {

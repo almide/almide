@@ -1,0 +1,5 @@
+fn total(xs: List[Int]) -> Int = list.sum(xs)
+
+fn main() -> Unit = {
+  println("${total([1, 2])}")
+}

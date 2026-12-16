@@ -8,6 +8,10 @@ impl Parser {
         if self.check(TokenType::Let) || self.respell_local_const() { return self.parse_let_stmt(); }
         if self.check(TokenType::Var) { return self.parse_var_stmt(); }
         if self.check(TokenType::Guard) { return self.parse_guard_stmt(); }
+        if let Some(found) = self.foreign_statement() {
+            let tok = self.current();
+            return Err(format!("{} at line {}:{}\n  Hint: {}", found.message, tok.line, tok.col, found.hint));
+        }
 
         let assign_target = self.check(TokenType::Ident) || self.check(TokenType::TypeName);
         if assign_target

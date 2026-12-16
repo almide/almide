@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  let a: String? = some("ab")
+  let n = a?.len() ?? 0
+  println("${n}")
+}

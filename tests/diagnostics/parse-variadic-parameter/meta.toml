@@ -1,0 +1,2 @@
+expects_error = "a parameter takes one value"
+hint_substring = "`xs: List[Int]`"

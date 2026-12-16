@@ -1,0 +1,2 @@
+expects_error = "a case is written by its name alone"
+hint_substring = "`Red`"

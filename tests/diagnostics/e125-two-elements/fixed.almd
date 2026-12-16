@@ -1,0 +1,13 @@
+fn swp(mut a: Int, mut b: Int) -> Unit = {
+  let t = a
+  a = b
+  b = t
+}
+
+fn main() -> Unit = {
+  var xs = [1, 2]
+  var other = xs[1]
+  swp(xs[0], other)
+  xs[1] = other
+  println("${xs}")
+}

@@ -1,0 +1,2 @@
+expects_error = "a lambda parameter is a name or a tuple, not a record pattern"
+hint_substring = "`(item) => item.x ...`"

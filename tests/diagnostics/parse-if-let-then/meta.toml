@@ -1,0 +1,2 @@
+expects_error = "`if let` takes braces"
+hint_substring = "`if let x = value { ... } else { ... }`"

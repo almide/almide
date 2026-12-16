@@ -529,10 +529,26 @@ fn fmt_expr_fan_settle(out: &mut String, expr: &Expr, depth: usize) {
     out.push_str(&ind(depth)); out.push('}');
 }
 
+fn fmt_tuple_slots<'a>(out: &mut String, names: &[Sym], body: &'a [Stmt]) -> &'a [Stmt] {
+    let (patterns, rest) = almide_lang::ast::tuple_slot_patterns(names, body);
+    let slots: Vec<_> = names.iter().zip(patterns).collect();
+    out.push('(');
+    comma_sep(out, &slots, |out, (name, pattern)| match pattern {
+        Some(pattern) => fmt_dpat(out, pattern),
+        None => out.push_str(&crate::fmt::name(name)),
+    });
+    out.push(')');
+    rest
+}
+
 fn fmt_expr_forin(out: &mut String, expr: &Expr, depth: usize) {
     let ExprKind::ForIn { var, var_tuple, iterable, body, .. } = &expr.kind else { unreachable!() };
     out.push_str("for ");
-    if let Some(n) = var_tuple { w!(out, "({})", join_syms(n, ", ")); } else { out.push_str(var); }
+    let mut body = body.as_slice();
+    match var_tuple {
+        Some(names) => body = fmt_tuple_slots(out, names, body),
+        None => out.push_str(var),
+    }
     out.push_str(" in "); fmt_expr(out, iterable, depth); out.push_str(" {\n");
     for s in body { fmt_stmt(out, s, depth + 1); }
     w!(out, "{}}}", ind(depth));
@@ -551,11 +567,18 @@ fn fmt_expr_lambda(out: &mut String, expr: &Expr, depth: usize) {
         out.push_str(ctor);
         return;
     }
+    let (mut opened, mut body): (&[Stmt], &Expr) = (&[], body);
+    if let ExprKind::Block { stmts, expr: Some(value) } = &body.kind
+        && params.iter().flat_map(|p| p.tuple_names.iter().flatten()).any(|n| n.as_str().starts_with(almide_lang::ast::TUPLE_SLOT))
+    {
+        (opened, body) = (stmts, value);
+    }
     out.push('(');
-    comma_sep(out, params, |out, p| {
-        if let Some(n) = &p.tuple_names { w!(out, "({})", n.iter().map(|s| crate::fmt::name(s).into_owned()).collect::<Vec<_>>().join(", ")); } else { out.push_str(&crate::fmt::name(&p.name)); }
+    for (i, p) in params.iter().enumerate() {
+        if i > 0 { out.push_str(", "); }
+        if let Some(n) = &p.tuple_names { opened = fmt_tuple_slots(out, n, opened); } else { out.push_str(&crate::fmt::name(&p.name)); }
         if let Some(ref ty) = p.ty { out.push_str(": "); fmt_type(out, ty, depth); }
-    });
+    }
     out.push_str(") => "); fmt_expr(out, body, depth);
 }
 

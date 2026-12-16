@@ -1,0 +1,2 @@
+expects_error = "`let` cannot take a case apart"
+hint_substring = "`match value { Circle(...) => ..., _ => ... }`"

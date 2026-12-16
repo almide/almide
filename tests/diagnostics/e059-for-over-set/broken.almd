@@ -1,0 +1,3 @@
+fn main() -> Unit = {
+  for x in set.from_list([1, 2, 2]) { println("${x}") }
+}

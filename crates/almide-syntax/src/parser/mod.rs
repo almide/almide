@@ -18,6 +18,7 @@ mod patterns;
 mod primary;
 mod recovery;
 mod foreign_shapes;
+mod swift_shapes;
 mod retired_range;
 mod statements;
 mod test_attributes;
