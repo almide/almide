@@ -5,6 +5,14 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
+    pub(crate) fn emit_is_shared(&mut self, block: u32) {
+        let rc = wasm_encoder::MemArg { offset: u64::from(almide_layout::RC.offset), align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
+        let mut i = self.f.instructions();
+        i.local_get(block).global_get(G_LINE_END).i32_ge_u();
+        i.local_get(block).i32_load(rc).i32_const(1).i32_gt_u();
+        i.i32_and();
+    }
+
     pub(crate) fn emit_local_cow(&mut self, target: VarId, cow: u32, hb: u32) {
         let idx = self.locals[&target].0;
         let flag = self.cow_flag_of(target);
@@ -19,6 +27,13 @@ impl Emitter<'_> {
             i.local_set(idx);
             i.i32_const(1).local_set(flag).end();
             i.local_get(idx).local_set(hb);
+        } else if cow == F_COW {
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
+            self.emit_is_shared(idx);
+            self.f.instructions().if_(BlockType::Empty).local_get(idx).call(cow);
+            crate::witness::bounds::judge(self.f);
+            self.f.instructions().local_set(idx).end();
+            self.f.instructions().local_get(idx).local_set(hb);
         } else {
             crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
             self.f.instructions().local_get(idx).call(cow);
@@ -192,9 +207,12 @@ impl Emitter<'_> {
             None => self.emit_local_cow(*target, F_COW, hb),
             Some(g) => {
                 crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
-                self.f.instructions().global_get(g).call(F_COW);
+                self.f.instructions().global_get(g).local_set(hb);
+                self.emit_is_shared(hb);
+                self.f.instructions().if_(BlockType::Empty).local_get(hb).call(F_COW);
                 crate::witness::bounds::judge(self.f);
-                self.f.instructions().local_tee(hb).global_set(g);
+                self.f.instructions().local_tee(hb).global_set(g).end();
+                self.f.instructions().global_get(g).local_set(hb);
             }
         }
         self.witness_mut_rebind(*target, slot.is_some());

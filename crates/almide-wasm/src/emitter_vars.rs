@@ -57,11 +57,21 @@ impl Emitter<'_> {
             let scr = self.scr_i32_local;
             let cow = self.cow_fn_of(ty);
             crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
-            self.f.instructions().call(cow);
-            crate::witness::bounds::judge(self.f);
-            self.f.instructions().local_set(scr);
-            self.f.instructions().local_get(scr);
-            self.emit_store_mut_var(*id, idx, ty, global)?;
+            if cow == crate::F_COW && (global || !self.cells.contains(id)) {
+                self.f.instructions().local_set(scr);
+                self.emit_is_shared(scr);
+                self.f.instructions().if_(wasm_encoder::BlockType::Empty).local_get(scr).call(cow);
+                crate::witness::bounds::judge(self.f);
+                self.f.instructions().local_tee(scr);
+                self.emit_store_mut_var(*id, idx, ty, global)?;
+                self.f.instructions().end();
+            } else {
+                self.f.instructions().call(cow);
+                crate::witness::bounds::judge(self.f);
+                self.f.instructions().local_set(scr);
+                self.f.instructions().local_get(scr);
+                self.emit_store_mut_var(*id, idx, ty, global)?;
+            }
             self.f.instructions().local_get(scr);
             self.witness_mut_rebind(*id, global);
         } else {
