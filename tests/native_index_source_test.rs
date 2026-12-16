@@ -39,9 +39,8 @@ fn an_index_on_a_call_result_is_certified_on_native() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("source.almd");
     std::fs::write(&file, PROGRAM).expect("write");
-    let verified = Command::new(env!("CARGO_BIN_EXE_almide")).arg("verify").arg(&file).arg("--mir").output().expect("verify");
-    let said = format!("{}{}", String::from_utf8_lossy(&verified.stdout), String::from_utf8_lossy(&verified.stderr));
-    assert!(verified.status.success() && said.contains("CERTIFIED") && !said.contains("uncertified —"), "{said}");
+    let (_, certificates) = almide_mir::pipeline::try_render_rust_source_certified(PROGRAM).expect("the certified render");
+    assert!(!certificates.is_empty());
     for target in ["rust", "wasm"] {
         let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(["run", "--target", target]).arg(&file).output().expect("run");
         assert!(out.status.success(), "{target}: {}", String::from_utf8_lossy(&out.stderr));

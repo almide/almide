@@ -229,11 +229,8 @@ fn lower_place_write(
     }
     let mut innermost = write(ctx, holder);
     let detaches = levels.iter().any(|l| emptied(ctx, &l.ty, span).is_some());
-    let indexed = matches!(innermost, IrStmtKind::IndexAssign { .. });
-    let operands = almide_ir::call_writes::own_place_operands(&mut innermost).map_or_else(Vec::new, |(_, o)| o);
-    for (nth, operand) in operands.into_iter().enumerate() {
-        let read_twice = indexed && nth == 0 && !matches!(operand.kind, IrExprKind::Var { .. } | IrExprKind::LitInt { .. });
-        if almide_ir::call_writes::only_reads(operand) && !(detaches && (read_twice || reads_a_container(operand))) {
+    for operand in almide_ir::call_writes::own_place_operands(&mut innermost).map_or_else(Vec::new, |(_, o)| o) {
+        if almide_ir::call_writes::only_reads(operand) && !(detaches && reads_a_container(operand)) {
             continue;
         }
         let ty = operand.ty.clone();
@@ -243,12 +240,6 @@ fn lower_place_write(
     }
     let mut stmts = operands_first;
     stmts.append(&mut reads);
-    if detaches && let IrStmtKind::IndexAssign { target, index, value } = &innermost {
-        let object = Box::new(mk(IrExprKind::Var { id: *target }, ctx.var_table.get(*target).ty.clone()));
-        let read = mk(IrExprKind::IndexAccess { object, index: Box::new(index.clone()) }, value.ty.clone());
-        let old = ctx.var_table.alloc_fresh("__place_old", value.ty.clone(), Mutability::Let, span);
-        stmts.push(bind(old, Mutability::Let, value.ty.clone(), read));
-    }
     detach_levels(ctx, &levels, span, &mut stmts);
     stmts.push(IrStmt { kind: innermost, span });
     for level in levels.iter().rev() {
