@@ -1,4 +1,3 @@
-use almide_base::intern::sym;
 use almide_ir::call_writes::{can_raise, only_reads, place_root, stays};
 use almide_ir::*;
 use almide_lang::ast;
