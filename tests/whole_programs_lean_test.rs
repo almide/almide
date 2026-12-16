@@ -134,7 +134,7 @@ fn the_checker_accepts_exactly_what_the_proved_model_accepts() {
     let rows = table();
     assert!(of(&rows, "refuse").len() > 120);
     assert!(of(&rows, "value").len() > 350);
-    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result", "compare-functions", "key-without-equality"] {
+    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result", "fallible-callback-as-plain", "compare-functions", "key-without-equality"] {
         assert!(rows.iter().any(|r| r.slip == slip && r.verdict == "refuse"), "no refused row for {slip}");
     }
     let walls = walls("check");

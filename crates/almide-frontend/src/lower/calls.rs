@@ -33,6 +33,7 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
 
     ir_args.extend(args.iter().map(|a| lower_expr(ctx, a)));
     let mut target = lower_call_target(ctx, callee);
+    hand_back_final_results(&target, &mut ir_args);
 
     if let CallTarget::Module { module, func, .. } = &mut target {
         if module.as_str() == "fan" {
@@ -76,6 +77,33 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
         return ctx.mk(IrExprKind::Call { target, args: ir_args, type_args: ta }, ty, span);
     };
     spread_call(ctx, IrExprKind::Call { target, args: ir_args, type_args: ta }, bound, ty, span)
+}
+
+pub(super) fn hand_back_final_results(target: &CallTarget, args: &mut [IrExpr]) {
+    let CallTarget::Module { func, .. } = target else { return };
+    if !func.as_str().starts_with("__fallible_") {
+        return;
+    }
+    for arg in args {
+        if let IrExprKind::Lambda { body, .. } = &mut arg.kind {
+            hand_back_final_result(body);
+        }
+    }
+}
+
+fn hand_back_final_result(tail: &mut IrExpr) {
+    if let IrExprKind::Block { stmts, expr: Some(inner) } = &mut tail.kind
+        && stmts.iter().all(|s| matches!(s.kind, IrStmtKind::BindDestructure { .. }))
+    {
+        hand_back_final_result(inner);
+        return;
+    }
+    let IrExprKind::ResultOk { expr } = &mut tail.kind else { return };
+    let (IrExprKind::Unwrap { expr: carrier } | IrExprKind::Try { expr: carrier }) = &mut expr.kind else { return };
+    if carrier.ty == tail.ty {
+        let carrier = std::mem::take(&mut **carrier);
+        *tail = carrier;
+    }
 }
 
 fn split_const_value_type_args(

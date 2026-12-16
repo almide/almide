@@ -26,7 +26,7 @@ impl Checker {
     }
 
     fn check_unary_not_operand(&mut self, t: &Ty) {
-        if matches!(t, Ty::Bool | Ty::Unknown | Ty::TypeVar(_) | Ty::Never) {
+        if matches!(t, Ty::Bool | Ty::Never) || super::types::is_undecided(t) {
             return;
         }
         self.emit(super::err(
@@ -455,7 +455,7 @@ impl Checker {
     fn infer_binop_logical(&mut self, op: &Sym, lt: &Ty, rt: &Ty) -> Ty {
         let lc = resolve_ty(lt, &self.uf);
         let rc = resolve_ty(rt, &self.uf);
-        let is_bool = |t: &Ty| matches!(t, Ty::Bool | Ty::Unknown | Ty::TypeVar(_));
+        let is_bool = |t: &Ty| *t == Ty::Bool || super::types::is_undecided(t);
         if !is_bool(&lc) {
             self.emit(super::err(
                 format!("operator '{}' requires Bool but got {}", op, lc.display()),

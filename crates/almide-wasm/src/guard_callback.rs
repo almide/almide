@@ -9,13 +9,13 @@ pub(crate) fn keep_guards_in_their_lambda(ir: &IrProgram) -> Option<IrProgram> {
     let mut out = ir.clone();
     let mut changed = false;
     {
-        let mut v = Callbacks { vars: &mut out.var_table, changed: &mut changed };
-        out.functions.iter_mut().for_each(|f| v.visit_expr_mut(&mut f.body));
+        let mut v = Callbacks { vars: &mut out.var_table, changed: &mut changed, in_test: false };
+        out.functions.iter_mut().for_each(|f| v.visit_function(f));
         out.top_lets.iter_mut().for_each(|tl| v.visit_expr_mut(&mut tl.value));
     }
     for m in out.modules.iter_mut() {
-        let mut v = Callbacks { vars: &mut m.var_table, changed: &mut changed };
-        m.functions.iter_mut().for_each(|f| v.visit_expr_mut(&mut f.body));
+        let mut v = Callbacks { vars: &mut m.var_table, changed: &mut changed, in_test: false };
+        m.functions.iter_mut().for_each(|f| v.visit_function(f));
         m.top_lets.iter_mut().for_each(|tl| v.visit_expr_mut(&mut tl.value));
     }
     changed.then_some(out)
@@ -24,6 +24,15 @@ pub(crate) fn keep_guards_in_their_lambda(ir: &IrProgram) -> Option<IrProgram> {
 struct Callbacks<'a> {
     vars: &'a mut VarTable,
     changed: &'a mut bool,
+    in_test: bool,
+}
+
+impl Callbacks<'_> {
+    fn visit_function(&mut self, f: &mut almide_ir::IrFunction) {
+        self.in_test = f.is_test;
+        self.visit_expr_mut(&mut f.body);
+        self.in_test = false;
+    }
 }
 
 impl IrMutVisitor for Callbacks<'_> {
@@ -33,15 +42,17 @@ impl IrMutVisitor for Callbacks<'_> {
         if !HOF_MODULES.contains(&module.as_str()) || takes_a_closure(module.as_str(), func.as_str()) {
             return;
         }
+        let keeps_errors = !self.in_test && module.as_str() != "fan" && !is_first_error_form(func.as_str());
         let mut binds = Vec::new();
         for a in args.iter_mut() {
             let IrExprKind::Lambda { body, .. } = &mut a.kind else { continue };
-            if !leaves_lambda(body) {
+            let propagates = keeps_errors && body.ty.is_result() && propagates_itself(body);
+            if !leaves_lambda(body) && !propagates {
                 continue;
             }
             *self.changed = true;
             guards_to_ifs(body);
-            if leaves_lambda(body) {
+            if propagates || leaves_lambda(body) {
                 let (ty, span) = (a.ty.clone(), a.span);
                 let var = self.vars.alloc(sym("__guard_cb"), ty.clone(), Mutability::Let, span);
                 let value = std::mem::take(a);
@@ -57,7 +68,28 @@ impl IrMutVisitor for Callbacks<'_> {
 }
 
 fn takes_a_closure(module: &str, func: &str) -> bool {
-    module != "fs" && almide_ir::mono_base_or_self(func).starts_with("__fallible_")
+    module != "fs" && is_first_error_form(func)
+}
+
+fn is_first_error_form(func: &str) -> bool {
+    almide_ir::mono_base_or_self(func).starts_with("__fallible_")
+}
+
+fn propagates_itself(body: &IrExpr) -> bool {
+    struct Scan(bool);
+    impl IrVisitor for Scan {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            match e.kind {
+                IrExprKind::Lambda { .. } => {}
+                IrExprKind::Try { .. } | IrExprKind::Unwrap { .. } => self.0 = true,
+                _ if !self.0 => walk_expr(self, e),
+                _ => {}
+            }
+        }
+    }
+    let mut s = Scan(false);
+    s.visit_expr(body);
+    s.0
 }
 
 fn ends_in_loop_ctl(e: &IrExpr) -> bool {

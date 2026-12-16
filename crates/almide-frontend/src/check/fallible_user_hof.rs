@@ -7,6 +7,8 @@ fn twin_name(hof: Sym) -> Sym {
     sym(&format!("__fallible{}{}", almide_ir::AST_SYNTH_SEP, hof.as_str()))
 }
 
+const ALIAS_DEPTH: usize = 16;
+
 struct HofCandidate {
     param_idx: usize,
     cb_name: Sym,
@@ -101,7 +103,7 @@ fn collect_candidates(program: &ast::Program) -> BTreeMap<Sym, HofCandidate> {
         if effect.unwrap_or(false) || !extern_attrs.is_empty() {
             continue;
         }
-        if matches!(return_type, TypeExpr::Generic { name: g, .. } if g.as_str() == "!") {
+        if is_result(return_type, program, ALIAS_DEPTH) {
             continue;
         }
         let fn_slots: Vec<usize> = params
@@ -112,14 +114,14 @@ fn collect_candidates(program: &ast::Program) -> BTreeMap<Sym, HofCandidate> {
             .collect();
         let [param_idx] = fn_slots[..] else { continue };
         let TypeExpr::Fn { ret, .. } = &params[param_idx].ty else { continue };
-        if matches!(&**ret, TypeExpr::Generic { name: g, .. } if g.as_str() == "!") {
+        if is_result(ret, program, ALIAS_DEPTH) {
             continue;
         }
         let cb_name = params[param_idx].name;
         if !cb_used_only_as_callee(body, cb_name) {
             continue;
         }
-        if cb_called_inside_loop(body, cb_name) {
+        if cb_called_inside_loop_or_lambda(body, cb_name) {
             continue;
         }
         out.insert(*name, HofCandidate { param_idx, cb_name, decl_idx });
@@ -164,13 +166,13 @@ fn cb_used_only_as_callee(body: &Expr, cb: Sym) -> bool {
     ident_uses == callee_uses
 }
 
-fn cb_called_inside_loop(body: &Expr, cb: Sym) -> bool {
+fn cb_called_inside_loop_or_lambda(body: &Expr, cb: Sym) -> bool {
     let mut found = false;
     ast::visit_expr(body, &mut |e| {
         if found {
             return;
         }
-        if matches!(&e.kind, ExprKind::ForIn { .. } | ExprKind::While { .. }) {
+        if matches!(&e.kind, ExprKind::ForIn { .. } | ExprKind::While { .. } | ExprKind::Lambda { .. }) {
             ast::visit_expr(e, &mut |c| {
                 if is_direct_cb_call(c, cb) {
                     found = true;
@@ -182,11 +184,30 @@ fn cb_called_inside_loop(body: &Expr, cb: Sym) -> bool {
 }
 
 fn arg_is_fallible(arg: &Expr, fallible_marker_fns: &HashSet<Sym>) -> bool {
-    match &arg.kind {
+    match &unparenthesized(arg).kind {
         ExprKind::Lambda { body, .. } => body_has_own_bang(body),
         ExprKind::Ident { name } => fallible_marker_fns.contains(name),
         _ => false,
     }
+}
+
+pub(crate) fn unparenthesized(e: &Expr) -> &Expr {
+    match &e.kind {
+        ExprKind::Paren { expr } => unparenthesized(expr),
+        _ => e,
+    }
+}
+
+fn is_result(ty: &TypeExpr, program: &ast::Program, depth: usize) -> bool {
+    let name = match ty {
+        TypeExpr::Generic { name, .. } if matches!(name.as_str(), "!" | "Result") => return true,
+        TypeExpr::Generic { name, .. } | TypeExpr::Simple { name } => *name,
+        _ => return false,
+    };
+    depth > 0
+        && program.decls.iter().any(|d| {
+            matches!(d, Decl::Type { name: declared, ty, .. } if *declared == name && is_result(ty, program, depth - 1))
+        })
 }
 
 pub(crate) fn body_has_own_bang(body: &Expr) -> bool {

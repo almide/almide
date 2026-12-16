@@ -19,7 +19,8 @@ impl Checker {
         let elem_ty = match &iter_resolved {
             Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => args[0].clone(),
             Ty::Applied(TypeConstructorId::Map, args) if args.len() == 2 => Ty::Tuple(vec![args[0].clone(), args[1].clone()].into()),
-            Ty::Unknown | Ty::TypeVar(_) | Ty::Never => Ty::Unknown,
+            Ty::Never => Ty::Unknown,
+            other if super::types::is_undecided(other) => Ty::Unknown,
             other => {
                 self.emit(super::err(
                     format!("`for` cannot iterate `{}` — the loop head must be a List or a Map", resolve_ty(other, &self.uf).display()),

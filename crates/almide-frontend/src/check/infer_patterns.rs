@@ -180,12 +180,25 @@ impl Checker {
         let resolved = self.opened(ty);
         let elem_ty = match &resolved {
             Ty::Applied(TypeConstructorId::List, args) if !args.is_empty() => args[0].clone(),
-            Ty::TypeVar(_) => {
+            _ if super::types::is_inference_var(&resolved).is_some() => {
                 let elem_v = self.fresh_var();
                 self.unify_infer(&resolved, &Ty::list(elem_v.clone()));
                 elem_v
             }
-            _ => Ty::Unknown,
+            Ty::Unknown => Ty::Unknown,
+            _ => {
+                if let Ty::Applied(TypeConstructorId::List, args) = self.env.resolve_named(&resolved) {
+                    let elem = args.first().cloned().unwrap_or(Ty::Unknown);
+                    elements.iter().for_each(|e| self.bind_pattern(e, &elem));
+                    return;
+                }
+                self.emit(crate::check::err(
+                    format!("list pattern requires a List value, got {}", resolve_ty(&resolved, &self.uf).display()),
+                    "Match only a List with `[..]`, or write a pattern of the value's own type",
+                    "list pattern",
+                ).with_code("E001"));
+                Ty::Unknown
+            }
         };
         for e in elements { self.bind_pattern(e, &elem_ty); }
     }
@@ -194,7 +207,7 @@ impl Checker {
         let resolved = self.opened(ty);
         let it = match &resolved {
             Ty::Applied(TypeConstructorId::Option, args) if args.len() == 1 => args[0].clone(),
-            Ty::TypeVar(_) => {
+            _ if super::types::is_inference_var(&resolved).is_some() => {
                 let inner_v = self.fresh_var();
                 self.unify_infer(&resolved, &Ty::option(inner_v.clone()));
                 inner_v
@@ -233,10 +246,10 @@ impl Checker {
             | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
             | Ty::Float32 | Ty::Float64
             | Ty::Unit | Ty::Bytes | Ty::Matrix | Ty::RawPtr => true,
+            Ty::TypeVar(_) => super::types::is_inference_var(&named).is_none(),
             Ty::Variant { .. }
             | Ty::Named(..)
             | Ty::Union(_)
-            | Ty::TypeVar(_)
             | Ty::Never
             | Ty::ConstParam { .. }
             | Ty::ConstValue { .. }
@@ -289,7 +302,7 @@ impl Checker {
         let resolved = self.opened(ty);
         let it = match &resolved {
             Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => args[0].clone(),
-            Ty::TypeVar(_) => {
+            _ if super::types::is_inference_var(&resolved).is_some() => {
                 let ok_v = self.fresh_var();
                 let err_v = self.fresh_var();
                 self.unify_infer(&resolved, &Ty::result(ok_v.clone(), err_v));
@@ -307,7 +320,7 @@ impl Checker {
         let resolved = self.opened(ty);
         let it = match &resolved {
             Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => args[1].clone(),
-            Ty::TypeVar(_) => {
+            _ if super::types::is_inference_var(&resolved).is_some() => {
                 let ok_v = self.fresh_var();
                 let err_v = self.fresh_var();
                 self.unify_infer(&resolved, &Ty::result(ok_v, err_v.clone()));
