@@ -397,6 +397,7 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
         crate::native_test_assert::outline(&mut ir);
     }
     crate::native_defaults::expand(&mut ir);
+    crate::native_index_source::expand(&mut ir);
     crate::native_nested_places::expand(&mut ir);
     crate::native_mutation_places::expand(&mut ir);
     crate::native_map_upsert::expand(&mut ir);
