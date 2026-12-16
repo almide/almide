@@ -357,16 +357,18 @@ impl Checker {
         || *concrete == Ty::Never
         || matches!(&record_shape, Ty::OpenRecord { .. });
     if !handled_elsewhere && !opaque {
+        let hint = match concrete {
+            Ty::TypeVar(parameter) => format!(
+                "`{parameter}` is a type parameter. Declare the field it must have, with the field's own type: `{parameter}: {{ {field}: String, .. }}`"
+            ),
+            _ => format!(
+                "Almide values outside records have no fields. Use the type's stdlib module functions instead.{}",
+                self.stdlib_shadow_note(concrete).unwrap_or_default()
+            ),
+        };
         let diag = super::err(
             format!("no field '{}' on {} — the type has no fields", field, concrete.display()),
-            if let Ty::TypeVar(parameter) = concrete {
-                format!("`{parameter}` is a type parameter. Declare the field it must have: `{parameter}: {{ {field}: String, .. }}` with the field's own type")
-            } else {
-                format!(
-                    "Almide values outside records have no fields. Use the type's stdlib module functions instead.{}",
-                    self.stdlib_shadow_note(concrete).unwrap_or_default()
-                )
-            },
+            hint,
             format!("field access .{}", field),
         ).with_code("E013");
         self.emit_unless_unknown_type(concrete, diag);
