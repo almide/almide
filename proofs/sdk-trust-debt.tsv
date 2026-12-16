@@ -27,14 +27,15 @@
 #
 # History: 2026-12-13 (ADR-0046 D2, accepted 2026-12-13): the split; 19 rows
 # over 13 modules.
+# 2026-12-16: fs-runtime, fs-line-callbacks and fs-line-range leave: the
+# runtime fs code is held to stdlib/review/fs.toml, signed (#5457). fs-scope
+# stays: the scoped twin and path guards are code generator output
+# (almide-codegen fs_scope), outside the record. 16 rows over 13 modules.
 #
 # debt_ceiling = "19"
 # runtime_core_modules = "bool bytes float float32 float64 ffi int int8 int16 int32 int64 list map option result set string uint8 uint16 uint32 uint64 value"
 id	module	trusted	where
-fs-runtime	fs	the runtime fs code behind the named native fs host calls (runtime/rs/src/fs.rs and the rt-core files it includes): what the host does on the filesystem, its error semantics, and the Send-free twin's host semantics	Native fs host calls (#4006 class E)
 fs-scope	fs	descriptor-relative path traversal and access refusals of the [permissions] fs scoped twin and path guards (almide-codegen fs_scope)	Native fs host calls (#4006 class E)
-fs-line-callbacks	fs	host IO and callback scheduling of the four streaming line callbacks (fold_lines, for_each_line and their effect forms)	Native fs host calls (#4006 class E)
-fs-line-range	fs	range ownership of lines, byte partitioning, worker scheduling and IO of the range and chunked line folds	Range and chunked line folds
 unix-runtime	unix	the runtime unix code (unix.rs, net_unix_core.rs, net_unix_sys.rs): descriptor bookkeeping and the sendmsg / recvmsg / poll / fcntl system calls	Native unix host calls
 process-rows	process	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
 http-rows	http	the runtime code behind the module's host-op rows on the certified native render	Native row host calls

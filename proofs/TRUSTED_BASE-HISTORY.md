@@ -468,3 +468,19 @@ rows over 13 modules in `proofs/sdk-trust-debt.tsv`: `fs` 4, `http` 2, `io`
 2, `random` 2, and one each for `unix`, `process`, `net`, `env`, `kv`,
 `datetime`, `testing`, `uuid` and `matrix`. Each later removal is recorded
 here with the evidence that retired it.
+
+## 2026-12-16: the runtime fs code leaves the debt (ADR-0046 D2, D3)
+
+The standard SDK's `fs` module carries the evidence a package carries: the
+review record `stdlib/review/fs.toml` binds the runtime's fs code (the TreeSum
+of `runtime:fs` as the compiler embeds it, includes expanded), its 40 native
+fns and its `unsafe` sites, and is signed by the SDK maintainers' key for the
+floors `no_malice` and `contained` (#5457, made by the `Sign the SDK review
+record` workflow). Three rows left `proofs/sdk-trust-debt.tsv` with their
+words in TRUSTED_BASE.md: `fs-runtime` (the runtime fs code behind the named
+host calls), `fs-line-callbacks` (host IO and callback scheduling of the four
+streaming line callbacks) and `fs-line-range` (the range and chunked line
+folds, whose paragraph folded into the fs one). `fs-scope` stays: the scoped
+twin and path guards under `[permissions] fs` are emitted by the code
+generator (`almide-codegen::fs_scope`), which the record does not cover. The
+debt went from 19 rows to 16.
