@@ -353,16 +353,20 @@ impl Checker {
     }
     let handled_elsewhere = matches!(&concrete,
         Ty::Applied(crate::types::TypeConstructorId::List, _) | Ty::String);
-    let opaque = concrete.contains_typevar()
-        || matches!(&concrete, Ty::Unknown | Ty::Never)
+    let opaque = concrete.any_child_recursive(&super::types::is_undecided)
+        || *concrete == Ty::Never
         || matches!(&record_shape, Ty::OpenRecord { .. });
     if !handled_elsewhere && !opaque {
         let diag = super::err(
             format!("no field '{}' on {} — the type has no fields", field, concrete.display()),
-            format!(
-                "Almide values outside records have no fields. Use the type's stdlib module functions instead.{}",
-                self.stdlib_shadow_note(concrete).unwrap_or_default()
-            ),
+            if let Ty::TypeVar(parameter) = concrete {
+                format!("`{parameter}` is a type parameter. Declare the field it must have: `{parameter}: {{ {field}: String, .. }}` with the field's own type")
+            } else {
+                format!(
+                    "Almide values outside records have no fields. Use the type's stdlib module functions instead.{}",
+                    self.stdlib_shadow_note(concrete).unwrap_or_default()
+                )
+            },
             format!("field access .{}", field),
         ).with_code("E013");
         self.emit_unless_unknown_type(concrete, diag);

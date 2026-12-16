@@ -107,9 +107,22 @@ fn a_value_of_a_type_parameter_takes_no_operation_of_another_type() {
         "fn f[A](x: Result[A, String], y: A) -> A = match x { ok(v) => v, err(_) => y }",
         "fn f[A](x: A) -> List[A] = { var r: List[A] = []; for i in [x] { r = r + [i] }; r }",
         "fn f[A](g: () -> Option[A], y: A) -> A = g() ?? y",
-        "fn f[T: { name: String }](x: T) -> String = x.name",
+        "fn f[T: { name: String, .. }](x: T) -> String = x.name",
     ] {
         let (passed, said) = check(source);
         assert!(passed, "{source}: {said}");
+    }
+}
+
+#[test]
+fn a_field_read_on_a_type_parameter_is_not_taken_from_another_type() {
+    for source in [
+        "type R = { name: String }\nfn f[A](x: A) -> String = x.name",
+        "type R = { name: String }\ntype S = { name: String, age: Int }\nfn f[A](x: A) -> String = x.name",
+        "fn f[T: { name: String, .. }](x: T) -> Int = x.age",
+        "fn f[A](x: List[(A, Int)]) -> Int = list.sum(list.map(x, (p) => p.count))",
+    ] {
+        let (passed, said) = check(source);
+        assert!(!passed && said.contains("no field"), "{source}: {said}");
     }
 }
