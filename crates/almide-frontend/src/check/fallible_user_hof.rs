@@ -7,6 +7,8 @@ fn twin_name(hof: Sym) -> Sym {
     sym(&format!("__fallible{}{}", almide_ir::AST_SYNTH_SEP, hof.as_str()))
 }
 
+const ALIAS_DEPTH: usize = 16;
+
 struct HofCandidate {
     param_idx: usize,
     cb_name: Sym,
@@ -112,7 +114,7 @@ fn collect_candidates(program: &ast::Program) -> BTreeMap<Sym, HofCandidate> {
             .collect();
         let [param_idx] = fn_slots[..] else { continue };
         let TypeExpr::Fn { ret, .. } = &params[param_idx].ty else { continue };
-        if matches!(&**ret, TypeExpr::Generic { name: g, .. } if g.as_str() == "!") {
+        if is_result(ret, program, ALIAS_DEPTH) {
             continue;
         }
         let cb_name = params[param_idx].name;
@@ -182,11 +184,30 @@ fn cb_called_inside_loop(body: &Expr, cb: Sym) -> bool {
 }
 
 fn arg_is_fallible(arg: &Expr, fallible_marker_fns: &HashSet<Sym>) -> bool {
-    match &arg.kind {
+    match &unparenthesized(arg).kind {
         ExprKind::Lambda { body, .. } => body_has_own_bang(body),
         ExprKind::Ident { name } => fallible_marker_fns.contains(name),
         _ => false,
     }
+}
+
+pub(crate) fn unparenthesized(e: &Expr) -> &Expr {
+    match &e.kind {
+        ExprKind::Paren { expr } => unparenthesized(expr),
+        _ => e,
+    }
+}
+
+fn is_result(ty: &TypeExpr, program: &ast::Program, depth: usize) -> bool {
+    let name = match ty {
+        TypeExpr::Generic { name, .. } if matches!(name.as_str(), "!" | "Result") => return true,
+        TypeExpr::Generic { name, .. } | TypeExpr::Simple { name } => *name,
+        _ => return false,
+    };
+    depth > 0
+        && program.decls.iter().any(|d| {
+            matches!(d, Decl::Type { name: declared, ty, .. } if *declared == name && is_result(ty, program, depth - 1))
+        })
 }
 
 pub(crate) fn body_has_own_bang(body: &Expr) -> bool {

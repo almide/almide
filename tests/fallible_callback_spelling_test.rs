@@ -1,0 +1,104 @@
+use std::process::Command;
+
+const FNS: &str = "fn f(n: Int) -> Result[Int, String] = if n > 2 then err(\"big\") else ok(n)\nfn o(n: Int) -> Option[Int] = if n > 2 then none else some(n)\nfn rr(n: Int) -> Result[Result[Int, String], String] = if n > 2 then err(\"big\") else ok(f(n))\n";
+
+fn prints(source: &str, expected: &str) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("program.almd");
+    std::fs::write(&file, format!("{FNS}{source}")).expect("write");
+    for target in ["rust", "wasm"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_almide"))
+            .args(["run", "--target", target])
+            .args((target == "wasm").then_some("--allow-incomplete-verification"))
+            .arg(&file)
+            .output()
+            .expect("run almide");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{target}: {said}\n{source}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected, "{target}: {source}");
+    }
+}
+
+#[test]
+fn parentheses_around_a_callback_keep_the_first_error_form() {
+    for (xs, call, expected) in [
+        ("List[Int]", "list.map([1, 2], ((x: Int) => f(x)! + 1))", "[ok([2, 3])]"),
+        ("List[Int]", "list.map([1, 3], ((x: Int) => f(x)!))", "[err(\"big\")]"),
+        ("List[Int]", "list.filter([1, 2], (((x: Int) => f(x)! > 1)))", "[ok([2])]"),
+        ("List[Int]", "[1, 2] |> list.map(((x: Int) => f(x)! + 1))", "[ok([2, 3])]"),
+        ("Map[String, Int]", "map.map([\"a\": 1], ((x: Int) => f(x)! + 1))", "[ok([\"a\": 2])]"),
+    ] {
+        prints(
+            &format!("fn t() -> Result[{xs}, String] = {call}\neffect fn main() -> Unit = println(\"${{[t()]}}\")\n"),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn parentheses_around_a_callback_of_a_users_function_change_nothing() {
+    prints(
+        "fn h(g: (Int) -> Int) -> Int = g(1) + g(2)\nfn t() -> Result[Int, String] = h(((x: Int) => f(x)!))\neffect fn main() -> Unit = println(\"${[t()]}\")\n",
+        "[ok(3)]",
+    );
+}
+
+#[test]
+fn a_parameter_that_returns_a_result_takes_a_propagating_callback() {
+    for (types, slot) in [
+        ("", "Result[Int, String]"),
+        ("", "Int!"),
+        ("type R = Result[Int, String]\n", "R"),
+        ("type R[T] = Result[T, String]\ntype S = R[Int]\n", "S"),
+    ] {
+        for (call, expected) in [
+            ("h((x: Int) => f(x)! + 1)", "[ok(2)]"),
+            ("h((x: Int) => { let y = f(x + 2)!; ok(y) })", "[err(\"big\")]"),
+            ("h(((x: Int) => f(x)!))", "[ok(1)]"),
+        ] {
+            prints(
+                &format!("{types}fn h(g: (Int) -> {slot}) -> Result[Int, String] = g(1)\nfn t() -> Result[Int, String] = {call}\neffect fn main() -> Unit = println(\"${{[t()]}}\")\n"),
+                expected,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_failing_callback_leaves_the_callback_only() {
+    let mut body = String::new();
+    let calls = [
+        "option.map(some(3), k)",
+        "result.map(g, (x: Int) => f(x)!)",
+        "list.sort_by([3, 1], (x: Int) => f(x)!)",
+        "list.unique_by([3], (x: Int) => f(x)!)",
+        "list.zip_with([3], [1], (x: Int, y: Int) => f(x)! + y)",
+        "map.map([1: 3], if a then (x: Int) => f(x)! else (x: Int) => f(x)! + 1)",
+        "map.map([1: 3], (x: Int) => f(x)!)",
+        "list.map([3], (x: Int) => f(x)!)",
+        "map.map([1: 3], { let z = 1; (x: Int) => f(x)! + z })",
+    ];
+    for (i, call) in calls.iter().enumerate() {
+        body += &format!("fn t{i}(a: Bool) -> Result[Int, String] = {{\n  let g: Result[Int, String] = ok(3)\n  let k = (x: Int) => f(x)!\n  let _ = {call}\n  ok(7)\n}}\n");
+    }
+    let shown: Vec<String> = (0..calls.len()).map(|i| format!("t{i}(true)")).collect();
+    let want = vec!["ok(7)"; calls.len()].join(", ");
+    prints(&format!("{body}effect fn main() -> Unit = println(\"${{[{}]}}\")\n", shown.join(", ")), &format!("[{want}]"));
+}
+
+#[test]
+fn a_callback_that_ends_in_a_propagation_reads_like_one_that_names_the_value() {
+    for (call, expected) in [
+        ("list.map([1, 2], (x: Int) => o(x)!)", "[ok([1, 2])]"),
+        ("list.map([1, 3], (x: Int) => o(x)!)", "[err(\"none\")]"),
+        ("list.map([1, 2], (x: Int) => rr(x)!)", "[ok([1, 2])]"),
+        ("list.map([1, 2], (x: Int) => { let y = rr(x)!; y })", "[ok([1, 2])]"),
+        ("list.map([1, 3], (x: Int) => rr(x)!!)", "[err(\"big\")]"),
+        ("list.filter([1, 2], (x: Int) => { let y: Option[Bool] = some(x > 1); y }!)", "[ok([2])]"),
+    ] {
+        prints(
+            &format!("fn t() -> Result[List[Int], String] = {call}\neffect fn main() -> Unit = println(\"${{[t()]}}\")\n"),
+            expected,
+        );
+    }
+}

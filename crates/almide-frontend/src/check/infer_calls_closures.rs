@@ -812,7 +812,7 @@ impl Checker {
         }
     }
 
-    fn normalize_fallible_hof_callback(&mut self, callee: &mut ast::Expr, args: &mut [ast::Expr]) {
+    fn normalize_fallible_hof_callback(&mut self, callee: &mut ast::Expr, args: &[ast::Expr]) {
         if self.env.in_test_block {
             return;
         }
@@ -827,16 +827,8 @@ impl Checker {
             return;
         }
         let mut fallible = false;
-        for a in args.iter_mut() {
-            match &mut a.kind {
-                ExprKind::Lambda { body, .. }
-                    if matches!(body.kind, ExprKind::Unwrap { .. }) =>
-                {
-                    let ExprKind::Unwrap { expr: inner } = &mut body.kind else { unreachable!() };
-                    let mut stripped = (**inner).clone();
-                    std::mem::swap(&mut **body, &mut stripped);
-                    fallible = true;
-                }
+        for a in args {
+            match &super::fallible_user_hof::unparenthesized(a).kind {
                 ExprKind::Lambda { body, .. } => {
                     if super::fallible_user_hof::body_has_own_bang(body) {
                         fallible = true;
