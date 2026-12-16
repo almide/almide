@@ -79,12 +79,12 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     use crate::witness::{mark_pass as mark, mark_shipped as ship};
     crate::decline_site::set(None);
     mark(1);
-    let first = emit_program_pass(ir, None, library, true)?;
+    let first = emit_program_pass(ir, None, library, true, None)?;
     let keep = (first.visited.len() < first.total).then_some(&first.visited);
     let (bounded, bounded_pass) = match keep {
         Some(k) => {
             mark(2);
-            (emit_program_pass(ir, Some(k), library, true)?, 2)
+            (emit_program_pass(ir, Some(k), library, true, Some(&first.trusted))?, 2)
         }
         None => (first.clone(), 1),
     };
@@ -94,7 +94,7 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
         return Ok((bounded.bytes, bounded.ops));
     }
     mark(crate::witness::CHECKED_PASS);
-    let checked = emit_program_pass(ir, keep, library, false)?;
+    let checked = emit_program_pass(ir, keep, library, false, Some(&first.trusted))?;
     let best = if bounded.bytes.len() < checked.bytes.len() {
         ship(bounded_pass);
         bounded
@@ -137,6 +137,7 @@ struct Pass {
     ops: std::collections::BTreeSet<i32>,
     bounded_fired: bool,
     lines: Vec<debug_lines::FnLines>,
+    trusted: HashMap<String, Vec<bool>>,
 }
 
 fn emit_program_pass(
@@ -144,6 +145,7 @@ fn emit_program_pass(
     keep: Option<&HashSet<usize>>,
     library: bool,
     bounded_lines: bool,
+    trusted: Option<&HashMap<String, Vec<bool>>>,
 ) -> Result<Pass, EmitError> {
     let main = ir.functions.iter().find(|f| f.name.as_str() == "main");
     if main.is_none() && !library {
@@ -221,7 +223,13 @@ fn emit_program_pass(
         .chain(ir.top_lets.iter().map(|t| &t.value))
         .chain(ir.modules.iter().flat_map(|m| m.top_lets.iter().map(|t| &t.value)))
         .collect();
-    let private_mut = crate::mut_private::private_mut_params(&program_fns, &table, &outside);
+    let fn_key = |f: &almide_ir::IrFunction, qual: &Option<String>| qual.clone().unwrap_or_else(|| f.name.as_str().to_string());
+    let private_mut: Vec<Vec<bool>> = match trusted {
+        Some(t) => program_fns.iter().map(|(f, qual, _)| t.get(&fn_key(f, qual)).cloned().unwrap_or_else(|| vec![false; f.params.len()])).collect(),
+        None => crate::mut_private::private_mut_params(&program_fns, &table, &outside),
+    };
+    let trusted_now: HashMap<String, Vec<bool>> =
+        program_fns.iter().zip(&private_mut).map(|((f, qual, _), p)| (fn_key(f, qual), p.clone())).collect();
     let work = FnWork {
         region_pure: std::cell::RefCell::new(region_pure),
         global_reach: reach.into(),
@@ -602,7 +610,7 @@ fn emit_program_pass(
     let creators = decls_rec::Creators { fns: &fn_lambdas, main: main_lambdas.clone(), lambdas: &lambda_children, entry_fn_indices: &entry_fn_indices, types: &types };
     decls_rec::record_decls(&program_fns, (main, main_index), &work, &declared, &creators, (&pre_declare, &bytes));
     let host_ops = work.host_ops.borrow().clone();
-Ok(Pass { bytes, visited, total, ops: host_ops, bounded_fired: work.bounded_fired.get(), lines })
+Ok(Pass { bytes, visited, total, ops: host_ops, bounded_fired: work.bounded_fired.get(), lines, trusted: trusted_now })
 }
 
 pub(crate) fn fn_module<'a>(qual: Option<&'a str>, f: &IrFunction) -> Option<&'a str> {

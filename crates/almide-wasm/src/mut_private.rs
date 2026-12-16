@@ -12,7 +12,7 @@ pub(crate) fn private_mut_params(
 ) -> Vec<Vec<bool>> {
     let keeps = kept_private(program_fns, table);
     let referenced = referenced_fns(program_fns, table);
-    let handed_places = places_handed(program_fns, table, outside);
+    let handed_places = places_handed(program_fns, table, &keeps, outside);
     program_fns
         .iter()
         .enumerate()
@@ -37,10 +37,12 @@ pub(crate) fn private_mut_params(
 fn places_handed(
     program_fns: &[(&IrFunction, Option<String>, u32)],
     table: &FnTable,
+    keeps: &[Vec<bool>],
     outside: &[&IrExpr],
 ) -> HashSet<(usize, usize)> {
     struct Sites<'a> {
         table: &'a FnTable,
+        keeps: &'a [Vec<bool>],
         cur_module: Option<&'a str>,
         locals: HashSet<VarId>,
         out: HashSet<(usize, usize)>,
@@ -57,14 +59,25 @@ fn places_handed(
                         self.out.insert((j, k));
                         continue;
                     };
-                    let mut seen = Mentions(HashSet::new());
+                    let mut scan = Uses {
+                        table: self.table,
+                        keeps: self.keeps,
+                        cur_module: self.cur_module,
+                        watched: HashSet::from([id]),
+                        writeback: HashSet::new(),
+                        leaked: HashSet::new(),
+                        exits: HashSet::new(),
+                        handed: HashMap::new(),
+                        ok: HashSet::new(),
+                    };
                     for (m, other) in args.iter().enumerate() {
                         if m != k {
-                            seen.visit_expr(other);
+                            scan.visit_expr(other);
                         }
                     }
+                    let leaks = scan.settle().contains(&id);
                     let calls = args.iter().enumerate().any(|(m, other)| m != k && calls_any(other));
-                    if seen.0.contains(&id) || (!self.locals.contains(&id) && calls) {
+                    if leaks || (!self.locals.contains(&id) && calls) {
                         self.out.insert((j, k));
                     }
                 }
@@ -98,7 +111,7 @@ fn places_handed(
             walk_expr(self, e);
         }
     }
-    let mut sites = Sites { table, cur_module: None, locals: HashSet::new(), out: HashSet::new() };
+    let mut sites = Sites { table, keeps, cur_module: None, locals: HashSet::new(), out: HashSet::new() };
     for e in outside {
         sites.locals = binders(e, &[]);
         sites.visit_expr(e);
@@ -127,8 +140,23 @@ fn binders(body: &IrExpr, params: &[VarId]) -> HashSet<VarId> {
             walk_pattern(self, p);
         }
     }
+    struct Captured(HashSet<VarId>);
+    impl IrVisitor for Captured {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            if matches!(e.kind, IrExprKind::Lambda { .. }) {
+                let mut seen = Mentions(HashSet::new());
+                seen.visit_expr(e);
+                self.0.extend(seen.0);
+                return;
+            }
+            walk_expr(self, e);
+        }
+    }
     let mut b = Binders(params.iter().copied().collect());
     b.visit_expr(body);
+    let mut c = Captured(HashSet::new());
+    c.visit_expr(body);
+    b.0.retain(|v| !c.0.contains(v));
     b.0
 }
 
@@ -429,11 +457,8 @@ impl Uses<'_> {
                     info.params.len() == args.len()
                         && info.refuse.is_none()
                         && info.import.is_none()
-                        && if info.param_mut_decl.get(k) == Some(&true) {
-                            keeps && info.param_mut.get(k) == Some(&true)
-                        } else {
-                            keeps || info.param_owned.get(k) == Some(&false)
-                        }
+                        && keeps
+                        && (info.param_mut_decl.get(k) != Some(&true) || info.param_mut.get(k) == Some(&true))
                 });
             if !kept {
                 self.leaked.insert(v);
