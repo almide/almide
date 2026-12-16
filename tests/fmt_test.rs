@@ -931,3 +931,20 @@ fn fmt_added_import_does_not_take_the_first_decls_comment() {
     assert!(out.contains("// a comment\neffect fn main"), "the comment left its fn:\n{out}");
     assert!(!out.contains("// a comment\nimport"), "the comment moved onto the import:\n{out}");
 }
+
+#[test]
+fn fmt_is_stable_on_a_chain_from_a_list_as_the_first_argument() {
+    let first = roundtrip("fn f() -> Int = g([P { s: \"a\", n: 1 }].map((p) => p.n), [2])");
+    assert_eq!(first, roundtrip(&first));
+}
+
+#[test]
+fn fmt_keeps_nested_tuples_in_a_for_head_and_a_lambda() {
+    let source = "effect fn main() -> Unit = {\n  for (a, (b, (c, _))) in xs {\n    println(\"${a}${b}${c}\")\n  }\n  let ys = xs.map(((i, (n, m))) => n + m + i)\n  let zs = xs.map((((a, b), c)) => {\n    a + b + c\n  })\n}\n";
+    let out = roundtrip(source);
+    assert!(out.contains("for (a, (b, (c, _))) in xs {"), "{out}");
+    assert!(out.contains("((i, (n, m))) => n + m + i"), "{out}");
+    assert!(out.contains("(((a, b), c)) => {"), "{out}");
+    assert!(!out.contains("__tuple_slot"), "{out}");
+    assert_eq!(out, roundtrip(&out));
+}

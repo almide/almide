@@ -319,8 +319,25 @@ fn current_col(out: &str) -> usize {
     out.rsplit('\n').next().map_or(0, |l| l.chars().count())
 }
 
+fn leading_expr(expr: &Expr) -> &Expr {
+    match &expr.kind {
+        ExprKind::Call { callee: head, .. }
+        | ExprKind::Member { object: head, .. }
+        | ExprKind::TupleIndex { object: head, .. }
+        | ExprKind::IndexAccess { object: head, .. }
+        | ExprKind::OptionalChain { expr: head, .. }
+        | ExprKind::Unwrap { expr: head }
+        | ExprKind::Try { expr: head }
+        | ExprKind::ToOption { expr: head }
+        | ExprKind::UnwrapOr { expr: head, .. }
+        | ExprKind::Binary { left: head, .. }
+        | ExprKind::Pipe { left: head, .. } => leading_expr(head),
+        _ => expr,
+    }
+}
+
 fn members_span_lines(opener: Option<Span>, members: &[(Option<&str>, &Expr)]) -> bool {
-    match (opener, members.first().and_then(|(_, e)| e.span)) {
+    match (opener, members.first().and_then(|(_, e)| leading_expr(e).span)) {
         (Some(open), Some(first)) => first.line > open.line,
         _ => false,
     }
