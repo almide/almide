@@ -1,4 +1,4 @@
-use almide_ir::call_writes::{can_raise, only_reads, place_root, stays};
+use almide_ir::call_writes::{can_raise, only_reads, place_root, runs_no_program_code, stays};
 use almide_ir::*;
 use almide_lang::ast;
 
@@ -169,10 +169,9 @@ fn call_operands(kind: &mut IrExprKind) -> Vec<&mut IrExpr> {
 
 fn writes_in_place(ctx: &LowerCtx, call: &mut IrExpr, e: &Element, span: Option<Span>) -> bool {
     let IrExprKind::Call { target: CallTarget::Module { module, .. }, .. } = &call.kind else { return false };
-    let runs_code = |t: &Ty| t.is_fn() || matches!(t, Ty::Unknown);
-    almide_lang::stdlib_info::is_bundled_module(module.as_str())
-        && e.steps.last().is_some_and(|(_, ty)| emptied(ctx, ty, span).is_some())
-        && !call_operands(&mut call.kind).iter().any(|a| runs_code(&a.ty) || a.ty.any_child_recursive(&runs_code))
+    let module = *module;
+    e.steps.last().is_some_and(|(_, ty)| emptied(ctx, ty, span).is_some())
+        && runs_no_program_code(module.as_str(), call_operands(&mut call.kind).into_iter().map(|a| &*a))
 }
 
 pub(super) fn close(ctx: &mut LowerCtx, opened: Vec<OpenPlace>, mut call: IrExpr) -> IrExpr {
