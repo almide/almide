@@ -312,6 +312,32 @@ pub(crate) fn resolve_deps_or_exit(entry: &str) {
     enforce_media_grants_or_exit(&proj, &fetched);
 }
 
+pub(crate) fn package_evidence_or_exit(entry: &str) {
+    let Some(proj) = crate::project::permissions_project_for(entry) else { return };
+    let policy = almide::review_trust::Policy::of(&proj.trust_policy);
+    if policy.evidence != almide::review_trust::Evidence::Require || proj.dependencies.is_empty() {
+        return;
+    }
+    let fetched = match crate::project_fetch::fetch_all_deps(&proj) {
+        Ok(f) => f,
+        Err(e) => {
+            err(&e);
+            std::process::exit(1);
+        }
+    };
+    let mut refused = false;
+    for dep in fetched {
+        let reached = almide::package_evidence::Reached { name: dep.pkg_id.mod_name(), version: dep.version.clone(), root: dep.package_dir.clone() };
+        if let Some(d) = almide::package_evidence::judge(&reached, &proj.root, &policy) {
+            refused = true;
+            err(&crate::diagnostic_render::display(&d));
+        }
+    }
+    if refused {
+        std::process::exit(1);
+    }
+}
+
 pub(crate) fn review_records_or_exit(entry: &str) {
     let proj = crate::project::permissions_project_for(entry);
     let policy = match &proj {

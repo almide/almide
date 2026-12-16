@@ -323,6 +323,7 @@ fn every_accepted_key_changes_the_parse() {
             "signer" => "[{ key = \"ed25519:TqURdkTzmbrFlnVMaLIYKkB9nXyKwRXihs8gYM4rmvI=\", floors = [\"no_malice\"] }]",
             "sdk_debt" => "\"refuse\"",
             "default_signers" => "false",
+            "evidence" => "\"require\"",
             _ => "[\"github.com/alice\"]",
         };
         let text = format!("{pkg}[trust]\n{key} = {value}\n");

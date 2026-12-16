@@ -100,6 +100,9 @@ fn dispatch_check(args: CheckCmd) {
         Some(entries) => entries[0].clone(),
         None => resolve_file(file),
     };
+    if critical.is_some() && !effects {
+        cli::package_evidence_or_exit(&file);
+    }
     if check_target != cli::CheckTarget::Native && effects {
         crate::err(&format!("error: --target {} is not supported with --effects", target.as_deref().unwrap_or_default()));
         std::process::exit(1);
