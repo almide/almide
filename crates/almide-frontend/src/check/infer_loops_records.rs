@@ -23,8 +23,8 @@ impl Checker {
             other if super::types::is_undecided(other) => Ty::Unknown,
             other => {
                 let hint = match other {
-                    Ty::Applied(TypeConstructorId::Set, _) => "Take the elements as a list: `for x in set.to_list(...) { ... }`",
-                    Ty::String => "Take the characters as a list: `for c in string.to_list(...) { ... }`",
+                    Ty::Applied(TypeConstructorId::Set, _) => "Take the elements as a list with `set.to_list(...)`: `for x in set.to_list(s) { ... }`",
+                    Ty::String => "Take the characters as a list with `string.to_list(...)`: `for c in string.to_list(s) { ... }`",
                     _ => "Iterate a collection: a List (`for x in xs`), a range (`for i in 0...n`), or a Map (`for (k, v) in m`)",
                 };
                 self.emit(super::err(

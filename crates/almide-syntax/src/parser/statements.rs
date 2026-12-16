@@ -126,6 +126,7 @@ impl Parser {
             self.skip_newlines();
             let _orphan = self.parse_expr();
         }
+        self.open_second_binding(TokenType::Let);
         Ok(Stmt::Let { name, ty, value, span: Some(span) })
     }
 
@@ -149,6 +150,7 @@ impl Parser {
         self.expect(TokenType::Eq)?;
         self.skip_newlines();
         let value = self.parse_expr()?;
+        self.open_second_binding(TokenType::Var);
         Ok(Stmt::Var { name, ty, value, span: Some(span) })
     }
 

@@ -11,6 +11,24 @@ impl Parser {
         at
     }
 
+    pub(crate) fn open_second_binding(&mut self, keyword: T) {
+        let names_one = self.peek_at(1).is_some_and(|t| t.token_type == T::Ident)
+            && self.peek_at(2).is_some_and(|t| matches!(t.token_type, T::Eq | T::Colon));
+        if !self.check(T::Comma) || !names_one {
+            return;
+        }
+        let word = if keyword == T::Var { "var" } else { "let" };
+        let diag = self.diag_error(
+            format!("one `{word}` binds one name"),
+            format!("Write one per line: `{word} a = 1`, then `{word} b = 2`. Or take a tuple apart: `{word} (a, b) = (1, 2)`."),
+            word,
+        );
+        self.errors.push(diag);
+        let comma = &mut self.tokens[self.pos];
+        comma.token_type = keyword;
+        comma.value = word.to_string();
+    }
+
     fn in_a_binding(&self) -> Option<&'static str> {
         let at = self.statement_start();
         let open = self.tokens[at..self.pos].iter().fold(0i32, |depth, t| match t.token_type {
@@ -71,10 +89,6 @@ impl Parser {
         let next_is = |kinds: &[T]| next.is_some_and(|t| kinds.contains(&t.token_type));
         let after_open = self.back_is(1, T::LParen) || self.back_is(1, T::Comma);
         match tok.token_type {
-            T::Comma if self.in_a_binding().is_some() => shape(
-                "one `let` binds one name",
-                "Write one per line: `let a = 1`, then `let b = 2`. Or take a tuple apart: `let (a, b) = (1, 2)`.",
-            ),
             T::Dot if next_is(&[T::TypeName]) => {
                 let case = next.map_or("Case", |t| t.value.as_str());
                 shape("a case is written by its name alone", format!("Drop the dot: `{case}`."))
