@@ -180,12 +180,25 @@ impl Checker {
         let resolved = self.opened(ty);
         let elem_ty = match &resolved {
             Ty::Applied(TypeConstructorId::List, args) if !args.is_empty() => args[0].clone(),
-            Ty::TypeVar(_) => {
+            _ if super::types::is_inference_var(&resolved).is_some() => {
                 let elem_v = self.fresh_var();
                 self.unify_infer(&resolved, &Ty::list(elem_v.clone()));
                 elem_v
             }
-            _ => Ty::Unknown,
+            Ty::Unknown => Ty::Unknown,
+            _ => {
+                if let Ty::Applied(TypeConstructorId::List, args) = self.env.resolve_named(&resolved) {
+                    let elem = args.first().cloned().unwrap_or(Ty::Unknown);
+                    elements.iter().for_each(|e| self.bind_pattern(e, &elem));
+                    return;
+                }
+                self.emit(crate::check::err(
+                    format!("list pattern requires a List value, got {}", resolve_ty(&resolved, &self.uf).display()),
+                    "Match only a List with `[..]`, or write a pattern of the value's own type",
+                    "list pattern",
+                ).with_code("E001"));
+                Ty::Unknown
+            }
         };
         for e in elements { self.bind_pattern(e, &elem_ty); }
     }

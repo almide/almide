@@ -292,13 +292,6 @@ fn lower_expr_call(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option<as
     })
 }
 
-fn without_final_propagation(body: IrExpr, ret: &Ty) -> IrExpr {
-    match body.kind {
-        IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } if ret.is_result() && expr.ty == *ret => *expr,
-        kind => IrExpr { kind, ..body },
-    }
-}
-
 fn lower_expr_lambda(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option<ast::Span>) -> Option<IrExpr> {
     Some(match &expr.kind {
         ast::ExprKind::Lambda { params, body, .. } => {
@@ -342,9 +335,6 @@ fn lower_expr_lambda(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option<
                 }
             }).collect();
             let mut ir_body = lower_body(ctx, body);
-            if let Ty::Fn { ret, .. } = &ty {
-                ir_body = without_final_propagation(ir_body, ret);
-            }
             if !destructure.is_empty() {
                 let body_ty = ir_body.ty.clone();
                 ir_body = ctx.mk(IrExprKind::Block {

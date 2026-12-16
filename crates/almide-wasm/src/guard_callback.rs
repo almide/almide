@@ -42,7 +42,7 @@ impl IrMutVisitor for Callbacks<'_> {
         if !HOF_MODULES.contains(&module.as_str()) || takes_a_closure(module.as_str(), func.as_str()) {
             return;
         }
-        let keeps_errors = !self.in_test && !calls_its_callback_itself(module.as_str(), func.as_str());
+        let keeps_errors = !self.in_test && module.as_str() != "fan" && !is_first_error_form(func.as_str());
         let mut binds = Vec::new();
         for a in args.iter_mut() {
             let IrExprKind::Lambda { body, .. } = &mut a.kind else { continue };
@@ -68,11 +68,11 @@ impl IrMutVisitor for Callbacks<'_> {
 }
 
 fn takes_a_closure(module: &str, func: &str) -> bool {
-    module != "fs" && almide_ir::mono_base_or_self(func).starts_with("__fallible_")
+    module != "fs" && is_first_error_form(func)
 }
 
-fn calls_its_callback_itself(module: &str, func: &str) -> bool {
-    matches!(module, "fs" | "fan" | "matrix") || (module == "list" && almide_ir::mono_base_or_self(func) == "map")
+fn is_first_error_form(func: &str) -> bool {
+    almide_ir::mono_base_or_self(func).starts_with("__fallible_")
 }
 
 fn propagates_itself(body: &IrExpr) -> bool {
