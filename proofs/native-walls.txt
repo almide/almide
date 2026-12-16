@@ -34,6 +34,8 @@
 # 2026-12-15 (#5438): whole_programs_lean_test added, measured by CI run
 # 49559070677. Its programs are generated from a Lean model, and it checks the
 # value each one prints on native against the model.
+# 2026-12-16: lowered from 71 after #5446. CI run 49675371175 counted 37
+# programs over the 18 test targets of that shard, so at most 20 are its own.
 # cli-walls<TAB>programs<TAB>test target
 cli-walls	2	almide
 cli-walls	1	bash
@@ -114,5 +116,5 @@ cli-walls	1	wasm_order_bytes_result_unit_test
 cli-walls	1	wasm_projection_of_branch_test
 cli-walls	1	wasm_runtime_inline
 cli-walls	1	wasm_shared_carrier_unwrap_test
-cli-walls	71	whole_programs_lean_test
+cli-walls	20	whole_programs_lean_test
 cli-walls	1	zlib_decode_error_parity_test
