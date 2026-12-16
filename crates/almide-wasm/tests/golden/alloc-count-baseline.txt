@@ -460,7 +460,7 @@
 6	1	96	6	spec/wasm_cross/kernel_conformance.almd
 4217	4130	56492	4217	spec/wasm_cross/koka_hqueens.almd
 21	13	149	21	spec/wasm_cross/lambda_captures_mut_param.almd
-123	110	1788	123	spec/wasm_cross/lambda_failure_channel.almd
+120	107	1740	120	spec/wasm_cross/lambda_failure_channel.almd
 765	749	7836	765	spec/wasm_cross/leak_free_list_rest_exit.almd
 767	744	9255	767	spec/wasm_cross/leak_free_map_walk_exit.almd
 43	37	483	43	spec/wasm_cross/leak_free_propagating_literal_operand.almd
