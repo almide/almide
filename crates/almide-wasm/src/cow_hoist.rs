@@ -277,7 +277,7 @@ pub(crate) fn exit_leaves(e: &IrExpr, out: &mut HashSet<usize>) {
     }
 }
 
-fn exit_reads(body: &IrExpr) -> HashSet<usize> {
+pub(crate) fn exit_reads(body: &IrExpr) -> HashSet<usize> {
     use exit_leaves as leaf;
     struct Guards(HashSet<usize>);
     impl IrVisitor for Guards {
@@ -364,6 +364,7 @@ impl IrVisitor for Reaching<'_, '_> {
 
 impl crate::emitter::Emitter<'_> {
     pub(crate) fn prejudge_frame_stores(&mut self, body: &IrExpr) {
+        self.trust_private_mut_params();
         let IrExprKind::Block { stmts, .. } = &body.kind else { return };
         let mut certain = BTreeSet::new();
         frame_certain_stores(stmts, &|t| self.never_returns(t), &mut certain);
@@ -374,11 +375,29 @@ impl crate::emitter::Emitter<'_> {
         for v in certain {
             let Some(&(idx, ty)) = self.locals.get(&v) else { continue };
             let buffer = matches!(ty, crate::SliceTy::List(_)) || ty == crate::bytes::BYTES;
-            if buffer && only.contains(&v) && self.rc_frame_params.contains(&idx) && !self.cells.contains(&v) {
+            if buffer && only.contains(&v) && self.rc_frame_params.contains(&idx) && !self.cells.contains(&v) && !self.cow_prejudged.contains(&v) {
                 self.emit_prejudge_cow(v);
                 self.cow_prejudged.insert(v);
             }
         }
+    }
+
+    fn trust_private_mut_params(&mut self) {
+        let Some(own) = self.self_index else { return };
+        let Some(i) = self.table.infos.iter().position(|info| info.wasm_index == own) else { return };
+        let Some(private) = self.work.private_mut.get(i) else { return };
+        let trusted: Vec<VarId> = self
+            .locals
+            .iter()
+            .filter(|&(v, &(idx, ty))| {
+                private.get(idx as usize) == Some(&true)
+                    && self.table.infos[i].params.get(idx as usize) == Some(&ty)
+                    && self.rc_frame_params.contains(&idx)
+                    && !self.cells.contains(v)
+            })
+            .map(|(v, _)| *v)
+            .collect();
+        self.cow_prejudged.extend(trusted);
     }
 
     fn callers_unshare_mut_params(&self) -> bool {
