@@ -155,7 +155,7 @@ fn module_variable() -> Unit = {
   println("${shelf}")
 }
 
-fn captured() -> Unit = {
+effect fn captured() -> Unit = {
   var g = [
     [1],
     [2]
@@ -175,5 +175,5 @@ effect fn main() -> Unit = {
   index_order()
   failures()!
   module_variable()
-  captured()
+  captured()!
 }
