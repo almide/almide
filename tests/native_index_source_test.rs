@@ -29,10 +29,15 @@ effect fn main() -> Unit = {
     i = i + 1
   }
   println("${i} ${list.map([0, 1], (k) => f()[k])}")
+  let grid = [["a", "b"], ["c"]]
+  let deep = [[[R { xs: [6], s: "in" }]]]
+  let joined = grid[0][1] + grid[1][0]
+  println("${joined} ${grid[0][0]} ${string.len(grid[0][1])} ${deep[0][0][0].s} ${deep[0][0][0].xs[0]}")
+  println(if grid[1][0] == "c" then grid[0][0] else "no")
 }
 "#;
 
-const EXPECTED: &str = "2 3 3 5\nb q 5 2 8\ntwo\nthree 7\n1 [2, 3]\n";
+const EXPECTED: &str = "2 3 3 5\nb q 5 2 8\ntwo\nthree 7\n1 [2, 3]\nbc a 1 in 6\na\n";
 
 #[test]
 fn an_index_on_a_call_result_is_certified_on_native() {
