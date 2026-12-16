@@ -32,6 +32,7 @@ impl LowerCtx {
             return Err(while_heap_accumulator_wall(cond.span));
         }
         self.record_elided_calls(cond);
+        self.precopy_frame_mutated_params(body);
         let mark = self.live_heap_handles.len();
         self.in_frame += 1;
         let outer_locals = self.while_body_locals.replace((self.in_frame, HashSet::new()));
