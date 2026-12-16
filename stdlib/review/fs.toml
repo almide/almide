@@ -392,3 +392,8 @@ why = "`info` is a live, writable BY_HANDLE_FILE_INFORMATION-sized buffer (52 by
 [floors]
 no_malice = true
 contained = true
+
+[[signature]]
+key = "ed25519:jR5JwtrjhXxgx9+p0s6aBEIs/ne9hHHq43dXnmcghjY="
+sig = "ed25519:mmrzBIbmPfdH3jouFzTjIj+gL6waxXwCTV6suIQlVGO7U/f80bnU3c8YYEd+fJfY5sGqJYRHQQVf7r4EQ5wDAA=="
+floors = ["contained", "no_malice"]
