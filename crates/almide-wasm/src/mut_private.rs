@@ -5,9 +5,14 @@ use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrPattern, IrStmt, I
 
 use crate::*;
 
-pub(crate) fn private_mut_params(program_fns: &[(&IrFunction, Option<String>, u32)], table: &FnTable) -> Vec<Vec<bool>> {
+pub(crate) fn private_mut_params(
+    program_fns: &[(&IrFunction, Option<String>, u32)],
+    table: &FnTable,
+    outside: &[&IrExpr],
+) -> Vec<Vec<bool>> {
     let keeps = kept_private(program_fns, table);
     let referenced = referenced_fns(program_fns, table);
+    let handed_places = places_handed(program_fns, table, outside);
     program_fns
         .iter()
         .enumerate()
@@ -19,6 +24,7 @@ pub(crate) fn private_mut_params(program_fns: &[(&IrFunction, Option<String>, u3
             (0..info.params.len())
                 .map(|k| {
                     entered_unique
+                        && !handed_places.contains(&(i, k))
                         && keeps[i][k]
                         && info.param_mut.get(k) == Some(&true)
                         && linked.as_ref().is_none_or(|l| l.get(k) == Some(&true))
@@ -26,6 +32,66 @@ pub(crate) fn private_mut_params(program_fns: &[(&IrFunction, Option<String>, u3
                 .collect()
         })
         .collect()
+}
+
+fn places_handed(
+    program_fns: &[(&IrFunction, Option<String>, u32)],
+    table: &FnTable,
+    outside: &[&IrExpr],
+) -> HashSet<(usize, usize)> {
+    struct Sites<'a> {
+        table: &'a FnTable,
+        cur_module: Option<&'a str>,
+        out: HashSet<(usize, usize)>,
+    }
+    impl Sites<'_> {
+        fn note(&mut self, callees: Vec<usize>, args: &[&IrExpr]) {
+            for j in callees {
+                let info = &self.table.infos[j];
+                for (k, a) in args.iter().enumerate() {
+                    if info.param_mut_decl.get(k) == Some(&true) && !matches!(a.kind, IrExprKind::Var { .. }) {
+                        self.out.insert((j, k));
+                    }
+                }
+            }
+        }
+    }
+    impl IrVisitor for Sites<'_> {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            match &e.kind {
+                IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args } => match target {
+                    CallTarget::Named { name } => {
+                        let found = candidates(self.table, self.cur_module, name.as_str());
+                        self.note(found, &args.iter().collect::<Vec<_>>());
+                    }
+                    CallTarget::Module { module, func, .. } => {
+                        let key = format!("{module}.{func}");
+                        let mut found: Vec<usize> = self.table.by_name.get(&key).copied().into_iter().collect();
+                        if let Some(&i) = crate::whitelist::impl_of_surface(&key).and_then(|f| self.table.impl_index.get(f)) {
+                            found.push(i);
+                        }
+                        self.note(found, &args.iter().collect::<Vec<_>>());
+                    }
+                    CallTarget::Method { object, method } => {
+                        let found = candidates(self.table, self.cur_module, method.as_str());
+                        self.note(found, &std::iter::once(&**object).chain(args.iter()).collect::<Vec<_>>());
+                    }
+                    CallTarget::Computed { .. } => {}
+                },
+                _ => {}
+            }
+            walk_expr(self, e);
+        }
+    }
+    let mut sites = Sites { table, cur_module: None, out: HashSet::new() };
+    for e in outside {
+        sites.visit_expr(e);
+    }
+    for (f, qual, _) in program_fns {
+        sites.cur_module = crate::emit::fn_module(qual.as_deref(), f);
+        sites.visit_expr(&f.body);
+    }
+    sites.out
 }
 
 fn is_buffer(t: SliceTy) -> bool {

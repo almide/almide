@@ -117,3 +117,24 @@ test "a handed-on list is written through every layer and its alias is not" {
   assert_eq(xs, [2, 0])
   assert_eq(ys, [0, 0])
 }
+
+type Holder = { buf: Bytes, n: Int }
+
+fn poke_and_peek(mut b: Bytes, h: Holder) -> Int = {
+  bump(b)
+  bytes.get_u8(h.buf, 0) ?? -1
+}
+
+test "a field handed on as mut leaves the record's other view unwritten" {
+  var h = { buf: bytes.zeros(2), n: 0 }
+  let before = h
+  assert_eq(poke_and_peek(h.buf, before), 0)
+  assert_eq(bytes.get_u8(h.buf, 0) ?? -1, 1)
+  assert_eq(bytes.get_u8(before.buf, 0) ?? -1, 0)
+}
+
+test "a field handed through two layers is written once per layer" {
+  var h = { buf: bytes.zeros(2), n: 0 }
+  bump_twice(h.buf)
+  assert_eq(bytes.get_u8(h.buf, 0) ?? -1, 2)
+}

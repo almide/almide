@@ -217,7 +217,11 @@ fn emit_program_pass(
 
     let reach = crate::global_reach::global_reach(&program_fns, &table, &global_map);
     let runs_kept_closures = crate::global_reach::runs_kept_closures(ir, &reach, &global_map, &types);
-    let private_mut = crate::mut_private::private_mut_params(&program_fns, &table);
+    let outside: Vec<&almide_ir::IrExpr> = std::iter::once(main_body)
+        .chain(ir.top_lets.iter().map(|t| &t.value))
+        .chain(ir.modules.iter().flat_map(|m| m.top_lets.iter().map(|t| &t.value)))
+        .collect();
+    let private_mut = crate::mut_private::private_mut_params(&program_fns, &table, &outside);
     let work = FnWork {
         region_pure: std::cell::RefCell::new(region_pure),
         global_reach: reach.into(),
