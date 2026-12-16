@@ -72,7 +72,8 @@ test "a callback on an Option, a Result, a Map and a Set" {
   let e: Result[Int, String] = err("abc")
   assert_eq(e.map_err((m) => m.len()), err(3))
   let m = ["a": "xy"]
-  assert_eq(m.filter((k, v) => v.len() > 1), ["a": "xy"])
+  assert_eq(map.get(m.filter((k, v) => v.len() > 1), "a"), some("xy"))
+  assert_eq(map.len(m.filter((k, v) => v.len() > 2)), 0)
   assert_eq(m["a"].map((v) => v.len()), some(2))
   assert_eq(set.from_list(["ab"]).map((v) => v.len()), set.from_list([2]))
 }
