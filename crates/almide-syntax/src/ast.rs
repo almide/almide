@@ -9,7 +9,7 @@ mod json;
 pub struct ExprId(pub u32);
 
 impl ExprId {
-    pub fn written_place(self) -> ExprId { ExprId(self.0 | 1 << 31) }
+    pub fn written_place(self) -> ExprId { ExprId(self.0 ^ 1 << 30) }
 }
 
 /// Generator for fresh ExprIds. Used by parser and sub-parsers.

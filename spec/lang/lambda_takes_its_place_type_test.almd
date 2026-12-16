@@ -78,9 +78,12 @@ test "a callback on an Option, a Result, a Map and a Set" {
 }
 
 test "a callback on a value of a declared type" {
-  assert_eq([
-    P { s: "a", xs: [1] }
-  ].map((p) => p.size() + p.s.len()), [2])
+  assert_eq(
+    [
+      P { s: "a", xs: [1] }
+    ].map((p) => p.size() + p.s.len()),
+    [2],
+  )
   let o: P? = some(P { s: "a", xs: [1] })
   assert_eq(o.map((p) => p.size()), some(1))
 }

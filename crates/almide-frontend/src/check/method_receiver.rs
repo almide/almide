@@ -16,14 +16,14 @@ impl Checker {
 
     fn is_value_receiver(&mut self, object: &ast::Expr) -> bool {
         match &object.kind {
-            ExprKind::Ident { name } => {
+            ExprKind::TypeName { name } if self.env.types.contains_key(name) => false,
+            ExprKind::Ident { name } | ExprKind::TypeName { name } => {
                 let own = self.current_module_prefix.as_deref().map(|prefix| sym(&format!("{prefix}.{name}")));
                 let top_level = [Some(*name), own].into_iter().flatten().any(|key| self.env.top_lets.contains_key(&key));
                 self.env.lookup_var(name).is_some()
                     || ((top_level || self.selective_top_let_ty(name).is_some())
                         && self.env.import_table.resolve(name.as_str()).is_none())
             }
-            ExprKind::TypeName { .. } => false,
             ExprKind::Member { object: owner, field } => {
                 if self.resolve_dotted_module(&object.kind).is_some() {
                     return false;
