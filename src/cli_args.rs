@@ -350,6 +350,11 @@ pub(crate) enum Commands {
         /// default: without it the module is byte-identical.
         #[arg(long)]
         debug: bool,
+        /// `--target wasm` only: list every place in the program where the
+        /// module may copy a whole `Bytes`, `String` or list at run time,
+        /// with its file:line and why (#5509). The module is unchanged.
+        #[arg(long = "explain-copies", num_args = 0..=1, default_missing_value = "top", value_parser = ["top", "all"])]
+        explain_copies: Option<String>,
         /// Report as the --json envelope
         #[arg(long)]
         json: bool,

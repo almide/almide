@@ -12,6 +12,7 @@ impl Emitter<'_> {
             self.f.instructions().local_get(idx).local_set(hb);
             self.witness_judged_earlier(idx);
         } else if let Some(flag) = flag {
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteSharedOncePerLoop);
             self.f.instructions().local_get(flag).i32_eqz().if_(BlockType::Empty).local_get(idx).call(cow);
             crate::witness::bounds::judge(self.f);
             let mut i = self.f.instructions();
@@ -19,6 +20,7 @@ impl Emitter<'_> {
             i.i32_const(1).local_set(flag).end();
             i.local_get(idx).local_set(hb);
         } else {
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
             self.f.instructions().local_get(idx).call(cow);
             crate::witness::bounds::judge(self.f);
             self.f.instructions().local_set(hb).local_get(hb).local_set(idx);
@@ -29,6 +31,7 @@ impl Emitter<'_> {
         let (idx, declared) = self.locals[&target];
         let cow = self.cow_fn_of(declared);
         let flag = self.cow_flag_of(target);
+        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteSharedHoisted);
         if let Some(flag) = flag {
             self.f.instructions().local_get(flag).i32_eqz().if_(BlockType::Empty).local_get(idx).call(cow);
             crate::witness::bounds::judge(self.f);
@@ -130,6 +133,7 @@ impl Emitter<'_> {
                     self.witness_mut_rebind(*target, false);
                 } else {
                     get_target(self.f, self.locals, self.globals);
+                    crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
                     self.f.instructions().call(cow);
                     crate::witness::bounds::judge(self.f);
                     self.f.instructions().local_set(hb);
@@ -187,6 +191,7 @@ impl Emitter<'_> {
         match slot {
             None => self.emit_local_cow(*target, F_COW, hb),
             Some(g) => {
+                crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
                 self.f.instructions().global_get(g).call(F_COW);
                 crate::witness::bounds::judge(self.f);
                 self.f.instructions().local_tee(hb).global_set(g);

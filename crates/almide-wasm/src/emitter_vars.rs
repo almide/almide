@@ -56,6 +56,7 @@ impl Emitter<'_> {
         if matches!(ty, SliceTy::List(_) | SliceTy::Scalar(Scalar::Bytes)) {
             let scr = self.scr_i32_local;
             let cow = self.cow_fn_of(ty);
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
             self.f.instructions().call(cow);
             crate::witness::bounds::judge(self.f);
             self.f.instructions().local_set(scr);
@@ -186,6 +187,7 @@ impl Emitter<'_> {
             return Ok(());
         }
         let cow = self.cow_fn_of(root_ty);
+        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::FieldPathShared);
         let root = self.hold_i32()?;
         self.emit_read_mut_var(&id, idx, root_ty, global);
         self.f.instructions().call(cow).local_tee(root);
