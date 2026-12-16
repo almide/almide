@@ -307,11 +307,11 @@ impl Emitter<'_> {
                 }
                 Ok(ret)
             }
-            CallTarget::Module { module, .. } => {
+            CallTarget::Module { .. } => {
                 crate::copy_sites::open_call();
                 let from = self.f.byte_len();
                 let out = self.lower_module_call(target, args, tail, ret_hint);
-                self.close_copy_call(from, module.as_str(), out.is_ok());
+                self.close_copy_call(from, out.as_ref().ok().copied().flatten());
                 out
             }
             _ => unsup("call:computed-or-method"),

@@ -180,7 +180,7 @@ pub(crate) fn open_call() {
 }
 
 impl crate::emitter::Emitter<'_> {
-    pub(crate) fn close_copy_call(&mut self, from: usize, module: &str, ok: bool) {
+    pub(crate) fn close_copy_call(&mut self, from: usize, ty: Option<crate::SliceTy>) {
         if !on() {
             return;
         }
@@ -193,10 +193,12 @@ impl crate::emitter::Emitter<'_> {
             }
             inner
         });
-        if !ok || !matches!(module, "bytes" | "list") {
-            return;
-        }
-        if let Some(reason) = self.copy_between(from, to, &inner, module == "bytes") {
+        let bytes = match ty {
+            Some(crate::SliceTy::Scalar(crate::Scalar::Bytes)) => true,
+            Some(crate::SliceTy::List(_)) => false,
+            _ => return,
+        };
+        if let Some(reason) = self.copy_between(from, to, &inner, bytes) {
             push(self.var_space, reason);
         }
     }
