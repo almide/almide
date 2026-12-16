@@ -75,7 +75,7 @@ fn index_values(defs: &BTreeMap<ValueId, &Op>, addr: ValueId, root: &BTreeMap<Va
     out
 }
 
-pub(crate) fn ref_dups(func: &MirFunction) -> BTreeSet<ValueId> {
+pub(crate) fn ref_dups(func: &MirFunction) -> BTreeMap<ValueId, BTreeSet<ValueId>> {
     let root = roots(func);
     let reads = borrow_reads(func);
     let moved: BTreeSet<ValueId> = func.ops.iter().filter_map(|o| match o {
@@ -83,7 +83,7 @@ pub(crate) fn ref_dups(func: &MirFunction) -> BTreeSet<ValueId> {
         _ => None,
     }).collect();
     let readers = readers_of(func, &root);
-    let mut out = BTreeSet::new();
+    let mut out: BTreeMap<ValueId, BTreeSet<ValueId>> = BTreeMap::new();
     for (i, op) in func.ops.iter().enumerate() {
         let Op::Prim { kind: PrimKind::LoadHandle, dst: Some(d), args } = op else { continue };
         let (true, Some(&base)) = (reads.contains(d), args.first().and_then(|a| root.get(a))) else { continue };
@@ -91,10 +91,16 @@ pub(crate) fn ref_dups(func: &MirFunction) -> BTreeSet<ValueId> {
         let fixed = |v: &ValueId| func.ret != Some(*v) && !moved.contains(v);
         let borrowing = |(j, v): &(usize, ValueId)| fixed(v) && last_borrowing_use_at(func, *j, *v, &root, &readers).is_some();
         if dups.iter().all(borrowing) && block_untouched(func, i, last, base, &root) {
-            out.extend(dups.iter().map(|(_, v)| *v));
+            for (_, v) in dups {
+                out.entry(v).or_default().insert(*d);
+            }
         }
     }
-    out.extend((0..func.ops.len()).filter_map(|i| lent_param_copy(func, i, &root)));
+    for (i, op) in func.ops.iter().enumerate() {
+        if let (Some(copy), Op::Dup { src, .. }) = (lent_param_copy(func, i, &root), op) {
+            out.entry(copy).or_default().insert(*src);
+        }
+    }
     out
 }
 
@@ -145,11 +151,17 @@ pub(crate) fn borrow_span(func: &MirFunction, at: usize, d: ValueId) -> (usize, 
 }
 
 thread_local! {
-    static REF_DUPS: std::cell::RefCell<BTreeSet<ValueId>> = const { std::cell::RefCell::new(BTreeSet::new()) };
+    static REF_DUPS: std::cell::RefCell<BTreeMap<ValueId, BTreeSet<ValueId>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 pub(crate) fn ref_dup(v: ValueId) -> bool {
-    REF_DUPS.with(|m| m.borrow().contains(&v))
+    REF_DUPS.with(|m| m.borrow().contains_key(&v))
+}
+
+pub(crate) fn ref_dup_of_a_view(v: ValueId, tys: &BTreeMap<ValueId, crate::render_native::NTy>) -> bool {
+    use crate::render_native::NTy;
+    let view = |s: &ValueId| matches!(tys.get(s), Some(NTy::RecRef(_) | NTy::VecRef | NTy::VecStrRef | NTy::StrRef));
+    REF_DUPS.with(|m| m.borrow().get(&v).is_some_and(|sources| sources.iter().any(view)))
 }
 
 pub(crate) fn roots_shared(func: &MirFunction) -> std::rc::Rc<BTreeMap<ValueId, ValueId>> {

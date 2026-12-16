@@ -1759,8 +1759,26 @@ fn read_lock_file(path: &Path, sumless_ok: bool) -> Result<Vec<LockedDep>, Strin
     Ok(locked)
 }
 
-fn toml_quoted(s: &str) -> String {
-    toml::Value::String(s.to_string()).to_string()
+pub fn toml_quoted(s: &str) -> String {
+    let hidden = almide_base::err_text::almide_rt_errtext_is_escaped;
+    if !s.chars().any(hidden) {
+        return toml::Value::String(s.to_string()).to_string();
+    }
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if hidden(c) && (c as u32) <= 0xffff => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c if hidden(c) => out.push_str(&format!("\\U{:08X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Write almide.lock

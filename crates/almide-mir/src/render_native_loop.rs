@@ -456,7 +456,7 @@ fn render_fn_move_op(st: &mut FnLoop<'_>, i: usize, op: &Op) -> Result<bool, Low
             line!("// drop: a heap slot's snapshot, scope-end");
         }
         Op::Dup { dst, src }
-            if (crate::render_native_borrow_read::ref_dup(*dst)
+            if (crate::render_native_borrow_read::ref_dup_of_a_view(*dst, &st.tys)
                 && matches!(st.tys.get(src), Some(NTy::RecRef(_) | NTy::VecRef | NTy::VecStrRef | NTy::StrRef)))
                 || st.addrs.slot_alias(dst) =>
         {

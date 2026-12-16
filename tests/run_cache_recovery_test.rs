@@ -127,7 +127,7 @@ fn a_stale_incremental_session_recovers_in_one_retry_and_says_so() {
     assert!(ok, "the build after the corruption must recover, stderr:\n{stderr}");
     assert_eq!(stdout, "second\n");
     assert!(
-        stderr.contains("note: rustc crashed on a stale incremental session; cleared ")
+        stderr.contains("note: rustc failed on a stale incremental session; cleared ")
             && stderr.contains("and rebuilt successfully"),
         "the recovery must be announced in one line, stderr:\n{stderr}"
     );
@@ -226,6 +226,14 @@ fn week_old_binaries_are_evicted_and_a_cache_hit_keeps_its_binary() {
         },
         &mut aged,
     );
+    let old_unit = run_dir.join("target/debug/build/almide-out/0123456789abcdef");
+    std::fs::create_dir_all(old_unit.join("out")).unwrap();
+    std::fs::write(old_unit.join("out/almide_out"), b"old").unwrap();
+    aged.push(old_unit.join("out/almide_out"));
+    let old_object = run_dir.join("target/debug/deps/almide_out-0123.almide_out.0.rcgu.o");
+    std::fs::create_dir_all(old_object.parent().unwrap()).unwrap();
+    std::fs::write(&old_object, b"old").unwrap();
+    aged.push(old_object);
     let kept_objects: Vec<&PathBuf> = aged
         .iter()
         .filter(|p| p.parent().is_some_and(|d| d.file_name().is_some_and(|n| n == "deps")))
@@ -265,6 +273,7 @@ fn week_old_binaries_are_evicted_and_a_cache_hit_keeps_its_binary() {
         kept_objects.len(),
         stale_objects_left
     );
+    assert!(!old_unit.exists(), "a month-old unit of cargo 1.100's `build/almide-out/` must be swept");
     assert!(
         run_dir.join("target/debug/incremental").is_dir(),
         "the sweep never touches the incremental session store"

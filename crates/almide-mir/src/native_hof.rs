@@ -381,7 +381,7 @@ fn runtime_arg(code: &str, got: NTy, by_ref: bool, dying: bool) -> String {
         (false, _) if owned && dying => crate::render_native_move::take_expr(code),
         (false, _) if owned => format!("{code}.clone()"),
         (false, NTy::StrRef) => format!("AlmideString::from({code})"),
-        (false, NTy::VecRef | NTy::VecStrRef) => format!("{code}.to_list()"),
+        (false, NTy::VecRef | NTy::VecStrRef) => crate::render_native_addr::owned_list(code),
         (false, _) => format!("{code}.clone()"),
     }
 }

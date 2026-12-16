@@ -698,6 +698,13 @@ impl Checker {
         }
         self.check_lambda_elses(&ret_ty, None);
         self.close_lambda_channel(false);
+        let ret_ty = if resolve_ty(&ret_ty, &self.uf) == Ty::Never {
+            let set_by_use = self.fresh_var();
+            self.result_slot_defaults.push((set_by_use.clone(), Ty::Never));
+            set_by_use
+        } else {
+            ret_ty
+        };
         Ty::Fn { params: param_tys, ret: Box::new(ret_ty), is_effect: false }
     }
 

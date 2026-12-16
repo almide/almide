@@ -3,21 +3,21 @@
 # definitions in crates/almide-wasm/src, `<mod>.<fn>[_shape]` rows in
 # self_host_registry.rs), re-derived by scripts/lib/impl-count-enumerate.py.
 # Gated by tools/almide-gates impl-count: a total may not grow without its row.
-# holes = 804  implementations = 1769
+# holes = 804  implementations = 1650
 [[hole]]
 module   = "base64"
 name     = "encode"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "base64"
 name     = "decode"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "base64"
 name     = "encode_url"
@@ -324,8 +324,8 @@ module   = "bytes"
 name     = "__read_bool"
 native   = 1
 emitter  = 0
-selfhost = 1
-total    = 2
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_bool_at"
@@ -338,8 +338,8 @@ module   = "bytes"
 name     = "__read_f16_le"
 native   = 1
 emitter  = 0
-selfhost = 3
-total    = 4
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "bytes"
 name     = "__read_f16_le_at"
@@ -359,8 +359,8 @@ module   = "bytes"
 name     = "__read_f32_be"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_f32_be_array"
@@ -380,8 +380,8 @@ module   = "bytes"
 name     = "__read_f32_le"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_f32_le_array"
@@ -401,8 +401,8 @@ module   = "bytes"
 name     = "__read_f64_be"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_f64_be_array"
@@ -422,8 +422,8 @@ module   = "bytes"
 name     = "__read_f64_le"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_f64_le_array"
@@ -443,8 +443,8 @@ module   = "bytes"
 name     = "__read_i16_be"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_i16_be_at"
@@ -464,8 +464,8 @@ module   = "bytes"
 name     = "__read_i16_le"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_i16_le_at"
@@ -485,8 +485,8 @@ module   = "bytes"
 name     = "__read_i32_be"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_i32_be_array"
@@ -506,8 +506,8 @@ module   = "bytes"
 name     = "__read_i32_le"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_i32_le_array"
@@ -527,8 +527,8 @@ module   = "bytes"
 name     = "__read_i64_be"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_i64_be_array"
@@ -548,8 +548,8 @@ module   = "bytes"
 name     = "__read_i64_le"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_i64_le_array"
@@ -569,8 +569,8 @@ module   = "bytes"
 name     = "__read_u16_be"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_u16_be_at"
@@ -590,8 +590,8 @@ module   = "bytes"
 name     = "__read_u16_le"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_u16_le_array"
@@ -611,8 +611,8 @@ module   = "bytes"
 name     = "__read_u32_be"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_u32_be_array"
@@ -632,8 +632,8 @@ module   = "bytes"
 name     = "__read_u32_le"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__read_u32_le_array"
@@ -842,8 +842,8 @@ module   = "bytes"
 name     = "to_string"
 native   = 1
 emitter  = 1
-selfhost = 1
-total    = 3
+selfhost = 0
+total    = 2
 [[hole]]
 module   = "bytes"
 name     = "to_string_lossy"
@@ -1220,15 +1220,15 @@ module   = "fs"
 name     = "read_text"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "fs"
 name     = "read_bytes"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "fs"
 name     = "write_text"
@@ -1290,15 +1290,15 @@ module   = "fs"
 name     = "read_lines"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "fs"
 name     = "fold_lines"
 native   = 1
-emitter  = 2
-selfhost = 12
-total    = 15
+emitter  = 0
+selfhost = 4
+total    = 5
 [[hole]]
 module   = "fs"
 name     = "for_each_line"
@@ -1360,8 +1360,8 @@ module   = "fs"
 name     = "remove"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "fs"
 name     = "list_dir"
@@ -1507,8 +1507,8 @@ module   = "hash"
 name     = "sha256"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "hash"
 name     = "sha256_hex"
@@ -1521,8 +1521,8 @@ module   = "hex"
 name     = "encode"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "hex"
 name     = "encode_upper"
@@ -1570,8 +1570,8 @@ module   = "http"
 name     = "__http_response_header"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "http"
 name     = "__http_response_header_values"
@@ -1591,8 +1591,8 @@ module   = "http"
 name     = "__http_response_body"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "http"
 name     = "__http_response_body_bytes"
@@ -1605,8 +1605,8 @@ module   = "http"
 name     = "__http_request_header"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "http"
 name     = "__http_request_header_values"
@@ -1626,8 +1626,8 @@ module   = "http"
 name     = "__http_request_body"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "http"
 name     = "__http_request_body_bytes"
@@ -1647,8 +1647,8 @@ module   = "http"
 name     = "__http_request_set_body"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "http"
 name     = "__http_request_set_body_bytes"
@@ -1675,15 +1675,15 @@ module   = "http"
 name     = "get"
 native   = 1
 emitter  = 0
-selfhost = 1
-total    = 2
+selfhost = 0
+total    = 1
 [[hole]]
 module   = "http"
 name     = "__request"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "http"
 name     = "get_response"
@@ -2298,8 +2298,8 @@ module   = "json"
 name     = "stringify"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "json"
 name     = "stringify_pretty"
@@ -2388,9 +2388,9 @@ total    = 6
 module   = "list"
 name     = "sort"
 native   = 1
-emitter  = 1
-selfhost = 14
-total    = 16
+emitter  = 0
+selfhost = 7
+total    = 8
 [[hole]]
 module   = "list"
 name     = "reverse"
@@ -2417,8 +2417,8 @@ module   = "list"
 name     = "zip"
 native   = 1
 emitter  = 1
-selfhost = 7
-total    = 9
+selfhost = 5
+total    = 7
 [[hole]]
 module   = "list"
 name     = "flatten"
@@ -2430,23 +2430,23 @@ total    = 4
 module   = "list"
 name     = "take"
 native   = 1
-emitter  = 3
-selfhost = 10
-total    = 14
+emitter  = 1
+selfhost = 4
+total    = 6
 [[hole]]
 module   = "list"
 name     = "drop"
 native   = 1
-emitter  = 2
-selfhost = 10
-total    = 13
+emitter  = 0
+selfhost = 4
+total    = 5
 [[hole]]
 module   = "list"
 name     = "unique"
 native   = 1
-emitter  = 3
-selfhost = 6
-total    = 10
+emitter  = 1
+selfhost = 4
+total    = 6
 [[hole]]
 module   = "list"
 name     = "index_of"
@@ -2619,16 +2619,16 @@ total    = 6
 module   = "list"
 name     = "filter"
 native   = 1
-emitter  = 2
-selfhost = 4
-total    = 7
+emitter  = 1
+selfhost = 3
+total    = 5
 [[hole]]
 module   = "list"
 name     = "find"
 native   = 1
-emitter  = 2
-selfhost = 4
-total    = 7
+emitter  = 1
+selfhost = 3
+total    = 5
 [[hole]]
 module   = "list"
 name     = "any"
@@ -3089,8 +3089,8 @@ module   = "math"
 name     = "log"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "math"
 name     = "log10"
@@ -3243,8 +3243,8 @@ module   = "matrix"
 name     = "__mul"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "matrix"
 name     = "scale"
@@ -3355,8 +3355,8 @@ module   = "matrix"
 name     = "concat_cols"
 native   = 1
 emitter  = 1
-selfhost = 2
-total    = 4
+selfhost = 1
+total    = 3
 [[hole]]
 module   = "matrix"
 name     = "concat_cols_many"
@@ -3425,8 +3425,8 @@ module   = "net"
 name     = "__os_tcp_read"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "net"
 name     = "__os_tcp_write"
@@ -3439,8 +3439,8 @@ module   = "net"
 name     = "__os_tcp_close"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "net"
 name     = "__os_tcp_is_open"
@@ -3691,8 +3691,8 @@ module   = "option"
 name     = "unwrap_or"
 native   = 1
 emitter  = 0
-selfhost = 5
-total    = 6
+selfhost = 3
+total    = 4
 [[hole]]
 module   = "option"
 name     = "unwrap_or_else"
@@ -4559,8 +4559,8 @@ module   = "regex"
 name     = "__find"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "regex"
 name     = "__find_all"
@@ -4580,8 +4580,8 @@ module   = "regex"
 name     = "__replace"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "regex"
 name     = "__replace_first"
@@ -4615,8 +4615,8 @@ module   = "result"
 name     = "map"
 native   = 1
 emitter  = 1
-selfhost = 5
-total    = 7
+selfhost = 3
+total    = 5
 [[hole]]
 module   = "result"
 name     = "map_err"
@@ -4636,8 +4636,8 @@ module   = "result"
 name     = "unwrap_or"
 native   = 1
 emitter  = 0
-selfhost = 5
-total    = 6
+selfhost = 2
+total    = 3
 [[hole]]
 module   = "result"
 name     = "unwrap_or_else"
@@ -4818,15 +4818,15 @@ module   = "string"
 name     = "trim"
 native   = 1
 emitter  = 0
-selfhost = 3
-total    = 4
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "string"
 name     = "split"
 native   = 1
 emitter  = 1
-selfhost = 2
-total    = 4
+selfhost = 1
+total    = 3
 [[hole]]
 module   = "string"
 name     = "split_once"
@@ -4923,8 +4923,8 @@ module   = "string"
 name     = "replace"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "string"
 name     = "get"
@@ -5098,15 +5098,15 @@ module   = "string"
 name     = "last"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "string"
 name     = "take"
 native   = 1
 emitter  = 1
-selfhost = 2
-total    = 4
+selfhost = 1
+total    = 3
 [[hole]]
 module   = "string"
 name     = "take_end"
@@ -5118,9 +5118,9 @@ total    = 2
 module   = "string"
 name     = "drop"
 native   = 1
-emitter  = 2
-selfhost = 2
-total    = 5
+emitter  = 1
+selfhost = 1
+total    = 3
 [[hole]]
 module   = "string"
 name     = "drop_end"
@@ -5560,8 +5560,8 @@ module   = "zlib"
 name     = "compress"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "zlib"
 name     = "compress_level"
@@ -5574,8 +5574,8 @@ module   = "zlib"
 name     = "decompress"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "zlib"
 name     = "decompress_max"
@@ -5588,8 +5588,8 @@ module   = "zlib"
 name     = "deflate"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "zlib"
 name     = "deflate_level"
@@ -5602,8 +5602,8 @@ module   = "zlib"
 name     = "inflate"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "zlib"
 name     = "inflate_max"
@@ -5623,8 +5623,8 @@ module   = "zlib"
 name     = "gunzip"
 native   = 1
 emitter  = 0
-selfhost = 2
-total    = 3
+selfhost = 1
+total    = 2
 [[hole]]
 module   = "zlib"
 name     = "gunzip_max"

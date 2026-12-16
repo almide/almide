@@ -201,7 +201,7 @@ fn render_first_join_value(
             NTy::VecRef => (
                 format!("let mut {}: AlmideList<i64>;", var(*d)),
                 NTy::Vec,
-                format!("{}.to_list()", var(v)),
+                crate::render_native_addr::owned_list(&var(v)),
             ),
             NTy::F64 => (
                 format!("let mut {}: f64 = 0.0;", var(*d)),
@@ -216,7 +216,7 @@ fn render_first_join_value(
             NTy::VecStr | NTy::VecStrRef => (
                 format!("let mut {}: AlmideList<AlmideString>;", var(*d)),
                 NTy::VecStr,
-                if t == NTy::VecStr { format!("{}.clone()", var(v)) } else { format!("{}.to_list()", var(v)) },
+                if t == NTy::VecStr { format!("{}.clone()", var(v)) } else { crate::render_native_addr::owned_list(&var(v)) },
             ),
             NTy::Rec(i) | NTy::RecRef(i) => (
                 format!("let mut {}: {};", var(*d), crate::render_native_rec::struct_name(i)),
@@ -358,10 +358,10 @@ fn end_if_copy_rhs(v: ValueId, t: NTy) -> String {
         NTy::Str => format!("{}.clone()", var(v)),
         NTy::StrRef => format!("AlmideString::from({})", var(v)),
         NTy::Vec => format!("{}.clone()", var(v)),
-        NTy::VecRef => format!("{}.to_list()", var(v)),
+        NTy::VecRef => crate::render_native_addr::owned_list(&var(v)),
         NTy::Res => format!("{}.clone()", var(v)),
         NTy::VecStr => format!("{}.clone()", var(v)),
-        NTy::VecStrRef => format!("{}.to_list()", var(v)),
+        NTy::VecStrRef => crate::render_native_addr::owned_list(&var(v)),
         NTy::Rec(_) | NTy::RecRef(_) => format!("{}.clone()", var(v)),
         NTy::Opt => var(v),
         NTy::ResStr => format!("{}.clone()", var(v)),

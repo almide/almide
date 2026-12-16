@@ -99,3 +99,34 @@ fn a_manifest_that_does_not_parse_refuses_every_route() {
         }
     }
 }
+
+#[test]
+fn a_place_holding_control_characters_is_escaped_and_its_hint_is_toml() {
+    let td = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(td.path().join("src")).unwrap();
+    let manifest = |read: &str| {
+        let text = format!(
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = {{ read = [{read}] }}\n"
+        );
+        std::fs::write(td.path().join("almide.toml"), text).unwrap();
+    };
+    manifest("\"./data\"");
+    std::fs::write(
+        td.path().join("src/main.almd"),
+        "import fs\n\neffect fn main() -> Unit = println(fs.read_text(\"../a\\nforged\\u{1b}[31m\") ?? \"none\")\n",
+    )
+    .unwrap();
+    let refused = almide(td.path(), &["check", "src/main.almd"]);
+    let t = text(&refused);
+    assert!(!refused.status.success(), "{t}");
+    assert!(!t.contains('\u{1b}'), "{t:?}");
+    assert!(t.contains(r"`../a\nforged\u{1b}[31m` is not in [permissions] fs.read"), "{t}");
+    assert!(t.contains("note: almide.toml refuses an entry that holds a control or bidi character"), "{t}");
+    let hint = t.lines().find(|l| l.trim_start().starts_with("fs = {")).unwrap_or_else(|| panic!("no hint:\n{t}"));
+    let table: toml::Table = toml::from_str(hint.trim()).unwrap_or_else(|e| panic!("{e}: {hint}"));
+    let read: Vec<&str> = table["fs"]["read"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+    assert_eq!(read, ["./data", "../a\nforged\u{1b}[31m"]);
+    manifest("\"./data\", \"..\"");
+    let covered = almide(td.path(), &["check", "src/main.almd"]);
+    assert!(covered.status.success(), "{}", text(&covered));
+}
