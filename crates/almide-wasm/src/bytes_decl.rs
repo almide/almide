@@ -79,7 +79,7 @@ mod tests {
     fn the_bytes_module_declares_exactly_these() {
         assert_eq!(
             rows(table("bytes")),
-            [("copy_from", Some(0), &[1][..]), ("copy_within", Some(0), &[][..]), ("fill", Some(0), &[][..]), ("len", None, &[0][..])]
+            [("copy_from", Some(0), &[1][..]), ("copy_within", Some(0), &[][..]), ("fill", Some(0), &[][..]), ("len", None, &[0][..]), ("slice", None, &[0][..])]
         );
         assert_eq!(writes_within("bytes", "copy_from"), Some(0));
         assert_eq!(writes_within("bytes", "len"), None);
