@@ -5,13 +5,13 @@ fn main() -> Unit = {
   var m = map.new()
   var i = 0
   while i < 12 {
-    map.set(m, "k${int.to_string((i * 7) % 12)}", i)
+    m = map.set(m, "k${int.to_string((i * 7) % 12)}", i)
     i = i + 1
   }
   // overwrite half of them in a different order
   var j = 11
   while j >= 6 {
-    map.set(m, "k${int.to_string(j)}", j * 100)
+    m = map.set(m, "k${int.to_string(j)}", j * 100)
     j = j - 1
   }
   println(int.to_string(map.len(m)))

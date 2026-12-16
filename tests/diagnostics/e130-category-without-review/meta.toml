@@ -1,0 +1,3 @@
+expects_code = "E130"
+expects_error = "declaration on 'now_ms' is not in effect yet"
+hint_substring = "still charged as the native code of its package"

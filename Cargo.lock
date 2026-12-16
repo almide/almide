@@ -76,6 +76,7 @@ dependencies = [
  "insta",
  "lasso",
  "libc",
+ "libcrux-ml-dsa",
  "libmimalloc-sys",
  "lsp-server",
  "lsp-types",
@@ -2073,6 +2074,31 @@ dependencies = [
  "core-models",
  "hax-lib 0.4.2",
  "libcrux-secrets",
+]
+
+[[package]]
+name = "libcrux-macros"
+version = "0.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53ad01308a93d9ba66b6b77b596766a6dd1a38a62eecdfc5337bc0d320a13a2e"
+dependencies = [
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "libcrux-ml-dsa"
+version = "0.0.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b00332309ea847bf528a0676c6115b506711fa755a9546949d72291d849b1c5"
+dependencies = [
+ "core-models",
+ "hax-lib 0.4.2",
+ "libcrux-intrinsics",
+ "libcrux-macros",
+ "libcrux-platform",
+ "libcrux-secrets",
+ "libcrux-sha3",
 ]
 
 [[package]]

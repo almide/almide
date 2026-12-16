@@ -21,6 +21,57 @@ fn under_granted_dir(path: &std::path::Path) -> bool {
 use crate::ast::{Attribute, Decl, ExternAttr, Span};
 use almide_base::intern::Sym;
 
+pub use almide_ir::native_review::NATIVE_DECLARATION_ATTRS;
+
+const NATIVE_PLACE_MARKS: &[&str] =
+    &["fs_path", "fs_glob", "fs_temp", "fs_root", "fs_reads", "env_name", "net_host", "net_url", "spawns_process"];
+
+fn binds_native_code(extern_attrs: &[ExternAttr]) -> bool {
+    extern_attrs.iter().any(|a| almide_lang::types::extern_abi::native_extern_kind(a.target.as_str()).is_some())
+}
+
+fn category_refusal(attr: &Attribute) -> Option<String> {
+    attr.args.iter().find_map(|arg| match &arg.value {
+        crate::ast::AttrValue::String { value } if almide_ir::effect::Effect::from_name(value).is_some() => None,
+        crate::ast::AttrValue::String { value } => Some(format!("names `{value}`, which is not a capability kind")),
+        _ => Some("names a capability kind that is not a string".to_string()),
+    })
+}
+
+fn place_refusal(attr: &Attribute, params: &[crate::ast::Param]) -> Option<String> {
+    if attr.args.is_empty() {
+        return Some("names no parameter".to_string());
+    }
+    let is_string = |name: &str| {
+        params
+            .iter()
+            .find(|p| p.name.as_str() == name)
+            .map(|p| matches!(&p.ty, crate::ast::TypeExpr::Simple { name } if name.as_str() == "String"))
+    };
+    attr.args.iter().enumerate().find_map(|(i, arg)| {
+        let crate::ast::AttrValue::Ident { name } = &arg.value else {
+            return Some("names a parameter with something other than its name".to_string());
+        };
+        match is_string(name.as_str()) {
+            None => Some(format!("names `{name}`, which is not a parameter of the fn")),
+            Some(false) if i == 0 || attr.name.as_str() != "net_host" => {
+                Some(format!("names `{name}`, which is not a String parameter"))
+            }
+            _ => None,
+        }
+    })
+}
+
+fn located(mut diagnostic: almide_base::diagnostic::Diagnostic, file: Option<String>, span: Option<Span>) -> almide_base::diagnostic::Diagnostic {
+    if let Some(span) = span {
+        diagnostic.file = file;
+        diagnostic.line = Some(span.line);
+        diagnostic.col = Some(span.col);
+        diagnostic.end_col = Some(span.end_col);
+    }
+    diagnostic
+}
+
 const RUNTIME_ATTRS: &[&str] =
     &["intrinsic", "wasm_intrinsic", "prim_op", "sized_by", "caller_package", "instance_factory", "spread_record", "targets"];
 
@@ -220,14 +271,27 @@ impl Checker {
         }
     }
 
-    pub(super) fn reject_user_intrinsic(&mut self, fn_name: &str, attrs: &[Attribute], extern_attrs: &[ExternAttr], decl_span: Option<Span>) {
-        let Some(reach) = RuntimeReach::of(attrs, extern_attrs)
-        else {
-            return;
+    pub(super) fn reject_user_intrinsic(&mut self, fn_name: &str, attrs: &[Attribute], extern_attrs: &[ExternAttr], params: &[crate::ast::Param], decl_span: Option<Span>) {
+        let native = binds_native_code(extern_attrs);
+        let undeclared: Vec<Attribute> = if native {
+            attrs.iter().filter(|a| !NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str())).cloned().collect()
+        } else {
+            Vec::new()
         };
+        let refusable = if native { &undeclared[..] } else { attrs };
+        let reach = RuntimeReach::of(refusable, extern_attrs);
+        if reach.is_none() && !(native && undeclared.len() < attrs.len()) {
+            return;
+        }
         if self.stdlib_authority() != Some(false) {
             return;
         }
+        if native {
+            self.judge_native_declaration(fn_name, attrs, extern_attrs, params, decl_span);
+        }
+        let Some(reach) = reach else {
+            return;
+        };
         let mut diagnostic = err(
             reach.message(fn_name),
             reach.hint(),
@@ -240,6 +304,52 @@ impl Checker {
             diagnostic.col = Some(span.col);
             diagnostic.end_col = Some(span.end_col);
         }
+        self.emit(diagnostic);
+    }
+
+    fn judge_native_declaration(&mut self, fn_name: &str, attrs: &[Attribute], extern_attrs: &[ExternAttr], params: &[crate::ast::Param], decl_span: Option<Span>) {
+        let declared: Vec<&Attribute> = attrs.iter().filter(|a| NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str())).collect();
+        if declared.is_empty() {
+            return;
+        }
+        let mut refused = false;
+        for attr in declared {
+            let (why, hint) = match attr.name.as_str() {
+                "category" => {
+                    let kinds: Vec<&str> = almide_ir::effect::Effect::ALL.iter().map(|e| e.name()).collect();
+                    (category_refusal(attr), format!(
+                        "a native fn declares its effects from the language's closed set of capability kinds, and a package cannot add one: {}",
+                        kinds.join(", ")
+                    ))
+                }
+                mark if NATIVE_PLACE_MARKS.contains(&mark) => (
+                    place_refusal(attr, params),
+                    format!("`@{mark}` names the String parameter that carries the place, as `@{mark}(path)` on `fn {fn_name}(path: String)`"),
+                ),
+                _ => (None, String::new()),
+            };
+            let Some(why) = why else { continue };
+            refused = true;
+            let diagnostic = err(format!("@{} on fn '{fn_name}' {why}", attr.name), hint, format!("fn {fn_name}")).with_code("E129");
+            let diagnostic = located(diagnostic, self.source_file.clone(), attr.span.or(decl_span));
+            self.emit(diagnostic);
+        }
+        if refused {
+            return;
+        }
+        let key = almide_ir::native_review::declaration_key(fn_name, params.iter().map(|p| p.name.as_str()), extern_attrs, attrs);
+        if self.source_file.as_deref().is_some_and(|file| almide_ir::native_review::covers_source(file, fn_name, &key)) {
+            return;
+        }
+        let diagnostic = almide_base::diagnostic::Diagnostic::warning(
+            format!("declaration on '{fn_name}' is not in effect yet"),
+            "no review record covers the fn, so it is still charged as the native code of its package, which \
+             `[permissions] native` grants. What a native fn declares takes effect once a review record \
+             (review/native.toml) bound to its package's native code matches it (ADR-0046 D3)",
+            format!("fn {fn_name}"),
+        )
+        .with_code("E130");
+        let diagnostic = located(diagnostic, self.source_file.clone(), decl_span);
         self.emit(diagnostic);
     }
 

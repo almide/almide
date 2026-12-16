@@ -1,0 +1,2 @@
+expects_error = "takes the payload's name, not a pattern"
+hint_substring = "`if let x = value"

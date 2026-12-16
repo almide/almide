@@ -1,0 +1,5 @@
+expects_code = "E100"
+expects_error = "the declaration on `now_ms` is not trusted under `--profile critical`: its review record carries no [[signature]] that verifies"
+hint_substring = "--profile critical"
+check_profile = "critical"
+check_allow = "Time"

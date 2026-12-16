@@ -44,7 +44,6 @@ use std::rc::Rc;
 
 use almide_base::intern::Sym;
 use almide_ir::{IrExpr, IrFunction, IrProgram};
-use almide_ir::record_shape::RecordShapeIndex;
 use almide_lang::types::Ty;
 
 /// The observable result of an interpreter run — the SAME 3-tuple shape as the
@@ -187,15 +186,6 @@ pub struct Interpreter<'a> {
     /// every later `.maybe` access aborts where both backends read the
     /// default (codec_empty_and_bool, surfaced by #1226 slice 2).
     pub(crate) record_decls: HashMap<Sym, &'a [almide_ir::IrFieldDecl]>,
-    /// The declared record types, matched on field names AND types (#3189).
-    /// Lets the repr recover the nominal name + declaration order for a record
-    /// LITERAL whose inferred type is structural (`Ty::Record`) rather than
-    /// `Ty::Named` — e.g. nested list elements `[{ val: 2, kids: [] }]` whose
-    /// element type was inferred structurally. The codegen walker reads the
-    /// same index, so `${value}` renders `RNode { .. }` (decl order) where
-    /// native builds `RNode`, and the anonymous `{ .. }` (sorted) where the
-    /// field types say it is not one; several fitting decls → the first.
-    pub(crate) named_records: RecordShapeIndex,
     /// Variant constructor registry: case name → `(type name, ctor kind)`,
     /// built once from `program.type_decls`. The old per-call linear scan of
     /// every type decl ran for EVERY Named call (user fn calls included)
@@ -409,10 +399,6 @@ impl Flow {
     }
 }
 
-fn index_named_records(program: &IrProgram) -> RecordShapeIndex {
-    RecordShapeIndex::build(program, |td| td.name.to_string())
-}
-
 fn index_variant_ctors(
     program: &IrProgram,
 ) -> (HashMap<Sym, (Sym, dispatch::CtorKind)>, crate::value::VariantTags) {
@@ -533,7 +519,6 @@ impl<'a> Interpreter<'a> {
             }
         }
         index_private_module_helpers(program, &mut fns);
-        let named_records = index_named_records(program);
         let (variant_ctors, variant_tags) = index_variant_ctors(program);
         let newtype_ctors = index_newtype_ctors(program);
         let record_decls = index_record_decls(program);
@@ -551,7 +536,6 @@ impl<'a> Interpreter<'a> {
             container_arg_tys: None,
             bundled_mut_gated: None,
             record_decls,
-            named_records,
             variant_ctors,
             variant_tags: Rc::new(variant_tags),
             newtype_ctors,

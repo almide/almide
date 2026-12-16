@@ -141,7 +141,7 @@ fn a_loop_that_can_resize_the_buffer_reads_its_length_at_each_test() {
         "    bytes.push(b, 1)\n",
         "    grow(b, 1)\n",
         "    b = bytes.slice(b, 0, bytes.len(b) - 1)\n",
-        "    bytes.drop_end(b, 1)\n",
+        "    b = bytes.drop_end(b, 1)\n",
         "    h = h + list.len(list.map([p], (k) => bytes.len(b) + k))\n",
     ];
     for resize in resizes {

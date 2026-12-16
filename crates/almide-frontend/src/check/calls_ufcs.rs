@@ -405,7 +405,7 @@ impl Checker {
         }
         Ty::Named(key, Default::default())
     }
-    fn resolve_type_name(&self, ty: &Ty) -> Option<String> {
+    pub(crate) fn resolve_type_name(&self, ty: &Ty) -> Option<String> {
         match ty {
             Ty::Named(name, _) => Some(name.to_string()),
             Ty::Record { .. } | Ty::Variant { .. } => {

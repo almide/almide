@@ -30,6 +30,7 @@ pub(super) struct Index<'a> {
     pub top_scope: Vec<FnIx>,
     stdlib_table: Vec<bool>,
     table_module: Vec<String>,
+    table_package: Vec<String>,
 }
 
 impl<'a> Index<'a> {
@@ -38,7 +39,8 @@ impl<'a> Index<'a> {
             .chain(program.modules.iter().map(crate::pass_effect_inference::is_stdlib_module))
             .collect();
         let table_module = std::iter::once(String::new()).chain(program.modules.iter().map(|m| m.name.to_string())).collect();
-        let mut ix = Index { fns: Vec::new(), root: HashMap::new(), in_module: HashMap::new(), toplets: Vec::new(), top_scope: Vec::new(), stdlib_table, table_module };
+        let table_package = std::iter::once(String::new()).chain(program.modules.iter().map(super::package_key)).collect();
+        let mut ix = Index { fns: Vec::new(), root: HashMap::new(), in_module: HashMap::new(), toplets: Vec::new(), top_scope: Vec::new(), stdlib_table, table_module, table_package };
         for func in &program.functions {
             let f = ix.add(g, Some(func), func.name.to_string(), 0);
             ix.root.insert(func.name.to_string(), f);
@@ -81,6 +83,13 @@ impl<'a> Index<'a> {
 
     pub(crate) fn is_stdlib_fn(&self, f: FnIx) -> bool {
         self.stdlib_table.get(self.fns[f].table).copied().unwrap_or(false)
+    }
+
+    pub(crate) fn reviewed_effects(&self, f: FnIx) -> Option<Vec<almide_ir::effect::Effect>> {
+        let info = &self.fns[f];
+        let func = info.func?;
+        let package = self.table_package.get(info.table)?;
+        almide_ir::native_review::covers(package, func).then(|| almide_ir::native_review::declared_effects(&func.attrs))
     }
 
     pub(crate) fn stdlib_module(&self, table: usize) -> Option<&str> {

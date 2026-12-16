@@ -230,7 +230,7 @@ impl<'a> BranchLifter<'a> {
             .filter(|v| !self.globals.contains(v))
             .collect();
         let names_type_param = |t: &Ty| matches!(t, Ty::TypeVar(_)) || t.any_child_recursive(&|c| matches!(c, Ty::TypeVar(_)));
-        if names_type_param(&ty) || params.iter().any(|&v| names_type_param(&self.vt.get(v).ty)) {
+        if names_type_param(&ty) || names_type_param(&value.ty) || params.iter().any(|&v| names_type_param(&self.vt.get(v).ty)) {
             return;
         }
 

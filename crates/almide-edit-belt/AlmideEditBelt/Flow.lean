@@ -17,6 +17,7 @@ inductive Ty where
   | pair   : Ty → Ty → Ty
   | named  : String → Ty
   | box    : String → Ty → Ty
+  | anon   : String → Ty → Ty
 deriving DecidableEq, Repr
 
 inductive Val where
@@ -34,6 +35,7 @@ inductive Val where
   | pair  : Val → Val → Val
   | named : String → Val
   | box   : String → Val → Val
+  | anon  : String → Val → Val
 
 def lowest (w : IntWidth) : Int := if signed w then -(2 : Int) ^ (bits w - 1) else 0
 
@@ -58,6 +60,7 @@ def Has : Ty → Val → Prop
   | .pair a b, .pair v w => Has a v ∧ Has b w
   | .named n, .named m => n = m
   | .box n τ, .box m v => n = m ∧ Has τ v
+  | .anon f τ, .anon g v => f = g ∧ Has τ v
   | _, _ => False
 
 def canon : Ty → Ty
@@ -69,6 +72,7 @@ def canon : Ty → Ty
   | .res τ ε => .res (canon τ) (canon ε)
   | .pair a b => .pair (canon a) (canon b)
   | .box n τ => .box n (canon τ)
+  | .anon f τ => .anon f (canon τ)
   | τ => τ
 
 def flows (src dst : Ty) : Bool := canon src = canon dst
@@ -83,7 +87,7 @@ theorem has_canon (τ : Ty) : ∀ v, Has (canon τ) v ↔ Has τ v := by
   | float w => intro v; cases v <;> cases w <;> simp [canon, Has, FloatWidth.stored]
   | opt _ ih | list _ ih | map _ ih => intro v; cases v <;> simp [canon, Has, ih]
   | res _ _ ih ih' | pair _ _ ih ih' => intro v; cases v <;> simp [canon, Has, ih, ih']
-  | box _ _ ih => intro v; cases v <;> simp [canon, Has, ih]
+  | box _ _ ih | anon _ _ ih => intro v; cases v <;> simp [canon, Has, ih]
   | _ => intro v; rfl
 
 theorem flows_sound {src dst : Ty} (h : flows src dst = true) {v : Val} (hv : Has src v) : Has dst v := by
@@ -104,6 +108,7 @@ theorem inhabited (τ : Ty) : ∃ v, Has τ v := by
   | pair _ _ ih ih' => obtain ⟨v, h⟩ := ih; obtain ⟨w, h'⟩ := ih'; exact ⟨.pair v w, h, h'⟩
   | named n => exact ⟨.named n, rfl⟩
   | box n _ ih => obtain ⟨v, h⟩ := ih; exact ⟨.box n v, rfl, h⟩
+  | anon f _ ih => obtain ⟨v, h⟩ := ih; exact ⟨.anon f v, rfl, h⟩
 
 theorem same_canon_of_subset (a : Ty) : ∀ b, (∀ v, Has a v → Has b v) → canon a = canon b := by
   induction a with
@@ -158,6 +163,14 @@ theorem same_canon_of_subset (a : Ty) : ∀ b, (∀ v, Has a v → Has b v) → 
     case box m σ =>
       obtain ⟨rfl, _⟩ := this
       simp only [canon, ih σ fun v hv => (h (.box _ v) ⟨rfl, hv⟩).2]
+  | anon n τ ih =>
+    intro b h
+    obtain ⟨v, hv⟩ := inhabited τ
+    have := h (.anon n v) ⟨rfl, hv⟩
+    cases b <;> simp only [Has] at this
+    case anon m σ =>
+      obtain ⟨rfl, _⟩ := this
+      simp only [canon, ih σ fun v hv => (h (.anon _ v) ⟨rfl, hv⟩).2]
 
 theorem refused_flow_has_a_bad_value {src dst : Ty} (h : flows src dst = false) : ∃ v, Has src v ∧ ¬ Has dst v := by
   apply Classical.byContradiction
@@ -178,20 +191,25 @@ inductive Expr where
   | nil     : Expr
   | append  : Expr → Expr → Expr
   | either  : Expr → Expr → Expr → Expr
+  | record  : String → Expr → Expr
 
 abbrev Ctx := Nat → Ty
 
 abbrev Store := Nat → Val
 
-def fits (Γ : Ctx) : Expr → Ty → Bool
+abbrev Decls := String → String
+
+def fits (D : Decls) (Γ : Ctx) : Expr → Ty → Bool
   | .slot i, τ => flows (Γ i) τ
   | .literal n, τ => literalFits n τ
-  | .some e, .opt τ => fits Γ e τ
-  | .ok e, .res τ _ => fits Γ e τ
-  | .pair a b, .pair τ σ => fits Γ a τ && fits Γ b σ
+  | .some e, .opt τ => fits D Γ e τ
+  | .ok e, .res τ _ => fits D Γ e τ
+  | .pair a b, .pair τ σ => fits D Γ a τ && fits D Γ b σ
   | .nil, .list _ => true
-  | .append xs x, .list τ => fits Γ xs (.list τ) && fits Γ x τ
-  | .either c a b, τ => fits Γ c .bool && fits Γ a τ && fits Γ b τ
+  | .append xs x, .list τ => fits D Γ xs (.list τ) && fits D Γ x τ
+  | .either c a b, τ => fits D Γ c .bool && fits D Γ a τ && fits D Γ b τ
+  | .record f e, .anon g τ => f = g && fits D Γ e τ
+  | .record f e, .box n τ => D n = f && fits D Γ e τ
   | _, _ => false
 
 def eval (m : Store) : Expr → Ty → Val
@@ -208,12 +226,14 @@ def eval (m : Store) : Expr → Ty → Val
     match eval m c .bool with
     | .bool true => eval m a τ
     | _ => eval m b τ
+  | .record _ e, .anon f τ => .anon f (eval m e τ)
+  | .record _ e, .box n τ => .box n (eval m e τ)
   | _, _ => .list []
 
 def Typed (Γ : Ctx) (m : Store) : Prop := ∀ i, Has (Γ i) (m i)
 
-theorem fits_sound {Γ : Ctx} {m : Store} (hm : Typed Γ m) (e : Expr) :
-    ∀ τ, fits Γ e τ = true → Has τ (eval m e τ) := by
+theorem fits_sound {D : Decls} {Γ : Ctx} {m : Store} (hm : Typed Γ m) (e : Expr) :
+    ∀ τ, fits D Γ e τ = true → Has τ (eval m e τ) := by
   induction e with
   | slot i => intro τ h; exact flows_sound h (hm i)
   | literal n => intro τ h; cases τ <;> simp_all [fits, literalFits, eval, Has]
@@ -221,6 +241,7 @@ theorem fits_sound {Γ : Ctx} {m : Store} (hm : Typed Γ m) (e : Expr) :
   | ok e ih => intro τ h; cases τ <;> simp_all [fits, eval, Has]
   | pair a b ih ih' => intro τ h; cases τ <;> simp_all [fits, eval, Has]
   | nil => intro τ h; cases τ <;> simp_all [fits, eval, Has]
+  | record f e ih => intro τ h; cases τ <;> simp_all [fits, eval, Has]
   | append xs x ih ih' =>
     intro τ h
     cases τ <;> simp only [fits, Bool.and_eq_true] at h <;> try contradiction
@@ -244,18 +265,26 @@ theorem fits_sound {Γ : Ctx} {m : Store} (hm : Typed Γ m) (e : Expr) :
     · exact iha _ h.1.2
     · exact ihb _ h.2
 
+theorem declared_and_anonymous_are_apart (n f : String) (τ σ : Ty) :
+    flows (.box n τ) (.anon f σ) = false ∧ flows (.anon f σ) (.box n τ) = false := by
+  simp [flows, canon]
+
+theorem a_record_literal_takes_either (D : Decls) (Γ : Ctx) (n : String) (e : Expr) (τ : Ty) :
+    fits D Γ (.record (D n) e) (.box n τ) = fits D Γ e τ ∧ fits D Γ (.record (D n) e) (.anon (D n) τ) = fits D Γ e τ := by
+  simp [fits]
+
 structure Assign where
   target : Nat
   source : Expr
 
-def accepted (Γ : Ctx) (p : List Assign) : Bool := p.all fun s => fits Γ s.source (Γ s.target)
+def accepted (D : Decls) (Γ : Ctx) (p : List Assign) : Bool := p.all fun s => fits D Γ s.source (Γ s.target)
 
 def step (Γ : Ctx) (m : Store) (s : Assign) : Store :=
   fun i => if i = s.target then eval m s.source (Γ s.target) else m i
 
 def run (Γ : Ctx) (m : Store) (p : List Assign) : Store := p.foldl (step Γ) m
 
-theorem accepted_program_keeps_every_type {Γ : Ctx} {p : List Assign} (h : accepted Γ p = true) :
+theorem accepted_program_keeps_every_type {D : Decls} {Γ : Ctx} {p : List Assign} (h : accepted D Γ p = true) :
     ∀ {m : Store}, Typed Γ m → Typed Γ (run Γ m p) := by
   induction p with
   | nil => intro m hm; exact hm

@@ -352,13 +352,17 @@ impl Scan<'_, '_> {
         n
     }
 
+    fn callee_effects(&self, f: FnIx, module: &str, func: &str) -> Vec<almide_ir::effect::Effect> {
+        self.ix.reviewed_effects(f).unwrap_or_else(|| module_to_effect(module, func))
+    }
+
     fn fn_ref(&mut self, name: &str) -> Option<NodeId> {
         if let Some(f) = self.ix.resolve(self.table, name) {
             self.sh.taken.insert(f);
             self.sh.calls.push((self.scope, f));
             let val = self.ix.fns[f].fn_val;
             let cats = match name.split_once('.') {
-                Some((m, func)) if self.ix.is_stdlib_fn(f) => module_to_effect(m, func).into_iter().fold(0, |a, c| a | bit(c)),
+                Some((m, func)) if self.ix.is_stdlib_fn(f) => self.callee_effects(f, m, func).into_iter().fold(0, |a, c| a | bit(c)),
                 _ => 0,
             };
             if cats == 0 {
@@ -428,7 +432,7 @@ impl Scan<'_, '_> {
                 if let Some((m, base)) = name.split_once('.').and_then(|(m, f)| almide_ir::mono_name::mono_instance_base(f).map(|b| (m, b))) {
                     if let Some(f) = self.ix.resolve(self.table, &format!("{m}.{base}")) {
                         if self.ix.is_stdlib_fn(f) {
-                            self.perform(module_to_effect(m, base), label.clone());
+                            self.perform(self.callee_effects(f, m, base), label.clone());
                         }
                         return self.user_call(f, vals, args, e);
                     }
@@ -473,14 +477,14 @@ impl Scan<'_, '_> {
                 }
                 if let Some(f) = self.ix.resolve(self.table, &format!("{module}.{func}")) {
                     if self.ix.is_stdlib_fn(f) {
-                        self.perform(module_to_effect(module, func), label);
+                        self.perform(self.callee_effects(f, module, func), label);
                     }
                     return self.user_call(f, vals, args, e);
                 }
                 let func = almide_ir::mono_name::mono_instance_base(func.as_str()).unwrap_or(func.as_str());
                 if let Some(f) = self.ix.resolve(self.table, &format!("{module}.{func}")) {
                     if self.ix.is_stdlib_fn(f) {
-                        self.perform(module_to_effect(module, func), label);
+                        self.perform(self.callee_effects(f, module, func), label);
                     }
                     return self.user_call(f, vals, args, e);
                 }

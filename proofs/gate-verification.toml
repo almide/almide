@@ -1852,6 +1852,14 @@ path = "scripts/ci-slice-prepare.sh"
 reason = "resolves the CI slice's touched-file list once per job (fetches ALMIDE_CI_BASE, writes ALMIDE_CI_TOUCHED); it judges nothing — the sliced gates do, and it exits 1 only when a slice could not see the change's own files"
 
 [[not_a_gate]]
+path = "scripts/sign-review-record.py"
+reason = "the signing step of .github/workflows/sign-sdk-review.yml: it prints a review record's [[signature]] row and judges nothing; whether a record matches and whether a signature verifies is the compiler's review gate (E127, E128), which the workflow runs before and after signing, and the script's --self-test pins its message to almide's review_signature test vector"
+
+[[not_a_gate]]
+path = "scripts/package-evidence.py"
+reason = "the measuring tool of ADR-0046 D4, D5: it writes a package's evidence record, re-measures one, and appends PMU provenance; it judges nothing in this repository's CI. Whether a record is accepted is the compiler's own check under --profile critical (src/package_evidence.rs, E100, tests/package_evidence_test.rs). CI runs only its --self-test, which pins its subject hash to almide's package_evidence test vector"
+
+[[not_a_gate]]
 path = "scripts/fetch-pinned.sh"
 reason = "the download step itself (security row 16): it fetches a manifest-listed URL and aborts on a digest mismatch; the verdict over the tree is scripts/check-action-pins.sh, whose --self-test runs this script's refusal (wrong digest, poisoned cache, unlisted URL) on every CI run"
 

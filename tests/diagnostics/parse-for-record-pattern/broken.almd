@@ -1,0 +1,6 @@
+type P = { a: Int, b: Int }
+
+fn main() -> Unit = {
+  let ps = [P { a: 1, b: 2 }]
+  for { a, b } in ps { println("${a + b}") }
+}

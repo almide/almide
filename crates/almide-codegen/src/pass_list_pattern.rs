@@ -96,10 +96,6 @@ pub(crate) fn rewrite_expr(expr: IrExpr, vt: &mut Cx<'_>) -> (IrExpr, bool) {
             let (b, c) = rewrite_expr(*body, vt); changed |= c;
             IrExprKind::Lambda { params, body: Box::new(b), lambda_id }
         }
-        IrExprKind::Call { target, args, type_args } => {
-            let args = args.into_iter().map(|a| { let (r, c) = rewrite_expr(a, vt); changed |= c; r }).collect();
-            IrExprKind::Call { target, args, type_args }
-        }
         IrExprKind::ForIn { var, var_tuple, iterable, body } => {
             let (it, c1) = rewrite_expr(*iterable, vt); changed |= c1;
             let body = rewrite_stmts(body, vt, &mut changed);

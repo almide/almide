@@ -276,10 +276,10 @@ pub fn render_program(ctx: &RenderContext, program: &IrProgram) -> String {
     {
         let ann = std::rc::Rc::make_mut(&mut ctx.ann);
         ann.runtime_owned_types = runtime_owned::spellings_for(program);
-        ann.named_records = collect_named_records(program);
-        ann.anon_records = collect_anon_records(program, &ann.named_records);
+        ann.anon_records = collect_anon_records(program);
         ann.anon_records_with_fn = declarations::take_anon_fn_keys();
         ann.record_field_counts = collect_record_field_counts(program);
+        ann.static_generics = declarations::keyed_by_a_parameter(program);
     }
 
     let mut parts = Vec::new();
@@ -326,7 +326,7 @@ fn render_anon_record_decls(ctx: &RenderContext, parts: &mut Vec<String>) {
                 .map(|i| format!("T{}", i)).collect();
             let impl_bounds = bare_generics.iter()
                 .map(|t| {
-                    let own = ctx.templates.render_with("generic_bound_minimal", None, &[], &[("name", t.as_str())])
+                    let own = declarations::render_generic_bound(ctx, "generic_bound_minimal", t.as_str())
                         .unwrap_or_else(|| format!("{}: Clone", t));
                     match own.split_once(':') {
                         Some((name, rest)) => format!("{}: AlmideRepr +{}", name.trim_end(), rest),

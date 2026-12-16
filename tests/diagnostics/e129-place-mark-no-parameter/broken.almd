@@ -1,0 +1,8 @@
+// E129: a place mark names the String parameter that carries the place.
+// `nope` is not a parameter of `size_of`.
+@extern(rs, "crate::host", "size_of")
+@category("FS.read")
+@fs_path(nope)
+fn size_of(path: String) -> Int
+
+fn main() -> Unit = println(int.to_string(size_of("a.txt")))

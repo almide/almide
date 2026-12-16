@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use almide_ir::*;
-use almide_ir::record_shape::RecordShapeIndex;
 use almide_lang::types::Ty;
 use super::RenderContext;
 use super::types::render_type;
@@ -14,8 +13,34 @@ fn render_type_decl_generics(ctx: &RenderContext, td: &IrTypeDecl) -> String {
     if generics.is_empty() {
         return String::new();
     }
-    let params = generics.iter().map(|g| g.name.to_string()).collect::<Vec<_>>().join(", ");
+    let bound = if ctx.ann.static_generics { ": 'static" } else { "" };
+    let params = generics.iter().map(|g| format!("{}{bound}", g.name)).collect::<Vec<_>>().join(", ");
     format!("<{}>", params)
+}
+
+pub(super) fn render_generic_bound(ctx: &RenderContext, template: &str, name: &str) -> Option<String> {
+    let bound = ctx.templates.render_with(template, None, &[], &[("name", name)])?;
+    Some(if ctx.ann.static_generics { format!("{bound} + 'static") } else { bound })
+}
+
+pub(super) fn keyed_by_a_parameter(program: &IrProgram) -> bool {
+    use almide_lang::types::TypeConstructorId::{Map, Set};
+    fn keyed(ty: &Ty, param: &str) -> bool {
+        matches!(ty, Ty::Applied(Map | Set, args) if args.first().is_some_and(|key| ty_mentions_param(key, param)))
+            || ty.children().iter().any(|child| keyed(child, param))
+    }
+    program.type_decls.iter().chain(program.modules.iter().flat_map(|m| m.type_decls.iter())).any(|td| {
+        let held: Vec<&Ty> = match &td.kind {
+            IrTypeDeclKind::Record { fields } => fields.iter().map(|f| &f.ty).collect(),
+            IrTypeDeclKind::Variant { cases, .. } => cases.iter().flat_map(|c| match &c.kind {
+                IrVariantKind::Unit => Vec::new(),
+                IrVariantKind::Tuple { fields } => fields.iter().collect(),
+                IrVariantKind::Record { fields } => fields.iter().map(|f| &f.ty).collect(),
+            }).collect(),
+            IrTypeDeclKind::Alias { target } => vec![target],
+        };
+        td.generics.iter().flatten().any(|g| held.iter().any(|ty| keyed(ty, g.name.as_str())))
+    })
 }
 
 fn render_type_decl_alias(ctx: &RenderContext, td: &IrTypeDecl, target: &Ty) -> Option<String> {
@@ -227,7 +252,7 @@ fn render_repr_impl(ctx: &RenderContext, td: &IrTypeDecl) -> Option<String> {
     let (impl_generics, target_args) = match td.generics.as_ref().filter(|g| !g.is_empty() && !phantom) {
         Some(generics) => {
             let impl_bounds = generics.iter().map(|g| {
-                let own = ctx.templates.render_with("generic_bound_minimal", None, &[], &[("name", g.name.as_str())])
+                let own = render_generic_bound(ctx, "generic_bound_minimal", g.name.as_str())
                     .unwrap_or_else(|| format!("{}: Clone", g.name));
                 match own.split_once(':') {
                     Some((name, rest)) => format!("{}: AlmideRepr +{}", name.trim_end(), rest),
@@ -426,10 +451,6 @@ fn render_repr_variant_arm(ctx: &RenderContext, type_name: &str, v: &IrVariantDe
     }
 }
 
-pub(crate) fn collect_named_records(program: &IrProgram) -> RecordShapeIndex {
-    RecordShapeIndex::build(program, super::runtime_owned::decl_rust_name)
-}
-
 /// Map each named record type to its total field count so destructure
 /// patterns can decide whether they need a trailing `..`.
 pub fn collect_record_field_counts(program: &IrProgram) -> HashMap<String, usize> {
@@ -455,7 +476,7 @@ pub fn take_anon_fn_keys() -> HashSet<Vec<String>> {
     ANON_FN_KEYS.with(|s| s.borrow().clone())
 }
 
-pub fn collect_anon_records(program: &IrProgram, named: &RecordShapeIndex) -> HashMap<Vec<String>, String> {
+pub fn collect_anon_records(program: &IrProgram) -> HashMap<Vec<String>, String> {
     ANON_FN_KEYS.with(|s| s.borrow_mut().clear());
     let all_decls: Vec<IrTypeDecl> = program.type_decls.iter()
         .chain(program.modules.iter().flat_map(|m| m.type_decls.iter()))
@@ -465,12 +486,12 @@ pub fn collect_anon_records(program: &IrProgram, named: &RecordShapeIndex) -> Ha
     let mut seen: HashSet<Vec<String>> = HashSet::new();
 
     for td in program.type_decls.iter().chain(program.modules.iter().flat_map(|m| m.type_decls.iter())) {
-        collect_anon_from_type_decl(td, named, &mut seen);
+        collect_anon_from_type_decl(td, &mut seen);
     }
 
-    collect_anon_from_fns_and_lets(&program.functions, &program.top_lets, named, &mut seen);
+    collect_anon_from_fns_and_lets(&program.functions, &program.top_lets, &mut seen);
     for module in &program.modules {
-        collect_anon_from_fns_and_lets(&module.functions, &module.top_lets, named, &mut seen);
+        collect_anon_from_fns_and_lets(&module.functions, &module.top_lets, &mut seen);
     }
 
     let mut map = HashMap::new();
@@ -481,124 +502,124 @@ pub fn collect_anon_records(program: &IrProgram, named: &RecordShapeIndex) -> Ha
     map
 }
 
-fn collect_anon_from_fns_and_lets(functions: &[IrFunction], top_lets: &[IrTopLet], named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_fns_and_lets(functions: &[IrFunction], top_lets: &[IrTopLet], seen: &mut HashSet<Vec<String>>) {
     for func in functions {
-        for p in &func.params { collect_anon_from_ty(&p.ty, named, seen); }
-        collect_anon_from_ty(&func.ret_ty, named, seen);
-        collect_anon_from_expr(&func.body, named, seen);
+        for p in &func.params { collect_anon_from_ty(&p.ty, seen); }
+        collect_anon_from_ty(&func.ret_ty, seen);
+        collect_anon_from_expr(&func.body, seen);
     }
     for tl in top_lets {
-        collect_anon_from_ty(&tl.ty, named, seen);
-        collect_anon_from_expr(&tl.value, named, seen);
+        collect_anon_from_ty(&tl.ty, seen);
+        collect_anon_from_expr(&tl.value, seen);
     }
 }
 
-fn collect_anon_from_type_decl(td: &IrTypeDecl, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_type_decl(td: &IrTypeDecl, seen: &mut HashSet<Vec<String>>) {
     match &td.kind {
         IrTypeDeclKind::Record { fields } => {
-            for f in fields { collect_anon_from_ty(&f.ty, named, seen); }
+            for f in fields { collect_anon_from_ty(&f.ty, seen); }
         }
         IrTypeDeclKind::Variant { cases, .. } => {
-            for c in cases { collect_anon_from_variant_case(&c.kind, named, seen); }
+            for c in cases { collect_anon_from_variant_case(&c.kind, seen); }
         }
         _ => {}
     }
 }
 
-fn collect_anon_from_variant_case(kind: &IrVariantKind, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_variant_case(kind: &IrVariantKind, seen: &mut HashSet<Vec<String>>) {
     match kind {
         IrVariantKind::Unit => {}
         IrVariantKind::Tuple { fields } => {
-            for t in fields { collect_anon_from_ty(t, named, seen); }
+            for t in fields { collect_anon_from_ty(t, seen); }
         }
         IrVariantKind::Record { fields } => {
-            for f in fields { collect_anon_from_ty(&f.ty, named, seen); }
+            for f in fields { collect_anon_from_ty(&f.ty, seen); }
         }
     }
 }
 
-fn collect_anon_from_expr_control(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_expr_control(expr: &IrExpr, seen: &mut HashSet<Vec<String>>) {
     match &expr.kind {
-        IrExprKind::Block { .. } => collect_anon_from_block(expr, named, seen),
+        IrExprKind::Block { .. } => collect_anon_from_block(expr, seen),
         IrExprKind::If { cond, then, else_ } => {
-            collect_anon_from_expr(cond, named, seen);
-            collect_anon_from_expr(then, named, seen);
-            collect_anon_from_expr(else_, named, seen);
+            collect_anon_from_expr(cond, seen);
+            collect_anon_from_expr(then, seen);
+            collect_anon_from_expr(else_, seen);
         }
-        IrExprKind::Match { .. } => collect_anon_from_match(expr, named, seen),
-        IrExprKind::Call { .. } => collect_anon_from_call(expr, named, seen),
-        IrExprKind::ForIn { iterable, body, .. } => collect_anon_from_loop_body(iterable, body, named, seen),
-        IrExprKind::While { cond, body } => collect_anon_from_loop_body(cond, body, named, seen),
-        IrExprKind::Lambda { body, .. } => collect_anon_from_expr(body, named, seen),
+        IrExprKind::Match { .. } => collect_anon_from_match(expr, seen),
+        IrExprKind::Call { .. } => collect_anon_from_call(expr, seen),
+        IrExprKind::ForIn { iterable, body, .. } => collect_anon_from_loop_body(iterable, body, seen),
+        IrExprKind::While { cond, body } => collect_anon_from_loop_body(cond, body, seen),
+        IrExprKind::Lambda { body, .. } => collect_anon_from_expr(body, seen),
         _ => {}
     }
 }
 
-fn collect_anon_from_expr_data(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_expr_data(expr: &IrExpr, seen: &mut HashSet<Vec<String>>) {
     match &expr.kind {
         IrExprKind::BinOp { left, right, .. } => {
-            collect_anon_from_expr(left, named, seen);
-            collect_anon_from_expr(right, named, seen);
+            collect_anon_from_expr(left, seen);
+            collect_anon_from_expr(right, seen);
         }
-        IrExprKind::UnOp { operand, .. } => collect_anon_from_expr(operand, named, seen),
+        IrExprKind::UnOp { operand, .. } => collect_anon_from_expr(operand, seen),
         IrExprKind::List { elements } | IrExprKind::Tuple { elements }
         | IrExprKind::RustMacro { args: elements, .. } => {
-            for e in elements { collect_anon_from_expr(e, named, seen); }
+            for e in elements { collect_anon_from_expr(e, seen); }
         }
         IrExprKind::Record { fields, .. } | IrExprKind::SpreadRecord { fields, .. } => {
-            for (_, v) in fields { collect_anon_from_expr(v, named, seen); }
+            for (_, v) in fields { collect_anon_from_expr(v, seen); }
         }
         IrExprKind::Member { object, .. } | IrExprKind::TupleIndex { object, .. } => {
-            collect_anon_from_expr(object, named, seen);
+            collect_anon_from_expr(object, seen);
         }
         IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr }
         | IrExprKind::OptionSome { expr } | IrExprKind::Try { expr }
         | IrExprKind::Unwrap { expr } | IrExprKind::ToOption { expr }
         | IrExprKind::OptionalChain { expr, .. } => {
-            collect_anon_from_expr(expr, named, seen);
+            collect_anon_from_expr(expr, seen);
         }
         IrExprKind::UnwrapOr { expr, fallback } => {
-            collect_anon_from_expr(expr, named, seen);
-            collect_anon_from_expr(fallback, named, seen);
+            collect_anon_from_expr(expr, seen);
+            collect_anon_from_expr(fallback, seen);
         }
         IrExprKind::StringInterp { parts } => {
             for p in parts {
-                if let IrStringPart::Expr { expr } = p { collect_anon_from_expr(expr, named, seen); }
+                if let IrStringPart::Expr { expr } = p { collect_anon_from_expr(expr, seen); }
             }
         }
         IrExprKind::Clone { expr } | IrExprKind::Deref { expr }
         | IrExprKind::Borrow { expr, .. } | IrExprKind::BoxNew { expr }
         | IrExprKind::ToVec { expr } => {
-            collect_anon_from_expr(expr, named, seen);
+            collect_anon_from_expr(expr, seen);
         }
         _ => {}
     }
 }
 
-fn collect_anon_from_expr(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
-    collect_anon_from_ty(&expr.ty, named, seen);
-    collect_anon_from_expr_control(expr, named, seen);
-    collect_anon_from_expr_data(expr, named, seen);
+fn collect_anon_from_expr(expr: &IrExpr, seen: &mut HashSet<Vec<String>>) {
+    collect_anon_from_ty(&expr.ty, seen);
+    collect_anon_from_expr_control(expr, seen);
+    collect_anon_from_expr_data(expr, seen);
 }
 
-fn collect_anon_from_block(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_block(expr: &IrExpr, seen: &mut HashSet<Vec<String>>) {
     let IrExprKind::Block { stmts, expr: e } = &expr.kind else { unreachable!() };
-    for s in stmts { collect_anon_from_stmt(s, named, seen); }
-    if let Some(e) = e { collect_anon_from_expr(e, named, seen); }
+    for s in stmts { collect_anon_from_stmt(s, seen); }
+    if let Some(e) = e { collect_anon_from_expr(e, seen); }
 }
 
-fn collect_anon_from_match(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_match(expr: &IrExpr, seen: &mut HashSet<Vec<String>>) {
     let IrExprKind::Match { subject, arms } = &expr.kind else { unreachable!() };
-    collect_anon_from_expr(subject, named, seen);
-    for arm in arms { collect_anon_from_expr(&arm.body, named, seen); }
+    collect_anon_from_expr(subject, seen);
+    for arm in arms { collect_anon_from_expr(&arm.body, seen); }
 }
 
-fn collect_anon_from_call(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_call(expr: &IrExpr, seen: &mut HashSet<Vec<String>>) {
     let IrExprKind::Call { args, target, .. } = &expr.kind else { unreachable!() };
     if let CallTarget::Method { object, .. } | CallTarget::Computed { callee: object } = target {
-        collect_anon_from_expr(object, named, seen);
+        collect_anon_from_expr(object, seen);
     }
-    for a in args { collect_anon_from_expr(a, named, seen); }
+    for a in args { collect_anon_from_expr(a, seen); }
 }
 
 include!("declarations_types.rs");

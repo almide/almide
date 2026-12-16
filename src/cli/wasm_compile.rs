@@ -584,6 +584,9 @@ pub(crate) fn compile_to_wasm_bytes_surfaced(file: &str, allow_unverified: bool,
     let serves_export = check_wasm_availability(&ir_program, &package, embedded_leg, &serve_shape)?;
     t.lap("availability");
     let serve_export = library_ok && serves_export;
+    if serve_export && almide::serve_export::port_effect_is_dropped(&program) {
+        err(almide::serve_export::PORT_NOT_EVALUATED);
+    }
 
     let inputs = almide::wasm_route::RouteInputs::of_ir(&ir_program);
     let surface = crate::cli::js_host::HostSurface::of(&ir_program);

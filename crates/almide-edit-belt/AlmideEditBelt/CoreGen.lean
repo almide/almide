@@ -1,0 +1,519 @@
+import AlmideEditBelt.CoreText
+
+namespace AlmideCore
+
+structure Gen where
+  seed : Nat
+  slips : Nat
+  mark : String := "-"
+  again : Nat := 0
+
+abbrev G := StateM Gen
+
+def below (n : Nat) : G Nat := do
+  let g ← get
+  let next := (g.seed * 6364136223846793005 + 1442695040888963407) % 18446744073709551616
+  set { g with seed := next }
+  return (next / 4294967296) % (max n 1)
+
+def pick [Inhabited α] (xs : List α) : G α := do return xs.getD (← below xs.length) default
+
+def slip (mark : String) (chance : Nat) : G Bool := do
+  if (← get).slips = 0 then return false
+  if (← below chance) = 0 then
+    modify fun g => { g with slips := g.slips - 1, mark := mark }
+    return true
+  return false
+
+partial def Ty.formed (ds : List Decl) (S : Scope) : Ty → Bool
+  | .opt t | .res t | .list t => t.formed ds S
+  | .pair a b | .fn a b => a.formed ds S && b.formed ds S
+  | .dict k v => k.keyOk ds S && k.formed ds S && v.formed ds S
+  | .data k a b =>
+    a.formed ds S && b.formed ds S && ((ds[k]?.map (·.cases)).getD []).all (·.all fun t => match t with
+      | .data j _ _ | .list (.data j _ _) | .opt (.data j _ _) => j = k || (t.sub (args a b)).formed ds S
+      | t => (t.sub (args a b)).formed ds S)
+  | _ => true
+
+def dataOf (ds : List Decl) (S : Scope) (k : Nat) (a b : Ty) : Ty :=
+  let t : Ty := match (ds[k]?.map (·.vars)).getD 0 with
+    | 0 => .data k .unit .unit
+    | 1 => .data k a .unit
+    | _ => .data k a b
+  if t.formed ds S then t else match (ds[k]?.map (·.vars)).getD 0 with
+    | 1 => .data k .int .unit
+    | _ => .data k .int .int
+
+structure Env where
+  world : World
+  sigs : List Fn := []
+  scope : Scope := {}
+  vars : Nat := 0
+  again : List (Nat × Nat × Bool) := []
+
+partial def genTy (E : Env) (n : Nat) : G Ty := do
+  let base ← pick [.int, .int, .bool, .str]
+  if E.vars > 0 ∧ (← below 3) = 0 then return .tv (← below E.vars)
+  if n = 0 then return base
+  let ds := E.world.decls
+  match ← below 13 with
+  | 0 => return .opt (← genTy E (n - 1))
+  | 1 => return .res (← genTy E (n - 1))
+  | 2 => return .pair (← genTy E (n - 1)) (← genTy E (n - 1))
+  | 3 | 4 => return .list (← genTy E (n - 1))
+  | 5 | 6 | 7 =>
+    if ds.length = 0 then genTy E 0 else return dataOf ds E.scope (← below ds.length) (← genTy E (n - 1)) (← genTy E (n - 1))
+  | 8 | 9 =>
+    let k ← genTy E (n - 1)
+    return .dict (if k.keyOk ds E.scope then k else .int) (← genTy E (n - 1))
+  | _ => genTy E 0
+
+partial def genAnyTy (E : Env) (n : Nat) : G Ty := do
+  let fnTy : G Ty := do return .fn (← genTy E 1) (← genTy E 1)
+  match ← below 11 with
+  | 0 | 1 => fnTy
+  | 2 => do return .list (← fnTy)
+  | 3 =>
+    match ← below 5 with
+    | 0 => return .opt (← fnTy)
+    | 1 => return .pair (← fnTy) (← genTy E 0)
+    | 2 => return .dict (← pick [.int, .str]) (← fnTy)
+    | 3 =>
+      let ds := E.world.decls
+      if ds.length = 0 then fnTy else return dataOf ds E.scope (← below ds.length) (← fnTy) (← genTy E 0)
+    | _ => return .fn (← genTy E 0) (← fnTy)
+  | _ => genTy E n
+
+def genDecl (ds : List Decl) : G Decl := do
+  let k := ds.length
+  let vars ← pick [0, 0, 1, 1, 2]
+  let E : Env := { world := ⟨ds, []⟩, scope := anyVar, vars := vars }
+  let me : Ty := .data k (if vars > 0 then .tv 0 else .unit) (if vars > 1 then .tv 1 else .unit)
+  let fieldsOf (least most : Nat) (self : Bool) : G (List Ty) := do
+    let n := least + (← below (most - least + 1))
+    (List.range n).mapM fun _ => do
+      if self ∧ (← below 3) = 0 then return ← pick [me, .list me, .opt me]
+      else genTy E 1
+  let own := (List.range vars).map Ty.tv
+  let record ← below 2
+  let cases : List (List Ty) ← if record = 0 then do pure [own ++ (← fieldsOf (1 - vars) 2 false)]
+    else do
+      let first ← fieldsOf 0 1 false
+      let rest ← (List.range (← below 2)).mapM fun _ => fieldsOf 0 2 true
+      let last ← if (← below 2) = 0 then pure [me] else fieldsOf 0 1 true
+      pure (first :: rest ++ [own ++ last])
+  let d : Decl := ⟨record = 0, vars, true, cases⟩
+  return { d with key := World.keyed ⟨ds ++ [d], []⟩ k d }
+
+def genInt : G Int := pick [0, 1, 2, 3, 7, -1, -2, 10, maxInt, minInt + 1]
+
+def genStr : G String := pick ["", "a", "b", "ab"]
+
+def slotsOf (Γ : Ctx) (keep : Slot → Bool) : List Nat :=
+  (List.range Γ.length).filter fun i => (Γ[i]?.map keep).getD false
+
+def packed : List Expr → Expr
+  | [] => .unit
+  | [e] => e
+  | e :: es => .pair e (packed es)
+
+partial def genLeaf (W : World) (Γ : Ctx) (t : Ty) : G Expr := do
+  let vars := slotsOf Γ (·.ty = t)
+  if vars ≠ [] ∧ (← below 4) ≠ 0 then return .var (← pick vars)
+  match t with
+  | .unit => return .unit
+  | .int => return .int (← genInt)
+  | .bool => return .bool ((← below 2) = 0)
+  | .str => return .str (← genStr)
+  | .opt s => if (← below 2) = 0 then return .none s else return .some (← genLeaf W Γ s)
+  | .res s =>
+    if (← below 2) = 0 then return .err s (.str (← genStr)) else return .ok (← genLeaf W Γ s)
+  | .pair a b => return .pair (← genLeaf W Γ a) (← genLeaf W Γ b)
+  | .list s =>
+    let items ← (List.range (← below 4)).mapM fun _ => genLeaf W Γ s
+    return items.foldr .cons (.nil s)
+  | .data k a b =>
+    let tys := (((W.decls[k]?.bind (·.cases[0]?))).getD []).map (·.sub (args a b))
+    return .data k 0 a b (packed (← tys.mapM (genLeaf W Γ)))
+  | .fn a b => return .lam a (← genLeaf W (⟨.fixed, a⟩ :: captured Γ) b)
+  | .dict a b =>
+    let items ← (List.range (← below 4)).mapM fun _ => do return .pair (← genLeaf W Γ a) (← genLeaf W Γ b)
+    return .un .build (items.foldr .cons (.nil (.pair a b)))
+  | .tv _ => if vars = [] then return .unit else return .var (← pick vars)
+
+def packedPat : List Pat → Pat
+  | [] => .wild
+  | [p] => p
+  | p :: ps => .pair p (packedPat ps)
+
+partial def genPat (ds : List Decl) (n : Nat) (t : Ty) : G Pat := do
+  if n = 0 then return ← pick [.wild, .bind]
+  if (← below 4) = 0 then return ← pick [.wild, .bind]
+  match t with
+  | .int => return .int (← pick [0, 1, 2, 3, 7])
+  | .bool => return .bool ((← below 2) = 0)
+  | .str => return .str (← genStr)
+  | .opt s => if (← below 2) = 0 then return .none else return .some (← genPat ds (n - 1) s)
+  | .res s =>
+    if (← below 2) = 0 then return .err (← genPat ds (n - 1) .str) else return .ok (← genPat ds (n - 1) s)
+  | .pair a b => return .pair (← genPat ds (n - 1) a) (← genPat ds (n - 1) b)
+  | .list s =>
+    let items ← (List.range (← below 3)).mapM fun _ => genPat ds (n - 1) s
+    let last ← if items.isEmpty then pure .nil else pick [.nil, .wild, .bind]
+    return items.foldr .cons last
+  | .data k a b =>
+    let cases := (ds[k]?.map (·.cases)).getD []
+    let c ← below cases.length
+    return .ctor k c (packedPat (← ((cases.getD c []).map (·.sub (args a b))).mapM (genPat ds (n - 1))))
+  | _ => pick [.wild, .bind]
+
+partial def named (ds : List Decl) (p : Pat) : G Pat := do
+  match p with
+  | .wild => pick [.wild, .bind, .bind]
+  | .some p => return .some (← named ds p)
+  | .ok p => return .ok (← named ds p)
+  | .err p => return .err (← named ds p)
+  | .pair p q => return .pair (← named ds p) (← named ds q)
+  | .cons p q => return .cons (← named ds p) (← named ds q)
+  | .ctor k c p =>
+    let n := ((ds[k]?.bind (·.cases[c]?)).map (·.length)).getD 0
+    return .ctor k c (packedPat (← (p.split n).mapM (named ds)))
+  | p => return p
+
+def genPats (E : Env) (s : Ty) : G (List Pat) := do
+  let W := E.world
+  let ds := W.decls
+  let from' ← if ← slip "pattern-of-another-type" 6 then genTy E 1 else pure s
+  let first ← (List.range (← below 3)).mapM fun _ => genPat ds 2 from'
+  let last ← if (← below 3) = 0 then pure [← pick [.wild, .bind]]
+    else
+      let shapes := refine W .wild s
+      let shapes ← if (← below 4) = 0 then pure (shapes.flatMap fun p => refine W p s) else pure shapes
+      shapes.mapM (named ds)
+  let all := first ++ last
+  let all ← if ← slip "missing-arm" 4 then pure (all.eraseIdx (← below all.length)) else pure all
+  if ← slip "dead-arm" 4 then return all
+  return all.foldl (fun kept p => if dead W kept p s then kept else kept ++ [p]) []
+
+def solve : Ty → Ty → Nat → Option Ty
+  | .tv i, t, j => if i = j then some t else none
+  | .opt a, .opt b, j | .res a, .res b, j | .list a, .list b, j => solve a b j
+  | .pair a b, .pair c d, j | .fn a b, .fn c d, j | .dict a b, .dict c d, j => (solve a c j).or (solve b d j)
+  | .data _ a b, .data _ c d, j => (solve a c j).or (solve b d j)
+  | _, _, _ => none
+
+def holds (E : Env) (g : Fn) (i : Nat) (t : Ty) : Bool :=
+  (!g.eq.getD i false || t.eqOk E.scope) && (!g.key.getD i false || t.keyOk E.world.decls E.scope)
+
+partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
+  let W := E.world
+  let ds := W.decls
+  let sigs := E.sigs
+  let D := ds.length
+  let sub := genExpr E (n - 1)
+  let mine := E.again.filter fun (f, _, _) => (sigs[f]?.map fun g => decide (g.ret = t)).getD false
+  if mine ≠ [] ∧ (← get).again > 0 ∧ (← below 4) = 0 then
+    modify fun g => { g with again := g.again - 1 }
+    let (f, level, minus) ← pick mine
+    let i := Γ.length - 1 - level
+    let g := sigs.getD f default
+    let rest ← (g.params.drop 1).mapM (genExpr E (n - 1) Γ)
+    let first : Expr := if minus then .op .sub (.var i) (.int 1) else .var i
+    return .call f ((List.range g.vars).map .tv) (packed (first :: rest))
+  if n = 0 then return ← genLeaf W Γ t
+  let t ← if ← slip "value-of-another-type" 25 then genTy E 1 else pure t
+  let cells := slotsOf Γ (·.mode = .cell)
+  let target : G (Option Nat) := do
+    let cells ← if ← slip "assign-to-let" 3 then pure (List.range Γ.length) else pure cells
+    if cells = [] then return none else return some (← pick cells)
+  let tyAt (i : Nat) : Ty := (Γ[i]?.map (·.ty)).getD .int
+  let lambda (a b : Ty) : G Expr := do
+    return .lam a (← genExpr { E with scope := { E.scope with ret := none } } (n - 1) (⟨.fixed, a⟩ :: captured Γ) b)
+  match ← below 27 with
+  | 0 | 1 | 2 | 3 =>
+    let s ← genAnyTy E 2
+    let ann := if (← below 3) = 0 then none else some s
+    let e ← sub Γ s
+    let mu := (← below 2) = 0
+    return .letE mu ann e (← sub (⟨if mu then .cell else .fixed, s⟩ :: Γ) t)
+  | 4 | 5 | 6 =>
+    match ← target with
+    | some i =>
+      match tyAt i with
+      | .dict a b =>
+        if (← below 2) = 0 then
+          let write := .op .put (.var i) (.pair (← genExpr E 0 Γ a) (← genExpr E 0 Γ b))
+          return .assign i write (← sub Γ t)
+        return .assign i (← sub Γ (tyAt i)) (← sub Γ t)
+      | _ => return .assign i (← sub Γ (tyAt i)) (← sub Γ t)
+    | none => return .ite (← sub Γ .bool) (← sub Γ t) (← sub Γ t)
+  | 7 | 8 =>
+    match ← target with
+    | some i =>
+      let a ← genTy E 1
+      return .each (← sub Γ (.list a)) i (← sub (⟨.fixed, a⟩ :: Γ) (tyAt i)) (← sub Γ t)
+    | none => genLeaf W Γ t
+  | 9 | 10 | 11 | 12 =>
+    let vars := slotsOf Γ fun _ => true
+    let i ← pick vars
+    let (s, e) ← match Γ[i]?, (← below 2) with
+      | some s, 0 => pure (s.ty, Expr.var i)
+      | _, _ => do let s ← genTy E 2; pure (s, ← sub Γ s)
+    let mut arms : List (Pat × Expr) := []
+    for p in ← genPats E s do
+      let bs := (patTy W p s).getD (List.replicate p.binders .int)
+      arms := arms ++ [(p, ← sub (fixed bs ++ Γ) t)]
+    return .matchE e (arms.foldr (fun (p, e) rest => .cons p e rest) .nil)
+  | 13 => return .ite (← sub Γ .bool) (← sub Γ t) (← sub Γ t)
+  | 14 =>
+    let s ← genTy E 1
+    if (← below 2) = 0 then return .fst (← sub Γ (.pair t s))
+    else return .snd (← sub Γ (.pair s t))
+  | 15 => return .orElse (← sub Γ (if (← below 2) = 0 then .opt t else .res t)) (← sub Γ t)
+  | 16 =>
+    let slipped ← match E.scope.ret with
+      | some (.res _) => pure true
+      | some _ => slip "propagate-outside-result" 3
+      | none => pure false
+    if slipped then return .prop (← sub Γ (.res t)) else genLeaf W Γ t
+  | 17 | 18 =>
+    let bare := E.again.map (·.1)
+    let calls := (List.range sigs.length).filter fun i =>
+      !bare.contains i && (sigs[i]?.map fun s => decide (s.ret.sub (fun j => (solve s.ret t j).getD (.tv j)) = t) ||
+        decide (s.ret = t)).getD false
+    if calls = [] then genLeaf W Γ t
+    else
+      let f ← pick calls
+      let g := sigs.getD f default
+      let ts ← (List.range g.vars).mapM fun j => do
+        match solve g.ret t j with
+        | some u => pure u
+        | none =>
+          let bound := g.eq.getD j false || g.key.getD j false
+          if ← (if bound then slip "type-argument-without-its-bound" 2 else pure false) then
+            pick [.fn .int .int, .dict .int .int, .list (.fn .int .int)]
+          else
+            let u ← genAnyTy E 1
+            pure (if holds E g j u then u else .int)
+      if (List.range g.vars).any (fun j => (solve g.ret t j).isSome && !holds E g j (ts.getD j .int)) then genLeaf W Γ t
+      else if g.params.any fun p => !((p.sub (inst ts)).formed ds E.scope) then genLeaf W Γ t
+      else return .call f ts (packed (← g.params.mapM fun p => sub Γ (p.sub (inst ts))))
+  | 19 | 20 =>
+    let here := slotsOf Γ fun s => match s.ty with
+      | .fn _ b => decide (b = t)
+      | _ => false
+    if here ≠ [] then
+      let i ← pick here
+      let a := match tyAt i with
+        | .fn a _ => a
+        | _ => .int
+      return .app (.var i) (← sub Γ a)
+    else
+      let a ← genTy E 1
+      return .app (← sub Γ (.fn a t)) (← sub Γ a)
+  | 21 =>
+    let pairs ← (List.range D).mapM fun k => do
+      let other ← genTy E 0
+      return (k, if (← below 2) = 0 then (t, other) else (other, t))
+    let owners := pairs.filterMap fun (k, a, b) =>
+      match dataOf ds E.scope k a b with
+      | .data k a b => if ((W.recordTys k a b).map (·.contains t)).getD false then some (k, a, b) else none
+      | _ => none
+    if owners = [] then genLeaf W Γ t
+    else
+      let (k, a, b) ← pick owners
+      let ts := (W.recordTys k a b).getD []
+      let i ← pick ((List.range ts.length).filter fun i => ts[i]? = some t)
+      return .field (← sub Γ (.data k a b)) i ts.length
+  | _ =>
+    match t with
+    | .unit => return .unit
+    | .int =>
+      if (← below 5) = 0 then return .len (← sub Γ (.list (← genAnyTy E 1)))
+      if (← below 5) = 0 then
+        if ← slip "key-without-equality" 2 then
+          let bad ← pick [.fn .int .int, .dict .int .int, .pair .int (.dict .int .int), dataOf ds E.scope 0 (.dict .int .int) .int]
+          let bad := if bad.keyOk ds E.scope then .dict .int .int else bad
+          return .un .size (.un .build (.cons (.pair (← genLeaf W Γ bad) (.int 1)) (.nil (.pair bad .int))))
+        return .un .size (← sub Γ (.dict (← pick [.int, .str, .bool]) (← genAnyTy E 1)))
+      return .op (← pick [.add, .sub, .mul, .add, .sub, .div]) (← sub Γ .int) (← sub Γ .int)
+    | .str => return .op .cat (← sub Γ .str) (← sub Γ .str)
+    | .bool =>
+      match ← below 6 with
+      | 5 =>
+        let k ← genTy E 1
+        let k := if k.keyOk ds E.scope then k else .str
+        return .op .has (← sub Γ (.dict k (← genTy E 0))) (← sub Γ k)
+      | 0 => return .and (← sub Γ .bool) (← sub Γ .bool)
+      | 1 => return .or (← sub Γ .bool) (← sub Γ .bool)
+      | 2 => return .op .lt (← sub Γ .int) (← sub Γ .int)
+      | _ =>
+        let s ← if ← slip "compare-functions" 3 then do
+            let box := dataOf ds E.scope 0 (.fn .int .int) .int
+            pure (if (← below 2) = 0 ∧ D > 0 ∧ !box.eqOk E.scope then box else .fn .int .int)
+          else genTy E 2
+        let s := if s.eqOk E.scope || (← get).mark = "compare-functions" then s else .int
+        return .op (← pick [.eq, .ne]) (← sub Γ s) (← sub Γ s)
+    | .opt s =>
+      if (← below 3) = 0 then
+        let k ← genTy E 1
+        let k := if k.keyOk ds E.scope then k else .int
+        return .op .look (← sub Γ (.dict k s)) (← sub Γ k)
+      if (← below 2) = 0 then return .get (← sub Γ (.list s)) (← sub Γ .int)
+      return .some (← sub Γ s)
+    | .res s => return .ok (← sub Γ s)
+    | .pair a b => return .pair (← sub Γ a) (← sub Γ b)
+    | .list s =>
+      match ← below 8 with
+      | 6 =>
+        match s with
+        | .pair a b => if a.keyOk ds E.scope then return .un .entries (← sub Γ (.dict a b)) else return .un .vals (← sub Γ (.dict .int s))
+        | _ => return .un .vals (← sub Γ (.dict (← pick [.int, .str]) s))
+      | 7 =>
+        if s.keyOk ds E.scope then return .un .keys (← sub Γ (.dict s (← genTy E 0)))
+        else return .un .vals (← sub Γ (.dict .int s))
+      | 0 | 1 =>
+        let a ← genTy E 1
+        return .map (← sub Γ (.list a)) (← if (← below 3) = 0 then sub Γ (.fn a s) else lambda a s)
+      | 2 =>
+        return .filter (← sub Γ t) (← if (← below 3) = 0 then sub Γ (.fn s .bool) else lambda s .bool)
+      | 3 => return .op .cat (← sub Γ t) (← sub Γ t)
+      | _ => return .cons (← sub Γ s) (← sub Γ t)
+    | .tv _ => genLeaf W Γ t
+    | .dict a b =>
+      if !a.keyOk ds E.scope then return ← genLeaf W Γ t
+      match ← below 7 with
+      | 0 | 1 => return .op .put (← sub Γ t) (.pair (← sub Γ a) (← sub Γ b))
+      | 2 => return .op .drop (← sub Γ t) (← sub Γ a)
+      | 3 =>
+        let c ← genTy E 1
+        return .mapVals (← sub Γ (.dict a c)) (← if (← below 3) = 0 then sub Γ (.fn c b) else lambda c b)
+      | 4 => return .sift (← sub Γ t) (← lambda (.pair a b) .bool)
+      | 5 => return .un .build (← sub Γ (.list (.pair a b)))
+      | _ =>
+        let items ← (List.range (← below 4)).mapM fun _ => do return .pair (← sub Γ a) (← sub Γ b)
+        return .un .build (items.foldr .cons (.nil (.pair a b)))
+    | .data k a b =>
+      match W.recordTys k a b with
+      | some ts =>
+        if (← below 2) = 0 then
+          let i ← below ts.length
+          return .update (← sub Γ t) i ts.length (← sub Γ (ts.getD i .int))
+        return .data k 0 a b (packed (← ts.mapM (sub Γ)))
+      | none =>
+        let cases := (ds[k]?.map (·.cases)).getD []
+        let c ← below cases.length
+        return .data k c a b (packed (← ((cases.getD c []).map (·.sub (args a b))).mapM (sub Γ)))
+    | .fn a b => lambda a b
+
+def World.least (W : World) : World :=
+  let ok (fns : List Fn) : Bool := fns.all (fnOk { W with fns := fns })
+  let drops := W.fns.zipIdx.flatMap fun (g, f) => (List.range g.vars).flatMap fun i => [(f, i, true), (f, i, false)]
+  let drop (fns : List Fn) (f i : Nat) (equality : Bool) : List Fn :=
+    let g := fns.getD f default
+    let next := fns.set f (if equality then { g with eq := g.eq.set i false } else { g with key := g.key.set i false })
+    if ok next then next else fns
+  if ok W.fns then { W with fns := drops.foldl (fun fns (f, i, equality) => drop fns f i equality) W.fns } else W
+
+inductive Again where
+  | never | count | list | data (k : Nat) | both
+deriving Inhabited
+
+def genGroup (W : World) : G World := do
+  let ds := W.decls
+  let trees := (List.range ds.length).filter fun k =>
+    ((ds[k]?.map (·.cases)).getD []).any (·.any fun t => match t with | .data j _ _ => j = k | _ => false)
+  let kind ← below 6
+  let shape : Again ← match kind with
+    | 0 => pure .never
+    | 1 => pure .count
+    | 2 => pure .list
+    | 3 => pure .both
+    | _ => if trees = [] then pick [Again.never, Again.count, Again.list] else do pure (Again.data (← pick trees))
+  let vars ← pick [0, 0, 1, 1, 2]
+  let flags : List Bool ← (List.range vars).mapM fun _ => do return decide ((← below 3) ≠ 0)
+  let base := W.fns.length
+  let E0 : Env := { world := W, scope := ⟨none, flags, flags⟩, vars := vars }
+  let head : List Ty ← match shape with
+    | .never => pure []
+    | .count | .both => pure [.int]
+    | .list => do pure [Ty.list (← genTy E0 1)]
+    | .data k => do pure [dataOf ds E0.scope k (← genTy E0 0) (← genTy E0 0)]
+  let size := match shape with | .both => 2 | _ => 1
+  let sigs ← (List.range size).mapM fun _ => do
+    let more ← (List.range (← below 3)).mapM fun _ => genAnyTy E0 1
+    let own := (List.range vars).map Ty.tv
+    let ret ← genAnyTy E0 2
+    return (⟨vars, flags, flags, head ++ own ++ more, ret, .unit⟩ : Fn)
+  let all := W.fns ++ sigs
+  let mut fns := W.fns
+  for (g, j) in sigs.zipIdx do
+    let Γ := fixed g.params
+    let E : Env := { E0 with sigs := W.fns, scope := ⟨some g.ret, flags, flags⟩ }
+    let top := Γ.length - 1
+    let step (Γ : Ctx) (again : List (Nat × Nat × Bool)) : G Expr := do
+      modify fun g => { g with again := 2 }
+      let E := { E with sigs := all, again := again }
+      let direct := again.filter fun (f, _, _) => (all[f]?.map fun h => decide (h.ret = g.ret)).getD false
+      let e ← if direct ≠ [] ∧ (← below 2) = 0 then do
+          let (f, level, minus) ← pick direct
+          let i := Γ.length - 1 - level
+          let rest ← ((all.getD f default).params.drop 1).mapM (genExpr E 2 Γ)
+          let first : Expr := if minus then .op .sub (.var i) (.int 1) else .var i
+          pure (.call f ((List.range vars).map .tv) (packed (first :: rest)))
+        else genExpr E 3 Γ g.ret
+      modify fun g => { g with again := 0 }
+      return e
+    let body : Expr ← match shape with
+      | .never => genExpr E 3 Γ g.ret
+      | .count | .both =>
+        let again := (List.range size).map fun i => (base + i, top, true)
+        let stop : Expr := .or (.op .lt (.var 0) (.int 1)) (.op .lt (.int 4) (.var 0))
+        pure (.ite stop (← genExpr E 2 Γ g.ret) (← step Γ again))
+      | .list =>
+        let s := match head with | [.list s] => s | _ => .int
+        let Γ' := fixed [s, .list s] ++ Γ
+        pure (.matchE (.var 0) (.cons .nil (← genExpr E 2 Γ g.ret)
+          (.cons (.cons .bind .bind) (← step Γ' [(base + j, Γ'.length - 2, false)]) .nil)))
+      | .data k =>
+        let me := head.getD 0 .int
+        let (a, b) := match me with | .data _ a b => (a, b) | _ => (.unit, .unit)
+        let mut arms : List (Pat × Expr) := []
+        for (tys, c) in ((ds[k]?.map (·.cases)).getD []).zipIdx do
+          let tys := tys.map (·.sub (args a b))
+          let Γ' := fixed tys ++ Γ
+          let own := (List.range tys.length).filter fun i => tys[i]? = some me
+          let again := own.map fun i => (base + j, Γ'.length - 1 - i, false)
+          let e ← if again = [] then genExpr E 2 Γ' g.ret else step Γ' again
+          arms := arms ++ [(.ctor k c (packedPat (tys.map fun _ => .bind)), e)]
+        pure (.matchE (.var 0) (arms.foldr (fun (p, e) rest => .cons p e rest) .nil))
+    fns := fns ++ [{ g with body := body }]
+  return World.least ⟨ds, fns⟩
+
+def genProg : G Prog := do
+  let mut ds : List Decl := []
+  for _ in List.range (← below 3) do
+    ds := ds ++ [← genDecl ds]
+  let mut W : World := ⟨ds, []⟩
+  for _ in List.range (← below 3) do
+    W ← genGroup W
+  let E : Env := { world := W, sigs := W.fns }
+  let ret ← genTy E 2
+  return ⟨W, ret, ← genExpr { E with scope := ⟨some ret, [], []⟩ } 4 [] ret⟩
+
+def progAt (seed : Nat) : Prog × String :=
+  let (p, g) := genProg.run ⟨seed * 1000003 + 17, if seed % 2 = 0 then 0 else 1, "-", 0⟩
+  (p, g.mark)
+
+def row (seed : Nat) : String :=
+  let (p, mark) := progAt seed
+  let pre := s!"p{seed}"
+  let said := if p.accepts then
+    match p.run 4000 with
+    | .val _ v => "value\t" ++ v.text ⟨pre, p.world⟩
+    | .abort => "abort\t"
+    | _ => "BROKEN\t"
+  else "refuse\t"
+  s!"{seed}\t{mark}\t{said}\t" ++ "\\n".intercalate (p.lines pre)
+
+end AlmideCore

@@ -1,0 +1,8 @@
+import http
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, http.path(req))
+
+effect fn main() -> Unit = {
+  let _ = println("ready")
+  http.serve(8080, hello)!
+}

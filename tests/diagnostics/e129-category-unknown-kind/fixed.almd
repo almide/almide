@@ -1,0 +1,7 @@
+// The kind is one of the set: reading how much is free reads the file system.
+// The declaration is not in effect until a review record covers it (E130).
+@extern(rs, "crate::host", "free_bytes")
+@category("FS.read")
+fn free_bytes(path: String) -> Int
+
+fn main() -> Unit = println(int.to_string(free_bytes("/")))

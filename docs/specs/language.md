@@ -390,6 +390,120 @@ leaves it when a decision opens it to packages.
 テスト: `tests/diagnostics/e085-place-judge-outside-stdlib/`,
 `tests/stdlib_only_attributes_test.rs`.
 
+On a native fn, one whose `@extern` names a native binding (`rs`, `rust` or
+`c`), the declaration words are open to every package (ADR-0046 D3, D6):
+`@category`, the place marks `@fs_path`, `@fs_glob`, `@fs_temp`, `@fs_root`,
+`@fs_reads`, `@env_name`, `@net_host`, `@net_url` and `@spawns_process`, and
+`@signals_process` and `@place_judge` (`NATIVE_DECLARATION_ATTRS`). They are
+checked where they are written: a `@category` kind outside the closed set of
+capability kinds (ADR-0046 D7), or a place mark that names no `String`
+parameter of the fn, is E129 (`@net_host(host, port)` may name a port of any
+type after the host). A well-formed declaration takes effect only when a
+matched review record covers the fn (below). Until then it is inert: the fn
+keeps the charge of its package's native code, which `[permissions] native`
+grants, and the warning E130 says so at the fn. On any other fn the words stay E085, and
+every other attribute of `STDLIB_ONLY_ATTRS` stays E085 on a native fn too.
+テスト: `tests/diagnostics/e129-category-unknown-kind/`,
+`tests/diagnostics/e130-category-without-review/`,
+`tests/native_declaration_test.rs`.
+
+The review record of a package's native code is `review/native.toml` at the
+package root (ADR-0046 D3, D4; `src/review.rs`). It binds, by hash, every file
+under `native/` (`native_tree`, the `h1:` tree hash), the crates
+`almide-native.lock` locks (`native_lock`), and each native fn's declaration
+(`[[fn]]` `decl`: sha256 of the fn alone as `almide fmt` writes it, with its
+`@extern`s, `@export`s and every attribute, sorted by name, no body or
+comments); by value, the direct
+`[native-deps]` crates with their features (`[[crate]]`) and every `unsafe`
+site of `native/**/*.rs` with its reason (`[[unsafe]]`, `src/review_unsafe.rs`:
+`unsafe`, extern blocks, `asm!` / `global_asm!` / `naked_asm!`, `#[no_mangle]`,
+`#[export_name]`, `#[link_section]`, read past comments and literals, `cfg`
+not evaluated; `#[path]` and an `include*!` of anything outside `native/` are
+refused). The reviewer adds `[[import]]` rows of `cargo-vet` audits, the
+floors `no_malice` and `contained` (and an optional `trace` bound by hash),
+and `place_contained` for a fn that carries `@place_judge`. Every `build`,
+`run`, `test`, `bench`, `emit` and `check` holds the record of the package and
+of each dependency that has one to its package before compiling: a binding
+that differs is E127, a site that differs or has no reason is E128, and either
+refuses the command. A package with a record may hold no `@inline_rust` fn
+(E127). Each difference prints, as its `try:`, the record lines as the package
+has them now; a package being built that declares something on a native fn
+and has no record gets one E130 warning whose `try:` is a whole record to start
+from (at most 40 rows, the rest counted). The compiler never writes the
+record. A record may carry `[[signature]]` rows (`key`, `sig`, `floors`;
+raw ed25519, `ed25519:<base64>`), each checked on every build: one that does
+not verify is E127. The signed bytes are `almide-review-record-v1\n` and the
+JSON of `{"floors": [...], "record": {...}}` (the row's floors sorted, each
+once; the record's table without `signature`; no whitespace, keys sorted by
+code point, JSON string escapes, UTF-8; `src/review_signature.rs`,
+`scripts/sign-review-record.py`).
+テスト: `tests/native_review_test.rs`, `tests/native_trust_test.rs`,
+`tests/diagnostics/e127-*`, `tests/diagnostics/e128-*`.
+
+A native fn of a package whose record matched is covered, and what it
+declares is in effect (ADR-0046 D3; the review gate hands the covered fns,
+keyed by package, name and declaration, to the compiler through
+`almide_ir::native_review`, which nothing in a source can write). Its callers
+are charged the `@category` leaves it names, as a stdlib fn with the same
+category is, instead of its package's native code: `[permissions] allow` and
+`check --effects` see those leaves, and a covered fn that names no
+`@category` is charged none. Its package still needs `[permissions] native`
+(ruling 2): the grant is consent to the package's build-time code, so a call
+of a covered fn still reaches the package's native code for that grant, though
+not for `allow` or the report. Its place marks are judged as a stdlib fn's
+are: a literal place outside `[permissions]` (`@fs_path`, `@env_name`,
+`@net_host`, `@net_url`, `@spawns_process`) is refused at check time, and a
+computed place (`@fs_path`, `@fs_glob`, `@fs_temp`, `@fs_root`, with
+`@fs_reads` naming the argument that is only read; `@env_name`; `@net_host`;
+`@net_url`) is judged when the call runs, on the native route against the
+program's own `fs` list as well, since the native code is outside the host's
+file scope. E130 no longer fires at a covered fn.
+テスト: `tests/native_declared_test.rs`.
+
+Under `check --profile critical`, a covered native fn of the checked file is
+admitted only when its record is also trusted: signed by keys the user's
+policy trusts for both floors (`no_malice`, `contained`), from one key or two
+(ADR-0046 D3, D4; `src/review_trust.rs`). The policy is the root manifest's
+`[trust]` (`[[trust.signer]]` with `key` and `floors`, `sdk_debt`,
+`default_signers`) over almide's default policy, `src/default_trust.toml`.
+A trusted fn's calls are judged by its `@category` kinds, each granted by an
+`--allow` that names it or its parent (E076 otherwise); an untrusted or
+uncovered native fn stays E100. The standard SDK's native code still trusted on
+debt (`proofs/sdk-trust-debt.tsv`) is admitted unless the policy says
+`sdk_debt = "refuse"`, which makes a call into one of those modules E100 under
+the profile. Trust attaches to keys and record hashes, never to a package's
+name.
+テスト: `tests/native_trust_test.rs`, `tests/diagnostics/e100-critical-*`.
+
+The standard SDK is answered by the same records (ADR-0046 D2, D3). Its
+records ship with the compiler (`stdlib/review/<name>.toml`, listed in
+`src/review.rs`); each names the SDK modules it covers (`modules = ["fs"]`;
+one record may cover several, ruling 7). Where a package's record hashes the
+files under `native/`, an SDK record hashes each covered module's runtime as the
+compiler embeds it, includes expanded (`runtime:<module>`), and its `[[unsafe]]`
+lines are lines of that text; its `[[fn]]` rows are the module's native fns,
+each an `@intrinsic` bound to a runtime symbol (the binding is part of the
+declaration that is hashed). The record and the SDK it binds are both embedded
+in the compiler, so they are held to each other, by the rule a package's record
+is held to (E127, E128), when the compiler is built and tested: a compiler whose
+SDK differs from its record does not pass its own tests. A running compiler
+takes the fns the record covers, with or without a manifest, and verifies only
+the record's signatures, since whom to trust is the user's policy. A covered SDK fn is charged
+its `@category` leaves through the record, its literal places are judged at
+check time through the record, and under `--profile critical` a call of it is
+admitted when the record is trusted (judged by its declared kinds, E076
+otherwise). An SDK record covers code that ships inside the compiler, not code
+fetched with the program, so a call of it needs no `[permissions] native`, and
+its computed places stay held where its runtime symbol runs (the route's fs scope
+and the call table), not by the declared guards a package's native fn gets.
+While a covered module still has rows in `proofs/sdk-trust-debt.tsv`, an
+untrusted record leaves it on that debt (admitted unless `sdk_debt =
+"refuse"`); once its rows leave the list, an untrusted record is E100 under
+the profile. `src/default_trust.toml` names the SDK maintainers' key, held by
+CI only (`.github/workflows/sign-sdk-review.yml` signs a matched record and
+opens a pull request with the `[[signature]]` row).
+テスト: `src/review.rs` (`the_sdk_records_match_the_sdk_this_compiler_ships`).
+
 `@pure` is checked (#3250): the fn and everything it calls has the empty
 effect set — no effect category, no output, no `panic` / `assert*` — or the
 build stops with E092 at the call that breaks it. See
@@ -1294,6 +1408,25 @@ test "index assignment" {
   assert_eq(m["key"], some(5))
 }
 ```
+
+A target may go on after an index, to any depth (var only):
+
+```almide
+test "assignment through an index" {
+  var grid = [[0, 0], [0, 0]]
+  var users = [{ name: "ann", tags: ["a"] }]
+  grid[1][0] = 5
+  users[0].name = "bob"
+  users[0].tags[0] = "b"
+  assert_eq(grid, [[0, 0], [5, 0]])
+  assert_eq(users[0].name, "bob")
+  assert_eq(users[0].tags, ["b"])
+}
+```
+
+Each index before the last step names a `List` element; one past the end stops
+the program, as a read does. A `Map` key may be absent, so it can only be the
+last step (E131). The indexes run left to right, then the value; each runs once.
 
 Field assignment (var only):
 

@@ -242,8 +242,9 @@ _o_guard_fail: _err_kw "(" (_ident | UNDERSCORE) ")" FATARROW _nl
 // (`o.inner.xs = v`, `o.m[k] = v`, #3064); the value may carry a trailing
 // ascription (`s.xs = []: List[Int]`, #3051). `ps[0].n = v` is refused.
 assign_stmt: _assign_target EQ _nl _assign_value
-index_assign_stmt: _assign_target (DOT name_tok)* "[" expr "]" EQ _nl _assign_value
-field_assign_stmt: _assign_target (DOT name_tok)+ EQ _nl _assign_value
+index_assign_stmt: _assign_target _place_step* "[" expr "]" EQ _nl _assign_value
+field_assign_stmt: _assign_target _place_step* DOT name_tok EQ _nl _assign_value
+_place_step: DOT name_tok | "[" expr "]"
 _assign_value: expr (COLON type_expr)?
 _assign_target: _ident | _tname
 

@@ -1,0 +1,7 @@
+// E127 (ADR-0046 D3): a why was edited after the record was signed, so
+// the signature no longer verifies and the build is refused.
+@extern(rs, "crate::host", "now_ms")
+@category("Time")
+fn now_ms() -> Int
+
+fn main() -> Unit = println(int.to_string(now_ms()))

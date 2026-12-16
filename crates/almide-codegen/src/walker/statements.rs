@@ -196,7 +196,7 @@ fn annotate_bind_lambda(ctx: &RenderContext, params: &[(VarId, Ty)], body: &IrEx
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let body_str = render_expr(ctx, body);
+    let body_str = super::expressions::typed_open_body(ctx, body, render_expr(ctx, body));
     ctx.templates.render_with("lambda_single", None, &[], &[("params", params_str.as_str()), ("body", body_str.as_str())])
         .unwrap_or_else(|| format!("move |{}| {}", params_str, body_str))
 }
@@ -493,8 +493,7 @@ fn render_stmt_bind_destructure(ctx: &RenderContext, stmt: &IrStmt) -> String {
                 Ty::Record { fields: ty_fields } | Ty::OpenRecord { fields: ty_fields } => {
                     let mut names: Vec<String> = ty_fields.iter().map(|(n, _)| n.to_string()).collect();
                     names.sort();
-                    ctx.ann.named_records.label_for(ty_fields)
-                        .or_else(|| ctx.ann.anon_records.get(&names).cloned())
+                    ctx.ann.anon_records.get(&names).cloned()
                         .unwrap_or_else(|| names.join("_"))
                 }
                 _ => "_".into(),

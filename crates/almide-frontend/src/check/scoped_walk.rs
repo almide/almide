@@ -33,13 +33,15 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
                         self.diags.push(d);
                     }
                 }
-                ast::Stmt::IndexAssign { index, value, span, .. } => {
+                ast::Stmt::IndexAssign { path, index, value, span, .. } => {
                     self.refuse("an indexed write", "it mutates a collection, which is outside the scoped fragment", "rebuild the value instead of writing into it", *span);
+                    path.iter().filter_map(ast::PlaceStep::index).for_each(|e| self.walk_expr(e));
                     self.walk_expr(index);
                     self.walk_expr(value);
                 }
-                ast::Stmt::FieldAssign { value, span, .. } => {
+                ast::Stmt::FieldAssign { path, value, span, .. } => {
                     self.refuse("a field write", "it mutates storage in place, which is outside the scoped fragment", "rebuild the record with the new field", *span);
+                    path.iter().filter_map(ast::PlaceStep::index).for_each(|e| self.walk_expr(e));
                     self.walk_expr(value);
                 }
                 ast::Stmt::Guard { cond, else_, span } => {

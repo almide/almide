@@ -1,0 +1,6 @@
+[package]
+name = "clock"
+version = "0.1.0"
+
+[trust]
+sdk_debt = "refuse"

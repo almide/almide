@@ -153,9 +153,6 @@ pub struct CodegenAnnotations {
     /// field — its generated struct derives `Clone` only (a closure is not
     /// `Debug`/`PartialEq`), like a `type`-declared record's `has_fn_fields` path.
     pub anon_records_with_fn: std::collections::HashSet<Vec<String>>,
-    /// The declared record types a STRUCTURAL record can be, matched on field
-    /// names AND types (#3189); each shape's label is its Rust struct name.
-    pub named_records: crate::record_shape::RecordShapeIndex,
     /// Almide name → the runtime's reserved Rust spelling for every
     /// runtime-owned nominal type this program references (`Value` →
     /// `AlmideValue`, `HttpRequest` → `AlmideHttpRequest`, …), minus the names
@@ -215,6 +212,7 @@ pub struct CodegenAnnotations {
     /// Some module `var`'s type has room for a closure, so any fn may run one
     /// it was never handed.
     pub var_global_holds_fn: bool,
+    pub static_generics: bool,
     /// User-defined record/enum names that transitively contain an
     /// `Rc`-backed value — a closure, or a `Bytes` / `Matrix` (`AlmideRcCow`).
     /// A value of one is neither `Send` nor `Sync`, so a top-level `let` of it
@@ -313,20 +311,11 @@ pub struct CodegenAnnotations {
 
 impl CodegenAnnotations {
     /// Is field `field` of a value typed `ty` an `AlmideBox` — a field closing
-    /// a recursive record's cycle (#4251)? A structurally typed value (an
-    /// unannotated `let c = { .. }`) is the declared record its shape renders
-    /// as — the `named_records` label its literal and binding spell. The ONE
-    /// answer the walker's literal/member rendering and `BoxTakeLowering`'s
-    /// place decision share.
+    /// a recursive record's cycle (#4251)? The ONE answer the walker's
+    /// literal/member rendering and `BoxTakeLowering`'s place decision share.
     pub fn record_field_is_boxed(&self, ty: &almide_lang::types::Ty, field: &str) -> bool {
         use almide_lang::types::Ty;
-        let boxed = |n: &str| self.boxed_record_fields.contains(&(n.to_string(), field.to_string()));
-        match ty {
-            Ty::Named(n, _) => boxed(n.as_str()),
-            Ty::Record { fields } | Ty::OpenRecord { fields } =>
-                self.named_records.label_for(fields).is_some_and(|n| boxed(&n)),
-            _ => false,
-        }
+        matches!(ty, Ty::Named(n, _) if self.boxed_record_fields.contains(&(n.to_string(), field.to_string())))
     }
 
     /// Look up the storage mode for a variable. Checks VarId first (precise),

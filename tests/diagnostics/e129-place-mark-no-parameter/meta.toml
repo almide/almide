@@ -1,0 +1,3 @@
+expects_code = "E129"
+expects_error = "@fs_path on fn 'size_of' names `nope`, which is not a parameter of the fn"
+hint_substring = "names the String parameter that carries the place"

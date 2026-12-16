@@ -220,51 +220,6 @@ fn desugar_bytes_index_assign(body: &IrExpr, params: &[IrParam]) -> Option<IrExp
     s.changed.then_some(out)
 }
 
-fn desugar_list_slice_calls(body: &IrExpr) -> Option<IrExpr> {
-    use almide_ir::{walk_expr_mut, IrMutVisitor};
-    use almide_lang::intern::sym;
-    struct S {
-        changed: bool,
-    }
-    impl IrMutVisitor for S {
-        fn visit_expr_mut(&mut self, e: &mut IrExpr) {
-            walk_expr_mut(self, e);
-            let IrExprKind::RuntimeCall { symbol, args } = &e.kind else {
-                return;
-            };
-            if args.len() != 3 {
-                return;
-            }
-            let (module, func) = match symbol.as_str() {
-                "almide_rt_list_slice" if crate::lower::is_scalar_elem_list_ty(&e.ty) => {
-                    ("list", "slice")
-                }
-                "almide_rt_bytes_slice" if matches!(e.ty, Ty::Bytes) => ("bytes", "slice"),
-                _ => return,
-            };
-            *e = IrExpr {
-                kind: IrExprKind::Call {
-                    target: CallTarget::Module {
-                        module: sym(module),
-                        func: sym(func),
-                        def_id: None,
-                    },
-                    args: args.clone(),
-                    type_args: Vec::new(),
-                },
-                ty: e.ty.clone(),
-                span: e.span.clone(),
-                def_id: e.def_id,
-            };
-            self.changed = true;
-        }
-    }
-    let mut s = S { changed: false };
-    let mut out = body.clone();
-    s.visit_expr_mut(&mut out);
-    s.changed.then_some(out)
-}
-
 fn desugar_optional_chain(body: &IrExpr) -> Option<IrExpr> {
     use almide_ir::{walk_expr_mut, IrMutVisitor};
     use almide_lang::types::constructor::TypeConstructorId;
@@ -473,10 +428,8 @@ fn apply_pre_lower_desugars(body: &IrExpr, params: &[almide_ir::IrParam]) -> Opt
     if let Some(next) = desugar_bytes_index_assign(cur.as_ref().unwrap_or(body), params) {
         cur = Some(next);
     }
-    for pass in [desugar_list_slice_calls as Pass, desugar_optional_chain as Pass] {
-        if let Some(next) = pass(cur.as_ref().unwrap_or(body)) {
-            cur = Some(next);
-        }
+    if let Some(next) = desugar_optional_chain(cur.as_ref().unwrap_or(body)) {
+        cur = Some(next);
     }
     cur
 }

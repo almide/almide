@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 
 use almide::intern::{sym, Sym};
 use almide::ir::effect::Effect;
-use almide::lower::place_guard::{self, CallGuard, LegGuards, PlaceGuards};
+use almide::lower::place_guard::{self, CallGuard, LegGuards, MarkGuard, PlaceGuards};
 
 use super::grant_gate::{self, RunKind};
 use super::place_gate::{self, PlaceKind};
@@ -49,6 +49,12 @@ enum Route {
 
 fn slot(kind: PlaceKind) -> usize {
     PlaceKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
+}
+
+const DECLARED_FS: [PlaceKind; 2] = [PlaceKind::FsRead, PlaceKind::FsWrite];
+
+fn declared_slot(kind: PlaceKind) -> usize {
+    PlaceKind::ALL.len() + DECLARED_FS.iter().position(|k| *k == kind).unwrap_or(0)
 }
 
 fn is_fs(kind: PlaceKind) -> bool {
@@ -111,9 +117,8 @@ impl Held<'_> {
         }
     }
 
-    fn grant(&self, kind: PlaceKind, own: Option<&(String, Places)>) -> Option<String> {
+    fn grant(&self, kind: PlaceKind, own: Option<&(String, Places)>, held_by_the_host: bool) -> Option<String> {
         let of = |places: &Places| if is_fs(kind) { self.fs_listed(kind, places) } else { listed(kind.list(places)) };
-        let held_by_the_host = is_fs(kind) && self.route != Route::StockModule;
         let program = if held_by_the_host { EVERY_PLACE.to_string() } else { of(self.program) };
         let (table, package) = match own {
             Some((table, places)) => (table.clone(), of(places)),
@@ -125,7 +130,13 @@ impl Held<'_> {
     }
 
     fn grants(&self, own: Option<&(String, Places)>) -> Vec<Option<String>> {
-        PlaceKind::ALL.iter().map(|kind| (is_fs(*kind) || JUDGED.iter().any(|j| j.kind == *kind)).then(|| self.grant(*kind, own)).flatten()).collect()
+        let held_by_the_host = self.route != Route::StockModule;
+        let mut out: Vec<Option<String>> = PlaceKind::ALL
+            .iter()
+            .map(|kind| (is_fs(*kind) || JUDGED.iter().any(|j| j.kind == *kind)).then(|| self.grant(*kind, own, is_fs(*kind) && held_by_the_host)).flatten())
+            .collect();
+        out.extend(DECLARED_FS.iter().map(|kind| self.grant(*kind, own, false)));
+        out
     }
 
     fn leg(&self, bounds: &std::collections::BTreeMap<String, (String, Places)>) -> LegGuards {
@@ -133,6 +144,7 @@ impl Held<'_> {
             calls: calls(self.route == Route::Native),
             root: self.grants(None),
             packages: bounds.iter().map(|(key, own)| (sym(key), self.grants(Some(own)))).collect(),
+            marks: declared_marks(self.route == Route::Native),
         }
     }
 }
@@ -287,6 +299,32 @@ fn calls(reads_the_working_directory: bool) -> Calls {
                 unjudged: None,
             }],
         );
+    }
+    out
+}
+
+fn declared_marks(reads_the_working_directory: bool) -> HashMap<Sym, Vec<MarkGuard>> {
+    let mut out: HashMap<Sym, Vec<MarkGuard>> = HashMap::new();
+    for judge in file_judges(reads_the_working_directory).into_iter().filter(|judge| !judge.pair) {
+        for (kind, effect) in [(PlaceKind::FsRead, Effect::FsRead), (PlaceKind::FsWrite, Effect::FsWrite)] {
+            let guard = CallGuard { kind: declared_slot(kind), ..fs_guard(kind, None, None, judge.judge) };
+            out.entry(sym(judge.mark)).or_default().push(MarkGuard { effect, guard, with_also: None });
+        }
+    }
+    for judged in JUDGED {
+        let effect = if judged.kind == PlaceKind::Env { Effect::EnvRead } else { Effect::NetFetch };
+        let guard = CallGuard {
+            kind: slot(judged.kind),
+            shown: judged.kind.shown().to_string(),
+            at: None,
+            also: None,
+            twin: None,
+            judge: (sym(judged.module), sym(REFUSAL)),
+            carry: None,
+            literal_is_final: judged.literal_is_final,
+            unjudged: None,
+        };
+        out.entry(sym(judged.mark)).or_default().push(MarkGuard { effect, guard, with_also: Some((sym(judged.module), sym(REFUSAL_WITH))) });
     }
     out
 }

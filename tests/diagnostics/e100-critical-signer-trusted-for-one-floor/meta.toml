@@ -1,0 +1,5 @@
+expects_code = "E100"
+expects_error = "no key your policy trusts vouches for contained"
+hint_substring = "--profile critical"
+check_profile = "critical"
+check_allow = "Time"

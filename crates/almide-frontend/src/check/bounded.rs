@@ -13,6 +13,7 @@ impl Checker {
                 fns.insert(name.as_str(), (is_bounded, body.as_ref()));
             }
         }
+        let mut declared: HashMap<&str, Vec<almide_ir::effect::Effect>> = HashMap::new();
         if !fns.values().any(|(b, _)| *b) {
             return;
         }
@@ -22,11 +23,32 @@ impl Checker {
                 if let ast::Decl::Fn { name, extern_attrs, span, .. } = decl
                     && !extern_attrs.is_empty()
                 {
-                    diags.push(memory_unsafe_err(
-                        "an `@extern` function is outside the memory-safety guarantee and is not admissible under `--profile critical`",
-                        name.as_str(),
-                        *span,
-                    ));
+                    match self.reviewed_native(decl) {
+                        Some(Ok(effects)) => {
+                            declared.insert(name.as_str(), effects);
+                        }
+                        Some(Err(distrust)) => diags.push(
+                            memory_unsafe_err(
+                                &format!(
+                                    "the declaration on `{name}` is not trusted under `--profile critical`: {}",
+                                    distrust.why
+                                ),
+                                name.as_str(),
+                                *span,
+                            )
+                            .with_note(TRUSTED_DECLARATION)
+                            .with_try(distrust.fix),
+                        ),
+                        None => {
+                            let d = memory_unsafe_err(
+                                "an `@extern` function is outside the memory-safety guarantee and is not admissible under `--profile critical`",
+                                name.as_str(),
+                                *span,
+                            );
+                            let native = almide_ir::native_review::binds_native_code(extern_attrs, &[]);
+                            diags.push(if native { d.with_note(TRUSTED_DECLARATION) } else { d });
+                        }
+                    }
                 }
             }
         }
@@ -56,6 +78,7 @@ impl Checker {
                 consts: Vec::new(),
                 loop_depth: 0,
                 alloc_memo: &alloc_memo,
+                declared: &declared,
             };
             cx.walk_expr(body);
         }
@@ -79,7 +102,25 @@ impl Checker {
             self.diagnostics.push(d);
         }
     }
+
+    fn reviewed_native(
+        &self,
+        decl: &ast::Decl,
+    ) -> Option<Result<Vec<almide_ir::effect::Effect>, almide_ir::native_review::Distrust>> {
+        let ast::Decl::Fn { name, extern_attrs, attrs, params, .. } = decl else { return None };
+        let file = self.source_file.as_deref()?;
+        if !almide_ir::native_review::binds_native_code(extern_attrs, attrs) {
+            return None;
+        }
+        let key = almide_ir::native_review::declaration_key(name.as_str(), params.iter().map(|p| p.name.as_str()), extern_attrs, attrs);
+        match almide_ir::native_review::trust_of_source(file, name.as_str(), &key)? {
+            None => Some(Ok(almide_ir::native_review::declared_effects(attrs))),
+            Some(distrust) => Some(Err(distrust)),
+        }
+    }
 }
+
+const TRUSTED_DECLARATION: &str = "a native fn is admissible under `--profile critical` when a review record covers its declaration and that record is signed by keys your [trust] policy trusts for both floors, no_malice and contained (ADR-0046 D3, D4); its calls are then judged by the effects it declares";
 
 const BOUNDED_PURE_MODULES: &[&str] = &[
     "int", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float",
@@ -422,6 +463,7 @@ struct BoundedCx<'a, 'c> {
     consts: Vec<String>,
     loop_depth: u32,
     alloc_memo: &'a std::cell::RefCell<std::collections::HashMap<String, Option<bool>>>,
+    declared: &'a std::collections::HashMap<&'a str, Vec<almide_ir::effect::Effect>>,
 }
 
 impl BoundedCx<'_, '_> {
@@ -499,11 +541,15 @@ impl BoundedCx<'_, '_> {
                     }
                     self.walk_expr(value);
                 }
-                ast::Stmt::IndexAssign { index, value, .. } => {
+                ast::Stmt::IndexAssign { path, index, value, .. } => {
+                    path.iter().filter_map(ast::PlaceStep::index).for_each(|e| self.walk_expr(e));
                     self.walk_expr(index);
                     self.walk_expr(value);
                 }
-                ast::Stmt::FieldAssign { value, .. } => self.walk_expr(value),
+                ast::Stmt::FieldAssign { path, value, .. } => {
+                    path.iter().filter_map(ast::PlaceStep::index).for_each(|e| self.walk_expr(e));
+                    self.walk_expr(value);
+                }
                 ast::Stmt::Guard { cond, else_, span } => {
                     if self.loop_depth > 0 {
                         self.err(
@@ -930,6 +976,21 @@ impl BoundedCx<'_, '_> {
             .then_some(holes)
     }
 
+    fn declared_effects_granted(&mut self, call: &ast::Expr, n: &str) {
+        let Some(effects) = self.declared.get(n) else { return };
+        let missing: Vec<&str> = effects
+            .iter()
+            .map(|e| e.name())
+            .filter(|e| !self.checker.critical_allow.iter().any(|g| g == e))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let msg = format!("`{n}` declares {}, which `--allow` does not grant under `--profile critical`", missing.join(", "));
+        let hint = format!("grant it with `--allow {}` (a leaf or its parent, as [permissions] allow names it), or do not call `{n}`", missing[0]);
+        self.err(&msg, &hint, "E076", call.span);
+    }
+
     fn check_call_ident(&mut self, call: &ast::Expr, n: &str, args: &[ast::Expr]) {
         if let Some((is_bounded, _)) = self.fns.get(n) {
             if *is_bounded && self.loop_depth > 0 && self.callee_allocates(n) {
@@ -948,6 +1009,7 @@ impl BoundedCx<'_, '_> {
                     call.span,
                 );
             }
+            self.declared_effects_granted(call, n);
             return;
         }
         if let Some((_, does)) = crate::check::OUTPUT_ABORT_BUILTINS.iter().find(|(b, _)| *b == n) {
@@ -1018,6 +1080,50 @@ impl BoundedCx<'_, '_> {
                 self.fn_name,
                 call.span.or(self.fn_span),
             ));
+            return true;
+        }
+        if self.checker.profile_critical
+            && let Some(member) = almide_ir::native_review::member(m, f)
+        {
+            match member.distrust {
+                None => {
+                    let missing: Vec<&str> =
+                        member.effects.iter().map(|e| e.name()).filter(|e| !self.checker.critical_allow.iter().any(|g| g == e)).collect();
+                    if let Some(first) = missing.first() {
+                        let msg = format!("`{m}.{f}` declares {}, which `--allow` does not grant under `--profile critical`", missing.join(", "));
+                        let hint = format!("grant it with `--allow {first}` (a leaf or its parent, as [permissions] allow names it), or do not call `{m}.{f}`");
+                        self.err(&msg, &hint, "E076", call.span);
+                    }
+                    return true;
+                }
+                Some(distrust) if !almide_ir::native_review::on_debt(m) => {
+                    self.diags.push(
+                        memory_unsafe_err(
+                            &format!("the declaration on `{m}.{f}` is not trusted under `--profile critical`: {}", distrust.why),
+                            self.fn_name,
+                            call.span.or(self.fn_span),
+                        )
+                        .with_note(TRUSTED_DECLARATION)
+                        .with_try(distrust.fix),
+                    );
+                    return true;
+                }
+                Some(_) => {}
+            }
+        }
+        if self.checker.profile_critical && almide_ir::native_review::debt_refused(m) {
+            self.diags.push(
+                memory_unsafe_err(
+                    &format!(
+                        "`{m}.{f}` runs standard SDK native code that is trusted on debt, and your policy refuses that under `--profile critical`"
+                    ),
+                    self.fn_name,
+                    call.span.or(self.fn_span),
+                )
+                .with_note(format!(
+                    "`{m}` has rows in proofs/sdk-trust-debt.tsv: its native code is trusted without a review record (ADR-0046 D2), and [trust] sdk_debt = \"refuse\" in almide.toml refuses such code"
+                )),
+            );
             return true;
         }
         if m == "io" {
@@ -1126,6 +1232,7 @@ impl BoundedCx<'_, '_> {
             consts: Vec::new(),
             loop_depth: 1,
             alloc_memo: self.alloc_memo,
+            declared: self.declared,
         };
         probe.walk_expr(body);
         let allocates = scratch

@@ -12,7 +12,7 @@
 fn main() -> Unit = {
   var mm: Map[String, Map[String, Int]] = map.new()
   var row: Map[String, Int] = map.new()
-  map.set(row, "x", 7)
-  map.set(mm, "r1", row)
+  row = map.set(row, "x", 7)
+  mm = map.set(mm, "r1", row)
   println(int.to_string(map.get(map.get(mm, "r1") ?? map.new(), "x") ?? (0 - 1)))
 }
