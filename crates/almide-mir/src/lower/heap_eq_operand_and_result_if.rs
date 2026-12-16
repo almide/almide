@@ -1,7 +1,11 @@
 impl LowerCtx {
     fn materialize_eq_operand(&mut self, expr: &IrExpr, ty: &Ty) -> Option<ValueId> {
         if let IrExprKind::Var { id } = &expr.kind {
-            let v = self.value_for(*id).ok()?;
+            let v = if self.is_unmaterialized_global_var(*id) {
+                self.value_or_global(*id).ok()?
+            } else {
+                self.value_for(*id).ok()?
+            };
             if crate::lower::strict_values() && self.deferred_opaque_binds.contains(&v) {
                 return None;
             }
