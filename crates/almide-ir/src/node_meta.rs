@@ -295,6 +295,10 @@ pub fn abort_site_fn_name(site: usize) -> String {
     format!("__almd_abort_site_{site}")
 }
 
+pub fn is_abort_site_fn(name: &str) -> bool {
+    name.rsplit_once("__almd_abort_site_").is_some_and(|(_, k)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// #3488: the IR name of the `ordinal`-th test fn of a program (declaration
 /// order, `where` cases expanded): `__test_almd_<NNNN>_<label>`.
 ///

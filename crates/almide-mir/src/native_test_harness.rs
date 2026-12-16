@@ -16,9 +16,7 @@ pub(crate) fn is_entry(name: &str) -> bool {
 pub(crate) fn active() -> bool { ACTIVE.with(Cell::get) }
 
 pub(crate) fn is_abort_site(name: &str) -> bool {
-    let first = almide_ir::abort_site_fn_name(0);
-    let stem = first.trim_end_matches('0');
-    active() && name.rsplit_once(stem).is_some_and(|(_, k)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+    active() && almide_ir::is_abort_site_fn(name)
 }
 
 pub(crate) struct EntryScope(BTreeSet<String>, Option<String>, bool);
