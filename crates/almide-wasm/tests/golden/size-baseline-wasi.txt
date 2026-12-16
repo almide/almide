@@ -460,7 +460,7 @@
 2407	spec/wasm_cross/kernel_conformance.almd
 3511	spec/wasm_cross/koka_hqueens.almd
 3338	spec/wasm_cross/lambda_captures_mut_param.almd
-17903	spec/wasm_cross/lambda_failure_channel.almd
+17852	spec/wasm_cross/lambda_failure_channel.almd
 4930	spec/wasm_cross/leak_free_list_rest_exit.almd
 9197	spec/wasm_cross/leak_free_map_walk_exit.almd
 5427	spec/wasm_cross/leak_free_propagating_literal_operand.almd
@@ -635,6 +635,7 @@
 12837	spec/wasm_cross/mut_param_effect_can_err.almd
 2759	spec/wasm_cross/mut_param_effect_never_err.almd
 6149	spec/wasm_cross/mut_param_effect_unpropagated.almd
+22790	spec/wasm_cross/mut_param_element_place.almd
 11082	spec/wasm_cross/mut_param_err_write_visible.almd
 4433	spec/wasm_cross/mut_param_fn_value_alternatives.almd
 4769	spec/wasm_cross/mut_param_global_callee_sees_precall.almd
@@ -642,7 +643,7 @@
 14311	spec/wasm_cross/mut_param_interpolated.almd
 3157	spec/wasm_cross/mut_param_loop_stays_in_place.almd
 12960	spec/wasm_cross/mut_param_move_mode_gaps.almd
-20091	spec/wasm_cross/mut_param_nested_place_writeback.almd
+19988	spec/wasm_cross/mut_param_nested_place_writeback.almd
 14070	spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
 38841	spec/wasm_cross/mut_param_reassign_from_hof.almd
 2553	spec/wasm_cross/mut_param_spread_reassign.almd
