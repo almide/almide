@@ -126,3 +126,37 @@ fn a_field_read_on_a_type_parameter_is_not_taken_from_another_type() {
         assert!(!passed && said.contains("no field"), "{source}: {said}");
     }
 }
+
+#[test]
+fn every_arm_is_compared_when_the_first_is_an_error() {
+    for (ret, arms) in [
+        ("Result[Int, String]", "1 => err(\"b\"), 2 => ok(1), _ => ok(\"a\")"),
+        ("Result[Int, String]", "1 => err(\"b\"), 2 => ok(1), _ => \"a\""),
+        ("Result[Int, String]", "1 => err(\"b\"), 2 => err(\"c\"), 3 => ok(1), _ => ok(true)"),
+    ] {
+        let (passed, said) = check(&format!("fn f(x: Int) -> {ret} = match x {{ {arms} }}"));
+        assert!(!passed && said.contains("error[E001]"), "{arms}: {said}");
+    }
+    for (ret, arms) in [
+        ("Result[Int, String]", "1 => err(\"b\"), 2 => ok(1), _ => ok(2)"),
+        ("Result[List[Int], String]", "1 => err(\"b\"), 2 => ok([1]), _ => ok([])"),
+        ("Result[List[Int], String]", "1 => err(\"b\"), 2 => ok([]), _ => ok([])"),
+        ("Result[Map[Int, Int], String]", "1 => err(\"b\"), 2 => err(\"c\"), 3 => ok([:]), _ => ok([:])"),
+        ("Result[Int, String]", "1 => err(\"b\"), _ => err(\"c\")"),
+    ] {
+        let (passed, said) = check(&format!("fn f(x: Int) -> {ret} = match x {{ {arms} }}"));
+        assert!(passed, "{arms}: {said}");
+    }
+}
+
+#[test]
+fn a_record_pattern_takes_no_option_and_no_result() {
+    for ty in ["Option[Int]", "Result[Int, String]", "Option[R]", "Result[R, String]", "Int", "List[R]", "R2"] {
+        let (passed, said) = check(&format!(
+            "type R = {{ a: Int }}\ntype R2 = | K(Int) | L\nfn f(x: {ty}) -> Int = match x {{ R {{ a: y }} => y, _ => 2 }}"
+        ));
+        assert!(!passed && said.contains("error[E0"), "{ty}: {said}");
+    }
+    let (passed, said) = check("type R = { a: Int }\nfn f(x: Option[R]) -> Int = match x { some(R { a: y }) => y, none => 2 }");
+    assert!(passed, "{said}");
+}

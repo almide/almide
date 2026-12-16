@@ -474,6 +474,7 @@ pub(crate) struct FloatOverflowSite {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CtorPatternSite {
+    pub record: bool,
     pub name: Sym,
     pub shown: String,
     pub matched: Ty,
