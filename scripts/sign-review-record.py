@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Sign a review record (review/native.toml, ADR-0046 D3) with a raw ed25519 key.
+"""Sign a review record (review/native.toml, ADR-0046 D3) or a package evidence
+record (evidence/<hex>.toml, ADR-0046 D4, D5) with a raw ed25519 key.
 
     sign-review-record.py RECORD --key KEY.pem [--floors no_malice,contained]
         print the [[signature]] row to append to RECORD
@@ -11,7 +12,8 @@ The key is an Ed25519 private key in PEM, as `openssl genpkey -algorithm
 ed25519 -out KEY.pem` writes it; signing runs `openssl pkeyutl -sign -rawin`
 (OpenSSL 3). The public key to name in a user's `[[trust.signer]]` is the
 `key` of the printed row. `--floors` names what the signer vouches for; the
-default is both floors.
+default is both floors. An evidence record (`unit = "evidence"`) is signed for
+`measured`, its one floor: the signer re-ran its counts and they matched.
 
 The signed bytes (almide's `review_signature::message`, the same here):
 "almide-review-record-v1\\n", then the JSON of
@@ -29,6 +31,7 @@ import tomllib
 
 PREFIX = b"almide-review-record-v1\n"
 FLOORS = ("contained", "no_malice")
+EVIDENCE_FLOORS = ("measured",)
 
 
 def plain(value):
@@ -63,13 +66,14 @@ def sign(key_pem, data):
     return base64.b64encode(der[-32:]).decode(), base64.b64encode(sig).decode()
 
 
-def floors_of(argv):
+def floors_of(argv, record):
+    allowed = EVIDENCE_FLOORS if record.get("unit") == "evidence" else FLOORS
     if "--floors" not in argv:
-        return list(FLOORS)
+        return list(allowed)
     floors = [f.strip() for f in argv[argv.index("--floors") + 1].split(",") if f.strip()]
-    bad = [f for f in floors if f not in FLOORS]
+    bad = [f for f in floors if f not in allowed]
     if not floors or bad:
-        raise SystemExit(f"--floors takes {', '.join(FLOORS)}, comma-separated")
+        raise SystemExit(f"--floors takes {', '.join(allowed)}, comma-separated, for this record")
     return floors
 
 
@@ -116,7 +120,7 @@ def main(argv):
         raise SystemExit(__doc__)
     with open(argv[1], "rb") as f:
         record = tomllib.load(f)
-    floors = floors_of(argv)
+    floors = floors_of(argv, record)
     data = message(record, floors)
     if "--message" in argv:
         sys.stdout.buffer.write(data)

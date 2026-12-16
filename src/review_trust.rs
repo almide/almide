@@ -29,11 +29,25 @@ pub struct Written {
     pub signers: Vec<Signer>,
     pub sdk_debt: Option<Debt>,
     pub default_signers: bool,
+    pub evidence: Evidence,
 }
+
+/// Whether `--profile critical` requires a package evidence record
+/// (ADR-0046 D4, D5) for every package the build fetches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Evidence {
+    #[default]
+    Optional,
+    Require,
+}
+
+/// What a `[[trust.signer]]` can be trusted to vouch for: a review record's
+/// floors, or `measured`, a package evidence record's counts.
+pub const SIGNER_FLOORS: [&str; 3] = ["contained", "no_malice", crate::package_evidence::MEASURED];
 
 impl Default for Written {
     fn default() -> Written {
-        Written { signers: Vec::new(), sdk_debt: None, default_signers: true }
+        Written { signers: Vec::new(), sdk_debt: None, default_signers: true, evidence: Evidence::Optional }
     }
 }
 
@@ -67,11 +81,23 @@ pub fn read(table: &toml::Table, defaults: bool) -> Result<Written, (String, Str
             }
         });
     }
+    if let Some(v) = table.get("evidence") {
+        out.evidence = match v.as_str() {
+            Some("require") if !defaults => Evidence::Require,
+            Some("optional") => Evidence::Optional,
+            _ => {
+                return Err((
+                    "evidence".into(),
+                    "[trust].evidence is \"require\" or \"optional\": whether `--profile critical` requires a package evidence record (evidence/<hash>.toml) for every package the build fetches".into(),
+                ));
+            }
+        };
+    }
     if let Some(v) = table.get("signer") {
         let shape = || {
             (
                 "signer".to_string(),
-                "[[trust.signer]] is a list of tables, each `key = \"ed25519:<base64>\"` and `floors = [\"no_malice\", \"contained\"]`".to_string(),
+                "[[trust.signer]] is a list of tables, each `key = \"ed25519:<base64>\"` and `floors = [\"no_malice\", \"contained\", \"measured\"]`".to_string(),
             )
         };
         for entry in v.as_array().ok_or_else(shape)? {
@@ -88,10 +114,10 @@ pub fn read(table: &toml::Table, defaults: bool) -> Result<Written, (String, Str
                 .iter()
                 .map(|f| f.as_str().map(str::to_string).ok_or_else(shape))
                 .collect::<Result<_, _>>()?;
-            if floors.is_empty() || floors.iter().any(|f| !FLOORS.contains(&f.as_str())) {
+            if floors.is_empty() || floors.iter().any(|f| !SIGNER_FLOORS.contains(&f.as_str())) {
                 return Err((
                     "signer".into(),
-                    format!("the [[trust.signer]] {key} names floors {floors:?}; a signer is trusted for `no_malice`, `contained` or both"),
+                    format!("the [[trust.signer]] {key} names floors {floors:?}; a signer is trusted for `no_malice`, `contained`, `measured` or several"),
                 ));
             }
             out.signers.push(Signer { key: key.to_string(), floors });
@@ -105,6 +131,7 @@ pub fn read(table: &toml::Table, defaults: bool) -> Result<Written, (String, Str
 pub struct Policy {
     pub signers: Vec<Signer>,
     pub sdk_debt: Debt,
+    pub evidence: Evidence,
 }
 
 impl Policy {
@@ -116,7 +143,7 @@ impl Policy {
         if written.default_signers {
             signers.extend(defaults.signers);
         }
-        Policy { signers, sdk_debt: written.sdk_debt.or(defaults.sdk_debt).unwrap_or(Debt::Accept) }
+        Policy { signers, sdk_debt: written.sdk_debt.or(defaults.sdk_debt).unwrap_or(Debt::Accept), evidence: written.evidence }
     }
 
     /// The SDK modules whose native code `--profile critical` refuses: those
@@ -148,6 +175,11 @@ impl Policy {
     /// can write.
     pub fn vouch(&self, signed: &[Signed]) -> Result<(), crate::ir::native_review::Distrust> {
         self.vouch_for(signed, crate::review::RECORD_FILE)
+    }
+
+    /// The policy's signers trusted to vouch for `floor`.
+    pub fn trusted_for(&self, floor: &str) -> Vec<&str> {
+        self.signers.iter().filter(|s| s.floors.iter().any(|f| f == floor)).map(|s| s.key.as_str()).collect()
     }
 
     /// [`Policy::vouch`] for the record at `record`, which the fix names.
@@ -210,6 +242,18 @@ mod tests {
     }
 
     #[test]
+    fn evidence_is_optional_until_a_manifest_requires_it_and_measured_is_a_signer_floor() {
+        assert_eq!(Policy::of(&Written::default()).evidence, Evidence::Optional);
+        let table: toml::Table = "evidence = \"require\"\n[[signer]]\nkey = \"ed25519:TqURdkTzmbrFlnVMaLIYKkB9nXyKwRXihs8gYM4rmvI=\"\nfloors = [\"measured\"]\n".parse().unwrap();
+        let policy = Policy::of(&read(&table, false).expect("the policy reads"));
+        assert_eq!(policy.evidence, Evidence::Require);
+        assert!(policy.trusted_for("measured").contains(&"ed25519:TqURdkTzmbrFlnVMaLIYKkB9nXyKwRXihs8gYM4rmvI="));
+        assert!(read(&table, true).is_err(), "the default policy cannot require evidence");
+        let bad: toml::Table = "evidence = \"always\"\n".parse().unwrap();
+        assert!(read(&bad, false).is_err());
+    }
+
+    #[test]
     fn a_refused_debt_names_the_modules_of_the_debt_list() {
         let policy = Policy::of(&Written { sdk_debt: Some(Debt::Refuse), ..Written::default() });
         let modules = policy.refused_debt();
@@ -219,7 +263,7 @@ mod tests {
 
     #[test]
     fn both_floors_are_vouched_by_trusted_keys_or_the_record_is_not_trusted() {
-        let policy = Policy { signers: vec![signer("ed25519:A", &["no_malice"]), signer("ed25519:B", &["contained", "no_malice"])], sdk_debt: Debt::Accept };
+        let policy = Policy { signers: vec![signer("ed25519:A", &["no_malice"]), signer("ed25519:B", &["contained", "no_malice"])], sdk_debt: Debt::Accept, evidence: Evidence::Optional };
         assert!(policy.vouch(&[signed("ed25519:B", &["contained", "no_malice"])]).is_ok());
         assert!(policy.vouch(&[signed("ed25519:A", &["no_malice"]), signed("ed25519:B", &["contained"])]).is_ok());
         let partial = policy.vouch(&[signed("ed25519:A", &["contained", "no_malice"])]).unwrap_err();

@@ -31,6 +31,9 @@
 # program they wall is walled by the base binary (rc1-all, 087595c508) as
 # well, judged one by one with `almide verify --mir`; the branch walls four
 # fewer of their programs than the base does.
+# 2026-12-15 (#5438): whole_programs_lean_test added, measured by CI run
+# 49559070677. Its programs are generated from a Lean model, and it checks the
+# value each one prints on native against the model.
 # cli-walls<TAB>programs<TAB>test target
 cli-walls	2	almide
 cli-walls	1	bash
@@ -111,4 +114,5 @@ cli-walls	1	wasm_order_bytes_result_unit_test
 cli-walls	1	wasm_projection_of_branch_test
 cli-walls	1	wasm_runtime_inline
 cli-walls	1	wasm_shared_carrier_unwrap_test
+cli-walls	71	whole_programs_lean_test
 cli-walls	1	zlib_decode_error_parity_test

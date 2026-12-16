@@ -199,7 +199,7 @@ error: almide.toml:5: unknown key `brnach` in dependency `foo` is refused — al
 | `[package]` | `name`, `version`, `almide`, `repository` (§6.3); and `description`, `edition`, `license`, which describe the package and change nothing |
 | a `[dependencies]` entry (inline table, dotted keys or `[dependencies.<name>]`) | `git`, `tag`, `branch`, `version`, `path`, `subdir` |
 | `[permissions]` | `allow`, `proc`, `native`, `fs` |
-| `[trust]` | `owners`, `media`, `signer`, `sdk_debt`, `default_signers` |
+| `[trust]` | `owners`, `media`, `signer`, `sdk_debt`, `default_signers`, `evidence` |
 | `[build]` | `allocator` |
 | `[target.<platform>]` | `native-deps` |
 
@@ -600,6 +600,40 @@ default_signers = false      # default true: keep the default policy's signers
 [[trust.signer]]
 key = "ed25519:<base64 of the 32-byte public key>"
 floors = ["no_malice", "contained"]   # one floor or both
+```
+
+**Package evidence** (ADR-0046 D4, D5). With `evidence = "require"` in the
+root manifest's `[trust]`, `almide check --profile critical` requires an
+evidence record for every package the build fetches. It reads the record
+before it checks anything. A record is stored in the root project under the
+package version's content hash: `evidence/<hex>.toml`, where `<hex>` is the
+hex digest of the package's `h1:` tree hash. It is accepted when all of these
+hold:
+
+- its `subject` is that hash;
+- it was measured by the running almide;
+- every `[[cost]]` row's deterministic counts are within its limits;
+- a key the policy trusts for `measured` signed it.
+
+Otherwise the check stops with E100, and the `try:` gives the commands that
+measure, re-check and sign the record.
+
+The counts are those of the structural wasm leg
+(`ALMIDE_WASM_ALLOC_COUNT=1 almide run --target wasm`), the counters almide's
+own allocation ledger uses. `scripts/package-evidence.py` measures a package,
+re-checks a record, and attaches PMU runs as `[[pmu]]` provenance. A PMU row
+names the machine, the script, the one-line re-run command and the output, all
+bound by hash. PMU numbers never decide a verdict.
+
+To accept only your own re-check, set `default_signers = false` and name only
+your key for `measured`.
+
+```toml
+[trust]
+evidence = "require"         # default "optional"
+[[trust.signer]]
+key = "ed25519:<your key>"
+floors = ["measured"]
 ```
 
 ### 6.4 Native code from a dependency needs a grant: `[permissions] native`
