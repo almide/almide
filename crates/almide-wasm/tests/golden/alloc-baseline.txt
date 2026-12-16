@@ -613,10 +613,10 @@
 66672	spec/wasm_cross/mg_rebuild_two_phase.almd
 65872	spec/wasm_cross/module_global_const.almd
 66544	spec/wasm_cross/module_var_alias_cow.almd
-67328	spec/wasm_cross/mut_call_hoisted_args_distinct.almd
+67296	spec/wasm_cross/mut_call_hoisted_args_distinct.almd
 66064	spec/wasm_cross/mut_call_hoisted_args_in_branch.almd
 67216	spec/wasm_cross/mut_call_nested_read_before.almd
-66160	spec/wasm_cross/mut_call_two_mut_args_read.almd
+66096	spec/wasm_cross/mut_call_two_mut_args_read.almd
 67200	spec/wasm_cross/mut_heap_param.almd
 66288	spec/wasm_cross/mut_list_param_read_by_range_ops.almd
 66272	spec/wasm_cross/mut_map_param.almd
