@@ -185,65 +185,131 @@ def Expr.split : Nat → Expr → List Expr
   | n + 2, .pair a b => a :: b.split (n + 1)
   | _ + 2, e => [e]
 
+def Expr.isVar (i : Nat) : Expr → Bool
+  | .var j => i = j
+  | _ => false
+
+structure Taker where
+  at' : Nat
+  arity : Nat
+  copy : Nat
+
+def Expr.fills (i : Nat) (s : Option Taker) (e : Expr) : Bool :=
+  (s.bind fun s => (e.split s.arity)[s.at']?.map (·.isVar i)).getD false
+
 mutual
-def Expr.direct (here : Bool) (i : Nat) : Expr → Bool
-  | .var j => i ≠ j
-  | .app (.var j) e => (i ≠ j || here) && e.direct here i
+def Expr.uses (i : Nat) : Expr → Nat
+  | .var j => if i = j then 1 else 0
   | .op _ a b | .and a b | .or a b | .pair a b | .orElse a b | .cons a b | .get a b | .map a b
   | .filter a b | .mapVals a b | .sift a b | .app a b | .tryHof _ a b
-  | .assign _ a b | .update a _ _ b => a.direct here i && b.direct here i
-  | .letE _ _ a b => a.direct here i && b.direct here (i + 1)
-  | .ite a b c => a.direct here i && b.direct here i && c.direct here i
-  | .each a _ b c => a.direct false i && b.direct false (i + 1) && c.direct here i
+  | .assign _ a b | .update a _ _ b => a.uses i + b.uses i
+  | .letE _ _ a b => a.uses i + b.uses (i + 1)
+  | .ite a b c => a.uses i + b.uses i + c.uses i
+  | .each a _ b c => a.uses i + b.uses (i + 1) + c.uses i
   | .un _ e | .some e | .ok e | .err _ e | .fst e | .snd e | .call _ _ e | .len e | .data _ _ _ _ e
-  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e => e.direct here i
-  | .lam _ e => e.direct false (i + 1)
-  | .matchE e arms => e.direct here i && arms.direct here i
-  | _ => true
-def Arms.direct (here : Bool) (i : Nat) : Arms → Bool
-  | .nil => true
-  | .cons p e rest => e.direct here (i + p.binders) && rest.direct here i
+  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e => e.uses i
+  | .lam _ e => e.uses (i + 1)
+  | .matchE e arms => e.uses i + arms.uses i
+  | _ => 0
+def Arms.uses (i : Nat) : Arms → Nat
+  | .nil => 0
+  | .cons p e rest => e.uses (i + p.binders) + rest.uses i
 end
 
 mutual
-def Expr.passing (i : Nat) : Expr → Expr
-  | .app (.var j) e => if i = j then .prop (.app (.var j) (e.passing i)) else .app (.var j) (e.passing i)
-  | .op o a b => .op o (a.passing i) (b.passing i)
-  | .un o e => .un o (e.passing i)
-  | .and a b => .and (a.passing i) (b.passing i)
-  | .or a b => .or (a.passing i) (b.passing i)
-  | .ite c a b => .ite (c.passing i) (a.passing i) (b.passing i)
-  | .letE mu ann e b => .letE mu ann (e.passing i) (b.passing (i + 1))
-  | .assign j e b => .assign j (e.passing i) (b.passing i)
-  | .each xs j e b => .each xs j e (b.passing i)
-  | .some e => .some (e.passing i)
-  | .ok e => .ok (e.passing i)
-  | .err t e => .err t (e.passing i)
-  | .pair a b => .pair (a.passing i) (b.passing i)
-  | .fst e => .fst (e.passing i)
-  | .snd e => .snd (e.passing i)
-  | .matchE e arms => .matchE (e.passing i) (arms.passing i)
-  | .orElse e d => .orElse (e.passing i) (d.passing i)
-  | .prop e => .prop (e.passing i)
-  | .propOpt toRes e => .propOpt toRes (e.passing i)
-  | .call f ts e => .call f ts (e.passing i)
-  | .cons a b => .cons (a.passing i) (b.passing i)
-  | .len e => .len (e.passing i)
-  | .get e j => .get (e.passing i) (j.passing i)
-  | .map e f => .map (e.passing i) (f.passing i)
-  | .filter e f => .filter (e.passing i) (f.passing i)
-  | .mapVals e f => .mapVals (e.passing i) (f.passing i)
-  | .sift e f => .sift (e.passing i) (f.passing i)
-  | .data k c a b e => .data k c a b (e.passing i)
-  | .field e j n => .field (e.passing i) j n
-  | .update e j n v => .update (e.passing i) j n (v.passing i)
-  | .app f e => .app (f.passing i) (e.passing i)
-  | .scope lift e => .scope lift (e.passing i)
-  | .tryHof o e f => .tryHof o (e.passing i) (f.passing i)
+def Expr.handled (slots : Nat → Option Taker) (i : Nat) : Expr → Nat
+  | .app f e => (if f.isVar i then 1 else 0) + f.handled slots i + e.handled slots i
+  | .call f _ e => (if e.fills i (slots f) then 1 else 0) + e.handled slots i
+  | .map a b | .filter a b | .mapVals a b | .sift a b =>
+    (if b.isVar i then 1 else 0) + a.handled slots i + b.handled slots i
+  | .op _ a b | .and a b | .or a b | .pair a b | .orElse a b | .cons a b | .get a b | .tryHof _ a b
+  | .assign _ a b | .update a _ _ b => a.handled slots i + b.handled slots i
+  | .letE _ _ a b => a.handled slots i + b.handled slots (i + 1)
+  | .ite a b c => a.handled slots i + b.handled slots i + c.handled slots i
+  | .each _ _ _ c => c.handled slots i
+  | .un _ e | .some e | .ok e | .err _ e | .fst e | .snd e | .len e | .data _ _ _ _ e
+  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e => e.handled slots i
+  | .matchE e arms => e.handled slots i + arms.handled slots i
+  | _ => 0
+def Arms.handled (slots : Nat → Option Taker) (i : Nat) : Arms → Nat
+  | .nil => 0
+  | .cons p e rest => e.handled slots (i + p.binders) + rest.handled slots i
+end
+
+mutual
+def Expr.calls : Expr → List (Nat × List Ty)
+  | .call f ts e => (f, ts) :: e.calls
+  | .op _ a b | .and a b | .or a b | .pair a b | .orElse a b | .cons a b | .get a b | .map a b
+  | .filter a b | .mapVals a b | .sift a b | .app a b | .tryHof _ a b
+  | .assign _ a b | .update a _ _ b | .letE _ _ a b => a.calls ++ b.calls
+  | .ite a b c | .each a _ b c => a.calls ++ b.calls ++ c.calls
+  | .un _ e | .some e | .ok e | .err _ e | .fst e | .snd e | .len e | .data _ _ _ _ e
+  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e | .lam _ e => e.calls
+  | .matchE e arms => e.calls ++ arms.calls
+  | _ => []
+def Arms.calls : Arms → List (Nat × List Ty)
+  | .nil => []
+  | .cons _ e rest => e.calls ++ rest.calls
+end
+
+def Ty.mentions (i : Nat) : Ty → Bool
+  | .tv j => i = j
+  | .opt a | .res a | .list a => a.mentions i
+  | .pair a b | .fn a b | .dict a b | .data _ a b => a.mentions i || b.mentions i
+  | _ => false
+
+def forwarded (a : Ty) (i : Nat) : Expr :=
+  .lam a (.scope true (.prop (.app (.var (i + 1)) (.var 0))))
+
+mutual
+def Expr.passing (slots : Nat → Option Taker) (a' : Ty) (i : Nat) : Expr → Expr
+  | .app (.var j) e => if i = j then .prop (.app (.var j) (e.passing slots a' i)) else .app (.var j) (e.passing slots a' i)
+  | .op o a b => .op o (a.passing slots a' i) (b.passing slots a' i)
+  | .un o e => .un o (e.passing slots a' i)
+  | .and a b => .and (a.passing slots a' i) (b.passing slots a' i)
+  | .or a b => .or (a.passing slots a' i) (b.passing slots a' i)
+  | .ite c a b => .ite (c.passing slots a' i) (a.passing slots a' i) (b.passing slots a' i)
+  | .letE mu ann e b => .letE mu ann (e.passing slots a' i) (b.passing slots a' (i + 1))
+  | .assign j e b => .assign j (e.passing slots a' i) (b.passing slots a' i)
+  | .each xs j e b => .each xs j e (b.passing slots a' i)
+  | .some e => .some (e.passing slots a' i)
+  | .ok e => .ok (e.passing slots a' i)
+  | .err t e => .err t (e.passing slots a' i)
+  | .pair a b => .pair (a.passing slots a' i) (b.passing slots a' i)
+  | .fst e => .fst (e.passing slots a' i)
+  | .snd e => .snd (e.passing slots a' i)
+  | .matchE e arms => .matchE (e.passing slots a' i) (arms.passing slots a' i)
+  | .orElse e d => .orElse (e.passing slots a' i) (d.passing slots a' i)
+  | .prop e => .prop (e.passing slots a' i)
+  | .propOpt toRes e => .propOpt toRes (e.passing slots a' i)
+  | .call f ts e =>
+    if e.fills i (slots f) then .prop (.call (((slots f).map (·.copy)).getD f) ts (e.passing slots a' i))
+    else .call f ts (e.passing slots a' i)
+  | .cons a b => .cons (a.passing slots a' i) (b.passing slots a' i)
+  | .len e => .len (e.passing slots a' i)
+  | .get e j => .get (e.passing slots a' i) (j.passing slots a' i)
+  | .map e f =>
+    if f.isVar i then .prop (.tryHof .map (e.passing slots a' i) (forwarded a' i))
+    else .map (e.passing slots a' i) (f.passing slots a' i)
+  | .filter e f =>
+    if f.isVar i then .prop (.tryHof .filter (e.passing slots a' i) (forwarded a' i))
+    else .filter (e.passing slots a' i) (f.passing slots a' i)
+  | .mapVals e f =>
+    if f.isVar i then .prop (.tryHof .vals (e.passing slots a' i) (forwarded a' i))
+    else .mapVals (e.passing slots a' i) (f.passing slots a' i)
+  | .sift e f =>
+    if f.isVar i then .prop (.tryHof .sift (e.passing slots a' i) (forwarded a' i))
+    else .sift (e.passing slots a' i) (f.passing slots a' i)
+  | .data k c a b e => .data k c a b (e.passing slots a' i)
+  | .field e j n => .field (e.passing slots a' i) j n
+  | .update e j n v => .update (e.passing slots a' i) j n (v.passing slots a' i)
+  | .app f e => .app (f.passing slots a' i) (e.passing slots a' i)
+  | .scope lift e => .scope lift (e.passing slots a' i)
+  | .tryHof o e f => .tryHof o (e.passing slots a' i) (f.passing slots a' i)
   | e => e
-def Arms.passing (i : Nat) : Arms → Arms
+def Arms.passing (slots : Nat → Option Taker) (a' : Ty) (i : Nat) : Arms → Arms
   | .nil => .nil
-  | .cons p e rest => .cons p (e.passing (i + p.binders)) (rest.passing i)
+  | .cons p e rest => .cons p (e.passing slots a' (i + p.binders)) (rest.passing slots a' i)
 end
 
 structure Fn where
@@ -254,32 +320,23 @@ structure Fn where
   ret : Ty
   body : Expr
   firstErrorOf : Option Nat := none
+  slot : Option Nat := none
 deriving DecidableEq, Inhabited
 
 def Ty.isFn : Ty → Bool
   | .fn _ _ => true
   | _ => false
 
-def Fn.callback (g : Fn) : Option Nat :=
+def Fn.slotByType (g : Fn) : Option Nat :=
   match (List.range g.params.length).filter fun i => (g.params.getD i .unit).isFn with
   | [i] =>
     match g.params.getD i .unit with
-    | .fn _ b =>
-      if g.firstErrorOf = none ∧ !b.isRes ∧ !g.ret.isRes ∧ !g.body.bangs ∧ g.body.direct true i then some i else none
+    | .fn _ b => if g.firstErrorOf = none ∧ !b.isRes ∧ !g.ret.isRes ∧ !g.body.bangs then some i else none
     | _ => none
   | _ => none
 
-def Fn.firstError (g : Fn) (k : Nat) : Option Fn :=
-  g.callback.map fun i =>
-    let body := g.body.passing i
-    { g with
-      params := g.params.modify i fun | .fn a b => .fn a (.res b) | t => t
-      ret := .res g.ret
-      body := if body.bangs then .scope true body else .ok body
-      firstErrorOf := some k }
-
 def Fn.takes (g : Fn) (e : Expr) : Bool :=
-  match g.callback with
+  match g.slot with
   | some i => ((e.split g.params.length)[i]?.map (·.isTry)).getD false = false
   | none => true
 
@@ -287,11 +344,65 @@ structure World where
   decls : List Decl
   fns : List Fn
 
+def World.slotTable (W : World) (slots : List (Option Nat)) (f : Nat) : Option Taker :=
+  (slots.getD f none).map fun i =>
+    ⟨i, ((W.fns[f]?).map (·.params.length)).getD 0,
+      ((List.range W.fns.length).find? fun j => (W.fns[j]?.bind (·.firstErrorOf)) = some f).getD f⟩
+
+def World.slots (W : World) : List (Option Nat) :=
+  (List.range W.fns.length).foldl (fun slots _ =>
+    (W.fns.zip slots).map fun (g, s) =>
+      s.filter fun i => g.body.uses i = g.body.handled (W.slotTable slots) i) (W.fns.map (·.slotByType))
+
+def World.firstError (W : World) (k : Nat) : Option Fn :=
+  W.fns[k]?.bind fun g => g.slot.map fun i =>
+    let a := match g.params.getD i .unit with | .fn a _ => a | _ => .unit
+    let body := g.body.passing (W.slotTable (W.fns.map (·.slot))) a i
+    { g with
+      params := g.params.modify i fun | .fn a b => .fn a (.res b) | t => t
+      ret := .res g.ret
+      body := if body.bangs then .scope true body else .ok body
+      firstErrorOf := some k
+      slot := none }
+
+structure Flow where
+  source : Nat × Nat
+  target : Nat × Nat
+  grows : Bool
+
+def World.flows (W : World) : List Flow :=
+  W.fns.zipIdx.flatMap fun (g, k) => g.body.calls.flatMap fun (f, ts) =>
+    let vars := ((W.fns[f]?).map (·.vars)).getD 0
+    (ts.take vars).zipIdx.flatMap fun (t, j) =>
+      ((List.range g.vars).filter (t.mentions ·)).map fun i => ⟨(k, i), (f, j), decide (t ≠ .tv i)⟩
+
+def reaches (flows : List Flow) (a b : Nat × Nat) : Bool :=
+  (flows.foldl (fun seen _ =>
+    flows.foldl (fun seen f => if f.source ∈ seen ∧ f.target ∉ seen then f.target :: seen else seen) seen) [a]).contains b
+
+def World.growsForever (W : World) : Bool :=
+  W.flows.any fun f => f.grows && reaches W.flows f.target f.source
+
 def World.firstErrorsOk (W : World) : Bool :=
-  W.fns.all fun g =>
+  !W.growsForever && decide (W.fns.map (·.slot) = W.slots) && W.fns.all fun g =>
     match g.firstErrorOf with
-    | some k => decide ((W.fns[k]?.bind (·.firstError k)) = some g)
+    | some k => decide (W.firstError k = some g)
     | none => true
+
+def World.slotted (W : World) : World :=
+  { W with fns := (W.fns.zip W.slots).map fun (g, s) => { g with slot := s } }
+
+def World.copied (W : World) : World :=
+  { W with fns := W.fns.map fun g =>
+      match g.firstErrorOf with
+      | some k => (W.firstError k).getD g
+      | none => g }
+
+def World.withFirstErrors (W : World) : World :=
+  let W := W.slotted
+  let missing := (List.range W.fns.length).filter fun k =>
+    ((W.fns[k]?.bind (·.slot)).isSome) && !(W.fns.any fun g => g.firstErrorOf = some k)
+  ({ W with fns := W.fns ++ missing.map fun k => { W.fns.getD k default with firstErrorOf := some k, slot := none } } : World).copied
 
 def World.caseTy (W : World) (k c : Nat) (a b : Ty) : Option Ty :=
   W.decls[k]?.bind fun d => d.cases[c]?.map fun ts => (payload ts).sub (args a b)

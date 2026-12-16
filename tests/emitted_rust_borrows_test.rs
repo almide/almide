@@ -10,9 +10,14 @@ fn early(x: Result[Int, String]) -> Int = match x { ok(_) => 1, err(e) => g((k: 
 fn replaced(n: Int) -> Int = { var s = [1]; var c = 0; for y in s { s = [n]; c = c + y }; c }
 fn emptied(n: Int) -> Int = { var s = ["a", "b"]; var c = 0; for y in s { s = []; c = c + string.len(y) }; c }
 fn kept(n: Int) -> Int = { var s = [1, n]; var c = 0; for y in s { c = c + y }; c }
+type V = | V0(Int) | V1(Int, Bool)
+fn size_of(h: (Bool) -> List[Int]) -> Int = list.len(h(true))
+fn copied(v: V) -> Int = match v { V0(n) => n, V1(n, b) => size_of((c: Bool) => [n, n]) }
+fn found(xs: List[List[Int]]) -> Option[Int] = match xs { [] => none, [x, ..] => (match 1 { y => map.get([[y]: 3], x) }) }
+fn shared() -> String = { var x = "abcd"; ({ let y = list.map([1], (n: Int) => x); ((z: Int) => x) })(1) }
 effect fn main() -> Unit = {
   let e: Result[Int, String] = err("ab")
-  println("${late(e)} ${nested(e)} ${early(e)} ${replaced(5)} ${emptied(5)} ${kept(5)}")
+  println("${late(e)} ${nested(e)} ${early(e)} ${replaced(5)} ${emptied(5)} ${kept(5)} ${copied(V1(1, true))} ${found([[1]]) ?? 0} ${string.len(shared())}")
 }
 "#;
 
@@ -29,5 +34,5 @@ fn the_emitted_rust_builds_and_moves_nothing_it_still_lends() {
     let built = Command::new("rustc").args(["--edition", "2021", "-o"]).arg(&bin).arg(&rust).output().expect("run rustc");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&bin).output().expect("run the program");
-    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim_end(), "4 6 3 1 2 6");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim_end(), "4 6 3 1 2 6 2 3 4");
 }

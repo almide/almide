@@ -234,33 +234,6 @@ fn try_render_bind_rc_cow(ctx: &RenderContext, var: &VarId, name_s: &str, type_s
         .unwrap_or_else(|| if name_s == "_" { format!("let {}: {} = {};", name_s, val_type, val_value) } else { format!("let mut {}: {} = {};", name_s, val_type, val_value) }))
 }
 
-fn rc_cow_clone_bind_type_value(ctx: &RenderContext, value: &IrExpr, type_s: String, value_s: String) -> (String, String) {
-    let is_val_clone = match &value.kind {
-        IrExprKind::Clone { expr: inner } => {
-            if let IrExprKind::Var { id } = &inner.kind {
-                ctx.ann.is_rc_cow(id)
-            } else { false }
-        }
-        IrExprKind::Var { id } => ctx.ann.is_rc_cow(id),
-        _ => false,
-    };
-    if !is_val_clone {
-        return (type_s, value_s);
-    }
-    match &value.kind {
-        IrExprKind::Var { .. } => {
-            let val_type = format!("AlmideRcCow<{}>", type_s);
-            let val_value = format!("{}.clone()", value_s);
-            (val_type, val_value)
-        }
-        _ => {
-            let val_type = format!("AlmideRcCow<{}>", type_s);
-            let val_value = format!("AlmideRcCow::new({})", value_s);
-            (val_type, val_value)
-        }
-    }
-}
-
 fn render_stmt_bind(ctx: &RenderContext, stmt: &IrStmt) -> String {
     let IrStmtKind::Bind { var, ty, value, mutability } = &stmt.kind else { unreachable!() };
     if ctx.ann.is_deferred_init(var) {
@@ -276,8 +249,10 @@ fn render_stmt_bind(ctx: &RenderContext, stmt: &IrStmt) -> String {
     let ty_owned = if ctx.ann.is_infer_binding(var) { Ty::Unknown } else { erase_bind_ty(ctx, ty) };
     let ty = &ty_owned;
     let type_s = render_type(ctx, ty);
-    let value_s = render_bind_value_str(ctx, ty, value);
-    let (type_s, value_s) = rc_cow_clone_bind_type_value(ctx, value, type_s, value_s);
+    let value_s = match &value.kind {
+        IrExprKind::Var { .. } => super::expressions::render_expr_owned(ctx, value),
+        _ => render_bind_value_str(ctx, ty, value),
+    };
     let needs_mut = matches!(mutability, Mutability::Let) && {
         let ty_str = type_s.as_str();
         ty_str == "Vec<u8>" || ty_str == "AlmideList<u8>"

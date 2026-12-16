@@ -1,5 +1,6 @@
 mod types;
 mod fallible_user_hof;
+mod forwarded_callback;
 mod lent_region_escape;
 mod toplet_order;
 mod infer;
