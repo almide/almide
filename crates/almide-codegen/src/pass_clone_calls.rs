@@ -1,12 +1,16 @@
 use super::*;
 
-fn call_borrowed_vars(args: &[IrExpr], target: Option<&CallTarget>) -> HashSet<VarId> {
+fn call_borrowed_vars(args: &[IrExpr], target: Option<&CallTarget>, heap: &HashSet<VarId>) -> HashSet<VarId> {
     let mut borrowed: HashSet<VarId> = HashSet::new();
     for a in args {
         if let IrExprKind::Borrow { expr, .. } = &a.kind {
             let expr = match &expr.kind { IrExprKind::Deref { expr: d } => d, _ => expr };
             if let IrExprKind::Var { id } = &expr.kind {
                 borrowed.insert(*id);
+            }
+            if let IrExprKind::Lambda { params, body, .. } = &expr.kind {
+                let bound: HashSet<VarId> = params.iter().map(|(v, _)| *v).collect();
+                borrowed.extend(almide_ir::free_vars::free_vars(body, &bound).into_iter().filter(|v| heap.contains(v)));
             }
         }
     }
@@ -51,7 +55,7 @@ fn insert_clones_either_way_source(mut args: Vec<IrExpr>, ctx: &mut CloneCtx) ->
 }
 
 fn insert_clones_runtime_args(args: Vec<IrExpr>, also_borrowed: Option<VarId>, ctx: &mut CloneCtx) -> Vec<IrExpr> {
-    let mut borrowed = call_borrowed_vars(&args, None);
+    let mut borrowed = call_borrowed_vars(&args, None, ctx.eligible);
     borrowed.extend(also_borrowed);
     if borrowed.is_empty() {
         return args.into_iter().map(|a| insert_clones_live(a, ctx)).collect();
@@ -72,7 +76,7 @@ fn insert_clones_runtime_args(args: Vec<IrExpr>, also_borrowed: Option<VarId>, c
 }
 
 pub(super) fn insert_clones_call(target: CallTarget, args: Vec<IrExpr>, type_args: Vec<Ty>, ctx: &mut CloneCtx) -> IrExprKind {
-    let borrowed = call_borrowed_vars(&args, Some(&target));
+    let borrowed = call_borrowed_vars(&args, Some(&target), ctx.eligible);
     if !borrowed.is_empty() {
         let merged: HashSet<VarId> = ctx.always.union(&borrowed).copied().collect();
         let mut call_ctx = CloneCtx {
