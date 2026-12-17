@@ -633,6 +633,8 @@ impl Checker {
                 &lent
             } else if self.lends_to_span(pty, aty) {
                 pty
+            } else if self.same_block_in_owner_module(pty, aty) {
+                pty
             } else if let Some(wants_buf) = self.crosses_buf_line(pty, aty) {
                 let at = self.arg_spans.get(i).copied().flatten();
                 self.buf_crossings.push((at, wants_buf, Some((name.to_string(), *pname)), sig.mut_params.contains(&i)));
@@ -1281,6 +1283,15 @@ impl Checker {
             (Ty::Bytes, Ty::Buf | Ty::Span) => Some(false),
             _ => None,
         }
+    }
+
+    /// Inside the module that owns `Buf`, the three byte types are one block
+    /// (`in_byte_owner_module`), so an argument of one fills a parameter of
+    /// another as it is.
+    fn same_block_in_owner_module(&self, pty: &Ty, aty: &Ty) -> bool {
+        self.in_byte_owner_module()
+            && matches!(pty, Ty::Bytes | Ty::Buf | Ty::Span)
+            && matches!(resolve_ty(aty, &self.uf), Ty::Bytes | Ty::Buf | Ty::Span)
     }
 
     /// Any bytes are lent to a `Span` parameter as they are: a `Bytes`, a

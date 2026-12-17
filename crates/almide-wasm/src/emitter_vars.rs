@@ -56,10 +56,15 @@ impl Emitter<'_> {
         if ty == crate::bytes::BYTES && self.is_unique(*id) {
             // A Buf: nothing else holds its block, so it is written as it is.
             self.emit_assert_unique_on_stack();
-            if !global {
+            if global {
+                // As a store through an index into a module-level Buf: the
+                // variable is recorded as holding its block afresh, so the
+                // module arm that writes it is audited.
+                self.witness_mut_rebind(*id, true);
+            } else {
                 self.settle_tomb_read(id, ty);
+                self.witness_mut_read(*id, false);
             }
-            self.witness_mut_read(*id, global);
             return Ok(());
         }
         if matches!(ty, SliceTy::List(_) | SliceTy::Scalar(Scalar::Bytes)) {

@@ -1028,6 +1028,16 @@ impl Checker {
         }
     }
 
+    /// `infer_program` for the source of a stdlib module checked on its own,
+    /// so the rules that hold only inside that module apply to it
+    /// (`in_byte_owner_module`).
+    pub fn infer_program_of_module(&mut self, program: &mut ast::Program, module: Option<&str>) -> Vec<Diagnostic> {
+        let saved = std::mem::replace(&mut self.current_module_prefix, module.map(str::to_string));
+        let diags = self.infer_program(program);
+        self.current_module_prefix = saved;
+        diags
+    }
+
     /// Type-check a program whose environment was pre-populated by `canonicalize_program`.
     /// Skips import table building and declaration registration — inference only.
     pub fn infer_program(&mut self, program: &mut ast::Program) -> Vec<Diagnostic> {
