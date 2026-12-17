@@ -848,6 +848,7 @@ impl Checker {
     /// and a `Buf` becomes a `Bytes` only through `freeze` or a copy.
     pub(crate) fn in_byte_owner_module(&self) -> bool {
         let Some(owner) = Ty::Buf.stdlib_module() else { return false };
-        self.current_module_prefix.as_deref() == Some(owner) && almide_lang::stdlib_info::is_bundled_module(owner)
+        let here = self.current_module_prefix.as_deref().or(self.stdlib_source_module.as_deref());
+        here == Some(owner) && almide_lang::stdlib_info::is_bundled_module(owner)
     }
 }

@@ -358,13 +358,14 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
                 return;
             }
             let handed = match &e.kind {
-                // A stdlib read that answers a scalar reads the buffer in
-                // place. One that builds a value from it (`bytes.copy(b)`,
-                // `bytes.slice(b, ..)`) is a call that takes the buffer, so
-                // it runs first and the `mut` lend after it is the last use.
+                // A stdlib read whose answer can hold no bytes (an `Int`, an
+                // `Int?`, a `String`) reads the buffer in place. One whose
+                // answer can (`bytes.copy(b)`, `bytes.slice(b, ..)`) is a call
+                // that takes the buffer, so it runs first and the `mut` lend
+                // after it is the last use.
                 IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
                     if writes_no_variable(module.as_str(), func.as_str(), args)
-                        && !almide_lang::types::is_heap_ty(&e.ty) =>
+                        && !may_hold_bytes(&e.ty) =>
                 {
                     false
                 }
@@ -381,6 +382,16 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
     let mut s = Scan { roots, found: false };
     s.visit_expr(e);
     s.found
+}
+
+/// Whether a value of type `t` can hold a byte block: a byte type, or a type
+/// this cannot see into (a named type, a type variable, a function).
+fn may_hold_bytes(t: &almide_lang::types::Ty) -> bool {
+    use almide_lang::types::Ty;
+    match t {
+        Ty::Bytes | Ty::Buf | Ty::Span | Ty::TypeVar(_) | Ty::Named(..) | Ty::Fn { .. } => true,
+        _ => t.children().into_iter().any(may_hold_bytes),
+    }
 }
 
 fn mentions(e: &IrExpr, roots: &HashSet<u32>) -> bool {

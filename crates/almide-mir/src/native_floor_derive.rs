@@ -63,7 +63,7 @@ fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
                 .as_ref()
                 .and_then(|kv| map_param(&p.ty, kv))
                 .or_else(|| set_a.as_ref().and_then(|a| set_param(&p.ty, a)))
-                .or_else(|| (p.is_mut && simple(&p.ty) == Some("Bytes")).then_some(FloorParam::BytesMut))
+                .or_else(|| (p.is_mut && matches!(simple(&p.ty), Some("Bytes" | "Buf"))).then_some(FloorParam::BytesMut))
                 .or_else(|| floor_param(&p.ty, &type_params))
                 .ok_or_else(|| format!("param type {:?} outside the per-type map", p.ty))
         })

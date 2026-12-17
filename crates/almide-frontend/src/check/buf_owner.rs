@@ -41,6 +41,11 @@ impl Checker {
         for (i, arg) in args.iter().enumerate() {
             let arg = unparen(arg);
             if !matches!(arg.kind, ExprKind::Ident { .. }) {
+                // A block, `if` or `match` passed to an `own` parameter hands
+                // over the value it ends in.
+                if own_params.contains(&i) {
+                    self.arg_modes.insert(arg.id, ArgMode::Own);
+                }
                 continue;
             }
             if own_params.contains(&i) {
@@ -379,6 +384,8 @@ impl Walk<'_> {
                 direct.push((a, *name, self.arg_use(a)));
             } else if matches!(a.kind, ExprKind::Lambda { .. }) {
                 self.lambda(a, eager);
+            } else if self.arg_use(a) == Use::HandOver {
+                self.expr(a, Use::HandOver);
             } else {
                 self.expr(a, Use::Plain);
             }

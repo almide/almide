@@ -246,6 +246,8 @@ pub struct Checker {
     /// top_lets without explicit ascription regress to `Ty::Unknown`
     /// and codegen emits `LazyLock<_>`.
     pub(crate) current_module_prefix: Option<String>,
+    /// The stdlib module whose source `infer_program_of_module` checks.
+    pub(crate) stdlib_source_module: Option<String>,
     /// Deferred resolution targets for expressions whose types depend on
     /// a yet-unbound TypeVar's structure (e.g. `p.1` on a fresh lambda
     /// param). Each entry is `(object_ty, index, result_var)`: once
@@ -690,6 +692,7 @@ impl Checker {
             constraints: Vec::new(), result_slot_defaults: Vec::new(), uf: UnionFind::new(),
             unify_named_in_progress: std::collections::HashSet::new(),
             current_module_prefix: None,
+            stdlib_source_module: None,
             deferred_tuple_indices: Vec::new(),
             deferred_field_accesses: Vec::new(),
             deferred_map_key_checks: Vec::new(),
@@ -1030,11 +1033,11 @@ impl Checker {
 
     /// `infer_program` for the source of a stdlib module checked on its own,
     /// so the rules that hold only inside that module apply to it
-    /// (`in_byte_owner_module`).
+    /// (`in_byte_owner_module`). Nothing else reads the module's name.
     pub fn infer_program_of_module(&mut self, program: &mut ast::Program, module: Option<&str>) -> Vec<Diagnostic> {
-        let saved = std::mem::replace(&mut self.current_module_prefix, module.map(str::to_string));
+        let saved = std::mem::replace(&mut self.stdlib_source_module, module.map(str::to_string));
         let diags = self.infer_program(program);
-        self.current_module_prefix = saved;
+        self.stdlib_source_module = saved;
         diags
     }
 
