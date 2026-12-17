@@ -42,11 +42,13 @@ pub(crate) fn mark_pass(pass: usize) {
     crate::witness::rc::begin_pass(pass);
     crate::witness::anchor::begin_pass(pass);
     crate::prim_shape::begin_pass(pass);
+    crate::copy_sites::begin_pass(pass);
     push(PASS_MARK, pass.to_string());
 }
 
 pub(crate) fn mark_shipped(pass: usize) {
     crate::prim_shape::shipped(pass);
+    crate::copy_sites::shipped(pass);
     push(SHIPPED_MARK, pass.to_string());
 }
 

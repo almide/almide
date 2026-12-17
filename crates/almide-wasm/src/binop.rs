@@ -125,6 +125,7 @@ impl Emitter<'_> {
                     return unsup(&format!("concat-list-of:{lt:?}"));
                 };
                 self.lower(right, Some(lt))?;
+                crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::Concat);
                 self.f.instructions().call(F_CONCAT);
                 if let SliceTy::List(h) = lt
                     && let Some(inc) = self.inc_elems_fn(self.types.el(h))

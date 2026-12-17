@@ -56,12 +56,26 @@ impl Emitter<'_> {
         if matches!(ty, SliceTy::List(_) | SliceTy::Scalar(Scalar::Bytes)) {
             let scr = self.scr_i32_local;
             let cow = self.cow_fn_of(ty);
-            self.f.instructions().call(cow);
-            crate::witness::bounds::judge(self.f);
-            self.f.instructions().local_set(scr);
-            self.f.instructions().local_get(scr);
-            self.emit_store_mut_var(*id, idx, ty, global)?;
-            self.f.instructions().local_get(scr);
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
+            if cow == crate::F_COW && (global || !self.cells.contains(id)) {
+                // The value is read back from the variable, not from `scr`:
+                // past the test, `scr` holds either block, and a value read
+                // from it could be either one to the ownership check.
+                self.f.instructions().local_set(scr);
+                self.emit_is_shared(scr);
+                self.f.instructions().if_(wasm_encoder::BlockType::Empty).local_get(scr).call(cow);
+                crate::witness::bounds::judge(self.f);
+                self.emit_store_mut_var(*id, idx, ty, global)?;
+                self.f.instructions().end();
+                self.emit_read_mut_var(id, idx, ty, global);
+            } else {
+                self.f.instructions().call(cow);
+                crate::witness::bounds::judge(self.f);
+                self.f.instructions().local_set(scr);
+                self.f.instructions().local_get(scr);
+                self.emit_store_mut_var(*id, idx, ty, global)?;
+                self.f.instructions().local_get(scr);
+            }
             self.witness_mut_rebind(*id, global);
         } else {
             if !global {
@@ -186,6 +200,7 @@ impl Emitter<'_> {
             return Ok(());
         }
         let cow = self.cow_fn_of(root_ty);
+        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::FieldPathShared);
         let root = self.hold_i32()?;
         self.emit_read_mut_var(&id, idx, root_ty, global);
         self.f.instructions().call(cow).local_tee(root);

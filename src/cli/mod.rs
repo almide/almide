@@ -63,6 +63,7 @@ pub use grant::cmd_grant;
 mod std_split;
 mod js_host;
 mod wasm_debug;
+mod explain_copies;
 
 use cargo_build::{cargo_build_cdylib, cargo_build_generated, cargo_build_generated_with_native, cargo_build_test_with_native};
 
