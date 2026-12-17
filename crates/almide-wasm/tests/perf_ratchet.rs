@@ -227,7 +227,7 @@ const EQUAL_RUN_CEILING: f64 = 0.5;
 
 fn byte_kernel(n: usize, rounds: usize, store: bool) -> String {
     let (decl, step, out) = if store {
-        ("", "bytes.put_u8(b, i, 7)", "b[0]")
+        ("", "bytes.put_int(b, i, 7, U8)", "b[0]")
     } else {
         ("  var acc = 0\n", "acc = acc + b[i]", "acc")
     };

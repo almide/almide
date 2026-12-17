@@ -9,7 +9,7 @@
 // hoisting call (nested), a caller holding the root as a `mut` parameter and
 // as a local `var`, a module-level `var` root, and the in-place stdlib
 // mutators whose `mut` argument is a FIELD while another argument reads the
-// same record through a call (#3050: `bytes.put_u8(s.buf, pos(s), 7)` failed
+// same record through a call (#3050: `bytes.put_int(s.buf, pos(s), 7, U8)` failed
 // rustc E0502 before the sibling was hoisted).
 type S = { a: Int, b: Int, c: Int, params: List[Int] }
 

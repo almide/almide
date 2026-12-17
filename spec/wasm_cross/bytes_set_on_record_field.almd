@@ -5,7 +5,7 @@
 // copies with its slot credits and the var is repointed at the copy), then
 // the field's block (a shared block copies, the record's credit moves to the
 // copy, and the slot is repointed). Before this, `var p2 = p1` shared one
-// record and one block, `bytes.put_u8(p2.buf, 1, 42)` wrote through both, and
+// record and one block, `bytes.put_int(p2.buf, 1, 42, U8)` wrote through both, and
 // `p1.buf` read 42 where native's RcCow reads 8 — reproduced on the published
 // v0.62.0 asset.
 //

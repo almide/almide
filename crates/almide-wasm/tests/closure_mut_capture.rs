@@ -18,7 +18,7 @@ const SIZE: u64 = 1 << 20;
 
 fn calls(name: &str, f: &str, calls: usize) -> u64 {
     let src = format!(
-        "{f}\nfn main() -> Unit = {{\n  var m = bytes.zeros({SIZE})\n  var acc = 0\n  for i in 0..<{calls} {{\n    acc = acc + f(m, i)\n  }}\n  println(\"${{acc}} ${{bytes.get_i64_le(m, 8) ?? -1}}\")\n}}\n"
+        "{f}\nfn main() -> Unit = {{\n  var m = bytes.zeros({SIZE})\n  var acc = 0\n  for i in 0..<{calls} {{\n    acc = acc + f(m, i)\n  }}\n  println(\"${{acc}} ${{bytes.get_int(m, 8, I64Le) ?? -1}}\")\n}}\n"
     );
     run(name, &src).1
 }

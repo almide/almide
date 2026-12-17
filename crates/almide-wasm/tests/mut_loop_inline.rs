@@ -129,16 +129,16 @@ fn main() -> Unit = {
 fn a_later_argument_that_assigns_an_earlier_one() {
     let sites = check(
         "inline_arg_order",
-        r#"fn at3(mut out: Bytes, y: Int, i: Int) -> Unit = {
-  bytes.put_u8(out, i, y)
+        r#"fn at3(mut out: Buf, y: Int, i: Int) -> Unit = {
+  bytes.put_int(out, i, y, U8)
 }
 
-fn first_of(mut out: Bytes, src: List[Int], i: Int) -> Unit = {
-  bytes.put_u8(out, i, src[0])
+fn first_of(mut out: Buf, src: List[Int], i: Int) -> Unit = {
+  bytes.put_int(out, i, src[0], U8)
 }
 
 fn main() -> Unit = {
-  var out = bytes.zeros(3)
+  var out = bytes.buf(3)
   var y = 5
   for i in 0..<3 {
     at3(out, y, {
@@ -146,7 +146,7 @@ fn main() -> Unit = {
       i
     })
   }
-  var got = bytes.zeros(3)
+  var got = bytes.buf(3)
   var src = [1]
   for i in 0..<3 {
     first_of(got, src, {

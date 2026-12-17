@@ -10,7 +10,7 @@
 // The CALL SITE is where the copy belongs: an argument in a `mut`-parameter
 // position is a mutation of this frame's var (the C-132 move-mode rewrite hands
 // the buffer back to be stored here), so the site reads it through the same
-// rc-gated `$cow` a direct `bytes.put_u8(b, …)` here would — a shared block
+// rc-gated `$cow` a direct `bytes.put_int(b, …, U8)` here would — a shared block
 // copies and the var is repointed at the unique copy, an UNALIASED buffer costs
 // nothing. Judging it inside the CALLEE instead cannot work: the argument's own
 // credit makes rc >= 2 there on the effect-call convention, so every call would

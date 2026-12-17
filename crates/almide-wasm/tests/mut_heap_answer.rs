@@ -78,15 +78,15 @@ fn main() -> Unit = {{
 fn two_buffers_and_a_scalar_allocate_nothing() {
     free_per_call("two_mut_scalar", |calls| {
         format!(
-            r#"fn step(mut regs: Bytes, mut mem: Bytes, pc: Int) -> Int = {{
-  bytes.put_u8(regs, 0, pc % 200)
-  bytes.put_u8(mem, pc % 64, (bytes.get_u8(regs, 0) ?? 0) + 1)
+            r#"fn step(mut regs: Buf, mut mem: Buf, pc: Int) -> Int = {{
+  bytes.put_int(regs, 0, pc % 200, U8)
+  bytes.put_int(mem, pc % 64, (bytes.get_int(regs, 0, U8) ?? 0) + 1, U8)
   if pc % 3 == 0 then pc + 2 else pc + 1
 }}
 
 fn main() -> Unit = {{
-  var regs = bytes.zeros(8)
-  var mem = bytes.zeros(64)
+  var regs = bytes.buf(8)
+  var mem = bytes.buf(64)
   var sum = 0
   for i in 0..<{calls} {{
     sum = sum + step(regs, mem, i)

@@ -43,8 +43,8 @@ fn a_dying_param_rebound_before_a_self_tail_call_moves() {
     for (ty, mutate) in [
         ("List[Int]", "list.push(a, x)"),
         ("String", "string.push(a, \"b\")"),
-        ("Bytes", "bytes.put_u8(a, x, 1)"),
-        ("Bytes", "bytes.append_u8(a, 1)"),
+        ("Bytes", "bytes.put_int(a, x, 1, U8)"),
+        ("Bytes", "bytes.append_int(a, 1, U8)"),
     ] {
         let rust = emit_rust("move", &tail(ty, mutate, ""));
         let go = go_body(&rust);

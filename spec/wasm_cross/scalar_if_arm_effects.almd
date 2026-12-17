@@ -1,7 +1,7 @@
 // @contract: C-188, C-187
 // A SCALAR `if` arm is a real branch (IfThen/Else/EndIf — exactly one arm runs), so its
 // statement EFFECTS execute on both targets: (1) an in-place mutable-global write inside the
-// ordinary early-return guard `if bytes.len(d) < 12 then 0 else { bytes.put_i32_le(g, …); … }`
+// ordinary early-return guard `if bytes.len(d) < 12 then 0 else { bytes.put_int(g, …, I32Le); … }`
 // lowers and lands, instead of tripping the modeled-frame fence and sending the whole fn to
 // the linearization wall blaming the CONDITION (#907 — nendo's load_vrm_data and set_skeleton,
 // the VRM/GLB entry points); (2) a scalar reassignment of an outer `var` hits the var's STABLE

@@ -24,11 +24,11 @@ fn run(src: &str, wasm: bool) -> (bool, String, String) {
 #[test]
 fn appending_160k_values_completes_on_wasm() {
     for (call, width) in [
-        ("bytes.append_f32_le(b, float.from(i))", 4),
-        ("bytes.append_i64_be(b, i)", 8),
-        ("bytes.append_u32_be(b, i)", 4),
+        ("bytes.append_float(b, float.from(i), F32Le)", 4),
+        ("bytes.append_int(b, i, I64Be)", 8),
+        ("bytes.append_int(b, i, U32Be)", 4),
         ("bytes.append_bool(b, i % 2 == 0)", 1),
-        ("bytes.append_u16_le(b, i)", 2),
+        ("bytes.append_int(b, i, U16Le)", 2),
     ] {
         let src = format!(
             "effect fn main() -> Unit = {{\n  var b = bytes.zeros(0)\n  for i in 0..<160000 {{ {call} }}\n  println(int.to_string(bytes.len(b)))\n}}\n"

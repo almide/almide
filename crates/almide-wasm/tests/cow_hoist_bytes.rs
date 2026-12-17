@@ -286,7 +286,7 @@ fn judges_behind_a_flag(src: &str) -> usize {
 #[test]
 fn a_byte_read_with_a_fallback_keeps_the_loop_at_one_judge() {
     let writer = |stores: usize, read: &str| {
-        let body: String = (0..stores).map(|k| format!("    bytes.put_u8(a, int.band(i + {k}, 7), i)\n")).collect();
+        let body: String = (0..stores).map(|k| format!("    bytes.put_int(a, int.band(i + {k}, 7), i, U8)\n")).collect();
         format!(
             r#"fn main() -> Unit = {{
   var a = bytes.zeros(8)
@@ -337,7 +337,7 @@ fn a_writer_called_with_plain_variables_judges_before_the_loop() {
 #[test]
 fn a_loop_that_certainly_stores_through_a_writer_has_no_judge_at_its_stores() {
     let writer = |stores: usize, first: &str, at: &str| {
-        let body: String = (0..stores).map(|k| format!("    bytes.put_u8(a, {}, v)\n", at.replace("K", &k.to_string()))).collect();
+        let body: String = (0..stores).map(|k| format!("    bytes.put_int(a, {}, v, U8)\n", at.replace("K", &k.to_string()))).collect();
         format!(
             r#"fn main() -> Unit = {{
   var a = bytes.zeros(8)
@@ -460,7 +460,7 @@ fn module_level_judges(src: &str) -> usize {
 #[test]
 fn a_run_of_stores_into_a_module_level_buffer_judges_once() {
     let writer = |stores: usize, between: &str| {
-        let body: String = (0..stores).map(|k| format!("  bytes.put_u8(buf, {k}, x + {k})\n{between}")).collect();
+        let body: String = (0..stores).map(|k| format!("  bytes.put_int(buf, {k}, x + {k}, U8)\n{between}")).collect();
         format!(
             r#"var buf = bytes.zeros(8)
 var snap = bytes.zeros(0)
@@ -509,10 +509,10 @@ fn inner() -> Int = {{
 fn outer() -> Int = inner() + 1
 {defs}
 fn main() -> Unit = {{
-{pre}  bytes.put_u8(buf, 0, 1)
-  bytes.put_u8(buf, 1, {operand})
-  bytes.put_u8(buf, 2, 3)
-  bytes.put_u8(buf, 3, 4)
+{pre}  bytes.put_int(buf, 0, 1, U8)
+  bytes.put_int(buf, 1, {operand}, U8)
+  bytes.put_int(buf, 2, 3, U8)
+  bytes.put_int(buf, 3, 4, U8)
   println("${{bytes.to_list(snap)}} ${{bytes.to_list(buf)}}")
 }}
 "#

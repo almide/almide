@@ -19,25 +19,25 @@ fn check(name: &str, src: &str, expected: &str) {
 fn an_alias_in_the_caller_keeps_its_bytes() {
     check(
         "frame_alias_caller",
-        r#"fn header(mut out: Bytes, v: Int) -> Unit = {
-  bytes.put_u8(out, 0, v)
-  bytes.put_u16_le(out, 1, v * 257)
+        r#"fn header(mut out: Buf, v: Int) -> Unit = {
+  bytes.put_int(out, 0, v, U8)
+  bytes.put_int(out, 1, v * 257, U16Le)
   out[3] = v + 1
   bytes.copy_within(out, 0, 2, 4)
 }
 
-fn fill_all(mut out: Bytes, src: Bytes) -> Int = {
+fn fill_all(mut out: Buf, src: Bytes) -> Int = {
   bytes.fill(out, 3)
   bytes.copy_from(out, src, 1, 0, 2)
   bytes.len(out)
 }
 
 fn main() -> Unit = {
-  var a = bytes.zeros(6)
-  let b = a
+  var a = bytes.buf(6)
+  let b = bytes.copy(a)
   header(a, 5)
-  var c = bytes.zeros(4)
-  let d = c
+  var c = bytes.buf(4)
+  let d = bytes.copy(c)
   let n = fill_all(c, bytes.from_list([8, 9]))
   println("${bytes.to_list(b)} ${bytes.to_list(a)} ${bytes.to_list(d)} ${n} ${bytes.to_list(c)}")
 }
@@ -81,30 +81,30 @@ fn main() -> Unit = {
 fn a_frame_that_answers_its_own_buffer() {
     check(
         "frame_answers_buffer",
-        r#"fn both(mut out: Bytes) -> Bytes = {
-  bytes.put_u8(out, 0, 1)
-  bytes.put_u8(out, 1, 2)
-  out
+        r#"fn both(mut out: Buf) -> Bytes = {
+  bytes.put_int(out, 0, 1, U8)
+  bytes.put_int(out, 1, 2, U8)
+  bytes.to_bytes(out)
 }
 
-fn early(mut out: Bytes, stop: Bool) -> Bytes = {
-  bytes.put_u8(out, 0, 4)
-  guard not stop else out
-  bytes.put_u8(out, 1, 5)
-  bytes.put_u8(out, 2, 6)
-  out
+fn early(mut out: Buf, stop: Bool) -> Bytes = {
+  bytes.put_int(out, 0, 4, U8)
+  guard not stop else bytes.to_bytes(out)
+  bytes.put_int(out, 1, 5, U8)
+  bytes.put_int(out, 2, 6, U8)
+  bytes.to_bytes(out)
 }
 
 fn main() -> Unit = {
-  var a = bytes.zeros(2)
+  var a = bytes.buf(2)
   let r = both(a)
-  bytes.put_u8(a, 0, 99)
-  var b = bytes.zeros(3)
+  bytes.put_int(a, 0, 99, U8)
+  var b = bytes.buf(3)
   let s = early(b, true)
-  bytes.put_u8(b, 2, 77)
-  var c = bytes.zeros(3)
+  bytes.put_int(b, 2, 77, U8)
+  var c = bytes.buf(3)
   let t = early(c, false)
-  bytes.put_u8(c, 0, 88)
+  bytes.put_int(c, 0, 88, U8)
   println("${bytes.to_list(r)} ${bytes.to_list(a)} ${bytes.to_list(s)} ${bytes.to_list(b)} ${bytes.to_list(t)} ${bytes.to_list(c)}")
 }
 "#,

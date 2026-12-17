@@ -4,10 +4,10 @@ const CPU: &str = r#"import self.table
 
 fn peek(m: Bytes, a: Int, n: Int) -> Int = {
   let at = table.at(m, a)
-  if at < 0 then 0 else bytes.get_i64_le(m, at) ?? 0
+  if at < 0 then 0 else bytes.get_int(m, at, I64Le) ?? 0
 }
 
-fn put(mut regs: Bytes, at: Int, v: Int) -> Unit = bytes.put_i64_le(regs, at, v)
+fn put(mut regs: Bytes, at: Int, v: Int) -> Unit = bytes.put_int(regs, at, v, I64Le)
 
 fn set_x(mut regs: Bytes, n: Int, v: Int) -> Unit = {
   if n != 31 then put(regs, n * 8, v)
@@ -51,7 +51,7 @@ fn run(mut m: Bytes, n: Int) -> Unit = {{
 effect fn main() -> Unit = {{
   var m = bytes.zeros(1048576)
   run(m, 8)
-  println("${{bytes.get_i64_le(m, 8) ?? 0}}{use_it}")
+  println("${{bytes.get_int(m, 8, I64Le) ?? 0}}{use_it}")
 }}
 "#
     )

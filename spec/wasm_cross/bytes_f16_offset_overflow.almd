@@ -1,5 +1,5 @@
 // @contract: C-171
-// A byte-offset bound check must not overflow. `(bytes.get_f16_le(b, i64::MAX) ?? 0.0)`
+// A byte-offset bound check must not overflow. `(bytes.get_float(b, i64::MAX, F16Le) ?? 0.0)`
 // returns the 0.0 out-of-range default on both targets.
 //
 // The guard was `pos + 2 > len`, and at `i64::MAX` that addition WRAPS to a

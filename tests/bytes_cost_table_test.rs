@@ -5,28 +5,28 @@ const BLOCK: u64 = 65536;
 
 const CPU: &str = r#"import self.table
 
-fn peek(m: Bytes, a: Int, n: Int) -> Int = {
+fn peek(m: Span, a: Int, n: Int) -> Int = {
   let at = table.at(m, a)
-  if at < 0 then 0 else bytes.get_i64_le(m, at) ?? 0
+  if at < 0 then 0 else bytes.get_int(m, at, I64Le) ?? 0
 }
 
-fn put(mut regs: Bytes, at: Int, v: Int) -> Unit = bytes.put_i64_le(regs, at, v)
+fn put(mut regs: Buf, at: Int, v: Int) -> Unit = bytes.put_int(regs, at, v, I64Le)
 
-fn set_x(mut regs: Bytes, n: Int, v: Int) -> Unit = {
+fn set_x(mut regs: Buf, n: Int, v: Int) -> Unit = {
   if n != 31 then put(regs, n * 8, v)
   if n == 40 then put(regs, 0, v + 1)
   if n == 41 then put(regs, 8, v + 2)
   if n == 42 then put(regs, 16, v + 3)
 }
 
-fn single(mut m: Bytes, t: Int, a: Int, w: Int) -> Unit = {
+fn single(mut m: Buf, t: Int, a: Int, w: Int) -> Unit = {
   set_x(m, t, peek(m, a, w))
 }
 "#;
 
-const TABLE: &str = r#"fn word(m: Bytes, a: Int) -> Int = bytes.get_int(m, a, I64Le) ?? 0
+const TABLE: &str = r#"fn word(m: Span, a: Int) -> Int = bytes.get_int(m, a, I64Le) ?? 0
 
-fn at(m: Bytes, a: Int) -> Int = {
+fn at(m: Span, a: Int) -> Int = {
   let f = word(m, 64)
   if f < 0 then -1 else f + a
 }
@@ -37,7 +37,7 @@ fn other_name(beside: bool) -> &'static str {
 }
 
 fn other_src(name: &str) -> String {
-    format!("var SEEN: Bytes = bytes.new()\n\nfn {name}(m: Bytes, a: Int) -> Int = {{\n  SEEN = m\n  bytes.get_i64_le(m, a) ?? 0\n}}\n")
+    format!("var SEEN: Bytes = bytes.new()\n\nfn {name}(m: Bytes, a: Int) -> Int = {{\n  SEEN = m\n  bytes.get_int(m, a, I64Le) ?? 0\n}}\n")
 }
 
 fn main_src(n: u32, name: &str) -> String {
@@ -45,17 +45,17 @@ fn main_src(n: u32, name: &str) -> String {
         r#"import self.cpu
 import self.other
 
-fn run(mut m: Bytes, n: Int) -> Unit = {{
+fn run(mut m: Buf, n: Int) -> Unit = {{
   for i in 0..<n {{
     cpu.single(m, 1, 128, 8)
-    bytes.put_u8(m, 512 + i % 1024, i % 256)
+    bytes.put_int(m, 512 + i % 1024, i % 256, U8)
   }}
 }}
 
 effect fn main() -> Unit = {{
-  var m = bytes.zeros({BLOCK})
+  var m = bytes.buf({BLOCK})
   run(m, {n})
-  println("${{bytes.get_i64_le(m, 8) ?? 0}} ${{other.{name}(m, 0)}}")
+  println("${{bytes.get_int(m, 8, I64Le) ?? 0}} ${{other.{name}(bytes.to_bytes(m), 0)}}")
 }}
 "#
     )
@@ -104,5 +104,73 @@ fn a_write_to_a_mut_bytes_copies_nothing_in_any_program() {
             );
         }
         assert_eq!(counted(1000, false, inline), counted(1000, true, inline), "inline={inline}: the same writes allocate differently once the other module's fn is named `word`");
+    }
+}
+
+/// A function that only reads takes a `Span`: a `Buf` lent to it in a loop is
+/// not copied, and neither is one read through a form (#5509).
+#[test]
+fn a_span_read_of_a_buf_copies_nothing() {
+    let src = |n: u32| format!(
+        r#"fn sum(m: Span, n: Int) -> Int = {{
+  var s = 0
+  for i in 0..<n {{
+    s = s + (bytes.get_int(m, (i * 8) % 4096, U32Le) ?? 0)
+  }}
+  s
+}}
+
+effect fn main() -> Unit = {{
+  var m = bytes.buf({BLOCK})
+  var t = 0
+  for k in 0..<{n} {{
+    bytes.put_int(m, (k * 8) % 4096, k, U32Le)
+    t = t + sum(m, 16)
+  }}
+  println("${{t}}")
+}}
+"#
+    );
+    let count = |n: u32| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let entry = dir.path().join("main.almd");
+        std::fs::write(&entry, src(n)).expect("main");
+        let out = Command::new(env!("CARGO_BIN_EXE_almide"))
+            .current_dir(dir.path())
+            .args(["run", entry.to_str().unwrap(), "--target", "wasm"])
+            .env("ALMIDE_WASM_ALLOC_COUNT", "1")
+            .output()
+            .expect("almide run");
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{err}");
+        let line = err.lines().find(|l| l.starts_with("__ALMD_WASM_ALLOC")).unwrap_or_else(|| panic!("no counter line: {err}")).to_string();
+        line.split_whitespace().find_map(|w| w.strip_prefix("bytes=")).expect("bytes=").parse::<u64>().expect("count")
+    };
+    let (short, long) = (count(1000), count(2000));
+    assert!(long - short < BLOCK, "1000 more lends of a Buf to a Span allocated {} more bytes ({short} -> {long})", long - short);
+}
+
+/// A form is a constant at the call, and the call compiles to the function
+/// for that form: nothing in the module chooses a form at run time.
+#[test]
+fn a_form_call_compiles_to_the_function_for_its_form() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = dir.path().join("main.almd");
+    std::fs::write(
+        &entry,
+        "effect fn main() -> Unit = {\n  var b = bytes.buf(16)\n  bytes.put_int(b, 0, 7, U32Le)\n  bytes.put_float(b, 8, 1.5, F64Be)\n  println(\"${bytes.get_int(b, 0, U32Le) ?? 0} ${bytes.get_float(b, 8, F64Be) ?? 0.0}\")\n}\n",
+    )
+    .expect("main");
+    let wasm = dir.path().join("main.wasm");
+    let out = Command::new(env!("CARGO_BIN_EXE_almide"))
+        .current_dir(dir.path())
+        .args(["build", entry.to_str().unwrap(), "--target", "wasm", "-o", wasm.to_str().unwrap()])
+        .output()
+        .expect("almide build");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let module = std::fs::read(&wasm).expect("wasm");
+    let has = |name: &str| module.windows(name.len()).any(|w| w == name.as_bytes());
+    for dispatch in ["get_int", "put_int", "get_float", "put_float"] {
+        assert!(!has(dispatch), "the module has a function named {dispatch}: a form was chosen at run time");
     }
 }

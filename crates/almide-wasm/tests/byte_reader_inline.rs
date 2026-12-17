@@ -8,7 +8,7 @@ fn get_family() -> Vec<(String, &'static str)> {
         .iter()
         .enumerate()
         .filter_map(|(k, l)| {
-            let rest = l.strip_prefix("fn get_")?;
+            let rest = l.strip_prefix("mod fn get_").or_else(|| l.strip_prefix("fn get_"))?;
             let name = format!("get_{}", &rest[..rest.find('(')?]);
             let body = format!("{} {}", l, lines.get(k + 1).unwrap_or(&""));
             let checked = body.contains("then some(bytes.__read_") || l.ends_with(" = bytes.get(b, pos)");
@@ -25,6 +25,24 @@ fn get_family() -> Vec<(String, &'static str)> {
             Some((name, kind))
         })
         .collect()
+}
+
+/// The call a program writes for a reader the matrix names by the function it
+/// compiles to (#5509): `get_u32_le` is `bytes.get_int(b, p, U32Le)`.
+fn call(name: &str, p: &str) -> String {
+    let Some(rest) = name.strip_prefix("get_").filter(|r| *r != "bool") else {
+        return format!("bytes.{name}(b, {p})");
+    };
+    let (kind, form) = match rest {
+        "u8" => ("int", "U8".to_string()),
+        "i8" => ("int", "I8".to_string()),
+        _ => {
+            let (w, order) = rest.split_once('_').expect("a width and an order");
+            let kind = if w.starts_with('f') { "float" } else { "int" };
+            (kind, format!("{}{}", w.to_uppercase(), if order == "le" { "Le" } else { "Be" }))
+        }
+    };
+    format!("bytes.get_{kind}(b, {p}, {form})")
 }
 
 fn sites(name: &str, src: &str) -> Vec<String> {
@@ -64,7 +82,8 @@ fn every_reader_reads_its_window_in_place_at_every_edge() {
         let positions = ["0", "1", "8", "12", "14", "15", "16", "-1", "21", "9223372036854775807"];
         for p in positions {
             body.push_str(&format!(
-                "  println(\"{p}: ${{bytes.{name}(b, {p}) ?? {d}}} ${{match bytes.{name}(b, {p}) {{ some(v) => \"${{v}}\", none => \"none\" }}}}\")\n"
+                "  println(\"{p}: ${{{c} ?? {d}}} ${{match {c} {{ some(v) => \"${{v}}\", none => \"none\" }}}}\")\n",
+                c = call(&name, p)
             ));
         }
         let src = format!(
@@ -127,12 +146,12 @@ fn only_a_module_reader_at_a_taking_apart_site_is_rewritten() {
 
 effect fn main() -> Unit = {
   let b = bytes.from_list([1, 2, 3, 4, 5])
-  let kept = bytes.get_u32_le(b, 1)
-  let g = match bytes.get_u32_le(b, 0) {
+  let kept = bytes.get_int(b, 1, U32Le)
+  let g = match bytes.get_int(b, 0, U32Le) {
     some(v) if v > 100 => v,
     _ => 0,
   }
-  println("${get_mine(b, 0) ?? 0} ${kept ?? 0} ${g} ${bytes.get_u32_le(b, 0) ?? 0}")
+  println("${get_mine(b, 0) ?? 0} ${kept ?? 0} ${g} ${bytes.get_int(b, 0, U32Le) ?? 0}")
 }
 "#;
     let out = agree("rd_control", src);
@@ -184,11 +203,11 @@ fn a_read_past_the_end_with_a_never_returning_fallback_still_stops() {
 fn a_one_byte_read_allocates_nothing() {
     let program = |n: usize| {
         format!(
-            r#"fn sum(b: Bytes, n: Int) -> Int = {{
+            r#"fn sum(b: Span, n: Int) -> Int = {{
   var acc = 0
   for i in 0..<n {{
-    acc = acc + (bytes.get_u8(b, i) ?? -1)
-    acc = match bytes.get_u8(b, i + 1) {{
+    acc = acc + (bytes.get_int(b, i, U8) ?? -1)
+    acc = match bytes.get_int(b, i + 1, U8) {{
       some(v) => acc + v,
       none => acc - 1,
     }}
@@ -196,14 +215,14 @@ fn a_one_byte_read_allocates_nothing() {
   acc
 }}
 
-fn bump(mut b: Bytes, n: Int) -> Unit = {{
+fn bump(mut b: Buf, n: Int) -> Unit = {{
   for i in 0..<n {{
-    bytes.put_u8(b, i, (bytes.get_u8(b, i) ?? 0) + 1)
+    bytes.put_int(b, i, (bytes.get_int(b, i, U8) ?? 0) + 1, U8)
   }}
 }}
 
 fn main() -> Unit = {{
-  var b = bytes.repeat(bytes.from_list([255]), {n})
+  var b = bytes.thaw(bytes.repeat(bytes.from_list([255]), {n}))
   let before = sum(b, {n})
   bump(b, {n})
   println("${{before}} ${{sum(b, {n})}}")

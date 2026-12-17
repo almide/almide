@@ -77,17 +77,17 @@ fn main() -> Unit = {
 
 #[test]
 fn a_view_of_the_buffer_beside_it_still_holds_its_own_copy() {
-    let src = r#"fn swap(mut m: Bytes, old: Bytes) -> Int = {
-  bytes.put_u8(m, 0, 9)
-  (bytes.get_u8(old, 0) ?? 0) * 10 + (bytes.get_u8(m, 0) ?? 0)
+    let src = r#"fn swap(mut m: Buf, old: Bytes) -> Int = {
+  bytes.put_int(m, 0, 9, U8)
+  (bytes.get_int(old, 0, U8) ?? 0) * 10 + (bytes.get_int(m, 0, U8) ?? 0)
 }
 
 fn keep(m: Bytes) -> Bytes = m
 
 fn main() -> Unit = {
-  var m = bytes.zeros(64)
-  let r = swap(m, keep(m))
-  println("${r} ${bytes.get_u8(m, 0) ?? 0}")
+  var m = bytes.buf(64)
+  let r = swap(m, keep(bytes.to_bytes(m)))
+  println("${r} ${bytes.get_int(m, 0, U8) ?? 0}")
 }
 "#;
     heap_bytes("view_beside", src);

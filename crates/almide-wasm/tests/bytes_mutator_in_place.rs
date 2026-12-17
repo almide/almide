@@ -100,7 +100,7 @@ fn a_unique_receiver_is_mutated_in_place() {
     let mut failures = Vec::new();
     for (name, mutator, src) in SHAPES {
         let (_, a, b) = counted(&src.replace("{M}", mutator));
-        let (_, ca, cb) = counted(&src.replace("{M}", "bytes.put_u8(b, 0, 1)"));
+        let (_, ca, cb) = counted(&src.replace("{M}", "bytes.put_int(b, 0, 1, U8)"));
         if (a, b) != (ca, cb) {
             failures.push(format!(
                 "{name}: {a} allocs / {b} bytes, against {ca} allocs / {cb} bytes for set_u8 in its place \

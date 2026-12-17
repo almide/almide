@@ -57,7 +57,7 @@ fn the_aborting_ops_abort_at_every_position_outside() {
 "#
         )
     };
-    let ops = [("read", "let x = b[p]\n  println(\"${x}\")"), ("store", "b[p] = 9"), ("writer", "bytes.put_u8(b, p, 9)")];
+    let ops = [("read", "let x = b[p]\n  println(\"${x}\")"), ("store", "b[p] = 9"), ("writer", "bytes.put_int(b, p, 9, U8)")];
     for (what, op) in ops {
         for p in ["0 - 1", "3", "4294967297", "0 - 4294967295", "9223372036854775807"] {
             let (exit, out, oracle_exit, oracle_out) = run("one_byte_abort", &program(op, p));

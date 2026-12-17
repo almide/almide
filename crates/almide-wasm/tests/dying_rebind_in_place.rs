@@ -49,10 +49,10 @@ fn len_line(n: u32) -> String {
 fn a_fold_accumulator_rebound_into_a_var_is_written_in_place() {
     in_place("fold list.push", |n| fold("[]", "list.push(a, x)", "list.len(r)", n), len_line);
     in_place("fold string append", |n| fold(r#""""#, r#"a = a + "b""#, "string.len(r)", n), len_line);
-    in_place("fold bytes.append_u8", |n| fold("bytes.zeros(0)", "bytes.append_u8(a, x % 256)", "bytes.len(r)", n), len_line);
+    in_place("fold bytes.append_u8", |n| fold("bytes.zeros(0)", "bytes.append_int(a, x % 256, U8)", "bytes.len(r)", n), len_line);
     in_place(
         "fold bytes.put_u8",
-        |n| fold("bytes.zeros(4096)", "bytes.put_u8(a, x % 4096, x % 256)", "bytes.len(r)", n),
+        |n| fold("bytes.zeros(4096)", "bytes.put_int(a, x % 4096, x % 256, U8)", "bytes.len(r)", n),
         |_| "4096\n".to_string(),
     );
 }
@@ -63,12 +63,12 @@ fn a_param_rebound_into_a_var_before_a_self_tail_call_is_written_in_place() {
     in_place("tail string append", |n| tail("String", r#""""#, r#"a = a + "b""#, "string.len(r)", n), len_line);
     in_place(
         "tail bytes.append_u8",
-        |n| tail("Bytes", "bytes.zeros(0)", "bytes.append_u8(a, x % 256)", "bytes.len(r)", n),
+        |n| tail("Bytes", "bytes.zeros(0)", "bytes.append_int(a, x % 256, U8)", "bytes.len(r)", n),
         len_line,
     );
     in_place(
         "tail bytes.put_u8",
-        |n| tail("Bytes", "bytes.zeros(4096)", "bytes.put_u8(a, x % 4096, x % 256)", "bytes.len(r)", n),
+        |n| tail("Bytes", "bytes.zeros(4096)", "bytes.put_int(a, x % 4096, x % 256, U8)", "bytes.len(r)", n),
         |_| "4096\n".to_string(),
     );
 }

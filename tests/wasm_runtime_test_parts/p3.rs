@@ -112,7 +112,7 @@ fn wasm_bytes_set_at_shared_through_closure() {
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 var b: Bytes = bytes.from_list([1, 1, 1])\n\
-         \x20 let writer = () => { bytes.put_u8(b, 0, 99); bytes.get(b, 0) ?? -1 }\n\
+         \x20 let writer = () => { bytes.put_int(b, 0, 99, U8); bytes.get(b, 0) ?? -1 }\n\
          \x20 let reader = () => { bytes.get(b, 0) ?? -1 }\n\
          \x20 println(int.to_string(reader()))\n\
          \x20 println(int.to_string(writer()))\n\
