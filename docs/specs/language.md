@@ -409,7 +409,8 @@ every other attribute of `STDLIB_ONLY_ATTRS` stays E085 on a native fn too.
 
 The review record of a package's native code is `review/native.toml` at the
 package root (ADR-0046 D3, D4; `src/review.rs`). It binds, by hash, every file
-under `native/` (`native_tree`, the `h1:` tree hash), the crates
+under `native/` (`native_tree`, the `h1:` tree hash, a `.rs` file with CRLF
+read as LF unless `include_str!` or `include_bytes!` embeds it), the crates
 `almide-native.lock` locks (`native_lock`), and each native fn's declaration
 (`[[fn]]` `decl`: sha256 of the fn alone as `almide fmt` writes it, with its
 `@extern`s, `@export`s and every attribute, sorted by name, no body or

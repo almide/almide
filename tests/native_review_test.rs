@@ -46,8 +46,13 @@ fn try_block(text: &str, marker: &str) -> String {
 }
 
 fn reviewed() -> tempfile::TempDir {
+    reviewed_with(|_| ())
+}
+
+fn reviewed_with(before: impl FnOnce(&Path)) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     package(dir.path());
+    before(dir.path());
     let (ok, text) = check(dir.path());
     assert!(ok, "a package with no record still checks:\n{text}");
     assert!(text.contains("warning[E130]: the native fns of package `clock` declare effects or places, and no review record covers them"), "{text}");
@@ -154,6 +159,42 @@ fn a_changed_file_under_native_makes_the_tree_differ() {
     let (ok, text) = check(dir.path());
     assert!(!ok && text.contains("error[E127]") && text.contains("native_tree is h1:"), "{text}");
     assert!(try_block(&text, "native_tree is h1:").starts_with("# in review/native.toml"), "{text}");
+}
+
+fn crlf(text: String) -> String {
+    text.replace('\n', "\r\n")
+}
+
+#[test]
+fn a_rust_source_checked_out_with_crlf_matches_the_record_made_over_lf() {
+    let dir = reviewed();
+    edit(dir.path(), "native/host.rs", crlf);
+    let (ok, text) = check(dir.path());
+    assert!(ok, "{text}");
+    edit(dir.path(), "native/host.rs", |t| t.replace("5i64", "6i64"));
+    let (ok, text) = check(dir.path());
+    assert!(!ok && text.contains("native_tree is h1:"), "a changed source is still refused:\n{text}");
+}
+
+#[test]
+fn a_lone_carriage_return_in_a_rust_source_makes_the_tree_differ() {
+    let dir = reviewed();
+    edit(dir.path(), "native/host.rs", |t| t.replace("let ms", "let \rms"));
+    let (ok, text) = check(dir.path());
+    assert!(!ok && text.contains("native_tree is h1:"), "{text}");
+}
+
+#[test]
+fn a_file_embedded_byte_for_byte_is_bound_with_its_line_endings() {
+    for (name, body) in [("notes.txt", "one\ntwo\n"), ("sample.rs", "pub fn f() {}\n")] {
+        let dir = reviewed_with(|root| {
+            std::fs::write(root.join("native").join(name), body).unwrap();
+            edit(root, "native/host.rs", |t| format!("{t}pub const EMBEDDED: &str = include_str!(\"{name}\");\n"));
+        });
+        edit(dir.path(), &format!("native/{name}"), crlf);
+        let (ok, text) = check(dir.path());
+        assert!(!ok && text.contains("native_tree is h1:"), "{name}:\n{text}");
+    }
 }
 
 #[test]
