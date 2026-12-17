@@ -3,6 +3,6 @@ type Packet = { data: Bytes }
 fn main() -> Unit = {
   var b = bytes.buf(2)
   let p = Packet { data: bytes.to_bytes(b) }
-  bytes.put_u8(b, 0, 1)
+  bytes.put_int(b, 0, 1, U8)
   println("${bytes.len(p.data)}")
 }

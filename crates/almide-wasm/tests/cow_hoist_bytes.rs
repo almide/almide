@@ -22,7 +22,7 @@ fn an_alias_taken_before_a_writer_loop_keeps_its_bytes() {
   let b = bytes.copy(a)
   var i = 0
   while i < 4 {
-    bytes.put_u16_le(a, i * 2, 257 * (i + 1))
+    bytes.put_int(a, i * 2, 257 * (i + 1), U16Le)
     i = i + 1
   }
   println("${bytes.to_list(b)}")
@@ -42,7 +42,7 @@ fn a_conditional_store_judges_at_its_first_run() {
   let b = bytes.copy(a)
   for i in 0..<6 {
     if i % 2 == 1 then {
-      bytes.put_u8(a, i, 10 + i)
+      bytes.put_int(a, i, 10 + i, U8)
     } else {
       a[i] = 100 + i
     }
@@ -63,7 +63,7 @@ fn an_alias_taken_inside_the_loop_is_not_written_through() {
   var a = bytes.buf(3)
   var snaps: List[Bytes] = []
   for i in 0..<3 {
-    bytes.put_u8(a, i, 10 + i)
+    bytes.put_int(a, i, 10 + i, U8)
     list.push(snaps, bytes.to_bytes(a))
   }
   for s in snaps {
@@ -85,7 +85,7 @@ fn a_nested_loop_re_judges_on_every_entry() {
   for r in 0..<3 {
     var i = 0
     while i < 4 {
-      bytes.put_u8(a, i, r * 10 + i)
+      bytes.put_int(a, i, r * 10 + i, U8)
       i = i + 1
     }
     list.push(snaps, bytes.to_bytes(a))
@@ -109,7 +109,7 @@ fn main() -> Unit = {
   var a = bytes.buf(5)
   let b = bytes.copy(a)
   for i in 0..<5 {
-    if i >= 5 then refuse(a, i) else bytes.put_u8(a, i, i + 1)
+    if i >= 5 then refuse(a, i) else bytes.put_int(a, i, i + 1, U8)
   }
   println("${bytes.to_list(b)}")
   println("${bytes.to_list(a)}")
@@ -128,8 +128,8 @@ fn borrowing_reads_between_stores_see_the_stores() {
   let b = bytes.copy(a)
   var acc = 0
   for i in 0..<4 {
-    bytes.put_u16_le(a, i * 2, 1000 + i)
-    acc = acc + (bytes.get_u16_le(a, i * 2) ?? 0) + a[i * 2] + bytes.len(a)
+    bytes.put_int(a, i * 2, 1000 + i, U16Le)
+    acc = acc + (bytes.get_int(a, i * 2, U16Le) ?? 0) + a[i * 2] + bytes.len(a)
   }
   println("${acc}")
   println("${bytes.to_list(b)}")
@@ -220,7 +220,7 @@ fn a_loop_that_never_stores_does_not_copy() {
   {alias}
   var acc = 0
   for i in 0..<1000 {{
-    if i < 0 then bytes.put_u8(a, 0, 1) else ()
+    if i < 0 then bytes.put_int(a, 0, 1, U8) else ()
     acc = acc + a[i] + bytes.len({other})
   }}
   println("${{acc}}")
@@ -252,7 +252,7 @@ fn a_byte_read_with_a_fallback_between_stores_sees_the_stores() {
   var acc = 0
   var i = 0
   while i < 4 {
-    bytes.put_u8(a, i, 10 + i)
+    bytes.put_int(a, i, 10 + i, U8)
     acc = acc + (bytes.get(a, i) ?? 0) + (bytes.get(a, i + 100) ?? 7)
     i = i + 1
   }
@@ -322,7 +322,7 @@ fn a_writer_called_with_plain_variables_judges_before_the_loop() {
   var p = 0
   var v = 513
   while p < 8 {
-    bytes.put_u16_le(a, p, v)
+    bytes.put_int(a, p, v, U16Le)
     p = p + 2
     v = v + 514
   }
@@ -369,9 +369,9 @@ fn a_run_of_stores_into_a_module_level_buffer_leaves_an_alias_its_bytes() {
 
 fn main() -> Unit = {
   let keep = bytes.copy(buf)
-  bytes.put_u8(buf, 0, 1)
-  bytes.put_u16_le(buf, 1, 770)
-  bytes.put_u8(buf, 3, 4)
+  bytes.put_int(buf, 0, 1, U8)
+  bytes.put_int(buf, 1, 770, U16Le)
+  bytes.put_int(buf, 3, 4, U8)
   println("${bytes.to_list(keep)}")
   println("${bytes.to_list(buf)}")
 }
@@ -397,13 +397,13 @@ fn save() -> Unit = {
 }
 
 fn main() -> Unit = {
-  bytes.put_u8(buf, 0, 1)
-  bytes.put_u8(buf, 1, peek())
-  bytes.put_u8(buf, 2, 3)
+  bytes.put_int(buf, 0, 1, U8)
+  bytes.put_int(buf, 1, peek(), U8)
+  bytes.put_int(buf, 2, 3, U8)
   println("${bytes.to_list(snap)}")
   save()
-  bytes.put_u8(buf, 3, 4)
-  bytes.put_u8(buf, 0, 9)
+  bytes.put_int(buf, 3, 4, U8)
+  bytes.put_int(buf, 0, 9, U8)
   println("${bytes.to_list(snap)}")
   println("${bytes.to_list(buf)}")
 }
@@ -422,8 +422,8 @@ fn main() -> Unit = {
   var kept: List[Bytes] = []
   var i = 0
   while i < 3 {
-    bytes.put_u8(buf, 0, i)
-    bytes.put_u8(buf, 1, i + 10)
+    bytes.put_int(buf, 0, i, U8)
+    bytes.put_int(buf, 1, i + 10, U8)
     kept = kept + [bytes.to_bytes(buf)]
     i = i + 1
   }
@@ -542,25 +542,25 @@ var snap = bytes.zeros(0)
 fn main() -> Unit = {
   snap = bytes.freeze(bytes.copy(buf))
   if bytes.len(buf) > 9 then {
-    bytes.put_u8(buf, 0, 1)
-    bytes.put_u8(buf, 1, 2)
+    bytes.put_int(buf, 0, 1, U8)
+    bytes.put_int(buf, 1, 2, U8)
   } else {
-    bytes.put_u8(buf, 2, 3)
+    bytes.put_int(buf, 2, 3, U8)
   }
   println("${bytes.to_list(snap)} ${bytes.to_list(buf)}")
   snap = bytes.freeze(bytes.copy(buf))
   let n = if bytes.len(buf) > 9 then {
-    bytes.put_u8(buf, 0, 1)
-    bytes.put_u8(buf, 1, 2)
+    bytes.put_int(buf, 0, 1, U8)
+    bytes.put_int(buf, 1, 2, U8)
     1
   } else {
-    bytes.put_u8(buf, 3, 4)
+    bytes.put_int(buf, 3, 4, U8)
     2
   }
   println("${n} ${bytes.to_list(snap)} ${bytes.to_list(buf)}")
   snap = bytes.freeze(bytes.copy(buf))
   bytes.copy_from(buf, bytes.copy(buf), 0, 2, 1)
-  bytes.put_u8(buf, 1, 9)
+  bytes.put_int(buf, 1, 9, U8)
   println("${bytes.to_list(snap)} ${bytes.to_list(buf)}")
 }
 "#,
@@ -577,17 +577,17 @@ var snap = bytes.zeros(0)
 
 fn step(k: Int) -> Unit = match k {
   0 => {
-    bytes.put_u8(buf, 0, 1)
-    bytes.put_u8(buf, 1, 2)
+    bytes.put_int(buf, 0, 1, U8)
+    bytes.put_int(buf, 1, 2, U8)
   },
-  _ => bytes.put_u8(buf, 2, 3),
+  _ => bytes.put_int(buf, 2, 3, U8),
 }
 
 fn pick(k: Int) -> Int = {
   let u = if k == 0 then {
-    bytes.put_u8(buf, 0, 5)
-    bytes.put_u8(buf, 1, 6)
-  } else bytes.put_u8(buf, 3, 7)
+    bytes.put_int(buf, 0, 5, U8)
+    bytes.put_int(buf, 1, 6, U8)
+  } else bytes.put_int(buf, 3, 7, U8)
   k
 }
 

@@ -21,7 +21,7 @@ fn single(mut m: Bytes, t: Int, a: Int, w: Int) -> Unit = {
 }
 "#;
 
-const TABLE: &str = r#"fn word(m: Bytes, a: Int) -> Int = bytes.get_i64_le(m, a) ?? 0
+const TABLE: &str = r#"fn word(m: Bytes, a: Int) -> Int = bytes.get_int(m, a, I64Le) ?? 0
 
 fn at(m: Bytes, a: Int) -> Int = {
   let f = word(m, 64)
@@ -33,7 +33,7 @@ const OTHER: &str = r#"var SEEN: Bytes = bytes.new()
 
 fn word(m: Bytes, a: Int) -> Int = {
   SEEN = m
-  bytes.get_i64_le(m, a) ?? 0
+  bytes.get_int(m, a, I64Le) ?? 0
 }
 "#;
 

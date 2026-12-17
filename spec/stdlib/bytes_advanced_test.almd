@@ -2,9 +2,9 @@
 // chunks / split / lines.
 test "reverse" {
   var b = bytes.new_buf()
-  bytes.append_u8(b, 1)
-  bytes.append_u8(b, 2)
-  bytes.append_u8(b, 3)
+  bytes.append_int(b, 1, U8)
+  bytes.append_int(b, 2, U8)
+  bytes.append_int(b, 3, U8)
   let r = bytes.reverse(bytes.to_bytes(b))
   assert_eq(bytes.len(r), 3)
   assert_eq(bytes.get(r, 0) ?? 0, 3)
@@ -98,14 +98,14 @@ test "bytes reads are +0.0 at an overflowing offset" {
     7,
     8
   ])
-  assert_eq(bytes.get_f32_le(b, 9223372036854775807) ?? 0.0, 0.0)
-  assert_eq(bytes.get_f64_le(b, 9223372036854775807) ?? 0.0, 0.0)
-  assert_eq(bytes.get_u32_le(b, 9223372036854775807) ?? 0, 0)
-  assert_eq(bytes.get_u16_le(b, 9223372036854775807) ?? 0, 0)
-  assert_eq(bytes.get_i32_le(b, 9223372036854775807) ?? 0, 0)
+  assert_eq(bytes.get_float(b, 9223372036854775807, F32Le) ?? 0.0, 0.0)
+  assert_eq(bytes.get_float(b, 9223372036854775807, F64Le) ?? 0.0, 0.0)
+  assert_eq(bytes.get_int(b, 9223372036854775807, U32Le) ?? 0, 0)
+  assert_eq(bytes.get_int(b, 9223372036854775807, U16Le) ?? 0, 0)
+  assert_eq(bytes.get_int(b, 9223372036854775807, I32Le) ?? 0, 0)
   // The ordinary out-of-range and in-range answers are unchanged.
-  assert_eq(bytes.get_f32_le(b, 100) ?? 0.0, 0.0)
-  assert_eq(bytes.get_u16_le(b, 0) ?? 0, 513)
+  assert_eq(bytes.get_float(b, 100, F32Le) ?? 0.0, 0.0)
+  assert_eq(bytes.get_int(b, 0, U16Le) ?? 0, 513)
 }
 
 // #4323: an assert over Bytes operands builds on both legs; a failure would

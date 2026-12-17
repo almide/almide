@@ -11,7 +11,7 @@
 // returning leak a megabyte-sized drift instead of an invisible one.
 import bytes
 
-effect fn poke(mut b: Buf, v: Int) -> Unit = bytes.put_u8(b, 0, v)
+effect fn poke(mut b: Buf, v: Int) -> Unit = bytes.put_int(b, 0, v, U8)
 
 effect fn width(b: Bytes) -> Int = ok(bytes.len(b))
 

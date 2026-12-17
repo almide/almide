@@ -18,11 +18,11 @@ effect fn g(mut a: Int) -> Unit = {
 
 effect fn walk(mut buf: Buf, n: Int) -> Unit = if n == 0 then ()
 else {
-  bytes.put_u8(buf, n % 64, int.band(n, 255))
+  bytes.put_int(buf, n % 64, int.band(n, 255), U8)
   walk(buf, n - 1)!
 }
 
-effect fn poke(mut buf: Buf, v: Int) -> Unit = bytes.put_u8(buf, 0, v)
+effect fn poke(mut buf: Buf, v: Int) -> Unit = bytes.put_int(buf, 0, v, U8)
 
 fn grow(mut xs: List[Int], x: Int) -> Unit = list.push(xs, x)
 

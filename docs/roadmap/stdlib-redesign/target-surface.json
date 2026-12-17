@@ -206,96 +206,6 @@
 },
 {
 "mod": "bytes",
-"name": "append_f32_be",
-"sig": "fn bytes.append_f32_be(mut b: Bytes, x: Float) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_f32_le",
-"sig": "fn bytes.append_f32_le(mut b: Bytes, x: Float) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_f64_be",
-"sig": "fn bytes.append_f64_be(mut b: Bytes, x: Float) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_f64_le",
-"sig": "fn bytes.append_f64_le(mut b: Bytes, x: Float) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_i16_be",
-"sig": "fn bytes.append_i16_be(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_i16_le",
-"sig": "fn bytes.append_i16_le(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_i32_be",
-"sig": "fn bytes.append_i32_be(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_i32_le",
-"sig": "fn bytes.append_i32_le(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_i64_be",
-"sig": "fn bytes.append_i64_be(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_i64_le",
-"sig": "fn bytes.append_i64_le(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_u16_be",
-"sig": "fn bytes.append_u16_be(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_u16_le",
-"sig": "fn bytes.append_u16_le(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_u32_be",
-"sig": "fn bytes.append_u32_be(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_u32_le",
-"sig": "fn bytes.append_u32_le(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
-"name": "append_u8",
-"sig": "fn bytes.append_u8(mut b: Bytes, x: Int) -> Unit",
-"kind": "据え置き"
-},
-{
-"mod": "bytes",
 "name": "chunk",
 "sig": "fn bytes.chunk(b: Bytes, n: Int) -> List[Bytes]",
 "kind": "改名"
@@ -303,7 +213,7 @@
 {
 "mod": "bytes",
 "name": "clear",
-"sig": "fn bytes.clear(mut b: Bytes) -> Unit",
+"sig": "fn bytes.clear(mut b: Buf) -> Unit",
 "kind": "据え置き"
 },
 {
@@ -321,7 +231,7 @@
 {
 "mod": "bytes",
 "name": "copy_from",
-"sig": "fn bytes.copy_from(mut b: Bytes, src: Bytes, dst_off: Int, src_off: Int, len: Int) -> Unit",
+"sig": "fn bytes.copy_from(mut b: Buf, src: Bytes, dst_off: Int, src_off: Int, len: Int) -> Unit",
 "kind": "据え置き"
 },
 {
@@ -339,7 +249,7 @@
 {
 "mod": "bytes",
 "name": "fill",
-"sig": "fn bytes.fill(mut b: Bytes, x: Int) -> Unit",
+"sig": "fn bytes.fill(mut b: Buf, x: Int) -> Unit",
 "kind": "据え置き"
 },
 {
@@ -417,13 +327,13 @@
 {
 "mod": "bytes",
 "name": "push",
-"sig": "fn bytes.push(mut b: Bytes, x: Int) -> Unit",
+"sig": "fn bytes.push(mut b: Buf, x: Int) -> Unit",
 "kind": "据え置き"
 },
 {
 "mod": "bytes",
 "name": "copy_within",
-"sig": "fn bytes.copy_within(mut b: Bytes, src_start: Int, src_end: Int, dst: Int) -> Unit",
+"sig": "fn bytes.copy_within(mut b: Buf, src_start: Int, src_end: Int, dst: Int) -> Unit",
 "kind": "据え置き"
 },
 {
@@ -436,282 +346,6 @@
 "mod": "bytes",
 "name": "next_bool",
 "sig": "fn bytes.next_bool(b: Bytes, pos: Int) -> (Bool?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f16_le",
-"sig": "fn bytes.get_f16_le(b: Bytes, pos: Int) -> Float?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_f16_le",
-"sig": "fn bytes.next_f16_le(b: Bytes, pos: Int) -> (Float?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f16_le_array",
-"sig": "fn bytes.get_f16_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f32_be",
-"sig": "fn bytes.get_f32_be(b: Bytes, pos: Int) -> Float?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f32_be_array",
-"sig": "fn bytes.get_f32_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_f32_be",
-"sig": "fn bytes.next_f32_be(b: Bytes, pos: Int) -> (Float?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f32_le",
-"sig": "fn bytes.get_f32_le(b: Bytes, pos: Int) -> Float?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f32_le_array",
-"sig": "fn bytes.get_f32_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_f32_le",
-"sig": "fn bytes.next_f32_le(b: Bytes, pos: Int) -> (Float?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f64_be",
-"sig": "fn bytes.get_f64_be(b: Bytes, pos: Int) -> Float?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f64_be_array",
-"sig": "fn bytes.get_f64_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_f64_be",
-"sig": "fn bytes.next_f64_be(b: Bytes, pos: Int) -> (Float?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f64_le",
-"sig": "fn bytes.get_f64_le(b: Bytes, pos: Int) -> Float?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_f64_le_array",
-"sig": "fn bytes.get_f64_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_f64_le",
-"sig": "fn bytes.next_f64_le(b: Bytes, pos: Int) -> (Float?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i16_be",
-"sig": "fn bytes.get_i16_be(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_i16_be",
-"sig": "fn bytes.next_i16_be(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i16_be_array",
-"sig": "fn bytes.get_i16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i16_le",
-"sig": "fn bytes.get_i16_le(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_i16_le",
-"sig": "fn bytes.next_i16_le(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i16_le_array",
-"sig": "fn bytes.get_i16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i32_be",
-"sig": "fn bytes.get_i32_be(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i32_be_array",
-"sig": "fn bytes.get_i32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_i32_be",
-"sig": "fn bytes.next_i32_be(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i32_le",
-"sig": "fn bytes.get_i32_le(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i32_le_array",
-"sig": "fn bytes.get_i32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_i32_le",
-"sig": "fn bytes.next_i32_le(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i64_be",
-"sig": "fn bytes.get_i64_be(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i64_be_array",
-"sig": "fn bytes.get_i64_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_i64_be",
-"sig": "fn bytes.next_i64_be(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i64_le",
-"sig": "fn bytes.get_i64_le(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_i64_le_array",
-"sig": "fn bytes.get_i64_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_i64_le",
-"sig": "fn bytes.next_i64_le(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_u16_be",
-"sig": "fn bytes.get_u16_be(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_u16_be",
-"sig": "fn bytes.next_u16_be(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_u16_be_array",
-"sig": "fn bytes.get_u16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_u16_le",
-"sig": "fn bytes.get_u16_le(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_u16_le_array",
-"sig": "fn bytes.get_u16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_u16_le",
-"sig": "fn bytes.next_u16_le(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_u32_be",
-"sig": "fn bytes.get_u32_be(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_u32_be_array",
-"sig": "fn bytes.get_u32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_u32_be",
-"sig": "fn bytes.next_u32_be(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_u32_le",
-"sig": "fn bytes.get_u32_le(b: Bytes, pos: Int) -> Int?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "get_u32_le_array",
-"sig": "fn bytes.get_u32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]?",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_u32_le",
-"sig": "fn bytes.next_u32_le(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "next_u8",
-"sig": "fn bytes.next_u8(b: Bytes, pos: Int) -> (Int?, Int)",
 "kind": "改名"
 },
 {
@@ -740,96 +374,6 @@
 },
 {
 "mod": "bytes",
-"name": "put_f32_be",
-"sig": "fn bytes.put_f32_be(mut b: Bytes, pos: Int, x: Float) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_f32_le",
-"sig": "fn bytes.put_f32_le(mut b: Bytes, pos: Int, x: Float) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_f64_be",
-"sig": "fn bytes.put_f64_be(mut b: Bytes, pos: Int, x: Float) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_f64_le",
-"sig": "fn bytes.put_f64_le(mut b: Bytes, pos: Int, x: Float) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_i16_be",
-"sig": "fn bytes.put_i16_be(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_i16_le",
-"sig": "fn bytes.put_i16_le(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_i32_be",
-"sig": "fn bytes.put_i32_be(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_i32_le",
-"sig": "fn bytes.put_i32_le(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_i64_be",
-"sig": "fn bytes.put_i64_be(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_i64_le",
-"sig": "fn bytes.put_i64_le(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_u16_be",
-"sig": "fn bytes.put_u16_be(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_u16_le",
-"sig": "fn bytes.put_u16_le(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_u32_be",
-"sig": "fn bytes.put_u32_be(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_u32_le",
-"sig": "fn bytes.put_u32_le(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
-"name": "put_u8",
-"sig": "fn bytes.put_u8(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "改名"
-},
-{
-"mod": "bytes",
 "name": "skip",
 "sig": "fn bytes.skip(b: Bytes, pos: Int, n: Int) -> Int",
 "kind": "意味変更"
@@ -837,7 +381,7 @@
 {
 "mod": "bytes",
 "name": "slice",
-"sig": "fn bytes.slice(b: Bytes, start: Int, end: Int) -> Bytes",
+"sig": "fn bytes.slice(b: Span, start: Int, end: Int) -> Bytes",
 "kind": "意味変更"
 },
 {
@@ -879,7 +423,7 @@
 {
 "mod": "bytes",
 "name": "append_bool",
-"sig": "fn bytes.append_bool(mut b: Bytes, x: Bool) -> Unit",
+"sig": "fn bytes.append_bool(mut b: Buf, x: Bool) -> Unit",
 "kind": "改名"
 },
 {
@@ -890,140 +434,38 @@
 },
 {
 "mod": "bytes",
-"name": "put_f16_le",
-"sig": "fn bytes.put_f16_le(mut b: Bytes, pos: Int, x: Float) -> Unit",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "put_f16_be",
-"sig": "fn bytes.put_f16_be(mut b: Bytes, pos: Int, x: Float) -> Unit",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "append_f16_le",
-"sig": "fn bytes.append_f16_le(mut b: Bytes, x: Float) -> Unit",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "append_f16_be",
-"sig": "fn bytes.append_f16_be(mut b: Bytes, x: Float) -> Unit",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "get_f16_be",
-"sig": "fn bytes.get_f16_be(b: Bytes, pos: Int) -> Float?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "next_f16_be",
-"sig": "fn bytes.next_f16_be(b: Bytes, pos: Int) -> (Float?, Int)",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "get_f16_be_array",
-"sig": "fn bytes.get_f16_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
 "name": "put_bool",
-"sig": "fn bytes.put_bool(mut b: Bytes, pos: Int, x: Bool) -> Unit",
+"sig": "fn bytes.put_bool(mut b: Buf, pos: Int, x: Bool) -> Unit",
 "kind": "追加"
 },
 {
 "mod": "bytes",
 "name": "append_bytes",
-"sig": "fn bytes.append_bytes(mut b: Bytes, src: Bytes) -> Unit",
+"sig": "fn bytes.append_bytes(mut b: Buf, src: Bytes) -> Unit",
 "kind": "追加"
 },
 {
 "mod": "bytes",
 "name": "take",
-"sig": "fn bytes.take(b: Bytes, n: Int) -> Bytes",
+"sig": "fn bytes.take(b: Span, n: Int) -> Bytes",
 "kind": "追加"
 },
 {
 "mod": "bytes",
 "name": "drop",
-"sig": "fn bytes.drop(b: Bytes, n: Int) -> Bytes",
+"sig": "fn bytes.drop(b: Span, n: Int) -> Bytes",
 "kind": "追加"
 },
 {
 "mod": "bytes",
 "name": "take_end",
-"sig": "fn bytes.take_end(b: Bytes, n: Int) -> Bytes",
+"sig": "fn bytes.take_end(b: Span, n: Int) -> Bytes",
 "kind": "追加"
 },
 {
 "mod": "bytes",
 "name": "drop_end",
 "sig": "fn bytes.drop_end(b: Bytes, n: Int) -> Bytes",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "get_i8",
-"sig": "fn bytes.get_i8(b: Bytes, pos: Int) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "next_i8",
-"sig": "fn bytes.next_i8(b: Bytes, pos: Int) -> (Int?, Int)",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "put_i8",
-"sig": "fn bytes.put_i8(mut b: Bytes, pos: Int, x: Int) -> Unit",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "append_i8",
-"sig": "fn bytes.append_i8(mut b: Bytes, x: Int) -> Unit",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "filter",
-"sig": "fn bytes.filter(b: Bytes, f: (Int) -> Bool) -> Bytes",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "fold",
-"sig": "fn bytes.fold(b: Bytes, init: B, f: (B, Int) -> B) -> B",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "any",
-"sig": "fn bytes.any(b: Bytes, f: (Int) -> Bool) -> Bool",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "all",
-"sig": "fn bytes.all(b: Bytes, f: (Int) -> Bool) -> Bool",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "count",
-"sig": "fn bytes.count(b: Bytes, f: (Int) -> Bool) -> Int",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "find",
-"sig": "fn bytes.find(b: Bytes, f: (Int) -> Bool) -> Int?",
 "kind": "追加"
 },
 {
@@ -1041,151 +483,7 @@
 {
 "mod": "bytes",
 "name": "pop",
-"sig": "fn bytes.pop(mut b: Bytes) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "get_u8",
-"sig": "fn bytes.get_u8(b: Bytes, pos: Int) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "enumerate",
-"sig": "fn bytes.enumerate(b: Bytes) -> List[(Int, Int)]",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "zip",
-"sig": "fn bytes.zip(b: Bytes, ys: List[B]) -> List[(Int, B)]",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "zip_with",
-"sig": "fn bytes.zip_with(b: Bytes, ys: List[B], f: (Int, B) -> C) -> List[C]",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "filter_map",
-"sig": "fn bytes.filter_map(b: Bytes, f: (Int) -> B?) -> List[B]",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "find_map",
-"sig": "fn bytes.find_map(b: Bytes, f: (Int) -> B?) -> B?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "reduce",
-"sig": "fn bytes.reduce(b: Bytes, f: (Int, Int) -> Int) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "scan",
-"sig": "fn bytes.scan(b: Bytes, init: B, f: (B, Int) -> B) -> List[B]",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "partition",
-"sig": "fn bytes.partition(b: Bytes, f: (Int) -> Bool) -> (List[Int], List[Int])",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "group_by",
-"sig": "fn bytes.group_by(b: Bytes, f: (Int) -> B) -> Map[B, List[Int]]",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "sort",
-"sig": "fn bytes.sort(b: Bytes) -> List[Int]",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "sort_by",
-"sig": "fn bytes.sort_by(b: Bytes, f: (Int) -> B) -> List[Int]",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "sort_with",
-"sig": "fn bytes.sort_with(b: Bytes, cmp: (Int, Int) -> Int) -> List[Int]",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "min",
-"sig": "fn bytes.min(b: Bytes) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "max",
-"sig": "fn bytes.max(b: Bytes) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "min_by",
-"sig": "fn bytes.min_by(b: Bytes, f: (Int) -> K) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "max_by",
-"sig": "fn bytes.max_by(b: Bytes, f: (Int) -> K) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "min_with",
-"sig": "fn bytes.min_with(b: Bytes, cmp: (Int, Int) -> Int) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "max_with",
-"sig": "fn bytes.max_with(b: Bytes, cmp: (Int, Int) -> Int) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "sum",
-"sig": "fn bytes.sum(b: Bytes) -> Int",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "product",
-"sig": "fn bytes.product(b: Bytes) -> Int",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "find_index",
-"sig": "fn bytes.find_index(b: Bytes, f: (Int) -> Bool) -> Int?",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "take_while",
-"sig": "fn bytes.take_while(b: Bytes, f: (Int) -> Bool) -> Bytes",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "drop_while",
-"sig": "fn bytes.drop_while(b: Bytes, f: (Int) -> Bool) -> Bytes",
+"sig": "fn bytes.pop(mut b: Buf) -> Option[Int]",
 "kind": "追加"
 },
 {
@@ -1197,31 +495,7 @@
 {
 "mod": "bytes",
 "name": "split_at",
-"sig": "fn bytes.split_at(b: Bytes, n: Int) -> (Bytes, Bytes)",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "dedup",
-"sig": "fn bytes.dedup(b: Bytes) -> Bytes",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "intersperse",
-"sig": "fn bytes.intersperse(b: Bytes, sep: Int) -> Bytes",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "unique",
-"sig": "fn bytes.unique(b: Bytes) -> Bytes",
-"kind": "追加"
-},
-{
-"mod": "bytes",
-"name": "unique_by",
-"sig": "fn bytes.unique_by(b: Bytes, f: (Int) -> K) -> Bytes",
+"sig": "fn bytes.split_at(b: Span, n: Int) -> (Bytes, Bytes)",
 "kind": "追加"
 },
 {
@@ -1270,6 +544,102 @@
 "mod": "bytes",
 "name": "is_equal_constant_time",
 "sig": "fn bytes.is_equal_constant_time(a: Bytes, b: Bytes) -> Bool",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "buf",
+"sig": "fn bytes.buf(n: Int) -> Buf",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "new_buf",
+"sig": "fn bytes.new_buf() -> Buf",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "freeze",
+"sig": "fn bytes.freeze(own b: Buf) -> Bytes",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "thaw",
+"sig": "fn bytes.thaw(x: Bytes) -> Buf",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "copy",
+"sig": "fn bytes.copy(b: Buf) -> Buf",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "to_bytes",
+"sig": "fn bytes.to_bytes(b: Span) -> Bytes",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "get_int",
+"sig": "fn bytes.get_int(b: Span, pos: Int, form: IntForm) -> Option[Int]",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "get_float",
+"sig": "fn bytes.get_float(b: Span, pos: Int, form: FloatForm) -> Option[Float]",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "next_int",
+"sig": "fn bytes.next_int(b: Span, pos: Int, form: IntForm) -> (Option[Int], Int)",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "next_float",
+"sig": "fn bytes.next_float(b: Span, pos: Int, form: FloatForm) -> (Option[Float], Int)",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "get_int_array",
+"sig": "fn bytes.get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> Option[List[Int]]",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "get_float_array",
+"sig": "fn bytes.get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> Option[List[Float]]",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "put_int",
+"sig": "fn bytes.put_int(mut b: Buf, pos: Int, x: Int, form: IntForm) -> Unit",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "put_float",
+"sig": "fn bytes.put_float(mut b: Buf, pos: Int, x: Float, form: FloatForm) -> Unit",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "append_int",
+"sig": "fn bytes.append_int(mut b: Buf, x: Int, form: IntForm) -> Unit",
+"kind": "追加"
+},
+{
+"mod": "bytes",
+"name": "append_float",
+"sig": "fn bytes.append_float(mut b: Buf, x: Float, form: FloatForm) -> Unit",
 "kind": "追加"
 },
 {
@@ -7956,6 +7326,490 @@
 {
 "name": "heap_restore",
 "to": "内部の名前にする"
+},
+{
+"name": "append_f32_be",
+"to": "`bytes.append_float(.., F32Be)`"
+},
+{
+"name": "append_f32_le",
+"to": "`bytes.append_float(.., F32Le)`"
+},
+{
+"name": "append_f64_be",
+"to": "`bytes.append_float(.., F64Be)`"
+},
+{
+"name": "append_f64_le",
+"to": "`bytes.append_float(.., F64Le)`"
+},
+{
+"name": "append_i16_be",
+"to": "`bytes.append_int(.., I16Be)`"
+},
+{
+"name": "append_i16_le",
+"to": "`bytes.append_int(.., I16Le)`"
+},
+{
+"name": "append_i32_be",
+"to": "`bytes.append_int(.., I32Be)`"
+},
+{
+"name": "append_i32_le",
+"to": "`bytes.append_int(.., I32Le)`"
+},
+{
+"name": "append_i64_be",
+"to": "`bytes.append_int(.., I64Be)`"
+},
+{
+"name": "append_i64_le",
+"to": "`bytes.append_int(.., I64Le)`"
+},
+{
+"name": "append_u16_be",
+"to": "`bytes.append_int(.., U16Be)`"
+},
+{
+"name": "append_u16_le",
+"to": "`bytes.append_int(.., U16Le)`"
+},
+{
+"name": "append_u32_be",
+"to": "`bytes.append_int(.., U32Be)`"
+},
+{
+"name": "append_u32_le",
+"to": "`bytes.append_int(.., U32Le)`"
+},
+{
+"name": "append_u8",
+"to": "`bytes.append_int(.., U8)`"
+},
+{
+"name": "get_f16_le",
+"to": "`bytes.get_float(.., F16Le)`"
+},
+{
+"name": "next_f16_le",
+"to": "`bytes.next_float(.., F16Le)`"
+},
+{
+"name": "get_f16_le_array",
+"to": "`bytes.get_float_array(.., F16Le)`"
+},
+{
+"name": "get_f32_be",
+"to": "`bytes.get_float(.., F32Be)`"
+},
+{
+"name": "get_f32_be_array",
+"to": "`bytes.get_float_array(.., F32Be)`"
+},
+{
+"name": "next_f32_be",
+"to": "`bytes.next_float(.., F32Be)`"
+},
+{
+"name": "get_f32_le",
+"to": "`bytes.get_float(.., F32Le)`"
+},
+{
+"name": "get_f32_le_array",
+"to": "`bytes.get_float_array(.., F32Le)`"
+},
+{
+"name": "next_f32_le",
+"to": "`bytes.next_float(.., F32Le)`"
+},
+{
+"name": "get_f64_be",
+"to": "`bytes.get_float(.., F64Be)`"
+},
+{
+"name": "get_f64_be_array",
+"to": "`bytes.get_float_array(.., F64Be)`"
+},
+{
+"name": "next_f64_be",
+"to": "`bytes.next_float(.., F64Be)`"
+},
+{
+"name": "get_f64_le",
+"to": "`bytes.get_float(.., F64Le)`"
+},
+{
+"name": "get_f64_le_array",
+"to": "`bytes.get_float_array(.., F64Le)`"
+},
+{
+"name": "next_f64_le",
+"to": "`bytes.next_float(.., F64Le)`"
+},
+{
+"name": "get_i16_be",
+"to": "`bytes.get_int(.., I16Be)`"
+},
+{
+"name": "next_i16_be",
+"to": "`bytes.next_int(.., I16Be)`"
+},
+{
+"name": "get_i16_be_array",
+"to": "`bytes.get_int_array(.., I16Be)`"
+},
+{
+"name": "get_i16_le",
+"to": "`bytes.get_int(.., I16Le)`"
+},
+{
+"name": "next_i16_le",
+"to": "`bytes.next_int(.., I16Le)`"
+},
+{
+"name": "get_i16_le_array",
+"to": "`bytes.get_int_array(.., I16Le)`"
+},
+{
+"name": "get_i32_be",
+"to": "`bytes.get_int(.., I32Be)`"
+},
+{
+"name": "get_i32_be_array",
+"to": "`bytes.get_int_array(.., I32Be)`"
+},
+{
+"name": "next_i32_be",
+"to": "`bytes.next_int(.., I32Be)`"
+},
+{
+"name": "get_i32_le",
+"to": "`bytes.get_int(.., I32Le)`"
+},
+{
+"name": "get_i32_le_array",
+"to": "`bytes.get_int_array(.., I32Le)`"
+},
+{
+"name": "next_i32_le",
+"to": "`bytes.next_int(.., I32Le)`"
+},
+{
+"name": "get_i64_be",
+"to": "`bytes.get_int(.., I64Be)`"
+},
+{
+"name": "get_i64_be_array",
+"to": "`bytes.get_int_array(.., I64Be)`"
+},
+{
+"name": "next_i64_be",
+"to": "`bytes.next_int(.., I64Be)`"
+},
+{
+"name": "get_i64_le",
+"to": "`bytes.get_int(.., I64Le)`"
+},
+{
+"name": "get_i64_le_array",
+"to": "`bytes.get_int_array(.., I64Le)`"
+},
+{
+"name": "next_i64_le",
+"to": "`bytes.next_int(.., I64Le)`"
+},
+{
+"name": "get_u16_be",
+"to": "`bytes.get_int(.., U16Be)`"
+},
+{
+"name": "next_u16_be",
+"to": "`bytes.next_int(.., U16Be)`"
+},
+{
+"name": "get_u16_be_array",
+"to": "`bytes.get_int_array(.., U16Be)`"
+},
+{
+"name": "get_u16_le",
+"to": "`bytes.get_int(.., U16Le)`"
+},
+{
+"name": "get_u16_le_array",
+"to": "`bytes.get_int_array(.., U16Le)`"
+},
+{
+"name": "next_u16_le",
+"to": "`bytes.next_int(.., U16Le)`"
+},
+{
+"name": "get_u32_be",
+"to": "`bytes.get_int(.., U32Be)`"
+},
+{
+"name": "get_u32_be_array",
+"to": "`bytes.get_int_array(.., U32Be)`"
+},
+{
+"name": "next_u32_be",
+"to": "`bytes.next_int(.., U32Be)`"
+},
+{
+"name": "get_u32_le",
+"to": "`bytes.get_int(.., U32Le)`"
+},
+{
+"name": "get_u32_le_array",
+"to": "`bytes.get_int_array(.., U32Le)`"
+},
+{
+"name": "next_u32_le",
+"to": "`bytes.next_int(.., U32Le)`"
+},
+{
+"name": "next_u8",
+"to": "`bytes.next_int(.., U8)`"
+},
+{
+"name": "put_f32_be",
+"to": "`bytes.put_float(.., F32Be)`"
+},
+{
+"name": "put_f32_le",
+"to": "`bytes.put_float(.., F32Le)`"
+},
+{
+"name": "put_f64_be",
+"to": "`bytes.put_float(.., F64Be)`"
+},
+{
+"name": "put_f64_le",
+"to": "`bytes.put_float(.., F64Le)`"
+},
+{
+"name": "put_i16_be",
+"to": "`bytes.put_int(.., I16Be)`"
+},
+{
+"name": "put_i16_le",
+"to": "`bytes.put_int(.., I16Le)`"
+},
+{
+"name": "put_i32_be",
+"to": "`bytes.put_int(.., I32Be)`"
+},
+{
+"name": "put_i32_le",
+"to": "`bytes.put_int(.., I32Le)`"
+},
+{
+"name": "put_i64_be",
+"to": "`bytes.put_int(.., I64Be)`"
+},
+{
+"name": "put_i64_le",
+"to": "`bytes.put_int(.., I64Le)`"
+},
+{
+"name": "put_u16_be",
+"to": "`bytes.put_int(.., U16Be)`"
+},
+{
+"name": "put_u16_le",
+"to": "`bytes.put_int(.., U16Le)`"
+},
+{
+"name": "put_u32_be",
+"to": "`bytes.put_int(.., U32Be)`"
+},
+{
+"name": "put_u32_le",
+"to": "`bytes.put_int(.., U32Le)`"
+},
+{
+"name": "put_u8",
+"to": "`bytes.put_int(.., U8)`"
+},
+{
+"name": "put_f16_le",
+"to": "`bytes.put_float(.., F16Le)`"
+},
+{
+"name": "put_f16_be",
+"to": "`bytes.put_float(.., F16Be)`"
+},
+{
+"name": "append_f16_le",
+"to": "`bytes.append_float(.., F16Le)`"
+},
+{
+"name": "append_f16_be",
+"to": "`bytes.append_float(.., F16Be)`"
+},
+{
+"name": "get_f16_be",
+"to": "`bytes.get_float(.., F16Be)`"
+},
+{
+"name": "next_f16_be",
+"to": "`bytes.next_float(.., F16Be)`"
+},
+{
+"name": "get_f16_be_array",
+"to": "`bytes.get_float_array(.., F16Be)`"
+},
+{
+"name": "get_i8",
+"to": "`bytes.get_int(.., I8)`"
+},
+{
+"name": "next_i8",
+"to": "`bytes.next_int(.., I8)`"
+},
+{
+"name": "put_i8",
+"to": "`bytes.put_int(.., I8)`"
+},
+{
+"name": "append_i8",
+"to": "`bytes.append_int(.., I8)`"
+},
+{
+"name": "filter",
+"to": "`list.filter(bytes.to_list(b), ..)`"
+},
+{
+"name": "fold",
+"to": "`list.fold(bytes.to_list(b), ..)`"
+},
+{
+"name": "any",
+"to": "`list.any(bytes.to_list(b), ..)`"
+},
+{
+"name": "all",
+"to": "`list.all(bytes.to_list(b), ..)`"
+},
+{
+"name": "count",
+"to": "`list.count(bytes.to_list(b), ..)`"
+},
+{
+"name": "find",
+"to": "`list.find(bytes.to_list(b), ..)`"
+},
+{
+"name": "get_u8",
+"to": "`bytes.get_int(.., U8)`"
+},
+{
+"name": "enumerate",
+"to": "`list.enumerate(bytes.to_list(b), ..)`"
+},
+{
+"name": "zip",
+"to": "`list.zip(bytes.to_list(b), ..)`"
+},
+{
+"name": "zip_with",
+"to": "`list.zip_with(bytes.to_list(b), ..)`"
+},
+{
+"name": "filter_map",
+"to": "`list.filter_map(bytes.to_list(b), ..)`"
+},
+{
+"name": "find_map",
+"to": "`list.find_map(bytes.to_list(b), ..)`"
+},
+{
+"name": "reduce",
+"to": "`list.reduce(bytes.to_list(b), ..)`"
+},
+{
+"name": "scan",
+"to": "`list.scan(bytes.to_list(b), ..)`"
+},
+{
+"name": "partition",
+"to": "`list.partition(bytes.to_list(b), ..)`"
+},
+{
+"name": "group_by",
+"to": "`list.group_by(bytes.to_list(b), ..)`"
+},
+{
+"name": "sort",
+"to": "`list.sort(bytes.to_list(b), ..)`"
+},
+{
+"name": "sort_by",
+"to": "`list.sort_by(bytes.to_list(b), ..)`"
+},
+{
+"name": "sort_with",
+"to": "`list.sort_with(bytes.to_list(b), ..)`"
+},
+{
+"name": "min",
+"to": "`list.min(bytes.to_list(b), ..)`"
+},
+{
+"name": "max",
+"to": "`list.max(bytes.to_list(b), ..)`"
+},
+{
+"name": "min_by",
+"to": "`list.min_by(bytes.to_list(b), ..)`"
+},
+{
+"name": "max_by",
+"to": "`list.max_by(list.reverse(bytes.to_list(b)), ..)`"
+},
+{
+"name": "min_with",
+"to": "`list.min_with(bytes.to_list(b), ..)`"
+},
+{
+"name": "max_with",
+"to": "`list.max_with(list.reverse(bytes.to_list(b)), ..)`"
+},
+{
+"name": "sum",
+"to": "`list.sum(bytes.to_list(b), ..)`"
+},
+{
+"name": "product",
+"to": "`list.product(bytes.to_list(b), ..)`"
+},
+{
+"name": "find_index",
+"to": "`list.find_index(bytes.to_list(b), ..)`"
+},
+{
+"name": "take_while",
+"to": "`list.take_while(bytes.to_list(b), ..)`"
+},
+{
+"name": "drop_while",
+"to": "`list.drop_while(bytes.to_list(b), ..)`"
+},
+{
+"name": "dedup",
+"to": "`list.dedup(bytes.to_list(b), ..)`"
+},
+{
+"name": "intersperse",
+"to": "`list.intersperse(bytes.to_list(b), ..)`"
+},
+{
+"name": "unique",
+"to": "`list.unique(bytes.to_list(b), ..)`"
+},
+{
+"name": "unique_by",
+"to": "`list.unique_by(bytes.to_list(b), ..)`"
 }
 ],
 "datetime": [

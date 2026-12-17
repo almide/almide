@@ -32,9 +32,9 @@ fn copies_nothing(name: &str, f: &str) {
 fn a_closure_that_writes_the_buffer_copies_nothing() {
     copies_nothing(
         "cm_writes",
-        r#"fn f(mut b: Bytes, i: Int) -> Int = {
+        r#"fn f(mut b: Buf, i: Int) -> Int = {
   let w = (v: Int) => {
-    bytes.put_i64_le(b, 8, v)
+    bytes.put_int(b, 8, v, I64Le)
     0
   }
   w(i)
@@ -47,10 +47,10 @@ fn a_closure_that_writes_the_buffer_copies_nothing() {
 fn a_closure_that_only_reads_the_buffer_leaves_the_fns_write_in_place() {
     copies_nothing(
         "cm_reads",
-        r#"fn f(mut b: Bytes, i: Int) -> Int = {
-  let rd = (at: Int) => bytes.get_i64_le(b, at) ?? 0
+        r#"fn f(mut b: Buf, i: Int) -> Int = {
+  let rd = (at: Int) => bytes.get_int(b, at, I64Le) ?? 0
   let x = rd(8)
-  bytes.put_i64_le(b, 8, x + i)
+  bytes.put_int(b, 8, x + i, I64Le)
   rd(8)
 }
 "#,
@@ -61,10 +61,10 @@ fn a_closure_that_only_reads_the_buffer_leaves_the_fns_write_in_place() {
 fn two_closures_and_a_callee_share_one_buffer_in_place() {
     copies_nothing(
         "cm_both",
-        r#"fn leaf(mut b: Bytes, at: Int, v: Int) -> Unit = bytes.put_i64_le(b, at, v)
+        r#"fn leaf(mut b: Buf, at: Int, v: Int) -> Unit = bytes.put_int(b, at, v, I64Le)
 
-fn f(mut b: Bytes, i: Int) -> Int = {
-  let rd = (at: Int) => bytes.get_i64_le(b, at) ?? 0
+fn f(mut b: Buf, i: Int) -> Int = {
+  let rd = (at: Int) => bytes.get_int(b, at, I64Le) ?? 0
   let w = (at: Int, v: Int) => leaf(b, at, v)
   w(8, rd(8) + i)
   leaf(b, 16, rd(8))
@@ -76,41 +76,41 @@ fn f(mut b: Bytes, i: Int) -> Int = {
 
 #[test]
 fn an_alias_never_sees_a_write_through_the_closure() {
-    let src = r#"fn poke(mut b: Bytes) -> Int = {
-  let w = (k: Int) => bytes.put_u8(b, 0, k)
+    let src = r#"fn poke(mut b: Buf) -> Int = {
+  let w = (k: Int) => bytes.put_int(b, 0, k, U8)
   w(5)
-  bytes.put_u8(b, 1, 6)
+  bytes.put_int(b, 1, 6, U8)
   0
 }
 
-fn inside(mut b: Bytes) -> List[Bytes] = {
-  let before = b
-  let w = (k: Int) => bytes.put_u8(b, 0, k)
+fn inside(mut b: Buf) -> List[Bytes] = {
+  let before = bytes.copy(b)
+  let w = (k: Int) => bytes.put_int(b, 0, k, U8)
   w(10)
-  let mid = b
+  let mid = bytes.copy(b)
   w(20)
-  bytes.put_u8(b, 1, 30)
-  [before, mid]
+  bytes.put_int(b, 1, 30, U8)
+  [bytes.freeze(before), bytes.freeze(mid)]
 }
 
-fn handed(mut b: Bytes) -> List[Bytes] = {
-  let g = () => b
+fn handed(mut b: Buf) -> List[Bytes] = {
+  let g = () => bytes.copy(b)
   let one = g()
-  bytes.put_u8(b, 0, 42)
+  bytes.put_int(b, 0, 42, U8)
   let two = g()
-  bytes.put_u8(b, 0, 43)
-  [one, two]
+  bytes.put_int(b, 0, 43, U8)
+  [bytes.freeze(one), bytes.freeze(two)]
 }
 
 fn main() -> Unit = {
-  var m = bytes.zeros(2)
-  let k0 = m
+  var m = bytes.buf(2)
+  let k0 = bytes.copy(m)
   let r = poke(m)
   println("${r} ${bytes.to_list(m)} ${bytes.to_list(k0)}")
-  let k1 = m
+  let k1 = bytes.copy(m)
   let i = inside(m)
   println("${list.map(i, (x) => bytes.to_list(x))} ${bytes.to_list(m)} ${bytes.to_list(k1)}")
-  let k2 = m
+  let k2 = bytes.copy(m)
   let h = handed(m)
   println("${list.map(h, (x) => bytes.to_list(x))} ${bytes.to_list(m)} ${bytes.to_list(k2)}")
 }
@@ -122,14 +122,14 @@ fn main() -> Unit = {
 #[test]
 fn an_escaping_closure_keeps_the_value_it_saw() {
     let src = r#"fn maker(mut b: Buf) -> (Int) -> Int = {
-  bytes.put_u8(b, 0, 1)
-  (k: Int) => bytes.get_u8(b, k) ?? -1
+  bytes.put_int(b, 0, 1, U8)
+  (k: Int) => bytes.get_int(b, k, U8) ?? -1
 }
 
 fn main() -> Unit = {
   var m = bytes.buf(2)
   let g = maker(m)
-  bytes.put_u8(m, 0, 9)
+  bytes.put_int(m, 0, 9, U8)
   println("${g(0)} ${bytes.to_list(m)}")
 }
 "#;
@@ -139,26 +139,26 @@ fn main() -> Unit = {
 #[test]
 fn every_exit_writes_back_and_releases_the_cell() {
     let src = r#"fn rec(mut b: Buf, n: Int) -> Int = {
-  let w = (k: Int) => bytes.put_u8(b, k, k + 1)
+  let w = (k: Int) => bytes.put_int(b, k, k + 1, U8)
   w(n)
   if n <= 0 then bytes.len(b)
   else {
     let r = rec(b, n - 1)
-    bytes.put_u8(b, 3, r)
+    bytes.put_int(b, 3, r, U8)
     r + 1
   }
 }
 
 fn early(mut b: Buf, n: Int) -> Int = {
-  let rd = (k: Int) => bytes.get_u8(b, k) ?? 0
-  bytes.put_u8(b, 0, n)
+  let rd = (k: Int) => bytes.get_int(b, k, U8) ?? 0
+  bytes.put_int(b, 0, n, U8)
   guard rd(0) > 3 else -1
-  bytes.put_u8(b, 1, rd(0))
+  bytes.put_int(b, 1, rd(0), U8)
   rd(1)
 }
 
 effect fn fails(mut b: Buf, text: String) -> Int = {
-  let w = (k: Int) => bytes.put_u8(b, 2, k)
+  let w = (k: Int) => bytes.put_int(b, 2, k, U8)
   w(77)
   let v = int.parse(text)!
   w(v)
@@ -166,9 +166,9 @@ effect fn fails(mut b: Buf, text: String) -> Int = {
 }
 
 fn twice(mut a: Buf, mut b: Buf) -> Int = {
-  let w = (i: Int) => bytes.put_u8(a, i, 1)
+  let w = (i: Int) => bytes.put_int(a, i, 1, U8)
   w(0)
-  bytes.put_u8(b, 1, 5)
+  bytes.put_int(b, 1, 5, U8)
   w(2)
   bytes.len(a)
 }

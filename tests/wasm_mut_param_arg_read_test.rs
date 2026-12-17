@@ -16,9 +16,9 @@ fn almide_bin() -> String {
 const SRC: &str = r#"
 var keep = bytes.zeros(0)
 
-fn getf(b: Span, i: Int) -> Float = bytes.get_f32_le(b, i * 4) ?? 0.0
+fn getf(b: Span, i: Int) -> Float = bytes.get_float(b, i * 4, F32Le) ?? 0.0
 
-fn setf(mut b: Buf, i: Int, v: Float) -> Unit = bytes.put_f32_le(b, i * 4, v)
+fn setf(mut b: Buf, i: Int, v: Float) -> Unit = bytes.put_float(b, i * 4, v, F32Le)
 
 fn grab(b: Bytes, i: Int) -> Float = {
   keep = b
@@ -48,9 +48,9 @@ const WANT: &str = "1 1 13 4 2 2 3\n";
 const SCALE: &str = r#"
 import env
 
-fn getf(b: Span, i: Int) -> Float = bytes.get_f32_le(b, i * 4) ?? 0.0
+fn getf(b: Span, i: Int) -> Float = bytes.get_float(b, i * 4, F32Le) ?? 0.0
 
-fn setf(mut b: Buf, i: Int, v: Float) -> Unit = bytes.put_f32_le(b, i * 4, v)
+fn setf(mut b: Buf, i: Int, v: Float) -> Unit = bytes.put_float(b, i * 4, v, F32Le)
 
 fn bump(mut buf: Buf, n: Int) -> Unit = {
   for i in 0..<n { setf(buf, i, getf(buf, i) + 1.0) }

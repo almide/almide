@@ -457,264 +457,6 @@ expect = "2024"
 default_index_unit = "byte-offset"
 
 [[bytes.fn]]
-name = "get_i16_be"
-index_unit = "value"
-probe = '(bytes.get_i16_be(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "-2"
-
-[[bytes.fn]]
-name = "get_i16_le"
-index_unit = "value"
-probe = '(bytes.get_i16_le(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "-257"
-
-[[bytes.fn]]
-name = "get_u16_be"
-index_unit = "value"
-probe = '(bytes.get_u16_be(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "65534"
-
-[[bytes.fn]]
-name = "get_u16_le"
-index_unit = "value"
-probe = '(bytes.get_u16_le(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "65279"
-
-[[bytes.fn]]
-name = "get_i32_be"
-index_unit = "value"
-probe = '(bytes.get_i32_be(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "-66052"
-
-[[bytes.fn]]
-name = "get_i32_le"
-index_unit = "value"
-probe = '(bytes.get_i32_le(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "-50462977"
-
-[[bytes.fn]]
-name = "get_u32_be"
-index_unit = "value"
-probe = '(bytes.get_u32_be(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "4294901244"
-
-[[bytes.fn]]
-name = "get_u32_le"
-index_unit = "value"
-probe = '(bytes.get_u32_le(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "4244504319"
-
-[[bytes.fn]]
-name = "get_i64_be"
-index_unit = "value"
-probe = '(bytes.get_i64_be(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "-283686952306184"
-
-[[bytes.fn]]
-name = "get_i64_le"
-index_unit = "value"
-probe = '(bytes.get_i64_le(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0) ?? 0)'
-expect = "-506097522914230529"
-
-[[bytes.fn]]
-name = "get_f32_be"
-index_unit = "value"
-probe = '(bytes.get_f32_be(bytes.from_list([63, 192, 0, 0]), 0) ?? 0.0)'
-expect = "1.5"
-
-[[bytes.fn]]
-name = "get_f32_le"
-index_unit = "value"
-probe = '(bytes.get_f32_le(bytes.from_list([0, 0, 192, 63]), 0) ?? 0.0)'
-expect = "1.5"
-
-[[bytes.fn]]
-name = "get_f64_be"
-index_unit = "value"
-probe = '(bytes.get_f64_be(bytes.from_list([63, 248, 0, 0, 0, 0, 0, 0]), 0) ?? 0.0)'
-expect = "1.5"
-
-[[bytes.fn]]
-name = "get_f64_le"
-index_unit = "value"
-probe = '(bytes.get_f64_le(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63]), 0) ?? 0.0)'
-expect = "1.5"
-
-[[bytes.fn]]
-name = "get_f16_le"
-index_unit = "value"
-probe = '(bytes.get_f16_le(bytes.from_list([0, 62]), 0) ?? 0.0)'
-expect = "1.5"
-
-# The `_at` CURSOR family. The returned Int is the NEXT byte offset, not a
-# length — `read_i32_be_at(b, 0)` is `(4, some(…))`, and a caller who reads it
-# as "4 bytes consumed" happens to be right here and wrong for a
-# length-prefixed string, where the cursor jumps the prefix too (7, not 3).
-# The probe destructures instead of stringifying the whole tuple: `(Int, T?)`
-# in interpolation position walls the wasm renderer, and the destructured form
-# both lowers AND pins the decoded value alongside the cursor.
-
-[[bytes.fn]]
-name = "next_i16_be"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_i16_be(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "2/258"
-
-[[bytes.fn]]
-name = "next_i16_le"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_i16_le(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "2/513"
-
-[[bytes.fn]]
-name = "next_u16_be"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_u16_be(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "2/258"
-
-[[bytes.fn]]
-name = "next_u16_le"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_u16_le(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "2/513"
-
-[[bytes.fn]]
-name = "next_i32_be"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_i32_be(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "4/16909060"
-
-[[bytes.fn]]
-name = "next_i32_le"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_i32_le(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "4/67305985"
-
-[[bytes.fn]]
-name = "next_u32_be"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_u32_be(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "4/16909060"
-
-[[bytes.fn]]
-name = "next_u32_le"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_u32_le(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "4/67305985"
-
-[[bytes.fn]]
-name = "next_i64_be"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_i64_be(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "8/72623859790382856"
-
-[[bytes.fn]]
-name = "next_i64_le"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_i64_le(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "8/578437695752307201"
-
-[[bytes.fn]]
-name = "next_u8"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_u8(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0)',
-  'let combined = "${cur}/${v ?? -1}"',
-]
-probe = 'combined'
-expect = "1/1"
-
-[[bytes.fn]]
-name = "next_f32_be"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_f32_be(bytes.from_list([63, 192, 0, 0]), 0)',
-  'let combined = "${cur}/${v ?? -1.0}"',
-]
-probe = 'combined'
-expect = "4/1.5"
-
-[[bytes.fn]]
-name = "next_f32_le"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_f32_le(bytes.from_list([0, 0, 192, 63]), 0)',
-  'let combined = "${cur}/${v ?? -1.0}"',
-]
-probe = 'combined'
-expect = "4/1.5"
-
-[[bytes.fn]]
-name = "next_f64_be"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_f64_be(bytes.from_list([63, 248, 0, 0, 0, 0, 0, 0]), 0)',
-  'let combined = "${cur}/${v ?? -1.0}"',
-]
-probe = 'combined'
-expect = "8/1.5"
-
-[[bytes.fn]]
-name = "next_f64_le"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_f64_le(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63]), 0)',
-  'let combined = "${cur}/${v ?? -1.0}"',
-]
-probe = 'combined'
-expect = "8/1.5"
-
-[[bytes.fn]]
-name = "next_f16_le"
-index_unit = "cursor"
-setup = [
-  'let (v, cur) = bytes.next_f16_le(bytes.from_list([0, 62]), 0)',
-  'let combined = "${cur}/${v ?? -1.0}"',
-]
-probe = 'combined'
-expect = "2/1.5"
-
-[[bytes.fn]]
 name = "next_bool"
 index_unit = "cursor"
 setup = [
@@ -723,206 +465,6 @@ setup = [
 ]
 probe = 'combined'
 expect = "1/true"
-
-[[bytes.fn]]
-name = "get_i16_be_array"
-index_unit = "element-count"
-probe = '(bytes.get_i16_be_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2) ?? [])'
-expect = "[258, 772]"
-
-[[bytes.fn]]
-name = "get_i16_le_array"
-index_unit = "element-count"
-probe = '(bytes.get_i16_le_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2) ?? [])'
-expect = "[513, 1027]"
-
-[[bytes.fn]]
-name = "get_u16_be_array"
-index_unit = "element-count"
-probe = '(bytes.get_u16_be_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2) ?? [])'
-expect = "[258, 772]"
-
-[[bytes.fn]]
-name = "get_u16_le_array"
-index_unit = "element-count"
-probe = '(bytes.get_u16_le_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2) ?? [])'
-expect = "[513, 1027]"
-
-[[bytes.fn]]
-name = "get_i32_be_array"
-index_unit = "element-count"
-probe = '(bytes.get_i32_be_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2) ?? [])'
-expect = "[16909060, 84281096]"
-
-[[bytes.fn]]
-name = "get_i32_le_array"
-index_unit = "element-count"
-probe = '(bytes.get_i32_le_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2) ?? [])'
-expect = "[67305985, 134678021]"
-
-[[bytes.fn]]
-name = "get_u32_be_array"
-index_unit = "element-count"
-probe = '(bytes.get_u32_be_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2) ?? [])'
-expect = "[16909060, 84281096]"
-
-[[bytes.fn]]
-name = "get_u32_le_array"
-index_unit = "element-count"
-probe = '(bytes.get_u32_le_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2) ?? [])'
-expect = "[67305985, 134678021]"
-
-[[bytes.fn]]
-name = "get_i64_be_array"
-index_unit = "element-count"
-probe = '(bytes.get_i64_be_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]), 0, 2) ?? [])'
-expect = "[72623859790382856, 651345242494996240]"
-
-[[bytes.fn]]
-name = "get_i64_le_array"
-index_unit = "element-count"
-probe = '(bytes.get_i64_le_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]), 0, 2) ?? [])'
-expect = "[578437695752307201, 1157159078456920585]"
-
-[[bytes.fn]]
-name = "get_f32_be_array"
-index_unit = "element-count"
-probe = '(bytes.get_f32_be_array(bytes.from_list([63, 192, 0, 0, 64, 32, 0, 0]), 0, 2) ?? [])'
-expect = "[1.5, 2.5]"
-
-[[bytes.fn]]
-name = "get_f32_le_array"
-index_unit = "element-count"
-probe = '(bytes.get_f32_le_array(bytes.from_list([0, 0, 192, 63, 0, 0, 32, 64]), 0, 2) ?? [])'
-expect = "[1.5, 2.5]"
-
-[[bytes.fn]]
-name = "get_f64_be_array"
-index_unit = "element-count"
-probe = '(bytes.get_f64_be_array(bytes.from_list([63, 248, 0, 0, 0, 0, 0, 0, 64, 4, 0, 0, 0, 0, 0, 0]), 0, 2) ?? [])'
-expect = "[1.5, 2.5]"
-
-[[bytes.fn]]
-name = "get_f64_le_array"
-index_unit = "element-count"
-probe = '(bytes.get_f64_le_array(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63, 0, 0, 0, 0, 0, 0, 4, 64]), 0, 2) ?? [])'
-expect = "[1.5, 2.5]"
-
-[[bytes.fn]]
-name = "get_f16_le_array"
-index_unit = "element-count"
-probe = '(bytes.get_f16_le_array(bytes.from_list([0, 62, 0, 65]), 0, 2) ?? [])'
-expect = "[1.5, 2.5]"
-
-[[bytes.fn]]
-name = "append_i16_be"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_i16_be(b, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[255, 254]"
-
-[[bytes.fn]]
-name = "append_i16_le"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_i16_le(b, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[254, 255]"
-
-[[bytes.fn]]
-name = "append_i32_be"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_i32_be(b, 258)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 0, 1, 2]"
-
-[[bytes.fn]]
-name = "append_i32_le"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_i32_le(b, 258)",
-]
-probe = "bytes.to_list(b)"
-expect = "[2, 1, 0, 0]"
-
-[[bytes.fn]]
-name = "append_i64_be"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_i64_be(b, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[255, 255, 255, 255, 255, 255, 255, 254]"
-
-[[bytes.fn]]
-name = "append_i64_le"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_i64_le(b, 258)",
-]
-probe = "bytes.to_list(b)"
-expect = "[2, 1, 0, 0, 0, 0, 0, 0]"
-
-[[bytes.fn]]
-name = "append_u16_be"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_u16_be(b, 65534)",
-]
-probe = "bytes.to_list(b)"
-expect = "[255, 254]"
-
-[[bytes.fn]]
-name = "append_u16_le"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_u16_le(b, 65534)",
-]
-probe = "bytes.to_list(b)"
-expect = "[254, 255]"
-
-[[bytes.fn]]
-name = "append_u32_be"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_u32_be(b, 4294967294)",
-]
-probe = "bytes.to_list(b)"
-expect = "[255, 255, 255, 254]"
-
-[[bytes.fn]]
-name = "append_u32_le"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_u32_le(b, 258)",
-]
-probe = "bytes.to_list(b)"
-expect = "[2, 1, 0, 0]"
-
-[[bytes.fn]]
-name = "append_u8"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_u8(b, 200)",
-]
-probe = "bytes.to_list(b)"
-expect = "[200]"
 
 [[bytes.fn]]
 name = "chunk"
@@ -943,7 +485,7 @@ expect = "-1 0 1"
 name = "copy_from"
 index_unit = "byte-offset"
 setup = [
-  "var dst = bytes.zeros(4)",
+  "var dst = bytes.buf(4)",
   "bytes.copy_from(dst, bytes.from_list([9, 8, 7, 6]), 1, 2, 2)",
 ]
 probe = "bytes.to_list(dst)"
@@ -963,7 +505,7 @@ expect = "false true"
 name = "fill"
 index_unit = "byte-value"
 setup = [
-  "var b = bytes.zeros(3)",
+  "var b = bytes.buf(3)",
   "bytes.fill(b, 7)",
 ]
 probe = "bytes.to_list(b)"
@@ -1035,7 +577,7 @@ expect = "[1, 2, 9, 9]"
 name = "push"
 index_unit = "byte-value"
 setup = [
-  "var b = bytes.from_list([1])",
+  "var b = bytes.thaw(bytes.from_list([1]))",
   "bytes.push(b, 2)",
 ]
 probe = "bytes.to_list(b)"
@@ -1045,7 +587,7 @@ expect = "[1, 2]"
 name = "copy_within"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8])",
+  "var b = bytes.thaw(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]))",
   "bytes.copy_within(b, 0, 3, 5)",
 ]
 probe = "bytes.to_list(b)"
@@ -1085,156 +627,6 @@ probe = "sm_out"
 expect = "[1, 2] [9, 2]"
 
 [[bytes.fn]]
-name = "put_f32_be"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(6)",
-  "bytes.put_f32_be(b, 1, 1.5)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 63, 192, 0, 0, 0]"
-
-[[bytes.fn]]
-name = "put_f32_le"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(6)",
-  "bytes.put_f32_le(b, 1, 1.5)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 0, 0, 192, 63, 0]"
-
-[[bytes.fn]]
-name = "put_f64_be"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(10)",
-  "bytes.put_f64_be(b, 1, 1.5)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 63, 248, 0, 0, 0, 0, 0, 0, 0]"
-
-[[bytes.fn]]
-name = "put_f64_le"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(10)",
-  "bytes.put_f64_le(b, 1, 1.5)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 0, 0, 0, 0, 0, 0, 248, 63, 0]"
-
-[[bytes.fn]]
-name = "put_i16_be"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(4)",
-  "bytes.put_i16_be(b, 1, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 255, 254, 0]"
-
-[[bytes.fn]]
-name = "put_i16_le"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(4)",
-  "bytes.put_i16_le(b, 1, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 254, 255, 0]"
-
-[[bytes.fn]]
-name = "put_i32_be"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(6)",
-  "bytes.put_i32_be(b, 1, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 255, 255, 255, 254, 0]"
-
-[[bytes.fn]]
-name = "put_i32_le"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(6)",
-  "bytes.put_i32_le(b, 1, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 254, 255, 255, 255, 0]"
-
-[[bytes.fn]]
-name = "put_i64_be"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(10)",
-  "bytes.put_i64_be(b, 1, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 255, 255, 255, 255, 255, 255, 255, 254, 0]"
-
-[[bytes.fn]]
-name = "put_i64_le"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(10)",
-  "bytes.put_i64_le(b, 1, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 254, 255, 255, 255, 255, 255, 255, 255, 0]"
-
-[[bytes.fn]]
-name = "put_u16_be"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(4)",
-  "bytes.put_u16_be(b, 1, 65534)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 255, 254, 0]"
-
-[[bytes.fn]]
-name = "put_u16_le"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(4)",
-  "bytes.put_u16_le(b, 1, 65534)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 254, 255, 0]"
-
-[[bytes.fn]]
-name = "put_u32_be"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(6)",
-  "bytes.put_u32_be(b, 1, 4294967294)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 255, 255, 255, 254, 0]"
-
-[[bytes.fn]]
-name = "put_u32_le"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(6)",
-  "bytes.put_u32_le(b, 1, 4294967294)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 254, 255, 255, 255, 0]"
-
-[[bytes.fn]]
-name = "put_u8"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(3)",
-  "bytes.put_u8(b, 1, 200)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 200, 0]"
-
-[[bytes.fn]]
 name = "skip"
 index_unit = "cursor"
 setup = [
@@ -1268,36 +660,10 @@ probe = "bytes.to_list(bytes.from_list([200, 255]))"
 expect = "[200, 255]"
 
 [[bytes.fn]]
-name = "get_u8"
-index_unit = "byte-value"
-probe = 'bytes.get_u8(bytes.from_list([7, 200]), 1)'
-expect = "some(200)"
-
-[[bytes.fn]]
-name = "put_i8"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(3)",
-  "bytes.put_i8(b, 1, -2)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 254, 0]"
-
-[[bytes.fn]]
-name = "append_i8"
-index_unit = "value"
-setup = [
-  "var b = bytes.new()",
-  "bytes.append_i8(b, -1)",
-]
-probe = "bytes.to_list(b)"
-expect = "[255]"
-
-[[bytes.fn]]
 name = "put_bool"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(3)",
+  "var b = bytes.buf(3)",
   "bytes.put_bool(b, 2, true)",
 ]
 probe = "bytes.to_list(b)"
@@ -1310,64 +676,14 @@ probe = 'bytes.__f16_bits(-2.0)'
 expect = "49152"
 
 [[bytes.fn]]
-name = "put_f16_le"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(3)",
-  "bytes.put_f16_le(b, 1, 1.0)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 0, 60]"
-
-[[bytes.fn]]
-name = "put_f16_be"
-index_unit = "byte-offset"
-setup = [
-  "var b = bytes.zeros(3)",
-  "bytes.put_f16_be(b, 1, 1.0)",
-]
-probe = "bytes.to_list(b)"
-expect = "[0, 60, 0]"
-
-[[bytes.fn]]
 name = "pop"
 index_unit = "byte-value"
 setup = [
-  "var b = bytes.from_list([7, 200])",
+  "var b = bytes.thaw(bytes.from_list([7, 200]))",
   "let last = bytes.pop(b)",
 ]
 probe = '"${last} ${bytes.to_list(b)}"'
 expect = "some(200) [7]"
-
-[[bytes.fn]]
-name = "get_i8"
-index_unit = "byte-value"
-probe = 'bytes.get_i8(bytes.from_list([7, 200]), 1)'
-expect = "some(-56)"
-
-[[bytes.fn]]
-name = "next_i8"
-index_unit = "byte-offset"
-probe = 'bytes.next_i8(bytes.from_list([7, 200]), 1).1'
-expect = "2"
-
-[[bytes.fn]]
-name = "get_f16_be"
-index_unit = "byte-offset"
-probe = 'bytes.get_f16_be(bytes.from_list([0, 60, 0]), 1)'
-expect = "some(1)"
-
-[[bytes.fn]]
-name = "next_f16_be"
-index_unit = "byte-offset"
-probe = 'bytes.next_f16_be(bytes.from_list([0, 60, 0]), 1).1'
-expect = "3"
-
-[[bytes.fn]]
-name = "get_f16_be_array"
-index_unit = "byte-offset"
-probe = 'bytes.get_f16_be_array(bytes.from_list([0, 60, 0, 64, 0]), 1, 2)'
-expect = "some([1, 2])"
 
 [[bytes.fn]]
 name = "take"
@@ -1412,130 +728,10 @@ probe = 'bytes.last(bytes.from_list([9, 8]))'
 expect = "some(8)"
 
 [[bytes.fn]]
-name = "filter"
-index_unit = "byte-value"
-probe = 'bytes.to_list(bytes.filter(bytes.from_list([1, 200, 3]), (v) => v > 2))'
-expect = "[200, 3]"
-
-[[bytes.fn]]
-name = "any"
-index_unit = "byte-value"
-probe = 'bytes.any(bytes.from_list([1, 200]), (v) => v == 200)'
-expect = "true"
-
-[[bytes.fn]]
-name = "all"
-index_unit = "byte-value"
-probe = 'bytes.all(bytes.from_list([1, 200]), (v) => v > 0)'
-expect = "true"
-
-[[bytes.fn]]
-name = "count"
-index_unit = "count"
-probe = 'bytes.count(bytes.from_list([5, 1, 5]), (v) => v == 5)'
-expect = "2"
-
-[[bytes.fn]]
-name = "find"
-index_unit = "byte-value"
-probe = 'bytes.find(bytes.from_list([1, 200, 3]), (v) => v > 2)'
-expect = "some(200)"
-
-[[bytes.fn]]
-name = "find_index"
-index_unit = "byte-offset"
-probe = 'bytes.find_index(bytes.from_list([1, 200, 3]), (v) => v > 2)'
-expect = "some(1)"
-
-[[bytes.fn]]
-name = "enumerate"
-index_unit = "byte-offset"
-probe = 'bytes.enumerate(bytes.from_list([9, 8]))'
-expect = "[(0, 9), (1, 8)]"
-
-[[bytes.fn]]
-name = "reduce"
-index_unit = "byte-value"
-probe = 'bytes.reduce(bytes.from_list([1, 2, 3]), (a, b) => a + b)'
-expect = "some(6)"
-
-[[bytes.fn]]
-name = "partition"
-index_unit = "byte-value"
-probe = 'bytes.partition(bytes.from_list([1, 200, 3]), (v) => v > 2).0'
-expect = "[200, 3]"
-
-[[bytes.fn]]
-name = "sort"
-index_unit = "byte-value"
-probe = 'bytes.sort(bytes.from_list([200, 1, 3]))'
-expect = "[1, 3, 200]"
-
-[[bytes.fn]]
-name = "sort_with"
-index_unit = "ordering"
-probe = 'bytes.sort_with(bytes.from_list([1, 200, 3]), (a, b) => b - a)'
-expect = "[200, 3, 1]"
-
-[[bytes.fn]]
-name = "min"
-index_unit = "byte-value"
-probe = 'bytes.min(bytes.from_list([200, 1, 3]))'
-expect = "some(1)"
-
-[[bytes.fn]]
-name = "max"
-index_unit = "byte-value"
-probe = 'bytes.max(bytes.from_list([200, 1, 3]))'
-expect = "some(200)"
-
-[[bytes.fn]]
-name = "min_with"
-index_unit = "ordering"
-probe = 'bytes.min_with(bytes.from_list([200, 1, 3]), (a, b) => a - b)'
-expect = "some(1)"
-
-[[bytes.fn]]
-name = "max_with"
-index_unit = "ordering"
-probe = 'bytes.max_with(bytes.from_list([200, 1, 3]), (a, b) => a - b)'
-expect = "some(200)"
-
-[[bytes.fn]]
-name = "sum"
-index_unit = "value"
-probe = 'bytes.sum(bytes.from_list([200, 100]))'
-expect = "300"
-
-[[bytes.fn]]
-name = "product"
-index_unit = "value"
-probe = 'bytes.product(bytes.from_list([200, 100]))'
-expect = "20000"
-
-[[bytes.fn]]
-name = "take_while"
-index_unit = "byte-value"
-probe = 'bytes.to_list(bytes.take_while(bytes.from_list([1, 2, 200, 1]), (v) => v < 100))'
-expect = "[1, 2]"
-
-[[bytes.fn]]
-name = "drop_while"
-index_unit = "byte-value"
-probe = 'bytes.to_list(bytes.drop_while(bytes.from_list([1, 2, 200, 1]), (v) => v < 100))'
-expect = "[200, 1]"
-
-[[bytes.fn]]
 name = "window"
 index_unit = "byte-count"
 probe = 'bytes.window(bytes.from_list([1, 2, 3]), 2) |> list.map((w) => bytes.to_list(w))'
 expect = "[[1, 2], [2, 3]]"
-
-[[bytes.fn]]
-name = "intersperse"
-index_unit = "byte-value"
-probe = 'bytes.to_list(bytes.intersperse(bytes.from_list([1, 2]), 0))'
-expect = "[1, 0, 2]"
 
 [[bytes.fn]]
 name = "last_index_of"
@@ -1560,71 +756,6 @@ expect = "2"
 #   element-index — the Int is a 0-based ELEMENT position (binary_search's
 #                   some(i) — over a SORTED list)
 
-[[bytes.fn]]
-name = "fold"
-index_unit = "byte-value"
-probe = 'bytes.fold(bytes.from_list([1, 2, 200]), 0, (acc, v) => acc + v)'
-expect = '203'
-
-[[bytes.fn]]
-name = "zip"
-index_unit = "byte-value"
-probe = 'bytes.zip(bytes.from_list([7, 255]), ["a", "b", "c"])'
-expect = '[(7, "a"), (255, "b")]'
-
-[[bytes.fn]]
-name = "zip_with"
-index_unit = "byte-value"
-probe = 'bytes.zip_with(bytes.from_list([7, 255]), [1, 2, 3], (v, k) => v * k)'
-expect = '[7, 510]'
-
-[[bytes.fn]]
-name = "filter_map"
-index_unit = "byte-value"
-probe = 'bytes.filter_map(bytes.from_list([1, 200, 3]), (v) => if v > 2 then some(v + 1) else none)'
-expect = '[201, 4]'
-
-[[bytes.fn]]
-name = "find_map"
-index_unit = "byte-value"
-probe = 'bytes.find_map(bytes.from_list([1, 200, 3]), (v) => if v > 2 then some(v * 2) else none)'
-expect = 'some(400)'
-
-[[bytes.fn]]
-name = "scan"
-index_unit = "byte-value"
-probe = 'bytes.scan(bytes.from_list([1, 2, 200]), 0, (acc, v) => acc + v)'
-expect = '[1, 3, 203]'
-
-[[bytes.fn]]
-name = "group_by"
-index_unit = "byte-value"
-probe = 'map.get(bytes.group_by(bytes.from_list([1, 200, 3, 250]), (v) => v > 100), true) ?? []'
-expect = '[200, 250]'
-
-[[bytes.fn]]
-name = "sort_by"
-index_unit = "byte-value"
-probe = 'bytes.sort_by(bytes.from_list([3, 200, 1]), (v) => 0 - v)'
-expect = '[200, 3, 1]'
-
-[[bytes.fn]]
-name = "min_by"
-index_unit = "byte-value"
-probe = 'bytes.min_by(bytes.from_list([3, 200, 1]), (v) => 0 - v)'
-expect = 'some(200)'
-
-[[bytes.fn]]
-name = "max_by"
-index_unit = "byte-value"
-probe = 'bytes.max_by(bytes.from_list([3, 200, 1]), (v) => 0 - v)'
-expect = 'some(1)'
-
-[[bytes.fn]]
-name = "unique_by"
-index_unit = "byte-value"
-probe = 'bytes.to_list(bytes.unique_by(bytes.from_list([3, 200, 4, 201]), (v) => v % 2))'
-expect = '[3, 200]'
 [list]
 default_index_unit = "value"
 
@@ -2154,7 +1285,7 @@ expect = "false true true"
 name = "__set_f32_be"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(6)",
+  "var b = bytes.buf(6)",
   "bytes.__set_f32_be(b, 1, 1.5)",
 ]
 probe = "bytes.to_list(b)"
@@ -2163,7 +1294,7 @@ expect = "[0, 63, 192, 0, 0, 0]"
 name = "__set_f32_le"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(6)",
+  "var b = bytes.buf(6)",
   "bytes.__set_f32_le(b, 1, 1.5)",
 ]
 probe = "bytes.to_list(b)"
@@ -2172,7 +1303,7 @@ expect = "[0, 0, 0, 192, 63, 0]"
 name = "__set_f64_be"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(10)",
+  "var b = bytes.buf(10)",
   "bytes.__set_f64_be(b, 1, 1.5)",
 ]
 probe = "bytes.to_list(b)"
@@ -2181,7 +1312,7 @@ expect = "[0, 63, 248, 0, 0, 0, 0, 0, 0, 0]"
 name = "__set_f64_le"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(10)",
+  "var b = bytes.buf(10)",
   "bytes.__set_f64_le(b, 1, 1.5)",
 ]
 probe = "bytes.to_list(b)"
@@ -2190,7 +1321,7 @@ expect = "[0, 0, 0, 0, 0, 0, 0, 248, 63, 0]"
 name = "__set_i16_be"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(4)",
+  "var b = bytes.buf(4)",
   "bytes.__set_i16_be(b, 1, -2)",
 ]
 probe = "bytes.to_list(b)"
@@ -2199,7 +1330,7 @@ expect = "[0, 255, 254, 0]"
 name = "__set_i16_le"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(4)",
+  "var b = bytes.buf(4)",
   "bytes.__set_i16_le(b, 1, -2)",
 ]
 probe = "bytes.to_list(b)"
@@ -2208,7 +1339,7 @@ expect = "[0, 254, 255, 0]"
 name = "__set_i32_be"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(6)",
+  "var b = bytes.buf(6)",
   "bytes.__set_i32_be(b, 1, -2)",
 ]
 probe = "bytes.to_list(b)"
@@ -2217,7 +1348,7 @@ expect = "[0, 255, 255, 255, 254, 0]"
 name = "__set_i32_le"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(6)",
+  "var b = bytes.buf(6)",
   "bytes.__set_i32_le(b, 1, -2)",
 ]
 probe = "bytes.to_list(b)"
@@ -2226,7 +1357,7 @@ expect = "[0, 254, 255, 255, 255, 0]"
 name = "__set_i64_be"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(10)",
+  "var b = bytes.buf(10)",
   "bytes.__set_i64_be(b, 1, -2)",
 ]
 probe = "bytes.to_list(b)"
@@ -2235,7 +1366,7 @@ expect = "[0, 255, 255, 255, 255, 255, 255, 255, 254, 0]"
 name = "__set_i64_le"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(10)",
+  "var b = bytes.buf(10)",
   "bytes.__set_i64_le(b, 1, -2)",
 ]
 probe = "bytes.to_list(b)"
@@ -2244,7 +1375,7 @@ expect = "[0, 254, 255, 255, 255, 255, 255, 255, 255, 0]"
 name = "__set_u16_be"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(4)",
+  "var b = bytes.buf(4)",
   "bytes.__set_u16_be(b, 1, 65534)",
 ]
 probe = "bytes.to_list(b)"
@@ -2253,7 +1384,7 @@ expect = "[0, 255, 254, 0]"
 name = "__set_u16_le"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(4)",
+  "var b = bytes.buf(4)",
   "bytes.__set_u16_le(b, 1, 65534)",
 ]
 probe = "bytes.to_list(b)"
@@ -2262,7 +1393,7 @@ expect = "[0, 254, 255, 0]"
 name = "__set_u32_be"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(6)",
+  "var b = bytes.buf(6)",
   "bytes.__set_u32_be(b, 1, 4294967294)",
 ]
 probe = "bytes.to_list(b)"
@@ -2271,7 +1402,7 @@ expect = "[0, 255, 255, 255, 254, 0]"
 name = "__set_u32_le"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(6)",
+  "var b = bytes.buf(6)",
   "bytes.__set_u32_le(b, 1, 4294967294)",
 ]
 probe = "bytes.to_list(b)"
@@ -2280,7 +1411,7 @@ expect = "[0, 254, 255, 255, 255, 0]"
 name = "__set_u8"
 index_unit = "byte-offset"
 setup = [
-  "var b = bytes.zeros(3)",
+  "var b = bytes.buf(3)",
   "bytes.__set_u8(b, 1, 200)",
 ]
 probe = "bytes.to_list(b)"
@@ -2295,6 +1426,86 @@ setup = [
 ]
 probe = "sm_out"
 expect = "5 [3, 4, 5]"
+
+[[bytes.fn]]
+name = "buf"
+index_unit = "byte-count"
+probe = 'bytes.len(bytes.freeze(bytes.buf(3)))'
+expect = "3"
+
+[[bytes.fn]]
+name = "get_int"
+index_unit = "value"
+probe = '(bytes.get_int(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0, U32Le) ?? 0)'
+expect = "4244504319"
+
+[[bytes.fn]]
+name = "get_float"
+index_unit = "value"
+probe = '(bytes.get_float(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63]), 0, F64Le) ?? 0.0)'
+expect = "1.5"
+
+[[bytes.fn]]
+name = "next_int"
+index_unit = "cursor"
+setup = [
+  'let (v, cur) = bytes.next_int(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, U32Le)',
+  'let combined = "${cur}/${v ?? -1}"',
+]
+probe = 'combined'
+expect = "4/67305985"
+
+[[bytes.fn]]
+name = "next_float"
+index_unit = "cursor"
+setup = [
+  'let (v, cur) = bytes.next_float(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63]), 0, F64Le)',
+  'let combined = "${cur}/${v ?? -1.0}"',
+]
+probe = 'combined'
+expect = "8/1.5"
+
+[[bytes.fn]]
+name = "get_int_array"
+index_unit = "element-count"
+probe = '(bytes.get_int_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2, U32Le) ?? [])'
+expect = "[67305985, 134678021]"
+
+[[bytes.fn]]
+name = "get_float_array"
+index_unit = "element-count"
+probe = '(bytes.get_float_array(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63, 0, 0, 0, 0, 0, 0, 4, 64]), 0, 2, F64Le) ?? [])'
+expect = "[1.5, 2.5]"
+
+[[bytes.fn]]
+name = "put_int"
+index_unit = "byte-offset"
+setup = [
+  "var b = bytes.buf(6)",
+  "bytes.put_int(b, 1, 4294967294, U32Le)",
+]
+probe = "bytes.to_list(b)"
+expect = "[0, 254, 255, 255, 255, 0]"
+
+[[bytes.fn]]
+name = "put_float"
+index_unit = "byte-offset"
+setup = [
+  "var b = bytes.buf(10)",
+  "bytes.put_float(b, 1, 1.5, F64Le)",
+]
+probe = "bytes.to_list(b)"
+expect = "[0, 0, 0, 0, 0, 0, 0, 248, 63, 0]"
+
+[[bytes.fn]]
+name = "append_int"
+index_unit = "value"
+setup = [
+  "var b = bytes.new_buf()",
+  "bytes.append_int(b, 258, U32Le)",
+]
+probe = "bytes.to_list(b)"
+expect = "[2, 1, 0, 0]"
 
 [[list.fn]]
 name = "__sum_int"

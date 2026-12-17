@@ -28,7 +28,7 @@ fn fits(b: Span, pos: Int, w: Int) -> Bool = false
 fn main() -> Unit = {
   var b = bytes.thaw(bytes.from_list([1, 2, 3]))
   let kept = bytes.copy(b)
-  bytes.put_u8(b, 1, 259)
+  bytes.put_int(b, 1, 259, U8)
   println(int.to_string(bytes.get(b, 1) ?? -1))
   println(int.to_string(bytes.get(kept, 1) ?? -1))
   println(if fits(b, 1, 1) then "wrong" else "own")
@@ -39,7 +39,7 @@ fn main() -> Unit = {
   var b = bytes.thaw(bytes.from_list([1, 2, 3, 4]))
   let original = bytes.copy(b)
   bytes.copy_from(b, bytes.copy(b), 1, 0, 3)
-  bytes.put_u8(b, 0, 9)
+  bytes.put_int(b, 0, 9, U8)
   println("${bytes.to_list(b)}")
   println("${bytes.to_list(original)}")
   bytes.copy_from(b, bytes.copy(b), 0, 1, 3)
@@ -64,7 +64,7 @@ fn main() -> Unit = {
 fn main() -> Unit = {
   var b = bytes.thaw(bytes.from_list([1, 2, 3]))
   println("before")
-  bytes.put_u8(b, -1, 4)
+  bytes.put_int(b, -1, 4, U8)
   println("after")
 }
 "#, "before\n", false),

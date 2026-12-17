@@ -1,5 +1,5 @@
 fn main() -> Unit = {
   var buf = bytes.buf(4)
-  bytes.put_u8(buf, 0, 7)
+  bytes.put_int(buf, 0, 7, U8)
   println(int.to_string(bytes.len(buf)))
 }

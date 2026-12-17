@@ -44,7 +44,7 @@ effect fn main() -> Unit = {
   map_once()
   let bytes_once = () => {
     var h_b = bytes.thaw(h.b)
-    bytes.put_u8(h_b, 1, 7)
+    bytes.put_int(h_b, 1, 7, U8)
     h.b = bytes.freeze(h_b)
   }
   bytes_once()

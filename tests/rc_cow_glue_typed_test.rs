@@ -1,12 +1,12 @@
 use std::process::Command;
 
 const SOURCE: &str = r#"effect fn main() -> Unit = {
-  let r3: Int = bytes.get_u32_le(
+  let r3: Int = bytes.get_int(
     option.unwrap_or_else(
       list.find(list.repeat(bytes.from_list([0, 2, 1]), 5), (s2) => false),
       () => bytes.from_list([7, 0, 0, 0]),
     ),
-    0,
+    0, U32Le,
   ) ?? 0
   let r4: Int = bytes.len(option.unwrap_or_else(list.find([bytes.from_list([1, 2, 3])], (b) => true), () => bytes.zeros(0)))
   let r5: Int = matrix.rows(option.unwrap_or_else(list.find([matrix.zeros(2, 3)], (m) => false), () => matrix.zeros(4, 1)))

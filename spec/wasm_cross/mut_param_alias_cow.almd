@@ -27,11 +27,11 @@
 //     half of this fix starts.
 //   - an alias of the parameter created INSIDE the callee, and an argument
 //     whose place is a record FIELD.
-fn set_bytes(mut b: Buf) -> Unit = bytes.put_u8(b, 1, 9)
+fn set_bytes(mut b: Buf) -> Unit = bytes.put_int(b, 1, 9, U8)
 
 fn grow_bytes(mut b: Buf) -> Unit = bytes.push(b, 7)
 
-fn append_bytes(mut b: Buf) -> Unit = bytes.append_u16_le(b, 258)
+fn append_bytes(mut b: Buf) -> Unit = bytes.append_int(b, 258, U16Le)
 
 fn count_after(mut b: Buf) -> Int = {
   bytes.push(b, 3)
@@ -85,7 +85,7 @@ fn main() -> Unit = {
   var after_b = bytes.thaw(bytes.from_list([1, 2, 3]))
   set_bytes(after_b)
   let after = bytes.copy(after_b)
-  bytes.put_u8(after_b, 2, 6)
+  bytes.put_int(after_b, 2, 6, U8)
   println("B.b=" + "${bytes.to_list(after_b)}" + " after=" + "${bytes.to_list(after)}")
   // ── List ──
   var xs = [1, 2, 3]

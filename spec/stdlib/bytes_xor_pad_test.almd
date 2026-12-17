@@ -1,13 +1,13 @@
 // bytes.xor / pad_left / pad_right / copy_from
 test "xor pairwise" {
   var a = bytes.new_buf()
-  bytes.append_u8(a, 0xFF)
-  bytes.append_u8(a, 0x0F)
-  bytes.append_u8(a, 0xAA)
+  bytes.append_int(a, 0xFF, U8)
+  bytes.append_int(a, 0x0F, U8)
+  bytes.append_int(a, 0xAA, U8)
   var b = bytes.new_buf()
-  bytes.append_u8(b, 0x55)
-  bytes.append_u8(b, 0xF0)
-  bytes.append_u8(b, 0xAA)
+  bytes.append_int(b, 0x55, U8)
+  bytes.append_int(b, 0xF0, U8)
+  bytes.append_int(b, 0xAA, U8)
   let r = bytes.xor(bytes.to_bytes(a), bytes.to_bytes(b))
   assert_eq(bytes.len(r), 3)
   assert_eq(bytes.get(r, 0) ?? 0, 0xAA)
@@ -20,11 +20,11 @@ test "xor pairwise" {
 
 test "xor short result is min length" {
   var a = bytes.new_buf()
-  bytes.append_u8(a, 1)
-  bytes.append_u8(a, 2)
-  bytes.append_u8(a, 3)
+  bytes.append_int(a, 1, U8)
+  bytes.append_int(a, 2, U8)
+  bytes.append_int(a, 3, U8)
   var b = bytes.new_buf()
-  bytes.append_u8(b, 1)
+  bytes.append_int(b, 1, U8)
   let r = bytes.xor(bytes.to_bytes(a), bytes.to_bytes(b))
   assert_eq(bytes.len(r), 1)
   assert_eq(bytes.get(r, 0) ?? 0, 0)
@@ -32,8 +32,8 @@ test "xor short result is min length" {
 
 test "pad_left fills with val" {
   var b = bytes.new_buf()
-  bytes.append_u8(b, 0xAA)
-  bytes.append_u8(b, 0xBB)
+  bytes.append_int(b, 0xAA, U8)
+  bytes.append_int(b, 0xBB, U8)
   let p = bytes.pad_start(bytes.to_bytes(b), 5, 0)
   assert_eq(bytes.len(p), 5)
   assert_eq(bytes.get(p, 0) ?? 0, 0)
@@ -44,8 +44,8 @@ test "pad_left fills with val" {
 
 test "pad_right fills with val" {
   var b = bytes.new_buf()
-  bytes.append_u8(b, 0xAA)
-  bytes.append_u8(b, 0xBB)
+  bytes.append_int(b, 0xAA, U8)
+  bytes.append_int(b, 0xBB, U8)
   let p = bytes.pad_end(bytes.to_bytes(b), 5, 0xFF)
   assert_eq(bytes.len(p), 5)
   assert_eq(bytes.get(p, 0) ?? 0, 0xAA)

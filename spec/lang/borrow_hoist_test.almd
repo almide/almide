@@ -2,13 +2,13 @@ import bytes
 
 test "set_at with read from same buffer" {
   var buf: Buf = bytes.thaw(bytes.from_list([10, 20, 30, 40]))
-  bytes.put_u8(buf, 0, bytes.get(buf, 2) ?? 0)
+  bytes.put_int(buf, 0, bytes.get(buf, 2) ?? 0, U8)
   assert_eq(buf[0], 30)
 }
 
 test "set_at with expression from same buffer" {
   var buf: Buf = bytes.thaw(bytes.from_list([10, 20, 30, 40]))
-  bytes.put_u8(buf, 1, int.bxor(bytes.get(buf, 3) ?? 0, 0xFF))
+  bytes.put_int(buf, 1, int.bxor(bytes.get(buf, 3) ?? 0, 0xFF), U8)
   assert_eq(buf[1], int.bxor(40, 0xFF))
 }
 

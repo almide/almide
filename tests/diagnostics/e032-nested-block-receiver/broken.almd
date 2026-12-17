@@ -1,6 +1,6 @@
 // E032 with the receiver read through a nested block.
 fn main() -> Unit = {
   let buf = bytes.buf(4)
-  { bytes.put_u8(buf, 0, 7) }
+  { bytes.put_int(buf, 0, 7, U8) }
   println(int.to_string(bytes.len(buf)))
 }

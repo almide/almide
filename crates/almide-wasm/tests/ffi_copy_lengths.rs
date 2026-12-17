@@ -7,7 +7,7 @@ fn pattern(n: Int) -> Bytes = {
   var b = bytes.buf(n)
   var i = 0
   while i < n {
-    bytes.put_u8(b, i, (i * 37 + 11) % 251)
+    bytes.put_int(b, i, (i * 37 + 11) % 251, U8)
     i = i + 1
   }
   bytes.freeze(b)

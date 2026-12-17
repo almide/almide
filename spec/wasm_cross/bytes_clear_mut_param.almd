@@ -18,8 +18,8 @@ fn wipe_and_count(mut b: Buf) -> Int = {
 
 fn refill(mut b: Buf, v: Int) -> Unit = {
   bytes.clear(b)
-  bytes.append_u8(b, v)
-  bytes.append_u16_le(b, 258)
+  bytes.append_int(b, v, U8)
+  bytes.append_int(b, 258, U16Le)
 }
 
 fn main() -> Unit = {

@@ -17,7 +17,7 @@ fn tally(n: Int, m: Int) -> Int = {
   var i = 0
   while i < n {
     let a = 4 * (src[i] % m)
-    bytes.put_u32_le(counts, a, (bytes.get_u32_le(counts, a) ?? 0) + 1)
+    bytes.put_int(counts, a, (bytes.get_int(counts, a, U32Le) ?? 0) + 1, U32Le)
     i = i + 1
   }
   digest(counts)
@@ -28,13 +28,13 @@ fn same_width(n: Int) -> Int = {
   var p = 0
   while p + 8 <= n {
     let q = p + 1
-    bytes.put_u8(b, p, (bytes.get_u8(b, p) ?? 1) * 3 + p)
-    bytes.put_u16_le(b, p, (bytes.get_u16_le(b, p) ?? 1) + 257)
-    bytes.put_u16_be(b, q, (bytes.get_u16_be(b, q) ?? 1) + 513)
-    bytes.put_u32_le(b, p, int.bxor(bytes.get_u32_le(b, p) ?? 1, 305419896))
-    bytes.put_u32_be(b, q, (bytes.get_u32_be(b, q) ?? 1) - p)
-    bytes.put_i64_le(b, p, (bytes.get_i64_le(b, p) ?? 1) * 5 + 1)
-    bytes.put_i64_be(b, p, 0 - (bytes.get_i64_be(b, p) ?? 1))
+    bytes.put_int(b, p, (bytes.get_int(b, p, U8) ?? 1) * 3 + p, U8)
+    bytes.put_int(b, p, (bytes.get_int(b, p, U16Le) ?? 1) + 257, U16Le)
+    bytes.put_int(b, q, (bytes.get_int(b, q, U16Be) ?? 1) + 513, U16Be)
+    bytes.put_int(b, p, int.bxor(bytes.get_int(b, p, U32Le) ?? 1, 305419896), U32Le)
+    bytes.put_int(b, q, (bytes.get_int(b, q, U32Be) ?? 1) - p, U32Be)
+    bytes.put_int(b, p, (bytes.get_int(b, p, I64Le) ?? 1) * 5 + 1, I64Le)
+    bytes.put_int(b, p, 0 - (bytes.get_int(b, p, I64Be) ?? 1), I64Be)
     p = p + 3
   }
   digest(b)
@@ -45,8 +45,8 @@ fn wider_read(n: Int) -> Int = {
   var h = 5
   var p = 0
   while p + 4 <= n {
-    bytes.put_u32_le(b, p, (bytes.get_i64_le(b, p) ?? 7) + 1)
-    h = mix(h, bytes.get_u32_le(b, p) ?? -1)
+    bytes.put_int(b, p, (bytes.get_int(b, p, I64Le) ?? 7) + 1, U32Le)
+    h = mix(h, bytes.get_int(b, p, U32Le) ?? -1)
     p = p + 1
   }
   mix(h, digest(b))
@@ -56,7 +56,7 @@ fn narrower_read(n: Int) -> Int = {
   var b = bytes.thaw(fresh(n, 13))
   var p = 0
   while p + 8 <= n {
-    bytes.put_i64_le(b, p, (bytes.get_u16_le(b, p) ?? 5) * 65537 + (bytes.get_u32_be(b, p) ?? 2))
+    bytes.put_int(b, p, (bytes.get_int(b, p, U16Le) ?? 5) * 65537 + (bytes.get_int(b, p, U32Be) ?? 2), I64Le)
     p = p + 2
   }
   digest(b)
@@ -67,7 +67,7 @@ fn other_buffer(n: Int) -> Int = {
   let c = fresh(n / 2, 19)
   var p = 0
   while p + 4 <= n {
-    bytes.put_u32_le(b, p, (bytes.get_u32_le(c, p) ?? 9) + (bytes.get_u32_le(b, p) ?? 3))
+    bytes.put_int(b, p, (bytes.get_int(c, p, U32Le) ?? 9) + (bytes.get_int(b, p, U32Le) ?? 3), U32Le)
     p = p + 1
   }
   digest(b)
@@ -78,7 +78,7 @@ fn other_position(n: Int) -> Int = {
   var p = 0
   while p + 2 <= n {
     let q = n - 1 - p
-    bytes.put_u16_le(b, p, (bytes.get_u16_le(b, q) ?? 77) + 1)
+    bytes.put_int(b, p, (bytes.get_int(b, q, U16Le) ?? 77) + 1, U16Le)
     p = p + 1
   }
   digest(b)
@@ -89,7 +89,7 @@ fn aliased(n: Int) -> Int = {
   let kept = bytes.copy(b)
   var p = 0
   while p + 4 <= n {
-    bytes.put_u32_le(b, p, (bytes.get_u32_le(b, p) ?? 0) + 1)
+    bytes.put_int(b, p, (bytes.get_int(b, p, U32Le) ?? 0) + 1, U32Le)
     p = p + 4
   }
   mix(digest(b), digest(kept))
@@ -115,6 +115,6 @@ effect fn main() -> Unit = {
   }
   var last = bytes.buf(6)
   let far = 3
-  bytes.put_u32_le(last, far, (bytes.get_u32_le(last, far) ?? 0) + 1)
+  bytes.put_int(last, far, (bytes.get_int(last, far, U32Le) ?? 0) + 1, U32Le)
   println("not reached ${digest(last)}")
 }

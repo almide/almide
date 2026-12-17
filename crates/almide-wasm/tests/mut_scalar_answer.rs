@@ -16,7 +16,7 @@ fn check(name: &str, src: &str, expected: &str) {
 }
 
 const PUT: &str = r#"fn put(mut out: Buf, at: Int, v: Int) -> Int = {
-  bytes.put_u16_le(out, at, v)
+  bytes.put_int(out, at, v, U16Le)
   at + 2
 }
 "#;
@@ -33,7 +33,7 @@ fn writer_loop(calls: usize) -> String {
   for i in 0..<{calls} {{
     at = put(out, at, i)
   }}
-  println("${{at}} ${{bytes.get_u16_le(out, 1998) ?? 0}}")
+  println("${{at}} ${{bytes.get_int(out, 1998, U16Le) ?? 0}}")
 }}
 "#
     ))
@@ -89,7 +89,7 @@ fn float_and_bool_answers_ride_their_own_registers() {
 
 fn set_if_room(mut b: Buf, i: Int, v: Int) -> Bool = {
   let fits = i < bytes.len(b)
-  if fits then bytes.put_u8(b, i, v) else ()
+  if fits then bytes.put_int(b, i, v, U8) else ()
   fits
 }
 
@@ -119,7 +119,7 @@ fn a_guard_exit_answers_through_the_register() {
         "answer_guard",
         r#"fn put_checked(mut out: Buf, at: Int, v: Int) -> Int = {
   guard at + 2 <= bytes.len(out) else 0 - 1
-  bytes.put_u16_le(out, at, v)
+  bytes.put_int(out, at, v, U16Le)
   at + 2
 }
 
@@ -148,7 +148,7 @@ fn a_recursive_answer_is_read_before_the_outer_one_is_stored() {
         r#"fn fill(mut b: Buf, i: Int) -> Int =
   if i >= bytes.len(b) then 0
   else {
-    bytes.put_u8(b, i, i * 3)
+    bytes.put_int(b, i, i * 3, U8)
     1 + fill(b, i + 1)
   }
 
@@ -281,7 +281,7 @@ fn drive(n: Int) -> Int = {
 }
 
 local fn hidden(mut out: Buf, at: Int) -> Int = {
-  bytes.put_u8(out, at, 7)
+  bytes.put_int(out, at, 7, U8)
   at + 1
 }
 
@@ -435,7 +435,7 @@ fn two_recursive_sites_with_a_store_between() {
   if i >= bytes.len(b) then 0
   else {
     let before = zig(b, i + 2)
-    bytes.put_u8(b, i, before + 1)
+    bytes.put_int(b, i, before + 1, U8)
     before + zig(b, i + 3) + 1
   }
 

@@ -4,12 +4,12 @@ type Holder = { buf: Bytes, n: Int }
 fn pick(src: Span, i: Int) -> Int = src[0] + i
 
 fn put(mut out: Buf, src: Bytes, i: Int) -> Int = {
-  bytes.put_u8(out, 0, src[0] + i)
+  bytes.put_int(out, 0, src[0] + i, U8)
   1
 }
 
 fn touch(mut b: Buf) -> Int = {
-  bytes.put_u8(b, 0, 9)
+  bytes.put_int(b, 0, 9, U8)
   1
 }
 
@@ -50,7 +50,7 @@ effect fn main() -> Result[Unit, String] = {
   println("in a loop:                       ${acc} ${bytes.to_list(s5)}")
   var s6 = bytes.thaw(bytes.from_list([1]))
   let g6 = pick(s6, {
-    bytes.put_u8(s6, 0, 9)
+    bytes.put_int(s6, 0, 9, U8)
     1
   })
   println("mutated in place by the operand: ${g6} ${bytes.to_list(s6)}")

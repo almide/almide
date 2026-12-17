@@ -1,4 +1,4 @@
-fn stamp(mut b: Bytes) -> Unit = bytes.put_u8(b, 0, 7)
+fn stamp(mut b: Buf) -> Unit = bytes.put_int(b, 0, 7, U8)
 
 fn main() -> Unit = {
   var b = bytes.buf(4)

@@ -4,7 +4,7 @@ use harness::run_wasm;
 const PROGRAM: &str = r#"fn pattern(n: Int, k: Int) -> Bytes = {
   var b = bytes.buf(n)
   for i in 0..<n {
-    bytes.put_u8(b, i, (i * 7 + k) % 251)
+    bytes.put_int(b, i, (i * 7 + k) % 251, U8)
   }
   bytes.freeze(b)
 }

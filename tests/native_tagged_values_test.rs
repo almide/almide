@@ -205,7 +205,7 @@ fn main() -> Unit = {
 var buf = bytes.buf(4)
 var xs: List[Int] = [1, 2, 3]
 effect fn main() -> Unit = {
- bytes.put_u8(buf, 0, 7)
+ bytes.put_int(buf, 0, 7, U8)
  let old = bytes.copy(buf)
  bytes.copy_from(buf, old, 1, 0, 1)
  bytes.copy_from(buf, bytes.copy(buf), 2, 1, 1)

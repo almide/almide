@@ -202,13 +202,13 @@ let add10 = (x) => add(x, 10)   // ✓ name the missing value with a lambda
 ```almide check
 fn incr(mut x: Int) -> Unit = { x = x + 1 }
 
-fn stamp(mut b: Bytes, v: Int) -> Unit = bytes.put_u8(b, 0, v)  // a helper that fills its caller's buffer
+fn stamp(mut b: Bytes, v: Int) -> Unit = bytes.put_int(b, 0, v, U8)  // a helper that fills its caller's buffer
 
 fn main() -> Unit = {
   var n = 5
   incr(n)          // n is now 6 -- mutated in place, not returned
   var buf = bytes.zeros(4)   // `var`, not `let`: the writers take `mut b`
-  bytes.append_u8(buf, 7)
+  bytes.append_int(buf, 7, U8)
   stamp(buf, 9)
   println("${n} ${bytes.to_list(buf)}")
 }

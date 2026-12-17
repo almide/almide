@@ -30,7 +30,7 @@ fn put_u16(mut out: List[Int], at: Int, v: Int) -> Unit = {
 }
 
 fn put_b(mut out: Buf, at: Int, v: Int) -> Int = {
-  bytes.put_u16_le(out, at, v)
+  bytes.put_int(out, at, v, U16Le)
   at + 2
 }
 

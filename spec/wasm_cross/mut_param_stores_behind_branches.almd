@@ -2,7 +2,7 @@
 fn mark(mut out: Buf, n: Int) -> Unit = {
   var i = 0
   while i < n {
-    if i % 2 == 0 then bytes.put_u8(out, i, i + 1)
+    if i % 2 == 0 then bytes.put_int(out, i, i + 1, U8)
     else ()
     if i % 3 == 0 then {
       out[i] = 9
@@ -13,8 +13,8 @@ fn mark(mut out: Buf, n: Int) -> Unit = {
 
 fn maybe(mut out: Buf, go: Bool) -> Int = {
   if go then {
-    bytes.put_u16_le(out, 0, 513)
-    bytes.put_u8(out, 2, 7)
+    bytes.put_int(out, 0, 513, U16Le)
+    bytes.put_int(out, 2, 7, U8)
   } else ()
   bytes.len(out)
 }
@@ -24,7 +24,7 @@ fn spread(mut out: Buf, src: Bytes, step: Int) -> Int = {
   var wrote = 0
   for k in 0..<bytes.len(src) {
     if at + 4 <= bytes.len(out) then {
-      bytes.put_u32_le(out, at, (bytes.get(src, k) ?? 0) * 16843009)
+      bytes.put_int(out, at, (bytes.get(src, k) ?? 0) * 16843009, U32Le)
       wrote = wrote + 1
     } else ()
     at = at + step
@@ -36,10 +36,10 @@ fn late(mut out: Buf, stop: Int) -> Bytes = {
   guard stop > 0 else bytes.freeze(bytes.copy(out))
   var i = 0
   while i < stop {
-    bytes.put_u8(out, i, 40 + i)
+    bytes.put_int(out, i, 40 + i, U8)
     i = i + 1
   }
-  if stop > 2 then bytes.put_u8(out, 0, 99)
+  if stop > 2 then bytes.put_int(out, 0, 99, U8)
   else ()
   bytes.freeze(bytes.copy(out))
 }
@@ -48,7 +48,7 @@ fn snaps(mut out: Buf, n: Int) -> List[Bytes] = {
   var kept: List[Bytes] = []
   var i = 0
   while i < n {
-    bytes.put_u8(out, i, i + 1)
+    bytes.put_int(out, i, i + 1, U8)
     kept = kept + [bytes.to_bytes(out)]
     i = i + 1
   }
@@ -116,16 +116,16 @@ fn byte_pairs(n: Int) -> List[Bytes] = {
   for i in 0..<n {
     b[i] = 50 + i
     b[i + 1] = 60 + i
-    bytes.put_u8(b, i + 2, 70 + i)
+    bytes.put_int(b, i + 2, 70 + i, U8)
   }
   [bytes.to_bytes(kept), bytes.to_bytes(b)]
 }
 
 effect fn poke(mut out: Buf, n: Int) -> Unit = {
   for i in 0..<n {
-    if i % 2 == 0 then bytes.put_u8(out, i, 70 + i)
+    if i % 2 == 0 then bytes.put_int(out, i, 70 + i, U8)
     else ()
-    if i == 1 then bytes.put_u8(out, i, 80)
+    if i == 1 then bytes.put_int(out, i, 80, U8)
     else ()
   }
 }
@@ -151,7 +151,7 @@ effect fn main() -> Unit = {
   let r1 = late(h, 2)
   let mid = bytes.copy(h)
   let r2 = late(h, 4)
-  bytes.put_u8(h, 3, 5)
+  bytes.put_int(h, 3, 5, U8)
   println("${bytes.to_list(kept)} ${bytes.to_list(r0)} ${bytes.to_list(r1)} ${bytes.to_list(mid)} ${bytes.to_list(r2)} ${bytes.to_list(h)}")
   var s = bytes.buf(3)
   let shots = snaps(s, 3)

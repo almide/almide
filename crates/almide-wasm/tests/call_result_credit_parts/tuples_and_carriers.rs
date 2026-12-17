@@ -4,13 +4,13 @@ fn destructure_program(n: u32, body: &str) -> String {
 
 fn mks(v: Int) -> (String, List[Int]) = (int.to_string(v % 10) + "s", [v, v])
 
-fn stamp(mut b: Bytes, v: Int) -> Int = {{
-  bytes.put_u8(b, 0, v)
+fn stamp(mut b: Buf, v: Int) -> Int = {{
+  bytes.put_int(b, 0, v, U8)
   v
 }}
 
-effect fn estamp(mut b: Bytes, v: Int) -> Int = {{
-  bytes.put_u8(b, 0, v)
+effect fn estamp(mut b: Buf, v: Int) -> Int = {{
+  bytes.put_int(b, 0, v, U8)
   ok(v)
 }}
 

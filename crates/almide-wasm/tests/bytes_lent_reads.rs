@@ -3,12 +3,12 @@ mod harness;
 const PROGRAM: &str = r#"fn sum(src: Bytes, n: Int) -> Int = {
   var acc = bytes.len(src)
   for i in 0..<n {
-    acc = acc + (bytes.get_u16_le(src, i) ?? 0)
+    acc = acc + (bytes.get_int(src, i, U16Le) ?? 0)
   }
   acc
 }
 
-fn blit(mut dst: Bytes, src: Bytes, n: Int) -> Unit = {
+fn blit(mut dst: Buf, src: Bytes, n: Int) -> Unit = {
   bytes.copy_from(dst, src, 1, 0, n)
 }
 
@@ -16,7 +16,7 @@ fn listed(src: Bytes) -> List[Int] = bytes.to_list(src)
 
 fn main() -> Unit = {
   let src = bytes.from_list([1, 2, 3, 4])
-  var dst = bytes.zeros(4)
+  var dst = bytes.buf(4)
   var total = 0
   for round in 0..<3 {
     total = total + sum(src, 3)

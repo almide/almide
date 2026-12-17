@@ -14,12 +14,12 @@ fn mk(v: Int) -> (Bytes, Int) = (bytes.zeros(64), v)
 fn named(v: Int) -> (String, List[Int]) = ("n" + int.to_string(v % 10), [v, v + 1])
 
 fn stamp(mut b: Buf, v: Int) -> Int = {
-  bytes.put_u8(b, 0, v % 200)
+  bytes.put_int(b, 0, v % 200, U8)
   v % 7
 }
 
 effect fn estamp(mut b: Buf, v: Int) -> Int = {
-  bytes.put_u8(b, 1, v % 200)
+  bytes.put_int(b, 1, v % 200, U8)
   ok(v % 5)
 }
 

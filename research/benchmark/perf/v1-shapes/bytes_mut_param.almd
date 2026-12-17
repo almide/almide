@@ -4,8 +4,8 @@
 // with that copy allowed). That call walls to v0. The bench keeps the wall
 // exercised: if the copy comes back, this program reads over the gate.
 fn rec(mut b: Buf, x: Int) -> Unit = {
-  bytes.append_u16_le(b, x)
-  bytes.append_u32_le(b, x * 7)
+  bytes.append_int(b, x, U16Le)
+  bytes.append_int(b, x * 7, U32Le)
 }
 
 fn main() -> Unit = {

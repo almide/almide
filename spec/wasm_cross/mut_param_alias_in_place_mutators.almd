@@ -37,18 +37,18 @@ fn index_list(mut xs: List[String]) -> Unit = {
 
 fn bytes_writes(mut b: Buf) -> Unit = {
   let c = bytes.copy(b)
-  bytes.put_u8(b, 0, 9)
-  bytes.put_i16_be(b, 1, 1027)
-  bytes.put_f32_le(b, 4, 2.5)
-  bytes.put_u16_be(b, 6, 772)
+  bytes.put_int(b, 0, 9, U8)
+  bytes.put_int(b, 1, 1027, I16Be)
+  bytes.put_float(b, 4, 2.5, F32Le)
+  bytes.put_int(b, 6, 772, U16Be)
   println("set c=${bytes.to_list(c)} b=${bytes.to_list(b)}")
 }
 
 fn bytes_grow(mut b: Buf) -> Unit = {
   let c = bytes.copy(b)
   bytes.push(b, 1)
-  bytes.append_u8(b, 2)
-  bytes.append_u32_be(b, 3)
+  bytes.append_int(b, 2, U8)
+  bytes.append_int(b, 3, U32Be)
   bytes.copy_from(b, bytes.from_list([8, 8]), 0, 0, 2)
   bytes.copy_within(b, 0, 2, 2)
   b[1] = 6
@@ -60,7 +60,7 @@ fn fields(mut h: Holder) -> Unit = {
   let kept_b = h.b
   list.push(h.xs, 9)
   var h_b = bytes.thaw(h.b)
-  bytes.put_u8(h_b, 0, 7)
+  bytes.put_int(h_b, 0, 7, U8)
   h.b = bytes.freeze(h_b)
   println("field kept=${kept} xs=${h.xs} kept_b=${bytes.to_list(kept_b)} b=${bytes.to_list(h.b)}")
 }

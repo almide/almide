@@ -1,7 +1,7 @@
-fn fill_both(mut a: Buf, peek: Buf) -> Unit = bytes.put_u8(a, 0, bytes.len(peek))
+fn fill_both(mut a: Buf, peek: Buf) -> Unit = bytes.put_int(a, 0, bytes.len(peek), U8)
 
 fn main() -> Unit = {
   var b = bytes.buf(2)
-  fill_both(b, b)
+  fill_both(b, bytes.copy(b))
   println("${bytes.len(b)}")
 }

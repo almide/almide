@@ -6,7 +6,7 @@ type Outer = { name: String, inner: Pack }
 fn main() -> Unit = {
   let o1 = Outer { name: "o", inner: Pack { tag: "i", buf: bytes.from_list([7, 8]) } }
   var o2 = o1
-  bytes.put_u8(o2.inner.buf, 1, 42)
+  bytes.put_int(o2.inner.buf, 1, 42, U8)
   println("${bytes.get(o1.inner.buf, 1) ?? 0} ${bytes.get(o2.inner.buf, 1) ?? 0}")
 }
 "#;
@@ -17,7 +17,7 @@ fn main() -> Unit = {
   var acc = Pack { tag: "acc", buf: bytes.zeros(64) }
   let snap = acc
   for i in 0..<64 {
-    bytes.put_u8(acc.buf, i, i * 3)
+    bytes.put_int(acc.buf, i, i * 3, U8)
   }
   var sum = 0
   for i in 0..<64 {

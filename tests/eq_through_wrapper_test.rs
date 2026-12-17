@@ -101,7 +101,7 @@ fn the_eq_bound_wrappers_still_check_at_eq_types() {
   let d = deque.unique(deque.from_list([1, 2, 2, 3]))
   let e = deque.unique_by(deque.from_list(["a", "bb"]), (s) => string.len(s))
   let f = deque.dedup(deque.from_list([[1], [1], [2]]))
-  let g = bytes.unique_by(bytes.from_list([1, 2, 3]), (b) => b % 2)
+  let g = bytes.from_list(list.unique_by(bytes.to_list(bytes.from_list([1, 2, 3])), (b) => b % 2))
   let h = string.group_by("abc", (c) => c == "a")
   let i = set.group_by(set.from_list([1, 2, 3]), (x) => x % 2)
   println("${deque.len(d)} ${deque.len(e)} ${deque.len(f)} ${bytes.len(g)} ${map.len(h)} ${map.len(i)} ${deque.contains(d, 2)}")

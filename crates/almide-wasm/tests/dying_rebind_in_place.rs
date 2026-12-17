@@ -102,7 +102,7 @@ fn main() -> Unit = {
   println("${held} ${t}")
   var b = bytes.zeros(2)
   var c = bytes.thaw(b)
-  bytes.put_u8(c, 0, 5)
+  bytes.put_int(c, 0, 5, U8)
   println("${bytes.get(b, 0) ?? (0 - 1)} ${bytes.get(c, 0) ?? (0 - 1)}")
   println(keep("hi"))
   let base = "x"

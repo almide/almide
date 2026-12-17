@@ -1,6 +1,6 @@
-fn poke(mut b: Buf, at: Int, v: Int) -> Unit = bytes.put_u8(b, at, v)
+fn poke(mut b: Buf, at: Int, v: Int) -> Unit = bytes.put_int(b, at, v, U8)
 
-fn bump(mut b: Buf) -> Unit = poke(b, 0, (bytes.get_u8(b, 0) ?? 0) + 1)
+fn bump(mut b: Buf) -> Unit = poke(b, 0, (bytes.get_int(b, 0, U8) ?? 0) + 1)
 
 fn bump_twice(mut b: Buf) -> Unit = {
   bump(b)
@@ -26,7 +26,7 @@ fn poke_and_hand(mut b: Buf) -> Bytes = {
 fn hand_then_poke(mut b: Buf) -> Int = {
   let r = poke_and_hand(b)
   poke(b, 2, 5)
-  bytes.get_u8(r, 2) ?? -1
+  bytes.get_int(r, 2, U8) ?? -1
 }
 
 fn poke_and_count(mut b: Buf) -> Int = {
@@ -37,13 +37,13 @@ fn poke_and_count(mut b: Buf) -> Int = {
 fn count_then_poke(mut b: Buf) -> Int = {
   let n = poke_and_count(b)
   bump(b)
-  n + (bytes.get_u8(b, 3) ?? 0)
+  n + (bytes.get_int(b, 3, U8) ?? 0)
 }
 
 fn poke_then_read_later(mut b: Buf) -> List[Int] = {
   poke(b, 0, 1)
   let seen = bytes.to_bytes(b)
-  list.range(0, 2) |> list.map((k) => bytes.get_u8(seen, k) ?? 0)
+  list.range(0, 2) |> list.map((k) => bytes.get_int(seen, k, U8) ?? 0)
 }
 
 fn read_later_then_poke(mut b: Buf) -> Int = {
@@ -64,15 +64,15 @@ fn push_twice(mut xs: List[Int]) -> Unit = {
 test "a handed-on buffer is written through every layer" {
   var b = bytes.buf(4)
   bump_twice(b)
-  assert_eq(bytes.get_u8(b, 0) ?? -1, 2)
+  assert_eq(bytes.get_int(b, 0, U8) ?? -1, 2)
 }
 
 test "an alias taken before a handed-on write keeps the old bytes" {
   var b = bytes.buf(4)
   let a = bytes.copy(b)
   bump_twice(b)
-  assert_eq(bytes.get_u8(a, 0) ?? -1, 0)
-  assert_eq(bytes.get_u8(b, 0) ?? -1, 2)
+  assert_eq(bytes.get_int(a, 0, U8) ?? -1, 0)
+  assert_eq(bytes.get_int(b, 0, U8) ?? -1, 2)
 }
 
 test "a write on one branch and after it both land" {
@@ -80,35 +80,35 @@ test "a write on one branch and after it both land" {
   let a = bytes.copy(b)
   bump_if(b, true)
   bump_if(b, false)
-  assert_eq(bytes.get_u8(b, 0) ?? -1, 1)
-  assert_eq(bytes.get_u8(b, 1) ?? -1, 6)
-  assert_eq(bytes.get_u8(a, 1) ?? -1, 0)
+  assert_eq(bytes.get_int(b, 0, U8) ?? -1, 1)
+  assert_eq(bytes.get_int(b, 1, U8) ?? -1, 6)
+  assert_eq(bytes.get_int(a, 1, U8) ?? -1, 0)
 }
 
 test "a callee that keeps an alias sees the bytes from before its write" {
   var b = bytes.buf(4)
   let kept = keep_then_poke(b)
-  assert_eq(bytes.get_u8(kept, 0) ?? -1, 0)
-  assert_eq(bytes.get_u8(b, 0) ?? -1, 9)
+  assert_eq(bytes.get_int(kept, 0, U8) ?? -1, 0)
+  assert_eq(bytes.get_int(b, 0, U8) ?? -1, 9)
 }
 
 test "a buffer returned as the result does not see later writes" {
   var b = bytes.buf(4)
   assert_eq(hand_then_poke(b), 0)
-  assert_eq(bytes.get_u8(b, 0) ?? -1, 7)
-  assert_eq(bytes.get_u8(b, 2) ?? -1, 5)
+  assert_eq(bytes.get_int(b, 0, U8) ?? -1, 7)
+  assert_eq(bytes.get_int(b, 2, U8) ?? -1, 5)
 }
 
 test "a result next to the written-back buffer stays apart from it" {
   var b = bytes.buf(4)
   assert_eq(count_then_poke(b), 5)
-  assert_eq(bytes.get_u8(b, 0) ?? -1, 1)
+  assert_eq(bytes.get_int(b, 0, U8) ?? -1, 1)
 }
 
 test "what a closure read before a later write stays as it was read" {
   var b = bytes.buf(4)
   assert_eq(read_later_then_poke(b), 0)
-  assert_eq(bytes.get_u8(b, 1) ?? -1, 8)
+  assert_eq(bytes.get_int(b, 1, U8) ?? -1, 8)
 }
 
 test "a handed-on list is written through every layer and its alias is not" {
@@ -123,7 +123,7 @@ type Holder = { buf: Bytes, n: Int }
 
 fn poke_and_peek(mut b: Buf, h: Holder) -> Int = {
   bump(b)
-  bytes.get_u8(h.buf, 0) ?? -1
+  bytes.get_int(h.buf, 0, U8) ?? -1
 }
 
 test "a field handed on as mut leaves the record's other view unwritten" {
@@ -132,8 +132,8 @@ test "a field handed on as mut leaves the record's other view unwritten" {
   var h_buf_w = bytes.thaw(h.buf)
   assert_eq(poke_and_peek(h_buf_w, before), 0)
   h.buf = bytes.freeze(h_buf_w)
-  assert_eq(bytes.get_u8(h.buf, 0) ?? -1, 1)
-  assert_eq(bytes.get_u8(before.buf, 0) ?? -1, 0)
+  assert_eq(bytes.get_int(h.buf, 0, U8) ?? -1, 1)
+  assert_eq(bytes.get_int(before.buf, 0, U8) ?? -1, 0)
 }
 
 test "a field handed through two layers is written once per layer" {
@@ -141,19 +141,19 @@ test "a field handed through two layers is written once per layer" {
   var h_buf_w = bytes.thaw(h.buf)
   bump_twice(h_buf_w)
   h.buf = bytes.freeze(h_buf_w)
-  assert_eq(bytes.get_u8(h.buf, 0) ?? -1, 2)
+  assert_eq(bytes.get_int(h.buf, 0, U8) ?? -1, 2)
 }
 
 fn stamp(mut out: Buf, src: Span, i: Int) -> Unit = {
   poke(out, i, 9)
-  poke(out, i + 1, (bytes.get_u8(src, i) ?? 0) + 1)
+  poke(out, i + 1, (bytes.get_int(src, i, U8) ?? 0) + 1)
 }
 
 fn same(b: Span) -> Bytes = bytes.to_bytes(b)
 
 fn write_then_read_beside(mut m: Buf, old: Bytes) -> Int = {
   bump(m)
-  (bytes.get_u8(old, 0) ?? -1) * 10 + (bytes.get_u8(m, 0) ?? -1)
+  (bytes.get_int(old, 0, U8) ?? -1) * 10 + (bytes.get_int(m, 0, U8) ?? -1)
 }
 
 test "one buffer handed as mut and as a read in the same call keeps the read as it was" {
@@ -167,7 +167,7 @@ test "one buffer handed as mut and as a read in the same call keeps the read as 
 test "a view of the buffer made in the same call keeps its own bytes" {
   var m = bytes.buf(4)
   assert_eq(write_then_read_beside(m, same(m)), 1)
-  assert_eq(bytes.get_u8(m, 0) ?? -1, 1)
+  assert_eq(bytes.get_int(m, 0, U8) ?? -1, 1)
 }
 
 fn grow_one(mut b: Buf) -> Unit = bytes.push(b, 7)
@@ -183,27 +183,27 @@ test "a buffer grown through two layers grows twice and its alias stays short" {
   grow_two(b)
   assert_eq(bytes.len(b), 3)
   assert_eq(bytes.len(a), 1)
-  assert_eq(bytes.get_u8(b, 2) ?? -1, 7)
+  assert_eq(bytes.get_int(b, 2, U8) ?? -1, 7)
 }
 
 test "a Buf or a Span is lent to + and the sum is new Bytes" {
   var b = bytes.buf(2)
-  bytes.put_u8(b, 0, 7)
+  bytes.put_int(b, 0, 7, U8)
   let sum = b + bytes.from_list([1])
-  bytes.put_u8(b, 1, 9)
+  bytes.put_int(b, 1, 9, U8)
   assert_eq(bytes.to_list(sum), [7, 0, 1])
   assert_eq(bytes.to_list(bytes.freeze(b)), [7, 9])
 }
 
-fn word_sum(m: Span, n: Int) -> Int = list.range(0, n) |> list.map((k) => bytes.get_u8(m, k) ?? 0) |> list.fold(0, (a, x) => a + x)
+fn word_sum(m: Span, n: Int) -> Int = list.range(0, n) |> list.map((k) => bytes.get_int(m, k, U8) ?? 0) |> list.fold(0, (a, x) => a + x)
 
 test "a closure passed to an eager call reads a captured Buf or Span" {
   var b = bytes.buf(3)
-  bytes.put_u8(b, 0, 1)
-  bytes.put_u8(b, 2, 5)
-  let firsts = list.map([0, 1, 2], (k) => bytes.get_u8(b, k) ?? -1)
-  bytes.put_u8(b, 1, 9)
+  bytes.put_int(b, 0, 1, U8)
+  bytes.put_int(b, 2, 5, U8)
+  let firsts = list.map([0, 1, 2], (k) => bytes.get_int(b, k, U8) ?? -1)
+  bytes.put_int(b, 1, 9, U8)
   assert_eq(firsts, [1, 0, 5])
   assert_eq(word_sum(b, 3), 15)
-  assert_eq(list.filter([0, 1, 2], (k) => (bytes.get_u8(b, k) ?? 0) > 4), [1, 2])
+  assert_eq(list.filter([0, 1, 2], (k) => (bytes.get_int(b, k, U8) ?? 0) > 4), [1, 2])
 }

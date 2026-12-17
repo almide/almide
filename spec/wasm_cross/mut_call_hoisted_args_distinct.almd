@@ -68,7 +68,7 @@ fn main() -> Unit = {
   println("global root: ${show(g)}")
   var r = R { buf: bytes.from_list([1, 2, 3, 4, 5]), n: 2, m: [:], xs: [9], sb: [], t: "t" }
   var r_buf = bytes.thaw(r.buf)
-  bytes.put_u8(r_buf, pos(r), 7)
+  bytes.put_int(r_buf, pos(r), 7, U8)
   r.buf = bytes.freeze(r_buf)
   r.m = map.set(r.m, key_of(r), pos(r))
   list.push(r.xs, row_of(r))

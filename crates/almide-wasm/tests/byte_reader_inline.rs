@@ -91,9 +91,9 @@ effect fn dflt() -> Int = {
 
 effect fn main() -> Unit = {
   let b = bytes.from_list([1, 0, 2, 0, 3, 0])
-  let x = bytes.get_u16_le(b, at(2)!) ?? dflt()!
-  let y = bytes.get_u16_le(b, at(5)!) ?? dflt()!
-  let z = match bytes.get_u16_le(b, at(4)!) {
+  let x = bytes.get_int(b, at(2)!, U16Le) ?? dflt()!
+  let y = bytes.get_int(b, at(5)!, U16Le) ?? dflt()!
+  let z = match bytes.get_int(b, at(4)!, U16Le) {
     some(v) => {
       println("some ${v}")
       v
@@ -103,7 +103,7 @@ effect fn main() -> Unit = {
       0
     },
   }
-  let w = match bytes.get_u16_le(b, at(-3)!) {
+  let w = match bytes.get_int(b, at(-3)!, U16Le) {
     none => {
       println("none")
       0
@@ -146,7 +146,7 @@ fn a_read_whose_fallback_never_returns_reads_in_place() {
   var acc = 0
   var i = 0
   while i + 8 <= n {
-    acc = acc + (bytes.get_i64_le(b, i) ?? panic("out of range")) + (bytes.get_u16_le(b, i + 2) ?? panic("out of range"))
+    acc = acc + (bytes.get_int(b, i, I64Le) ?? panic("out of range")) + (bytes.get_int(b, i + 2, U16Le) ?? panic("out of range"))
     i = i + 8
   }
   acc
@@ -166,7 +166,7 @@ fn a_read_past_the_end_with_a_never_returning_fallback_still_stops() {
     let src = r#"fn main() -> Unit = {
   let b = bytes.from_list([1, 2, 3])
   println("before")
-  let v = bytes.get_u32_le(b, 1) ?? panic("past the end")
+  let v = bytes.get_int(b, 1, U32Le) ?? panic("past the end")
   println("${v}")
 }
 "#;

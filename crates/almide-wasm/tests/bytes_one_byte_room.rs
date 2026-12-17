@@ -20,7 +20,7 @@ fn every_position_outside_the_buffer_reads_as_outside() {
   let spots = [low, 0 - 4294967296, 0 - 1, 0, 2, 3, 4294967296, 4294967298, 9223372036854775807]
   for p in spots {
     let got = bytes.get(b, p) ?? (0 - 1)
-    let named = bytes.get_u8(b, p) ?? (0 - 1)
+    let named = bytes.get_int(b, p, U8) ?? (0 - 1)
     let void = bytes.get(empty, p) ?? (0 - 1)
     b = bytes.set(b, p, 7)
     println("${p}: ${got} ${named} ${void} ${bytes.to_list(b)}")

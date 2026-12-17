@@ -8,15 +8,15 @@ import bytes
 
 effect fn main() -> Unit = {
   var b: Buf = bytes.buf(0)
-  bytes.append_u16_le(b, 0xABCD)
-  bytes.append_u32_be(b, 0xDEADBEEF)
-  bytes.append_i32_le(b, -2)
-  bytes.append_f32_be(b, 2.5)
-  bytes.put_u16_be(b, 0, 0x0102)
+  bytes.append_int(b, 0xABCD, U16Le)
+  bytes.append_int(b, 0xDEADBEEF, U32Be)
+  bytes.append_int(b, -2, I32Le)
+  bytes.append_float(b, 2.5, F32Be)
+  bytes.put_int(b, 0, 0x0102, U16Be)
   println("${bytes.to_list(b)}")
-  let u = bytes.get_u16_le(b, 0) ?? 0
-  let w = bytes.get_u32_be(b, 2) ?? 0
-  let n = bytes.get_i32_le(b, 6) ?? 0
-  let f = bytes.get_f32_be(b, 10) ?? 0.0
+  let u = bytes.get_int(b, 0, U16Le) ?? 0
+  let w = bytes.get_int(b, 2, U32Be) ?? 0
+  let n = bytes.get_int(b, 6, I32Le) ?? 0
+  let f = bytes.get_float(b, 10, F32Be) ?? 0.0
   println("${u} ${w} ${n} ${f}")
 }

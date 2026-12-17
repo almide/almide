@@ -24,18 +24,18 @@ var log: List[Int] = []
 // Cross-function writes: `main` never touches the receiver, so the write has to reach
 // the module's storage slot rather than a callee-local copy.
 fn fill_slot(base: Int, a: Float, b: Float) -> Unit = {
-  bytes.put_f32_le(arena, base, a)
-  bytes.put_f32_le(arena, base + 4, b)
+  bytes.put_float(arena, base, a, F32Le)
+  bytes.put_float(arena, base + 4, b, F32Le)
 }
 
-fn show(pos: Int) -> String = float.to_string(bytes.get_f32_le(arena, pos) ?? 0.0)
+fn show(pos: Int) -> String = float.to_string(bytes.get_float(arena, pos, F32Le) ?? 0.0)
 
 fn main() -> Unit = {
   fill_slot(0, 1.5, 2.25)
   fill_slot(8, -3.0, 0.5)
   // A byte-granular mutator over the same slot, at the far end of the block.
-  bytes.put_u8(arena, 31, 200)
-  bytes.put_u8(arena, 30, 7)
+  bytes.put_int(arena, 31, 200, U8)
+  bytes.put_int(arena, 30, 7, U8)
   println(show(0))
   println(show(4))
   println(show(8))
@@ -46,8 +46,8 @@ fn main() -> Unit = {
   // THE ALIASING PROBE: `snap` co-owns the slot's block, so the next write must COW
   // and leave `snap` holding the pre-write bytes — the native RcCow semantics.
   let snap = bytes.copy(arena)
-  bytes.put_f32_le(arena, 0, 99.5)
-  println(float.to_string(bytes.get_f32_le(snap, 0) ?? 0.0))
+  bytes.put_float(arena, 0, 99.5, F32Le)
+  println(float.to_string(bytes.get_float(snap, 0, F32Le) ?? 0.0))
   println(show(0))
   // The earlier slots survive the COW: it copies the whole block, not just the word
   // being written.
@@ -58,7 +58,7 @@ fn main() -> Unit = {
   // iteration would still print the right answer, but a lost store would not.
   var i = 0
   while i < 8 {
-    bytes.put_u8(arena, i, i * 3)
+    bytes.put_int(arena, i, i * 3, U8)
     i = i + 1
   }
   var sum = 0

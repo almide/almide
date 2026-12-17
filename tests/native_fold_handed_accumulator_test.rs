@@ -7,7 +7,7 @@ effect fn main() -> Unit = {
   var x: String = string.repeat("ab", 8)
   var i = 0
   while i < 3 {
-    x = bytes.fold(a0(), x, (p0, p1) => if p1 >= 0 then p0 else "c")
+    x = list.fold(bytes.to_list(a0()), x, (p0, p1) => if p1 >= 0 then p0 else "c")
     i = i + 1
   }
   println("${string.len(x)}")

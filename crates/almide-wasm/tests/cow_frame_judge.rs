@@ -51,16 +51,16 @@ fn a_share_inside_the_frame_is_not_written_through() {
     check(
         "frame_alias_inside",
         r#"fn snap_mid(mut out: Buf, v: Int) -> Bytes = {
-  bytes.put_u8(out, 0, v)
+  bytes.put_int(out, 0, v, U8)
   let mid = bytes.copy(out)
-  bytes.put_u8(out, 1, v)
+  bytes.put_int(out, 1, v, U8)
   bytes.freeze(mid)
 }
 
 fn pair(mut out: Buf) -> (Bytes, Int) = {
-  bytes.put_u8(out, 0, 1)
+  bytes.put_int(out, 0, 1, U8)
   (bytes.to_bytes(out), {
-    bytes.put_u8(out, 1, 2)
+    bytes.put_int(out, 1, 2, U8)
     5
   })
 }
@@ -119,7 +119,7 @@ fn stores_behind_a_branch_or_in_a_loop_land_in_the_callers_copy() {
         r#"fn mark(mut out: Buf, n: Int) -> Unit = {
   var i = 0
   while i < n {
-    if i % 2 == 0 then bytes.put_u8(out, i, i + 1) else ()
+    if i % 2 == 0 then bytes.put_int(out, i, i + 1, U8) else ()
     if i % 3 == 0 then { out[i] = 9 } else ()
     i = i + 1
   }
@@ -127,8 +127,8 @@ fn stores_behind_a_branch_or_in_a_loop_land_in_the_callers_copy() {
 
 fn maybe(mut out: Buf, go: Bool) -> Int = {
   if go then {
-    bytes.put_u16_le(out, 0, 513)
-    bytes.put_u8(out, 2, 7)
+    bytes.put_int(out, 0, 513, U16Le)
+    bytes.put_int(out, 2, 7, U8)
   } else ()
   bytes.len(out)
 }
@@ -157,7 +157,7 @@ fn a_share_inside_a_loop_of_the_frame_is_not_written_through() {
   var kept: List[Bytes] = []
   var i = 0
   while i < n {
-    bytes.put_u8(out, i, i + 1)
+    bytes.put_int(out, i, i + 1, U8)
     kept = kept + [bytes.to_bytes(out)]
     i = i + 1
   }

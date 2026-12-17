@@ -1,35 +1,35 @@
 import bytes
 
-fn mg(m: Span, off: Int) -> Float = bytes.get_f32_le(m, off) ?? 0.0
+fn mg(m: Span, off: Int) -> Float = bytes.get_float(m, off, F32Le) ?? 0.0
 
 effect fn main() -> Unit = {
   var jm = bytes.buf(64)
-  bytes.put_f32_le(jm, 0, 1.0)
-  bytes.put_f32_le(jm, 20, 1.0)
-  bytes.put_f32_le(jm, 40, 1.0)
-  bytes.put_f32_le(jm, 60, 1.0)
+  bytes.put_float(jm, 0, 1.0, F32Le)
+  bytes.put_float(jm, 20, 1.0, F32Le)
+  bytes.put_float(jm, 40, 1.0, F32Le)
+  bytes.put_float(jm, 60, 1.0, F32Le)
   var verts = bytes.buf(44)
-  bytes.put_f32_le(verts, 0, 3.0)
+  bytes.put_float(verts, 0, 3.0, F32Le)
   // px
-  bytes.put_f32_le(verts, 4, 4.0)
+  bytes.put_float(verts, 4, 4.0, F32Le)
   // py
-  bytes.put_f32_le(verts, 8, 5.0)
+  bytes.put_float(verts, 8, 5.0, F32Le)
   // pz
-  bytes.put_f32_le(verts, 12, 0.0)
+  bytes.put_float(verts, 12, 0.0, F32Le)
   // nx
-  bytes.put_f32_le(verts, 16, 1.0)
+  bytes.put_float(verts, 16, 1.0, F32Le)
   // ny
-  bytes.put_f32_le(verts, 20, 0.0)
+  bytes.put_float(verts, 20, 0.0, F32Le)
   // nz
   var i = 0
   while i < 1 {
     let dst = i * 44
-    let px = bytes.get_f32_le(verts, dst) ?? 0.0
-    let py = bytes.get_f32_le(verts, dst + 4) ?? 0.0
-    let pz = bytes.get_f32_le(verts, dst + 8) ?? 0.0
-    let nx = bytes.get_f32_le(verts, dst + 12) ?? 0.0
-    let ny = bytes.get_f32_le(verts, dst + 16) ?? 0.0
-    let nz = bytes.get_f32_le(verts, dst + 20) ?? 0.0
+    let px = bytes.get_float(verts, dst, F32Le) ?? 0.0
+    let py = bytes.get_float(verts, dst + 4, F32Le) ?? 0.0
+    let pz = bytes.get_float(verts, dst + 8, F32Le) ?? 0.0
+    let nx = bytes.get_float(verts, dst + 12, F32Le) ?? 0.0
+    let ny = bytes.get_float(verts, dst + 16, F32Le) ?? 0.0
+    let nz = bytes.get_float(verts, dst + 20, F32Le) ?? 0.0
     let w0 = 0.6
     let w1 = 0.4
     let j0 = 0
@@ -76,13 +76,13 @@ effect fn main() -> Unit = {
       snz = snz + w1 * (mg(jm, mo + 8) * nx + mg(jm, mo + 24) * ny + mg(jm, mo + 40) * nz)
     } else {
     }
-    bytes.put_f32_le(verts, dst, sx)
-    bytes.put_f32_le(verts, dst + 4, sy)
-    bytes.put_f32_le(verts, dst + 8, sz)
+    bytes.put_float(verts, dst, sx, F32Le)
+    bytes.put_float(verts, dst + 4, sy, F32Le)
+    bytes.put_float(verts, dst + 8, sz, F32Le)
     i = i + 1
   }
-  let rx = bytes.get_f32_le(verts, 0) ?? 0.0
-  let ry = bytes.get_f32_le(verts, 4) ?? 0.0
-  let rz = bytes.get_f32_le(verts, 8) ?? 0.0
+  let rx = bytes.get_float(verts, 0, F32Le) ?? 0.0
+  let ry = bytes.get_float(verts, 4, F32Le) ?? 0.0
+  let rz = bytes.get_float(verts, 8, F32Le) ?? 0.0
   println("x=" + float.to_string(rx) + " y=" + float.to_string(ry) + " z=" + float.to_string(rz))
 }

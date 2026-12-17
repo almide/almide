@@ -46,7 +46,7 @@ fn main() -> Unit = {
   for i in 0..<40 {
     s = s + prep(m, [bytes.from_string("ab")])
   }
-  println("${s} ${bytes.get_u8(m, 1048512 - 5) ?? 0}")
+  println("${s} ${bytes.get_int(m, 1048512 - 5, U8) ?? 0}")
 }
 "#;
 
@@ -69,7 +69,7 @@ fn main() -> Unit = {
   for i in 0..<20 {
     s = grow(m, bytes.len(m) - 1048576, bytes.len(m) % 7)
   }
-  println("${s} ${bytes.len(m)} ${bytes.get_u8(m, 1048576) ?? 0} ${bytes.get_u8(m, bytes.len(m) - 1) ?? 0}")
+  println("${s} ${bytes.len(m)} ${bytes.get_int(m, 1048576, U8) ?? 0} ${bytes.get_int(m, bytes.len(m) - 1, U8) ?? 0}")
 }
 "#;
     never_copies("len_after", src, 3);
@@ -98,7 +98,7 @@ fn a_bang_elsewhere_in_the_callee_never_copies_the_buffer() {
     let src = r#"effect fn shut(k: Int) -> Result[Unit, String] = if k > 1000 then err("x") else ok(())
 
 fn poke(mut m: Buf, at: Int) -> Int = {
-  bytes.put_u32_le(m, at, 7)
+  bytes.put_int(m, at, 7, U32Le)
   at
 }
 
@@ -117,7 +117,7 @@ effect fn main() -> Unit = {
   for i in 0..<40 {
     s = s + answer(m, 1)!
   }
-  println("${s} ${bytes.get_u32_le(m, 64) ?? 0}")
+  println("${s} ${bytes.get_int(m, 64, U32Le) ?? 0}")
 }
 "#;
     never_copies("bang_elsewhere", src, 1);

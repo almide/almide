@@ -34,8 +34,8 @@ fn grow(mut b: Buf, n: Int) -> Unit = {
 }
 
 fn stamp(mut b: Buf) -> Unit = {
-  bytes.append_u32_be(b, 258)
-  bytes.append_u8(b, 7)
+  bytes.append_int(b, 258, U32Be)
+  bytes.append_int(b, 7, U8)
 }
 
 fn show_list(xs: List[String]) -> String = "[" + list.join(xs, ",") + "]"

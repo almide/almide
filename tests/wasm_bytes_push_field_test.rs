@@ -82,7 +82,7 @@ effect fn main() -> Unit = {
   let s = o.r
   let t = o
   bytes.push(o.r.b, 9)
-  bytes.append_u8(o.r.b, 300)
+  bytes.append_int(o.r.b, 300, U8)
   fill(o, 3)
   let u = o.r.b
   bytes.push(o.r.b, 7)

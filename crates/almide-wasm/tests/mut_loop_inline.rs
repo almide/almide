@@ -21,17 +21,17 @@ fn a_site_under_a_loop_runs_in_the_loop() {
     let sites = check(
         "inline_forms",
         r#"fn put(mut out: Buf, at: Int, v: Int) -> Int = {
-  bytes.put_u16_le(out, at, v)
+  bytes.put_int(out, at, v, U16Le)
   at + 2
 }
 
 fn tag(mut out: Buf, i: Int) -> String = {
-  bytes.put_u8(out, i, 65 + i)
+  bytes.put_int(out, i, 65 + i, U8)
   "t${i}"
 }
 
 fn mark(mut out: Buf, at: Int) -> Unit = {
-  bytes.put_u8(out, at, 255)
+  bytes.put_int(out, at, 255, U8)
 }
 
 fn main() -> Unit = {
@@ -70,7 +70,7 @@ fn two_sites_and_two_callers_share_no_local() {
       0 => v,
       r => v + r,
     }
-    bytes.put_u8(out, p, w)
+    bytes.put_int(out, p, w, U8)
     p = p + 1
   }
   p
@@ -107,8 +107,8 @@ fn a_by_value_alias_of_the_buffer_keeps_the_bytes_of_the_call() {
     let sites = check(
         "inline_alias_arg",
         r#"fn stamp(mut out: Buf, src: Span, i: Int) -> Unit = {
-  bytes.put_u8(out, i, 9)
-  bytes.put_u8(out, i + 1, src[i] + 1)
+  bytes.put_int(out, i, 9, U8)
+  bytes.put_int(out, i + 1, src[i] + 1, U8)
 }
 
 fn main() -> Unit = {
@@ -167,7 +167,7 @@ fn a_written_out_fn_inside_a_written_out_fn() {
     let sites = check(
         "inline_nested",
         r#"fn byte(mut out: Buf, i: Int, v: Int) -> Unit = {
-  bytes.put_u8(out, i, v)
+  bytes.put_int(out, i, v, U8)
 }
 
 fn row(mut out: Buf, r: Int) -> Int = {
@@ -232,19 +232,19 @@ fn what_is_not_admitted_keeps_its_call() {
 
 fn guarded(mut out: Buf, i: Int) -> Int = {
   guard i < bytes.len(out) else 0 - 1
-  bytes.put_u8(out, i, 7)
+  bytes.put_int(out, i, 7, U8)
   i + 1
 }
 
 fn down(mut out: Buf, i: Int) -> Unit = {
   if i >= 0 then {
-    bytes.put_u8(out, i, i + 1)
+    bytes.put_int(out, i, i + 1, U8)
     down(out, i - 1)
   } else ()
 }
 
 fn mark(mut out: Buf, i: Int) -> Unit = {
-  bytes.put_u8(out, i, 255)
+  bytes.put_int(out, i, 255, U8)
 }
 
 fn main() -> Unit = {
@@ -280,7 +280,7 @@ fn grow(mut ys: List[Int]) -> List[Int] = {
 }
 
 fn put(mut out: Buf, at: Int, v: Int) -> Int = {
-  bytes.put_u8(out, at, v)
+  bytes.put_int(out, at, v, U8)
   at + 1
 }
 
