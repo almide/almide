@@ -346,21 +346,22 @@ fn run_fix_engine(file: &str, source: &str) -> (String, Vec<FixItJson>) {
     let mut applied: Vec<FixItJson> = Vec::new();
     let (mut diagnostics, parse_errors) = collect_diagnostics(file, &working);
     let mut broken = brokenness(&diagnostics, parse_errors);
-    // A round may leave more errors than it removed when each new one carries
-    // its own rewrite: a migration that turns a variable into a `Buf` moves the
-    // error to the callers that pass it (#5509). Such a round is taken; the
-    // result is the least broken state any round reached.
+    // A round may leave more errors than it removed when no error it leaves
+    // lacks a rewrite that was not lacking one before: a migration that turns
+    // a variable into a `Buf` moves the error to the callers that pass it
+    // (#5509). Such a round is taken; the result is the least broken state any
+    // round reached.
     let mut best = (broken, working.clone(), applied.len());
     for _ in 0..MAX_FIX_ROUNDS {
         let (candidate, round) = apply_batch(&working, &diagnostics);
         if round.is_empty() { break; }
         let (next_diagnostics, next_parse_errors) = collect_diagnostics(file, &candidate);
         let next_broken = brokenness(&next_diagnostics, next_parse_errors);
-        let all_rewritable = next_parse_errors == 0
-            && next_diagnostics.iter()
-                .filter(|d| d.level == almide_base::diagnostic::Level::Error)
-                .all(|d| d.machine_fix().is_some());
-        if next_broken > broken && !all_rewritable { break; }
+        let stuck = |ds: &[Diagnostic]| ds.iter()
+            .filter(|d| d.level == almide_base::diagnostic::Level::Error && d.machine_fix().is_none())
+            .count();
+        let progressing = next_parse_errors == 0 && stuck(&next_diagnostics) <= stuck(&diagnostics);
+        if next_broken > broken && !progressing { break; }
         working = candidate;
         applied.extend(round);
         diagnostics = next_diagnostics;
