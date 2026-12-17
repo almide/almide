@@ -1289,7 +1289,8 @@ impl Checker {
         matches!(pty, Ty::Span) && matches!(resolve_ty(aty, &self.uf), Ty::Bytes | Ty::Buf | Ty::Span)
     }
 
-    /// A `Buf` may be lent to a `Bytes` parameter of a stdlib fn (#5509),
+    /// A `Buf` may be lent to a `Bytes` parameter of a stdlib fn or of a
+    /// function bound to host code (`@extern`) (#5509),
     /// for reading or, through a `mut` parameter, for writing in place; a
     /// `Span` for reading only. The fn does not take it (`own`) and cannot
     /// hand any of its bytes back, because no byte type is in its result. So
@@ -1305,6 +1306,6 @@ impl Checker {
             && (matches!(lent, Ty::Buf) || (matches!(lent, Ty::Span) && !writes))
             && !sig.own_params.contains(&i)
             && !holds_bytes(&sig.ret)
-            && name.split_once('.').is_some_and(|(m, _)| almide_lang::stdlib_info::is_bundled_module(m))
+            && (name.split_once('.').is_some_and(|(m, _)| almide_lang::stdlib_info::is_bundled_module(m)) || self.is_extern_fn(name))
     }
 }

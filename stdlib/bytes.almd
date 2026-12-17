@@ -464,9 +464,10 @@ fn __set_u8(mut b: Bytes, pos: Int, val: Int) -> Unit = _
 fn skip(b: Bytes, pos: Int, n: Int) -> Int = _
 
 /// Copy of start..end, each clamped to 0..len; empty if start >= end.
+/// Reads any bytes in place (a Span), a Buf's included: the result is new.
 @intrinsic("almide_rt_bytes_slice")
 @sized_by(b)
-fn slice(b: Bytes, start: Int, end: Int) -> Bytes = _
+fn slice(b: Span, start: Int, end: Int) -> Bytes = _
 
 /// Pieces between sep matches; [b] for an empty sep.
 @intrinsic("almide_rt_bytes_split")
@@ -1041,15 +1042,15 @@ fn pop(mut b: Buf) -> Int? = {
 // abort on n < 0 while the list and string spellings answered.
 /// The first n bytes; all of b past its length; empty if n < 0.
 @sized_by(b)
-fn take(b: Bytes, n: Int) -> Bytes = bytes.slice(b, 0, int.max(n, 0))
+fn take(b: Span, n: Int) -> Bytes = bytes.slice(b, 0, int.max(n, 0))
 
 /// b without its first n bytes; empty past its length; all of b if n < 0.
 @sized_by(b)
-fn drop(b: Bytes, n: Int) -> Bytes = bytes.slice(b, int.max(n, 0), bytes.len(b))
+fn drop(b: Span, n: Int) -> Bytes = bytes.slice(b, int.max(n, 0), bytes.len(b))
 
 /// The last n bytes; all of b past its length; empty if n < 0.
 @sized_by(b)
-fn take_end(b: Bytes, n: Int) -> Bytes = {
+fn take_end(b: Span, n: Int) -> Bytes = {
   let k = int.min(int.max(n, 0), bytes.len(b))
   bytes.slice(b, bytes.len(b) - k, bytes.len(b))
 }
@@ -1062,7 +1063,7 @@ fn drop_end(b: Bytes, n: Int) -> Bytes = _
 
 /// (first n bytes, the rest); n past the end gives (b, empty), n < 0 gives (empty, b).
 @sized_by(b)
-fn split_at(b: Bytes, n: Int) -> (Bytes, Bytes) = {
+fn split_at(b: Span, n: Int) -> (Bytes, Bytes) = {
   let k = int.max(n, 0)
   (bytes.slice(b, 0, k), bytes.slice(b, k, bytes.len(b)))
 }

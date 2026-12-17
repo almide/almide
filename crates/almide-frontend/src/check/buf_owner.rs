@@ -57,6 +57,7 @@ impl Checker {
         if self.in_byte_owner_module() {
             self.buf_crossings.clear();
             self.buf_generic_lends.clear();
+            self.arg_modes.clear();
             return;
         }
         self.reject_nested_buf_types(program);
@@ -73,7 +74,7 @@ impl Checker {
             let mut locals: HashSet<Sym> = params.iter().map(|p| p.name).collect();
             collect_binders(body, &mut locals);
             let lent: HashSet<Sym> = params.iter().filter(|p| !p.is_own).map(|p| p.name).collect();
-            let mut walk = Walk { ck: self, locals: &locals, lent: &lent, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new() };
+            let mut walk = Walk { ck: self, locals: &locals, lent: &lent, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false };
             walk.expr(body, Use::HandOver);
             let found = std::mem::take(&mut walk.found);
             for (code, msg, hint, at, fix) in found {
@@ -81,6 +82,9 @@ impl Checker {
             }
         }
         self.drop_mismatches_reported_as_buf();
+        // Expression ids are numbered per module: the modes noted while
+        // checking this one must not be read for the next.
+        self.arg_modes.clear();
     }
 
     fn emit_buf_error(&mut self, code: &'static str, msg: String, hint: String, at: Option<Span>, fix: Option<(Span, String)>) {
@@ -237,6 +241,9 @@ struct Walk<'a> {
     moved: HashMap<Sym, Option<Span>>,
     found: Vec<Found>,
     seen: HashSet<(u32, u32, &'static str)>,
+    /// The call whose arguments are being walked runs a closure literal
+    /// passed to it only while it runs (`list.map` and the like).
+    eager_call: bool,
 }
 
 impl Walk<'_> {
@@ -295,6 +302,57 @@ impl Walk<'_> {
         }
     }
 
+    /// A closure literal. A Buf or a Span it names from outside would be a
+    /// second name for the block, kept as long as the closure is: an error,
+    /// unless the closure is passed straight to a call that runs it only
+    /// while it runs (`eager`) and reads the bytes there without writing or
+    /// taking them. That is a lend, like passing the bytes to the call.
+    fn lambda(&mut self, e: &Expr, eager: bool) {
+        let ExprKind::Lambda { params, body } = &e.kind else { return };
+        // Names the closure binds itself are its own; a Buf it makes
+        // and writes is followed through its body like any other.
+        let mut own: HashSet<Sym> = params.iter().map(|p| p.name).collect();
+        collect_binders(body, &mut own);
+        let none = HashSet::new();
+        let mut inner = Walk { ck: self.ck, locals: &own, lent: &none, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false };
+        inner.expr(body, Use::HandOver);
+        for (code, msg, hint, at, fix) in inner.found {
+            let fix = fix.map(|(_, f)| f);
+            self.report(code, msg, hint, at, fix);
+        }
+        let mut captured: Vec<(Sym, Option<Span>)> = Vec::new();
+        crate::ast::visit_expr(body, &mut |x| {
+            if let ExprKind::Ident { name } = &x.kind
+                && self.locals.contains(name)
+                && !own.contains(name)
+                && (self.ck.is_buf(x) || self.ck.is_span(x))
+            {
+                captured.push((*name, x.span));
+            }
+        });
+        let read_only = |name: Sym| {
+            let mut writes = false;
+            crate::ast::visit_expr(body, &mut |x| {
+                if matches!(&x.kind, ExprKind::Ident { name: n } if *n == name) && self.ck.arg_modes.contains_key(&x.id) {
+                    writes = true;
+                }
+            });
+            !writes && lend_only(body, name)
+        };
+        for (name, at) in captured {
+            if eager && read_only(name) {
+                continue;
+            }
+            self.report(
+                "E132",
+                format!("`{name}` is captured by a closure, and a Buf or a Span cannot be"),
+                format!("a closure would keep a second name for the block; pass the bytes in instead, or capture `bytes.to_bytes({name})`"),
+                at,
+                None,
+            );
+        }
+    }
+
     fn arg_use(&self, arg: &Expr) -> Use {
         match self.ck.arg_modes.get(&arg.id) {
             Some(ArgMode::Own) => Use::HandOver,
@@ -308,12 +366,15 @@ impl Walk<'_> {
     /// name passed twice where either pass writes or takes it is an error.
     fn args<'e>(&mut self, args: impl Iterator<Item = &'e Expr>) {
         let mut direct: Vec<(&Expr, Sym, Use)> = Vec::new();
+        let eager = std::mem::replace(&mut self.eager_call, false);
         for a in args {
             let a = unparen(a);
             if let ExprKind::Ident { name } = &a.kind
                 && self.ck.is_buf(a)
             {
                 direct.push((a, *name, self.arg_use(a)));
+            } else if matches!(a.kind, ExprKind::Lambda { .. }) {
+                self.lambda(a, eager);
             } else {
                 self.expr(a, Use::Plain);
             }
@@ -411,6 +472,33 @@ impl Walk<'_> {
             ExprKind::Ok { expr } | ExprKind::Some { expr } | ExprKind::Err { expr } if use_ == Use::HandOver => {
                 self.expr(expr, Use::HandOver)
             }
+            // A value built as the result: a local Buf put into it is handed
+            // over, frozen into Bytes, without a copy (`bytes.freeze`).
+            ExprKind::Record { .. } | ExprKind::SpreadRecord { .. } | ExprKind::List { .. } | ExprKind::Tuple { .. } if use_ == Use::HandOver => {
+                for k in children(e) {
+                    let k = unparen(k);
+                    match &k.kind {
+                        ExprKind::Ident { name } if self.ck.is_buf(k) && self.locals.contains(name) && !self.lent.contains(name) && !self.moved.contains_key(name) => {
+                            self.report(
+                                "E132",
+                                format!("the Buf `{name}` can only be lent to a call, handed over, or returned"),
+                                format!("the value is the result, so `bytes.freeze({name})` hands the bytes over without a copy"),
+                                k.span,
+                                Some(format!("bytes.freeze({name})")),
+                            );
+                            self.moved.insert(*name, k.span);
+                        }
+                        ExprKind::Record { .. } | ExprKind::SpreadRecord { .. } | ExprKind::List { .. } | ExprKind::Tuple { .. }
+                        | ExprKind::Some { .. } | ExprKind::Ok { .. } | ExprKind::Err { .. } => self.expr(k, Use::HandOver),
+                        _ => self.expr(k, Use::Plain),
+                    }
+                }
+            }
+            // `a + b` on bytes copies both into new Bytes.
+            ExprKind::Binary { op, left, right } if op.as_str() == "+" && (self.ck.is_buf(left) || self.ck.is_span(left) || self.ck.is_buf(right) || self.ck.is_span(right)) => {
+                self.expr(left, Use::Lend(None));
+                self.expr(right, Use::Lend(None));
+            }
             // `b[i]` reads one byte; `for x in b` reads them in turn.
             ExprKind::IndexAccess { object, index } => {
                 self.expr(index, Use::Plain);
@@ -422,6 +510,7 @@ impl Walk<'_> {
                         self.args(std::iter::once(object.as_ref()).chain(args.iter()).chain(named_args.iter().map(|(_, a)| a)));
                     }
                     ExprKind::Ident { .. } | ExprKind::Member { .. } | ExprKind::TypeName { .. } => {
+                        self.eager_call = runs_closures_in_place(callee);
                         self.args(args.iter().chain(named_args.iter().map(|(_, a)| a)));
                     }
                     _ => {
@@ -432,7 +521,8 @@ impl Walk<'_> {
             }
             ExprKind::Pipe { left, right } => {
                 match &right.kind {
-                    ExprKind::Call { args, named_args, .. } => {
+                    ExprKind::Call { callee, args, named_args, .. } => {
+                        self.eager_call = runs_closures_in_place(callee);
                         self.args(std::iter::once(left.as_ref()).chain(args.iter()).chain(named_args.iter().map(|(_, a)| a)));
                     }
                     _ => self.args(std::iter::once(left.as_ref())),
@@ -477,38 +567,7 @@ impl Walk<'_> {
                     w.stmts(body);
                 });
             }
-            ExprKind::Lambda { params, body } => {
-                // Names the closure binds itself are its own; a Buf it makes
-                // and writes is followed through its body like any other.
-                let mut own: HashSet<Sym> = params.iter().map(|p| p.name).collect();
-                collect_binders(body, &mut own);
-                let none = HashSet::new();
-                let mut inner = Walk { ck: self.ck, locals: &own, lent: &none, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new() };
-                inner.expr(body, Use::HandOver);
-                for (code, msg, hint, at, fix) in inner.found {
-                    let fix = fix.map(|(_, f)| f);
-                    self.report(code, msg, hint, at, fix);
-                }
-                let mut captured: Vec<(Sym, Option<Span>)> = Vec::new();
-                crate::ast::visit_expr(body, &mut |x| {
-                    if let ExprKind::Ident { name } = &x.kind
-                        && self.locals.contains(name)
-                        && !own.contains(name)
-                        && (self.ck.is_buf(x) || self.ck.is_span(x))
-                    {
-                        captured.push((*name, x.span));
-                    }
-                });
-                for (name, at) in captured {
-                    self.report(
-                        "E132",
-                        format!("`{name}` is captured by a closure, and a Buf or a Span cannot be"),
-                        format!("a closure would keep a second name for the block; pass the bytes in instead, or capture `bytes.to_bytes({name})`"),
-                        at,
-                        None,
-                    );
-                }
-            }
+            ExprKind::Lambda { .. } => self.lambda(e, false),
             _ => {
                 for k in children(e) {
                     self.expr(k, Use::Plain);
@@ -747,6 +806,30 @@ impl Checker {
                 // A function of this module that takes `p: Bytes` reads the
                 // argument through a `Span` instead, which takes any bytes
                 // without a copy; a function elsewhere gets a copy.
+                // A function of another module of the project that only
+                // lends the parameter: the fix is there, `p: Span`.
+                let foreign = callee.as_ref().filter(|_| !to_mut).and_then(|(f, p)| {
+                    let (module, func) = f.rsplit_once('.')?;
+                    let module = module.rsplit('.').next().unwrap_or(module);
+                    let key = (module.to_string(), almide_base::intern::sym(func), *p);
+                    self.foreign_span_params.get(&key).map(|(file, sp)| (f.clone(), *p, file.clone(), *sp))
+                });
+                if let Some((f, p, file, sp)) = foreign {
+                    let shown = name.map_or("a Buf or a Span".to_string(), |n| format!("`{n}`"));
+                    let mut d = err(
+                        format!("parameter `{p}` of `{f}` is Bytes, and {shown} is lent to it{}", at.map_or(String::new(), |a| format!(" at {}:{}", self.source_file.as_deref().unwrap_or("?"), a.line))),
+                        format!("`{f}` only reads `{p}`: declare it `{p}: Span`, which takes any bytes without a copy"),
+                        "Buf".to_string(),
+                    ).with_code("E137").with_machine_fix(sp.line, sp.col, sp.end_col, format!("{p}: Span"));
+                    d.file = Some(file);
+                    d.line = Some(sp.line);
+                    d.col = Some(sp.col);
+                    if let Some(a) = at {
+                        self.buf_reported.insert((a.line, a.col));
+                    }
+                    self.emit(d);
+                    continue;
+                }
                 let param_fix = callee.as_ref().and_then(|(f, p)| {
                     let key = almide_base::intern::sym(f.rsplit('.').next().unwrap_or(f));
                     let decl = fn_decls.get(&key)?;
@@ -1046,4 +1129,44 @@ fn lend_only(body: &Expr, p: Sym) -> bool {
         }
     });
     all == lent
+}
+
+/// Where `{p}: Bytes` is written in the parameter list of the function
+/// declared at `decl` (the list may run over several lines), unless it is
+/// `mut` or `own`.
+fn bytes_param_text(source: &str, decl: Span, p: Sym) -> Option<Span> {
+    let written = format!("{p}: Bytes");
+    let (at, line) = source.lines().enumerate().skip(decl.line.checked_sub(1)?).take(24).find(|(_, l)| l.contains(&written))?;
+    let byte = line.find(&written)?;
+    if line[..byte].ends_with("own ") || line[..byte].ends_with("mut ") {
+        return None;
+    }
+    let col = line[..byte].chars().count() + 1;
+    Some(Span { line: at + 1, col, end_col: col + written.chars().count() })
+}
+
+/// The `Bytes` parameters of `program`'s functions that each body only lends
+/// (reads, or passes to calls), with where `p: Bytes` is written: a `Span`
+/// takes them as they are, a `Buf` included, without a copy.
+pub fn lend_only_byte_params(program: &crate::ast::Program, source: &str) -> Vec<(Sym, Sym, Span)> {
+    let mut out = Vec::new();
+    for d in &program.decls {
+        let Decl::Fn { name, params, body: Some(body), span: Some(decl), .. } = d else { continue };
+        for p in params {
+            if p.is_mut || p.is_own || !lend_only(body, p.name) {
+                continue;
+            }
+            if let Some(sp) = bytes_param_text(source, *decl, p.name) {
+                out.push((*name, p.name, sp));
+            }
+        }
+    }
+    out
+}
+
+/// A call to a standard-library function that runs a closure passed to it
+/// only while the call runs and keeps none: the eager collection functions.
+fn runs_closures_in_place(callee: &Expr) -> bool {
+    matches!(&callee.kind, ExprKind::Member { object, .. }
+        if matches!(&object.kind, ExprKind::Ident { name } if matches!(name.as_str(), "list" | "option" | "result" | "map" | "set" | "string")))
 }

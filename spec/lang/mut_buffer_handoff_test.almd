@@ -185,3 +185,12 @@ test "a buffer grown through two layers grows twice and its alias stays short" {
   assert_eq(bytes.len(a), 1)
   assert_eq(bytes.get_u8(b, 2) ?? -1, 7)
 }
+
+test "a Buf or a Span is lent to + and the sum is new Bytes" {
+  var b = bytes.buf(2)
+  bytes.put_u8(b, 0, 7)
+  let sum = b + bytes.from_list([1])
+  bytes.put_u8(b, 1, 9)
+  assert_eq(bytes.to_list(sum), [7, 0, 1])
+  assert_eq(bytes.to_list(bytes.freeze(b)), [7, 9])
+}

@@ -366,7 +366,9 @@ fn lower_expr_binary(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option<
             if let Some(out) = lower_requirement_operator(ctx, op.as_str(), left_ty, (l.clone(), r.clone()), ty.clone(), span) {
                 return out;
             }
-            if op == "+" && *left_ty == Ty::Bytes && *right_ty == Ty::Bytes {
+            // A Buf or a Span is lent to `+` on bytes; all three are Bytes here.
+            let bytes_like = |t: &Ty| matches!(t, Ty::Bytes | Ty::Buf | Ty::Span);
+            if op == "+" && bytes_like(left_ty) && bytes_like(right_ty) {
                 let def_id = ctx.def_map.get(&sym("bytes.__concat")).copied();
                 let target = CallTarget::Module { module: sym("bytes"), func: sym("__concat"), def_id };
                 return ctx.mk(IrExprKind::Call { target, args: vec![l, r], type_args: vec![] }, Ty::Bytes, span);
