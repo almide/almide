@@ -19,6 +19,7 @@ impl Ty {
             (Ty::Unit, Ty::Unit) => true,
             (Ty::Bytes, Ty::Bytes) => true,
             (Ty::Buf, Ty::Buf) => true,
+            (Ty::Span, Ty::Span) => true,
             (Ty::RawPtr, Ty::RawPtr) => true,
             (Ty::Matrix, Ty::Matrix) => true,
             (Ty::Matrix, Ty::Applied(TypeConstructorId::Matrix, _))

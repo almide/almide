@@ -1015,8 +1015,9 @@ fn thaw(x: Bytes) -> Buf = fresh(x)
 /// A second buffer holding a copy of b's bytes.
 fn copy(b: Buf) -> Buf = fresh(b)
 
-/// A copy of b's bytes as a value; b stays usable.
-fn to_bytes(b: Buf) -> Bytes = fresh(b)
+/// A copy of the bytes lent as a value: of a Buf, which stays usable, or
+/// of a Span.
+fn to_bytes(b: Span) -> Bytes = fresh(b)
 
 // A new block with x's bytes, shared with nothing.
 local fn fresh(x: Bytes) -> Bytes = bytes.slice(x, 0, bytes.len(x))

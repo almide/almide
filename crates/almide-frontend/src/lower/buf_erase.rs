@@ -13,13 +13,13 @@ use almide_ir::*;
 use crate::types::Ty;
 
 fn has_buf(ty: &Ty) -> bool {
-    matches!(ty, Ty::Buf) || ty.children().into_iter().any(has_buf)
+    matches!(ty, Ty::Buf | Ty::Span) || ty.children().into_iter().any(has_buf)
 }
 
 fn erase(ty: &mut Ty) {
     fn go(ty: &Ty) -> Ty {
         match ty {
-            Ty::Buf => Ty::Bytes,
+            Ty::Buf | Ty::Span => Ty::Bytes,
             other => other.map_children(&go),
         }
     }

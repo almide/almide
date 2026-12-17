@@ -7,7 +7,7 @@ use serde::Serialize;
 
 const FIX_REPORT_SCHEMA_VERSION: u32 = 1;
 
-const MAX_FIX_ROUNDS: usize = 4;
+const MAX_FIX_ROUNDS: usize = 16;
 
 #[derive(Serialize)]
 struct FixReport<'a> {
@@ -346,18 +346,32 @@ fn run_fix_engine(file: &str, source: &str) -> (String, Vec<FixItJson>) {
     let mut applied: Vec<FixItJson> = Vec::new();
     let (mut diagnostics, parse_errors) = collect_diagnostics(file, &working);
     let mut broken = brokenness(&diagnostics, parse_errors);
+    // A round may leave more errors than it removed when each new one carries
+    // its own rewrite: a migration that turns a variable into a `Buf` moves the
+    // error to the callers that pass it (#5509). Such a round is taken; the
+    // result is the least broken state any round reached.
+    let mut best = (broken, working.clone(), applied.len());
     for _ in 0..MAX_FIX_ROUNDS {
         let (candidate, round) = apply_batch(&working, &diagnostics);
         if round.is_empty() { break; }
         let (next_diagnostics, next_parse_errors) = collect_diagnostics(file, &candidate);
         let next_broken = brokenness(&next_diagnostics, next_parse_errors);
-        if next_broken > broken { break; }
+        let all_rewritable = next_parse_errors == 0
+            && next_diagnostics.iter()
+                .filter(|d| d.level == almide_base::diagnostic::Level::Error)
+                .all(|d| d.machine_fix().is_some());
+        if next_broken > broken && !all_rewritable { break; }
         working = candidate;
         applied.extend(round);
         diagnostics = next_diagnostics;
         broken = next_broken;
+        if broken <= best.0 {
+            best = (broken, working.clone(), applied.len());
+        }
     }
-    (working, applied)
+    let (_, best_working, kept) = best;
+    applied.truncate(kept);
+    (best_working, applied)
 }
 
 fn dependency_names() -> (Vec<String>, std::collections::HashMap<String, String>) {

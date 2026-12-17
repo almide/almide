@@ -55,6 +55,7 @@ impl Checker {
         self.reject_nested_buf_types(program);
         self.report_buf_crossings(program);
         self.report_buf_results(program);
+        self.report_buf_assignments(program);
         for decl in &program.decls {
             let (params, body) = match decl {
                 Decl::Fn { params, body: Some(body), .. } => (params.as_slice(), body),
@@ -70,9 +71,13 @@ impl Checker {
                 self.emit_buf_error(code, msg, hint, at, fix);
             }
         }
+        self.drop_mismatches_reported_as_buf();
     }
 
     fn emit_buf_error(&mut self, code: &'static str, msg: String, hint: String, at: Option<Span>, fix: Option<(Span, String)>) {
+        if let Some(sp) = at {
+            self.buf_reported.insert((sp.line, sp.col));
+        }
         let mut d = err(msg, hint, "Buf".to_string()).with_code(code);
         if let Some((sp, text)) = fix {
             d = d.with_machine_fix(sp.line, sp.col, sp.end_col, text);
@@ -87,6 +92,10 @@ impl Checker {
 
     fn is_buf(&self, e: &Expr) -> bool {
         self.type_map.get(&e.id).is_some_and(|t| matches!(super::resolve_ty(t, &self.uf), Ty::Buf))
+    }
+
+    fn is_span(&self, e: &Expr) -> bool {
+        self.type_map.get(&e.id).is_some_and(|t| matches!(super::resolve_ty(t, &self.uf), Ty::Span))
     }
 
     /// A `Buf` may be the type of a variable, a parameter or a function's
@@ -107,7 +116,7 @@ impl Checker {
                         }
                     }
                     let r = self.resolve_type_expr(return_type);
-                    if buf_inside(&r) {
+                    if buf_inside(&r) || matches!(r, Ty::Span) {
                         found.push((*span, format!("fn '{name}' returns {}", r.display())));
                     }
                     if let Some(body) = body {
@@ -123,8 +132,13 @@ impl Checker {
                 }
                 Decl::Type { name, ty, span, .. } => {
                     let t = self.resolve_type_expr(ty);
-                    if matches!(t, Ty::Buf) || buf_inside(&t) {
-                        found.push((*span, format!("type '{name}' holds a Buf")));
+                    if matches!(t, Ty::Buf | Ty::Span) || buf_inside(&t) {
+                        found.push((*span, format!("type '{name}' holds a Buf or a Span")));
+                    }
+                }
+                Decl::TopLet { name, ty: Some(ty), span, .. } => {
+                    if matches!(self.resolve_type_expr(ty), Ty::Span) {
+                        found.push((*span, format!("the module-level `{name}` is a Span, which lives only in the call it was lent to")));
                     }
                 }
                 _ => {}
@@ -133,7 +147,7 @@ impl Checker {
         for (at, what) in found {
             self.emit_buf_error(
                 "E134",
-                format!("a Buf can only be held by a variable or a parameter, or returned on its own: {what}"),
+                format!("a Buf can only be held by a variable or a parameter, or returned on its own, and a Span only by a parameter or a local: {what}"),
                 "keep the Buf in a variable and lend it to the calls that need it; to store the bytes, store `bytes.freeze(b)` or `bytes.to_bytes(b)`".to_string(),
                 at,
                 None,
@@ -142,9 +156,9 @@ impl Checker {
     }
 }
 
-/// `Buf` somewhere strictly inside `t`.
+/// `Buf` or `Span` somewhere strictly inside `t`.
 fn buf_inside(t: &Ty) -> bool {
-    t.children().into_iter().any(|c| matches!(c, Ty::Buf) || buf_inside(c))
+    t.children().into_iter().any(|c| matches!(c, Ty::Buf | Ty::Span) || buf_inside(c))
 }
 
 fn unparen(e: &Expr) -> &Expr {
@@ -154,17 +168,29 @@ fn unparen(e: &Expr) -> &Expr {
     }
 }
 
+/// The statements an expression holds directly: a block's, or a loop body's.
+fn stmt_list(e: &Expr) -> &[Stmt] {
+    match &e.kind {
+        ExprKind::Block { stmts, .. } | ExprKind::While { body: stmts, .. } | ExprKind::ForIn { body: stmts, .. } => stmts,
+        _ => &[],
+    }
+}
+
 fn collect_binders(body: &Expr, out: &mut HashSet<Sym>) {
-    crate::ast::visit_expr(body, &mut |e| match &e.kind {
-        ExprKind::Block { stmts, .. } => {
-            for s in stmts {
-                match s {
-                    Stmt::Let { name, .. } | Stmt::Var { name, .. } => { out.insert(*name); }
-                    Stmt::LetDestructure { pattern, .. } => out.extend(crate::concurrent_reach::pattern_binders(pattern)),
-                    _ => {}
-                }
+    crate::ast::visit_expr(body, &mut |e| {
+        for s in stmt_list(e) {
+            match s {
+                Stmt::Let { name, .. } | Stmt::Var { name, .. } | Stmt::GuardLet { name, .. } => { out.insert(*name); }
+                Stmt::LetDestructure { pattern, .. } => out.extend(crate::concurrent_reach::pattern_binders(pattern)),
+                _ => {}
             }
         }
+        binders_of(e, out);
+    });
+}
+
+fn binders_of(e: &Expr, out: &mut HashSet<Sym>) {
+    match &e.kind {
         ExprKind::ForIn { var, var_tuple, .. } => {
             out.insert(*var);
             out.extend(var_tuple.iter().flatten().copied());
@@ -177,7 +203,7 @@ fn collect_binders(body: &Expr, out: &mut HashSet<Sym>) {
         }
         ExprKind::IfLet { name, .. } => { out.insert(*name); }
         _ => {}
-    });
+    }
 }
 
 /// Code, message, hint, where, and the rewrite that keeps the meaning a
@@ -262,15 +288,28 @@ impl Walk<'_> {
                 self.expr(a, Use::Plain);
             }
         }
+        let strong = |u: &Use| matches!(u, Use::HandOver | Use::Lend(Some(ArgMode::Mut)));
         for (i, (a, name, u)) in direct.iter().enumerate() {
-            let strong = |u: &Use| matches!(u, Use::HandOver | Use::Lend(Some(ArgMode::Mut)));
-            if direct[..i].iter().any(|(_, n, v)| n == name && (strong(u) || strong(v))) {
+            let clash = direct.iter().enumerate().any(|(j, (_, n, v))| j != i && n == name && (strong(u) || strong(v)));
+            // The pass that only reads is the one rewritten to a copy: a copy
+            // cannot be written through or handed back.
+            if clash && !strong(u) {
                 self.report(
                     "E135",
                     format!("the Buf `{name}` is passed twice to one call, and one of them writes it or takes it"),
                     format!("a Buf lent for writing or handed over cannot also be read in the same call; read what you need into a `let` first, or pass `bytes.copy({name})`"),
                     a.span,
                     Some(format!("bytes.copy({name})")),
+                );
+                continue;
+            }
+            if clash && direct.iter().enumerate().any(|(j, (_, n, v))| j < i && n == name && strong(v)) {
+                self.report(
+                    "E135",
+                    format!("the Buf `{name}` is passed twice to one call, and both write it or take it"),
+                    format!("pass a second buffer for one of them: `bytes.copy({name})`"),
+                    a.span,
+                    None,
                 );
                 continue;
             }
@@ -338,6 +377,11 @@ impl Walk<'_> {
         match &e.kind {
             ExprKind::Ident { name } if self.ck.is_buf(e) => self.name(*name, use_, e.span),
             ExprKind::Paren { expr } => self.expr(expr, use_),
+            // `b[i]` reads one byte; `for x in b` reads them in turn.
+            ExprKind::IndexAccess { object, index } => {
+                self.expr(index, Use::Plain);
+                self.expr(object, Use::Lend(None));
+            }
             ExprKind::Call { callee, args, named_args, .. } => {
                 match &callee.kind {
                     ExprKind::Member { object, .. } if self.ck.is_buf(object) => {
@@ -390,7 +434,7 @@ impl Walk<'_> {
                 self.moved = after;
             }
             ExprKind::ForIn { iterable, body, .. } => {
-                self.expr(iterable, Use::Plain);
+                self.expr(iterable, Use::Lend(None));
                 self.looped(&mut |w| w.stmts(body));
             }
             ExprKind::While { cond, body } => {
@@ -404,7 +448,7 @@ impl Walk<'_> {
                 crate::ast::visit_expr(body, &mut |x| {
                     if let ExprKind::Ident { name } = &x.kind
                         && self.locals.contains(name)
-                        && self.ck.is_buf(x)
+                        && (self.ck.is_buf(x) || self.ck.is_span(x))
                     {
                         captured.push((*name, x.span));
                     }
@@ -412,7 +456,7 @@ impl Walk<'_> {
                 for (name, at) in captured {
                     self.report(
                         "E132",
-                        format!("the Buf `{name}` is captured by a closure"),
+                        format!("`{name}` is captured by a closure, and a Buf or a Span cannot be"),
                         format!("a closure would keep a second name for the block; pass the bytes in instead, or capture `bytes.to_bytes({name})`"),
                         at,
                         None,
@@ -473,6 +517,73 @@ fn one_line_text<'s>(source: &'s str, sp: Span) -> Option<&'s str> {
     (balanced && (rest.is_empty() || rest.starts_with("//"))).then_some(text)
 }
 
+/// The rewrite of a `var`'s initializer (and its `: Bytes` annotation, when
+/// it has one on the same line) that makes the variable a `Buf`.
+fn buf_init_fix(source: &str, init: Span) -> Option<(Span, String)> {
+    buf_init_fixes(source, init).and_then(|f| f.into_iter().next())
+}
+
+/// [`buf_init_fix`] as edits: one, or for an initializer over several lines,
+/// an opening `bytes.thaw(` and the `)` after its last line.
+fn buf_init_fixes(source: &str, init: Span) -> Option<Vec<(Span, String)>> {
+    // The initializer starts after the `=` of its `var` (or assignment) on
+    // the line its span starts on: a call's span may start at its parenthesis.
+    let line = source.lines().nth(init.line.checked_sub(1)?)?;
+    let eq = line.find(" = ")?;
+    let start_col = line[..eq + 3].chars().count() + 1 + line[eq + 3..].chars().take_while(|c| c.is_whitespace()).count();
+    let before: String = line.chars().take(start_col - 1).collect();
+    let annotated = before.trim_end().strip_suffix('=').map(str::trim_end).and_then(|b| b.strip_suffix("Bytes")).map(str::trim_end).and_then(|b| b.strip_suffix(':'));
+    let from = annotated.map_or(start_col, |h| h.chars().count() + 1);
+    let lead = if annotated.is_some() { ": Buf = " } else { "" };
+    let (end_line, end_col) = expr_end(source, init.line, start_col)?;
+    if end_line == init.line {
+        let text: String = line.chars().skip(start_col - 1).take(end_col - start_col).collect();
+        return Some(vec![(Span { line: init.line, col: from, end_col }, format!("{lead}{}", as_buf_init(&text)))]);
+    }
+    Some(vec![
+        (Span { line: init.line, col: from, end_col: start_col }, format!("{lead}bytes.thaw(")),
+        (Span { line: end_line, col: end_col, end_col }, ")".to_string()),
+    ])
+}
+
+/// Where the expression starting at `line:col` ends: the line and the column
+/// just past its last character, found by following brackets and strings to
+/// the first line end outside them.
+fn expr_end(source: &str, line: usize, col: usize) -> Option<(usize, usize)> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut l = line - 1;
+    let mut c = col - 1;
+    loop {
+        let chars: Vec<char> = lines.get(l)?.chars().collect();
+        let mut last = None;
+        let mut i = c;
+        while i < chars.len() {
+            let ch = chars[i];
+            if in_str {
+                if ch == '\\' { i += 1; } else if ch == '"' { in_str = false; }
+            } else if ch == '"' {
+                in_str = true;
+            } else if ch == '/' && chars.get(i + 1) == Some(&'/') {
+                break;
+            } else if matches!(ch, '(' | '[' | '{') {
+                depth += 1;
+            } else if matches!(ch, ')' | ']' | '}') {
+                depth -= 1;
+                if depth < 0 { return None; }
+            }
+            if !ch.is_whitespace() { last = Some(i); }
+            i += 1;
+        }
+        if depth == 0 && !in_str {
+            return last.map(|i| (l + 1, i + 2));
+        }
+        l += 1;
+        c = 0;
+    }
+}
+
 /// The initializer that makes a variable a `Buf` with the same bytes.
 fn as_buf_init(init: &str) -> String {
     if init == "bytes.new()" {
@@ -496,7 +607,7 @@ impl Checker {
         }
         // Names are looked up in the function the argument is in first (its
         // `var`s, then its `mut` parameters), then among the module's `var`s.
-        let mut idents: HashMap<(usize, usize), (usize, Sym)> = HashMap::new();
+        let mut idents: HashMap<(usize, usize, usize), (usize, Sym)> = HashMap::new();
         let mut inits: HashMap<(usize, Sym), Span> = HashMap::new();
         let mut params: HashMap<(usize, Sym), Span> = HashMap::new();
         let mut globals: HashMap<Sym, Span> = HashMap::new();
@@ -522,11 +633,11 @@ impl Checker {
             crate::ast::visit_expr(body, &mut |e| match &e.kind {
                 ExprKind::Ident { name } => {
                     if let Some(sp) = e.span {
-                        idents.insert((sp.line, sp.col), (k, *name));
+                        idents.insert((sp.line, sp.col, sp.end_col), (k, *name));
                     }
                 }
-                ExprKind::Block { stmts, .. } => {
-                    for st in stmts {
+                _ => {
+                    for st in stmt_list(e) {
                         if let Stmt::Var { name, value, .. } = st
                             && let Some(sp) = value.span
                         {
@@ -534,27 +645,42 @@ impl Checker {
                         }
                     }
                 }
-                _ => {}
             });
         }
         let source = self.source_text.clone().unwrap_or_default();
-        for (at, wants_buf) in crossings {
-            let found = at.and_then(|sp| idents.get(&(sp.line, sp.col)).copied());
+        let fn_decls: HashMap<Sym, Span> = program.decls.iter().filter_map(|d| match d {
+            Decl::Fn { name, span: Some(sp), .. } => Some((*name, *sp)),
+            _ => None,
+        }).collect();
+        for (at, wants_buf, callee) in crossings {
+            let found = at.and_then(|sp| idents.get(&(sp.line, sp.col, sp.end_col)).copied());
             let name = found.map(|(_, n)| n);
             if wants_buf {
                 let fix = found.and_then(|(k, n)| {
                     if let Some(sp) = inits.get(&(k, n)).or_else(|| (!params.contains_key(&(k, n))).then(|| globals.get(&n)).flatten()) {
-                        return one_line_text(&source, *sp).map(|t| (*sp, as_buf_init(t)));
+                        return buf_init_fix(&source, *sp);
                     }
+                    // The parameter list may run over several lines.
                     let decl = params.get(&(k, n))?;
-                    let line = source.lines().nth(decl.line.checked_sub(1)?)?;
                     let written = format!("mut {n}: Bytes");
+                    let (at, line) = source.lines().enumerate().skip(decl.line.checked_sub(1)?).take(24).find(|(_, l)| l.contains(&written))?;
                     let byte = line.find(&written)?;
                     let col = line[..byte].chars().count() + 1;
                     let end = col + written.chars().count();
-                    Some((Span { line: decl.line, col, end_col: end }, format!("mut {n}: Buf")))
+                    Some((Span { line: at + 1, col, end_col: end }, format!("mut {n}: Buf")))
                 });
                 let shown = name.map_or("this value".to_string(), |n| format!("`{n}`"));
+                let closing = found.and_then(|(k, n)| inits.get(&(k, n)).or_else(|| globals.get(&n)).copied())
+                    .and_then(|sp| buf_init_fixes(&source, sp)).filter(|f| f.len() == 2).map(|f| f[1].clone());
+                if let Some((sp, text)) = closing {
+                    self.emit_buf_error(
+                        "E136",
+                        format!("{shown} is Bytes, which cannot be written in place (the end of its initializer)"),
+                        "the rewrite wraps the initializer in `bytes.thaw(..)`".to_string(),
+                        Some(sp),
+                        Some((sp, text)),
+                    );
+                }
                 self.emit_buf_error(
                     "E136",
                     format!("{shown} is Bytes, which cannot be written in place"),
@@ -563,12 +689,26 @@ impl Checker {
                     fix,
                 );
             } else {
-                let fix = name.zip(at).map(|(n, sp)| (sp, format!("bytes.to_bytes({n})")));
-                let shown = name.map_or("this value".to_string(), |n| format!("the Buf `{n}`"));
+                // A function of this module that takes `p: Bytes` reads the
+                // argument through a `Span` instead, which takes any bytes
+                // without a copy; a function elsewhere gets a copy.
+                let param_fix = callee.as_ref().and_then(|(f, p)| {
+                    let decl = fn_decls.get(&almide_base::intern::sym(f.rsplit('.').next().unwrap_or(f)))?;
+                    let written = format!("{p}: Bytes");
+                    let (at, line) = source.lines().enumerate().skip(decl.line.checked_sub(1)?).take(24).find(|(_, l)| l.contains(&written))?;
+                    let byte = line.find(&written)?;
+                    if line[..byte].ends_with("mut ") || line[..byte].ends_with("own ") {
+                        return None;
+                    }
+                    let col = line[..byte].chars().count() + 1;
+                    Some((Span { line: at + 1, col, end_col: col + written.chars().count() }, format!("{p}: Span")))
+                });
+                let fix = param_fix.or_else(|| name.zip(at).map(|(n, sp)| (sp, format!("bytes.to_bytes({n})"))));
+                let shown = name.map_or("this value".to_string(), |n| format!("`{n}`"));
                 self.emit_buf_error(
                     "E137",
-                    format!("{shown} is passed where Bytes is kept"),
-                    "a Buf is lent only to calls that keep none of it; pass `bytes.to_bytes(b)` for a copy, or `bytes.freeze(b)` when b is done".to_string(),
+                    format!("{shown} is lent where Bytes is kept"),
+                    "a Buf or a Span is lent only to calls that keep none of it: declare the parameter `p: Span` to read without a copy, or pass `bytes.to_bytes(b)` for a copy, or `bytes.freeze(b)` when b is done".to_string(),
                     at,
                     fix,
                 );
@@ -579,7 +719,7 @@ impl Checker {
     /// A function declared to return `Bytes` whose result is a `Buf` it
     /// owns: the buffer is handed over as it is (`bytes.freeze`).
     fn report_buf_results(&mut self, program: &crate::ast::Program) {
-        let mut found: Vec<(Sym, Option<Span>)> = Vec::new();
+        let mut found: Vec<(Sym, Option<Span>, bool)> = Vec::new();
         for decl in &program.decls {
             let Decl::Fn { return_type, body: Some(body), .. } = decl else { continue };
             if !matches!(self.resolve_type_expr(return_type), Ty::Bytes) {
@@ -589,19 +729,24 @@ impl Checker {
             tail_exprs(body, &mut tails);
             for t in tails {
                 if let ExprKind::Ident { name } = &t.kind
-                    && self.is_buf(t)
+                    && (self.is_buf(t) || self.is_span(t))
                 {
-                    found.push((*name, t.span));
+                    found.push((*name, t.span, self.is_buf(t)));
                 }
             }
         }
-        for (name, at) in found {
+        for (name, at, buf) in found {
+            let (how, rewrite) = if buf {
+                (format!("hand the buffer over as Bytes with `bytes.freeze({name})`"), format!("bytes.freeze({name})"))
+            } else {
+                (format!("a Span is lent for the call only: return a copy, `bytes.to_bytes({name})`"), format!("bytes.to_bytes({name})"))
+            };
             self.emit_buf_error(
                 "E137",
-                format!("the Buf `{name}` is the result of a fn that returns Bytes"),
-                format!("hand the buffer over as Bytes with `bytes.freeze({name})`"),
+                format!("`{name}` is the result of a fn that returns Bytes"),
+                how,
                 at,
-                at.map(|sp| (sp, format!("bytes.freeze({name})"))),
+                at.map(|sp| (sp, rewrite)),
             );
         }
     }
@@ -617,5 +762,111 @@ fn tail_exprs<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
         }
         ExprKind::Match { arms, .. } => arms.iter().for_each(|a| tail_exprs(&a.body, out)),
         _ => out.push(e),
+    }
+}
+
+impl Checker {
+    /// A type mismatch between `Bytes` and `Buf` at a place the ownership
+    /// check reported is the same fault, said once there with its rewrite.
+    fn drop_mismatches_reported_as_buf(&mut self) {
+        let reported = std::mem::take(&mut self.buf_reported);
+        if reported.is_empty() {
+            return;
+        }
+        self.diagnostics.retain(|d| {
+            let same_place = matches!((d.line, d.col), (Some(l), Some(c)) if reported.contains(&(l, c)));
+            let bytes_buf = d.code == Some("E001") && d.message.contains("Buf") && d.message.contains("Bytes");
+            let written = d.code == Some("E131") && d.message == "Bytes cannot be written in place";
+            !(same_place && (bytes_buf || written))
+        });
+    }
+
+    /// `b = <a Bytes>` where `b` is a `Buf`: the new value becomes a buffer
+    /// of its own, as the write after it used to copy it.
+    fn report_buf_assignments(&mut self, program: &crate::ast::Program) {
+        let source = self.source_text.clone().unwrap_or_default();
+        let mut found: Vec<(Sym, Span)> = Vec::new();
+        let mut index_writes: Vec<(Sym, Span, Option<Span>)> = Vec::new();
+        let globals: HashMap<Sym, Span> = program.decls.iter().filter_map(|d| match d {
+            Decl::TopLet { name, value, mutable: true, .. } => value.span.map(|sp| (*name, sp)),
+            _ => None,
+        }).collect();
+        for decl in &program.decls {
+            let body = match decl {
+                Decl::Fn { body: Some(body), .. } | Decl::Test { body, .. } => body,
+                _ => continue,
+            };
+            let mut inits: HashMap<Sym, Span> = HashMap::new();
+            let mut bytes_vars: HashSet<Sym> = HashSet::new();
+            crate::ast::visit_expr(body, &mut |e| {
+                if let ExprKind::Ident { name } = &e.kind
+                    && self.type_map.get(&e.id).is_some_and(|t| matches!(super::resolve_ty(t, &self.uf), Ty::Bytes))
+                {
+                    bytes_vars.insert(*name);
+                }
+                for st in stmt_list(e) {
+                    if let Stmt::Var { name, value, .. } = st
+                        && let Some(sp) = value.span
+                    {
+                        inits.insert(*name, sp);
+                    }
+                }
+            });
+            crate::ast::visit_expr(body, &mut |e| {
+                for st in stmt_list(e) {
+                    if let Stmt::IndexAssign { target, path, span: Some(sp), .. } = st
+                        && path.is_empty()
+                        && bytes_vars.contains(target)
+                    {
+                        index_writes.push((*target, *sp, inits.get(target).or_else(|| globals.get(target)).copied()));
+                    }
+                }
+            });
+            let mut bufs: HashSet<Sym> = HashSet::new();
+            crate::ast::visit_expr(body, &mut |e| {
+                if let ExprKind::Ident { name } = &e.kind
+                    && self.is_buf(e)
+                {
+                    bufs.insert(*name);
+                }
+            });
+            for (name, ty) in self.env.scopes.first().into_iter().flatten() {
+                if matches!(super::resolve_ty(ty, &self.uf), Ty::Buf) {
+                    bufs.insert(*name);
+                }
+            }
+            crate::ast::visit_expr(body, &mut |e| {
+                for st in stmt_list(e) {
+                    if let Stmt::Assign { name, value, .. } = st
+                        && bufs.contains(name)
+                        && let Some(sp) = value.span
+                        && self.type_map.get(&value.id).is_some_and(|t| matches!(super::resolve_ty(t, &self.uf), Ty::Bytes))
+                    {
+                        found.push((*name, sp));
+                    }
+                }
+            });
+        }
+        for (name, at, init) in index_writes {
+            self.diagnostics.retain(|d| !(d.code == Some("E131") && d.line == Some(at.line) && d.message == "Bytes cannot be written in place"));
+            let fix = init.and_then(|sp| buf_init_fix(&source, sp));
+            self.emit_buf_error(
+                "E136",
+                format!("`{name}` is Bytes, which cannot be written in place"),
+                "only a Buf is written in place: make the variable a Buf (`bytes.buf(n)`, `bytes.thaw(x)`)".to_string(),
+                Some(at),
+                fix,
+            );
+        }
+        for (name, sp) in found {
+            let fix = buf_init_fix(&source, sp);
+            self.emit_buf_error(
+                "E136",
+                format!("Bytes is assigned to the Buf `{name}`"),
+                "a Buf holds bytes no other name holds: assign `bytes.thaw(x)` for a buffer with x's bytes".to_string(),
+                Some(sp),
+                fix,
+            );
+        }
     }
 }

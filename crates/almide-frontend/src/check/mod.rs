@@ -140,7 +140,10 @@ pub struct Checker {
     /// Call arguments on the wrong side of the `Bytes` / `Buf` line: where,
     /// and whether the parameter wanted a `Buf`. Each is reported by the
     /// `Buf` ownership check.
-    pub(crate) buf_crossings: Vec<(Option<crate::ast::Span>, bool)>,
+    pub(crate) buf_crossings: Vec<(Option<crate::ast::Span>, bool, Option<(String, Sym)>)>,
+    /// Where the `Buf` ownership check reported, so the plain type mismatch
+    /// at the same place is not said twice.
+    pub(crate) buf_reported: std::collections::HashSet<(usize, usize)>,
     /// Argument spans for the current call. Set before `check_named_call_*`
     /// so E005 can point at the exact argument expression.
     pub(crate) arg_spans: Vec<Option<crate::ast::Span>>,
@@ -651,6 +654,7 @@ impl Checker {
             last_own_params: Vec::new(),
             arg_modes: std::collections::HashMap::new(),
             buf_crossings: Vec::new(),
+            buf_reported: std::collections::HashSet::new(),
             arg_spans: Vec::new(),
             shadowed_receiver: None,
             named_arg_meta: None,

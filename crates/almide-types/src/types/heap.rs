@@ -30,6 +30,7 @@ pub fn is_heap_ty(ty: &Ty) -> bool {
         Ty::String
         | Ty::Bytes
         | Ty::Buf
+        | Ty::Span
         | Ty::Matrix
         | Ty::Applied(..)
         | Ty::Record { .. }

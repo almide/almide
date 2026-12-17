@@ -370,7 +370,7 @@ impl Checker {
 
     fn unify_structural(&mut self, a: &Ty, b: &Ty) -> bool {
         if *a == Ty::Unknown || *b == Ty::Unknown { return true; }
-        if matches!((a, b), (Ty::Buf, Ty::Bytes) | (Ty::Bytes, Ty::Buf)) {
+        if matches!((a, b), (Ty::Buf | Ty::Span, Ty::Bytes) | (Ty::Bytes, Ty::Buf | Ty::Span) | (Ty::Buf, Ty::Span) | (Ty::Span, Ty::Buf)) {
             return self.in_byte_owner_module();
         }
         if let Some(out) = self.unify_type_parameter(a, b) { return out; }

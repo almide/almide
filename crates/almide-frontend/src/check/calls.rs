@@ -628,9 +628,11 @@ impl Checker {
             let lent = Ty::Bytes;
             let aty = if self.lends_buf_for_reading(name, sig, i, pty, aty) {
                 &lent
+            } else if self.lends_to_span(pty, aty) {
+                pty
             } else if let Some(wants_buf) = self.crosses_buf_line(pty, aty) {
                 let at = self.arg_spans.get(i).copied().flatten();
-                self.buf_crossings.push((at, wants_buf));
+                self.buf_crossings.push((at, wants_buf, Some((name.to_string(), *pname))));
                 pty
             } else {
                 aty
@@ -815,7 +817,7 @@ impl Checker {
                 None => match arg_tys.get(i) { Some(t) => t.clone(), None => continue },
             };
             let expected = if bindings.is_empty() { pty.clone() } else { crate::types::substitute(pty, bindings) };
-            if self.lends_buf_for_reading(name, sig, i, pty, &aty) || self.crosses_buf_line(pty, &aty).is_some() {
+            if self.lends_buf_for_reading(name, sig, i, pty, &aty) || self.lends_to_span(pty, &aty) || self.crosses_buf_line(pty, &aty).is_some() {
                 continue;
             }
             if expected != Ty::Unknown {
@@ -1273,9 +1275,15 @@ impl Checker {
         }
         match (pty, resolve_ty(aty, &self.uf)) {
             (Ty::Buf, Ty::Bytes) => Some(true),
-            (Ty::Bytes, Ty::Buf) => Some(false),
+            (Ty::Bytes, Ty::Buf | Ty::Span) => Some(false),
             _ => None,
         }
+    }
+
+    /// Any bytes are lent to a `Span` parameter as they are: a `Bytes`, a
+    /// `Buf` or another `Span`. The callee reads them and keeps none.
+    fn lends_to_span(&self, pty: &Ty, aty: &Ty) -> bool {
+        matches!(pty, Ty::Span) && matches!(resolve_ty(aty, &self.uf), Ty::Bytes | Ty::Buf | Ty::Span)
     }
 
     /// A `Buf` may be lent to a `Bytes` parameter of a stdlib fn for reading
@@ -1288,7 +1296,7 @@ impl Checker {
             matches!(t, Ty::Bytes | Ty::Buf | Ty::TypeVar(_)) || t.children().into_iter().any(holds_bytes)
         }
         matches!(pty, Ty::Bytes)
-            && matches!(resolve_ty(aty, &self.uf), Ty::Buf)
+            && matches!(resolve_ty(aty, &self.uf), Ty::Buf | Ty::Span)
             && !sig.mut_params.contains(&i)
             && !sig.own_params.contains(&i)
             && !holds_bytes(&sig.ret)
