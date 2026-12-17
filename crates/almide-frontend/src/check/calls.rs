@@ -635,7 +635,7 @@ impl Checker {
                 pty
             } else if let Some(wants_buf) = self.crosses_buf_line(pty, aty) {
                 let at = self.arg_spans.get(i).copied().flatten();
-                self.buf_crossings.push((at, wants_buf, Some((name.to_string(), *pname))));
+                self.buf_crossings.push((at, wants_buf, Some((name.to_string(), *pname)), sig.mut_params.contains(&i)));
                 pty
             } else {
                 aty

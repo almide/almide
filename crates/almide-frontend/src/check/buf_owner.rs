@@ -703,7 +703,11 @@ impl Checker {
             Decl::Fn { name, span: Some(sp), .. } => Some((*name, *sp)),
             _ => None,
         }).collect();
-        for (at, wants_buf, callee) in crossings {
+        let bodies: HashMap<Sym, &Expr> = program.decls.iter().filter_map(|d| match d {
+            Decl::Fn { name, body: Some(b), .. } => Some((*name, b)),
+            _ => None,
+        }).collect();
+        for (at, wants_buf, callee, to_mut) in crossings {
             let found = at.and_then(|sp| idents.get(&(sp.line, sp.col, sp.end_col)).copied());
             let name = found.map(|(_, n)| n);
             if wants_buf {
@@ -744,7 +748,12 @@ impl Checker {
                 // argument through a `Span` instead, which takes any bytes
                 // without a copy; a function elsewhere gets a copy.
                 let param_fix = callee.as_ref().and_then(|(f, p)| {
-                    let decl = fn_decls.get(&almide_base::intern::sym(f.rsplit('.').next().unwrap_or(f)))?;
+                    let key = almide_base::intern::sym(f.rsplit('.').next().unwrap_or(f));
+                    let decl = fn_decls.get(&key)?;
+                    // Only a parameter its function reads in place becomes a Span.
+                    if !to_mut && !bodies.get(&key).is_some_and(|b| lend_only(b, *p)) {
+                        return None;
+                    }
                     let written = format!("{p}: Bytes");
                     let (at, line) = source.lines().enumerate().skip(decl.line.checked_sub(1)?).take(24).find(|(_, l)| l.contains(&written))?;
                     let byte = line.find(&written)?;
@@ -760,7 +769,9 @@ impl Checker {
                     let col = line[..byte].chars().count() + 1;
                     Some((Span { line: at + 1, col, end_col: col + written.chars().count() }, to))
                 });
-                let fix = param_fix.or_else(|| name.zip(at).map(|(n, sp)| (sp, format!("bytes.to_bytes({n})"))));
+                // A copy passed to a `mut` parameter would be a temporary the
+                // write is lost into: that parameter is moved where it is declared.
+                let fix = param_fix.or_else(|| if to_mut { None } else { name.zip(at).map(|(n, sp)| (sp, format!("bytes.to_bytes({n})"))) });
                 let shown = name.map_or("this value".to_string(), |n| format!("`{n}`"));
                 self.emit_buf_error(
                     "E137",
@@ -865,13 +876,19 @@ impl Checker {
         let source = self.source_text.clone().unwrap_or_default();
         let mut found: Vec<(Sym, Span)> = Vec::new();
         let mut index_writes: Vec<(Sym, Span, Option<Span>)> = Vec::new();
+        let mut kept: Vec<(Sym, Span, bool)> = Vec::new();
         let globals: HashMap<Sym, Span> = program.decls.iter().filter_map(|d| match d {
             Decl::TopLet { name, value, mutable: true, .. } => value.span.map(|sp| (*name, sp)),
             _ => None,
         }).collect();
+        let module_bytes: HashSet<Sym> = self.env.scopes.first().into_iter().flatten()
+            .filter(|(_, t)| matches!(super::resolve_ty(t, &self.uf), Ty::Bytes))
+            .map(|(n, _)| *n)
+            .collect();
         for decl in &program.decls {
-            let body = match decl {
-                Decl::Fn { body: Some(body), .. } | Decl::Test { body, .. } => body,
+            let (body, lent_params): (&Expr, HashSet<Sym>) = match decl {
+                Decl::Fn { body: Some(body), params, .. } => (body, params.iter().filter(|p| !p.is_own).map(|p| p.name).collect()),
+                Decl::Test { body, .. } => (body, HashSet::new()),
                 _ => continue,
             };
             let mut inits: HashMap<Sym, Span> = HashMap::new();
@@ -897,6 +914,15 @@ impl Checker {
                         && bytes_vars.contains(target)
                     {
                         index_writes.push((*target, *sp, inits.get(target).or_else(|| globals.get(target)).copied()));
+                    }
+                    // `out = b` where `out` holds Bytes and `b` is a Buf.
+                    if let Stmt::Assign { name, value, .. } = st
+                        && (bytes_vars.contains(name) || module_bytes.contains(name))
+                        && let ExprKind::Ident { name: from } = &value.kind
+                        && self.is_buf(value)
+                        && let Some(sp) = value.span
+                    {
+                        kept.push((*from, sp, !lent_params.contains(from)));
                     }
                 }
             });
@@ -934,6 +960,16 @@ impl Checker {
                 "only a Buf is written in place: make the variable a Buf (`bytes.buf(n)`, `bytes.thaw(x)`)".to_string(),
                 Some(at),
                 fix,
+            );
+        }
+        for (name, sp, owned) in kept {
+            let rewrite = if owned { format!("bytes.freeze({name})") } else { format!("bytes.to_bytes({name})") };
+            self.emit_buf_error(
+                "E137",
+                format!("the Buf `{name}` is assigned where Bytes is kept"),
+                format!("hand the buffer over as Bytes, `bytes.freeze({name})`, or keep a copy, `bytes.to_bytes({name})`"),
+                Some(sp),
+                Some((sp, rewrite)),
             );
         }
         for (name, sp) in found {
@@ -984,4 +1020,30 @@ impl Checker {
             );
         }
     }
+}
+
+/// Every use of `p` in `body` reads it in place: an argument of a call, the
+/// object of an index, or what a `for` walks. Nothing keeps it.
+fn lend_only(body: &Expr, p: Sym) -> bool {
+    let is_p = |e: &Expr| matches!(&unparen(e).kind, ExprKind::Ident { name } if *name == p);
+    let mut all = 0usize;
+    let mut lent = 0usize;
+    crate::ast::visit_expr(body, &mut |e| {
+        if is_p(e) && matches!(e.kind, ExprKind::Ident { .. }) {
+            all += 1;
+        }
+        match &e.kind {
+            ExprKind::Call { callee, args, named_args, .. } => {
+                lent += args.iter().chain(named_args.iter().map(|(_, a)| a)).filter(|a| is_p(a)).count();
+                if let ExprKind::Member { object, .. } = &callee.kind && is_p(object) {
+                    lent += 1;
+                }
+            }
+            ExprKind::IndexAccess { object, .. } if is_p(object) => lent += 1,
+            ExprKind::ForIn { iterable, .. } if is_p(iterable) => lent += 1,
+            ExprKind::Pipe { left, .. } if is_p(left) => lent += 1,
+            _ => {}
+        }
+    });
+    all == lent
 }

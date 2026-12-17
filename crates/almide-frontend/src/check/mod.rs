@@ -140,7 +140,7 @@ pub struct Checker {
     /// Call arguments on the wrong side of the `Bytes` / `Buf` line: where,
     /// and whether the parameter wanted a `Buf`. Each is reported by the
     /// `Buf` ownership check.
-    pub(crate) buf_crossings: Vec<(Option<crate::ast::Span>, bool, Option<(String, Sym)>)>,
+    pub(crate) buf_crossings: Vec<(Option<crate::ast::Span>, bool, Option<(String, Sym)>, bool)>,
     /// Where the `Buf` ownership check reported, so the plain type mismatch
     /// at the same place is not said twice.
     pub(crate) buf_reported: std::collections::HashSet<(usize, usize)>,
