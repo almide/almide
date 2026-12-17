@@ -554,7 +554,7 @@ mod fn next_u8(b: Bytes, pos: Int) -> (Int?, Int) = match get_u8(b, pos) {
 /// Writes x's low 8 bits at pos in place; pos outside 0..len aborts.
 mod fn put_u8(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 1) then bytes.__set_u8(b, pos, x)
-  else put_out_of_range("put_u8", b, pos, 1)
+  else put_out_of_range("put_int(.., U8)", b, pos, 1)
 
 /// The byte at pos as a signed -128..127; none outside 0..len.
 mod fn get_i8(b: Bytes, pos: Int) -> Int? = match bytes.get(b, pos) {
@@ -571,7 +571,7 @@ mod fn next_i8(b: Bytes, pos: Int) -> (Int?, Int) = match get_i8(b, pos) {
 /// Writes x's low 8 bits at pos in place; pos outside 0..len aborts.
 mod fn put_i8(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 1) then bytes.__set_u8(b, pos, x)
-  else put_out_of_range("put_i8", b, pos, 1)
+  else put_out_of_range("put_int(.., I8)", b, pos, 1)
 
 /// Appends x's low 8 bits in place; -1 becomes 255.
 mod fn append_i8(mut b: Buf, x: Int) -> Unit = bytes.push(b, x)
@@ -611,7 +611,7 @@ mod fn get_u16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as u16 LE at pos in place; a window outside 0..len aborts.
 mod fn put_u16_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_le(b, pos, x)
-  else put_out_of_range("put_u16_le", b, pos, 2)
+  else put_out_of_range("put_int(.., U16Le)", b, pos, 2)
 
 /// The u16 BE at pos; none unless 2 bytes fit.
 mod fn get_u16_be(b: Bytes, pos: Int) -> Int? =
@@ -633,7 +633,7 @@ mod fn get_u16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as u16 BE at pos in place; a window outside 0..len aborts.
 mod fn put_u16_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_be(b, pos, x)
-  else put_out_of_range("put_u16_be", b, pos, 2)
+  else put_out_of_range("put_int(.., U16Be)", b, pos, 2)
 
 /// The i16 LE at pos; none unless 2 bytes fit.
 mod fn get_i16_le(b: Bytes, pos: Int) -> Int? =
@@ -655,7 +655,7 @@ mod fn get_i16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as i16 LE at pos in place; a window outside 0..len aborts.
 mod fn put_i16_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_i16_le(b, pos, x)
-  else put_out_of_range("put_i16_le", b, pos, 2)
+  else put_out_of_range("put_int(.., I16Le)", b, pos, 2)
 
 /// The i16 BE at pos; none unless 2 bytes fit.
 mod fn get_i16_be(b: Bytes, pos: Int) -> Int? =
@@ -677,7 +677,7 @@ mod fn get_i16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as i16 BE at pos in place; a window outside 0..len aborts.
 mod fn put_i16_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_i16_be(b, pos, x)
-  else put_out_of_range("put_i16_be", b, pos, 2)
+  else put_out_of_range("put_int(.., I16Be)", b, pos, 2)
 
 /// The u32 LE at pos; none unless 4 bytes fit.
 mod fn get_u32_le(b: Bytes, pos: Int) -> Int? =
@@ -699,7 +699,7 @@ mod fn get_u32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as u32 LE at pos in place; a window outside 0..len aborts.
 mod fn put_u32_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_u32_le(b, pos, x)
-  else put_out_of_range("put_u32_le", b, pos, 4)
+  else put_out_of_range("put_int(.., U32Le)", b, pos, 4)
 
 /// The u32 BE at pos; none unless 4 bytes fit.
 mod fn get_u32_be(b: Bytes, pos: Int) -> Int? =
@@ -721,7 +721,7 @@ mod fn get_u32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as u32 BE at pos in place; a window outside 0..len aborts.
 mod fn put_u32_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_u32_be(b, pos, x)
-  else put_out_of_range("put_u32_be", b, pos, 4)
+  else put_out_of_range("put_int(.., U32Be)", b, pos, 4)
 
 /// The i32 LE at pos; none unless 4 bytes fit.
 mod fn get_i32_le(b: Bytes, pos: Int) -> Int? =
@@ -743,7 +743,7 @@ mod fn get_i32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as i32 LE at pos in place; a window outside 0..len aborts.
 mod fn put_i32_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_i32_le(b, pos, x)
-  else put_out_of_range("put_i32_le", b, pos, 4)
+  else put_out_of_range("put_int(.., I32Le)", b, pos, 4)
 
 /// The i32 BE at pos; none unless 4 bytes fit.
 mod fn get_i32_be(b: Bytes, pos: Int) -> Int? =
@@ -765,7 +765,7 @@ mod fn get_i32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as i32 BE at pos in place; a window outside 0..len aborts.
 mod fn put_i32_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_i32_be(b, pos, x)
-  else put_out_of_range("put_i32_be", b, pos, 4)
+  else put_out_of_range("put_int(.., I32Be)", b, pos, 4)
 
 /// The i64 LE at pos; none unless 8 bytes fit.
 mod fn get_i64_le(b: Bytes, pos: Int) -> Int? =
@@ -787,7 +787,7 @@ mod fn get_i64_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as i64 LE at pos in place; a window outside 0..len aborts.
 mod fn put_i64_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 8) then bytes.__set_i64_le(b, pos, x)
-  else put_out_of_range("put_i64_le", b, pos, 8)
+  else put_out_of_range("put_int(.., I64Le)", b, pos, 8)
 
 /// The i64 BE at pos; none unless 8 bytes fit.
 mod fn get_i64_be(b: Bytes, pos: Int) -> Int? =
@@ -809,7 +809,7 @@ mod fn get_i64_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
 /// Writes x as i64 BE at pos in place; a window outside 0..len aborts.
 mod fn put_i64_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 8) then bytes.__set_i64_be(b, pos, x)
-  else put_out_of_range("put_i64_be", b, pos, 8)
+  else put_out_of_range("put_int(.., I64Be)", b, pos, 8)
 
 /// The f32 LE at pos; none unless 4 bytes fit.
 mod fn get_f32_le(b: Bytes, pos: Int) -> Float? =
@@ -831,7 +831,7 @@ mod fn get_f32_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
 /// Writes x as f32 LE at pos in place; a window outside 0..len aborts.
 mod fn put_f32_le(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 4) then bytes.__set_f32_le(b, pos, x)
-  else put_out_of_range("put_f32_le", b, pos, 4)
+  else put_out_of_range("put_float(.., F32Le)", b, pos, 4)
 
 /// The f32 BE at pos; none unless 4 bytes fit.
 mod fn get_f32_be(b: Bytes, pos: Int) -> Float? =
@@ -853,7 +853,7 @@ mod fn get_f32_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
 /// Writes x as f32 BE at pos in place; a window outside 0..len aborts.
 mod fn put_f32_be(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 4) then bytes.__set_f32_be(b, pos, x)
-  else put_out_of_range("put_f32_be", b, pos, 4)
+  else put_out_of_range("put_float(.., F32Be)", b, pos, 4)
 
 /// The f64 LE at pos; none unless 8 bytes fit.
 mod fn get_f64_le(b: Bytes, pos: Int) -> Float? =
@@ -875,7 +875,7 @@ mod fn get_f64_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
 /// Writes x as f64 LE at pos in place; a window outside 0..len aborts.
 mod fn put_f64_le(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 8) then bytes.__set_f64_le(b, pos, x)
-  else put_out_of_range("put_f64_le", b, pos, 8)
+  else put_out_of_range("put_float(.., F64Le)", b, pos, 8)
 
 /// The f64 BE at pos; none unless 8 bytes fit.
 mod fn get_f64_be(b: Bytes, pos: Int) -> Float? =
@@ -897,7 +897,7 @@ mod fn get_f64_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
 /// Writes x as f64 BE at pos in place; a window outside 0..len aborts.
 mod fn put_f64_be(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 8) then bytes.__set_f64_be(b, pos, x)
-  else put_out_of_range("put_f64_be", b, pos, 8)
+  else put_out_of_range("put_float(.., F64Be)", b, pos, 8)
 
 // ── f16 (IEEE half): the LE read is the shared decoder; the BE read swaps the two
 // bytes into it, and every write rounds the Float to half bits here, once. ──
@@ -971,12 +971,12 @@ mod fn get_f16_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
 /// Writes x rounded to f16 LE at pos in place; a window outside 0..len aborts.
 mod fn put_f16_le(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_le(b, pos, __f16_bits(x))
-  else put_out_of_range("put_f16_le", b, pos, 2)
+  else put_out_of_range("put_float(.., F16Le)", b, pos, 2)
 
 /// Writes x rounded to f16 BE at pos in place; a window outside 0..len aborts.
 mod fn put_f16_be(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_be(b, pos, __f16_bits(x))
-  else put_out_of_range("put_f16_be", b, pos, 2)
+  else put_out_of_range("put_float(.., F16Be)", b, pos, 2)
 
 /// Appends x rounded to f16 (nearest even; overflow is inf), LE.
 mod fn append_f16_le(mut b: Buf, x: Float) -> Unit = bytes.append_u16_le(b, __f16_bits(x))

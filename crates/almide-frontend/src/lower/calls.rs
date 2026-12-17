@@ -48,6 +48,9 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
         }
     }
     specialize_byte_form(ctx, &mut target, &mut ir_args);
+    if let Some(fresh) = thaw_of_fresh(&target, &mut ir_args) {
+        return fresh;
+    }
     rewrite_crossmodule_ufcs(ctx, &mut target, &mut ir_args);
     rewrite_local_ufcs(ctx, &mut target, &mut ir_args);
 
@@ -577,4 +580,20 @@ pub(super) fn specialize_byte_form(ctx: &LowerCtx, target: &mut CallTarget, args
     args.pop();
     *def_id = ctx.def_map.get(&sym(&format!("bytes.{new}"))).copied();
     *func = sym(&new);
+}
+
+/// `bytes.thaw(x)` copies `x` into a buffer nothing else holds. When `x` is a
+/// call that always answers a new block (`bytes.slice`, `bytes.zeros`,
+/// `bytes.from_list`), that block is already held by nothing else, so it is
+/// the buffer: the second copy is not made (#5509).
+pub(super) fn thaw_of_fresh(target: &CallTarget, args: &mut Vec<IrExpr>) -> Option<IrExpr> {
+    let CallTarget::Module { module, func, .. } = target else { return None };
+    if module.as_str() != "bytes" || func.as_str() != "thaw" || args.len() != 1 {
+        return None;
+    }
+    let IrExprKind::Call { target: CallTarget::Module { module: m, func: f, .. }, .. } = &args[0].kind else { return None };
+    if m.as_str() != "bytes" || !matches!(f.as_str(), "slice" | "zeros" | "from_list") {
+        return None;
+    }
+    args.pop()
 }
