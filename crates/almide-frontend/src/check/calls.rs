@@ -624,6 +624,8 @@ impl Checker {
                 self.current_span = Some(sp);
             }
             let site = ArgSite { fn_name: name, param_name: pname };
+            let lent = Ty::Bytes;
+            let aty = if self.lends_buf_for_reading(name, sig, i, pty, aty) { &lent } else { aty };
             let fired = self.unify_call_arg(site, pty, aty, &sig.structural_bounds, &apart, bindings);
             if !fired { self.current_span = saved_span; }
             e005_fired.push(fired);
@@ -804,6 +806,9 @@ impl Checker {
                 None => match arg_tys.get(i) { Some(t) => t.clone(), None => continue },
             };
             let expected = if bindings.is_empty() { pty.clone() } else { crate::types::substitute(pty, bindings) };
+            if self.lends_buf_for_reading(name, sig, i, pty, &aty) {
+                continue;
+            }
             if expected != Ty::Unknown {
                 self.constrain(expected, aty, format!("call to {}()", name));
             }
@@ -1245,4 +1250,23 @@ fn argv_reader_hint(name: &str) -> Option<String> {
              and pass the value in as a parameter"
         )
     })
+}
+
+impl Checker {
+    /// A `Buf` may be lent to a `Bytes` parameter of a stdlib fn for reading
+    /// (#5509): the fn neither writes it (`mut`), takes it (`own`), nor can
+    /// hand any of its bytes back, because no byte type is in its result. So
+    /// when the call returns, nothing else holds the buffer's block, and a
+    /// later write through the `Buf` cannot be seen through a `Bytes`.
+    fn lends_buf_for_reading(&self, name: &str, sig: &crate::types::FnSig, i: usize, pty: &Ty, aty: &Ty) -> bool {
+        fn holds_bytes(t: &Ty) -> bool {
+            matches!(t, Ty::Bytes | Ty::Buf | Ty::TypeVar(_)) || t.children().into_iter().any(holds_bytes)
+        }
+        matches!(pty, Ty::Bytes)
+            && matches!(resolve_ty(aty, &self.uf), Ty::Buf)
+            && !sig.mut_params.contains(&i)
+            && !sig.own_params.contains(&i)
+            && !holds_bytes(&sig.ret)
+            && name.split_once('.').is_some_and(|(m, _)| almide_lang::stdlib_info::is_bundled_module(m))
+    }
 }

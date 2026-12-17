@@ -9,63 +9,63 @@
 // append_, further down) bounds-checks in Almide, once for every target.
 /// Appends x rounded to f32, BE.
 @intrinsic("almide_rt_bytes_append_f32_be")
-fn append_f32_be(mut b: Bytes, x: Float) -> Unit = _
+fn append_f32_be(mut b: Buf, x: Float) -> Unit = _
 
 /// Appends x rounded to f32, LE.
 @intrinsic("almide_rt_bytes_append_f32_le")
-fn append_f32_le(mut b: Bytes, x: Float) -> Unit = _
+fn append_f32_le(mut b: Buf, x: Float) -> Unit = _
 
 /// Appends x as 8-byte f64, BE.
 @intrinsic("almide_rt_bytes_append_f64_be")
-fn append_f64_be(mut b: Bytes, x: Float) -> Unit = _
+fn append_f64_be(mut b: Buf, x: Float) -> Unit = _
 
 /// Appends x as 8-byte f64, LE.
 @intrinsic("almide_rt_bytes_append_f64_le")
-fn append_f64_le(mut b: Bytes, x: Float) -> Unit = _
+fn append_f64_le(mut b: Buf, x: Float) -> Unit = _
 
 /// Appends x's low 16 bits, BE.
 @intrinsic("almide_rt_bytes_append_i16_be")
-fn append_i16_be(mut b: Bytes, x: Int) -> Unit = _
+fn append_i16_be(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x's low 16 bits, LE.
 @intrinsic("almide_rt_bytes_append_i16_le")
-fn append_i16_le(mut b: Bytes, x: Int) -> Unit = _
+fn append_i16_le(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x's low 32 bits, BE.
 @intrinsic("almide_rt_bytes_append_i32_be")
-fn append_i32_be(mut b: Bytes, x: Int) -> Unit = _
+fn append_i32_be(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x's low 32 bits, LE.
 @intrinsic("almide_rt_bytes_append_i32_le")
-fn append_i32_le(mut b: Bytes, x: Int) -> Unit = _
+fn append_i32_le(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x as 8 bytes, BE.
 @intrinsic("almide_rt_bytes_append_i64_be")
-fn append_i64_be(mut b: Bytes, x: Int) -> Unit = _
+fn append_i64_be(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x as 8 bytes, LE.
 @intrinsic("almide_rt_bytes_append_i64_le")
-fn append_i64_le(mut b: Bytes, x: Int) -> Unit = _
+fn append_i64_le(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x's low 16 bits, BE.
 @intrinsic("almide_rt_bytes_append_u16_be")
-fn append_u16_be(mut b: Bytes, x: Int) -> Unit = _
+fn append_u16_be(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x's low 16 bits, LE.
 @intrinsic("almide_rt_bytes_append_u16_le")
-fn append_u16_le(mut b: Bytes, x: Int) -> Unit = _
+fn append_u16_le(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x's low 32 bits, BE.
 @intrinsic("almide_rt_bytes_append_u32_be")
-fn append_u32_be(mut b: Bytes, x: Int) -> Unit = _
+fn append_u32_be(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x's low 32 bits, LE.
 @intrinsic("almide_rt_bytes_append_u32_le")
-fn append_u32_le(mut b: Bytes, x: Int) -> Unit = _
+fn append_u32_le(mut b: Buf, x: Int) -> Unit = _
 
 /// Appends x's low 8 bits; 256 becomes 0.
 @intrinsic("almide_rt_bytes_append_u8")
-fn append_u8(mut b: Bytes, x: Int) -> Unit = _
+fn append_u8(mut b: Buf, x: Int) -> Unit = _
 
 /// size-byte pieces, last may be short; [] if size <= 0.
 @intrinsic("almide_rt_bytes_chunks")
@@ -73,7 +73,7 @@ fn __chunks(b: Bytes, size: Int) -> List[Bytes] = _
 
 /// Truncates b to length 0 in place.
 @intrinsic("almide_rt_bytes_clear")
-fn clear(mut b: Bytes) -> Unit = _
+fn clear(mut b: Buf) -> Unit = _
 
 /// Lexicographic -1, 0 or 1; a prefix sorts first.
 @intrinsic("almide_rt_bytes_cmp")
@@ -111,7 +111,7 @@ fn contains(b: Bytes, needle: Bytes) -> Bool = _
 @intrinsic("almide_rt_bytes_copy_from")
 @writes_within(b)
 @reads_only(src)
-fn copy_from(mut b: Bytes, src: Bytes, dst_off: Int, src_off: Int, len: Int) -> Unit = _
+fn copy_from(mut b: Buf, src: Bytes, dst_off: Int, src_off: Int, len: Int) -> Unit = _
 
 /// True if b ends with suffix, or suffix is empty.
 @intrinsic("almide_rt_bytes_ends_with")
@@ -124,7 +124,7 @@ fn is_eof(b: Bytes, pos: Int) -> Bool = _
 /// Sets every byte to x's low 8 bits in place.
 @intrinsic("almide_rt_bytes_fill")
 @writes_within(b)
-fn fill(mut b: Bytes, x: Int) -> Unit = _
+fn fill(mut b: Buf, x: Int) -> Unit = _
 
 /// xs as bytes, low 8 bits each; -1 becomes 255.
 @intrinsic("almide_rt_bytes_from_list")
@@ -180,12 +180,12 @@ fn pad_end(b: Bytes, n: Int, fill: Int) -> Bytes = _
 
 /// Appends x's low 8 bits in place.
 @intrinsic("almide_rt_bytes_push")
-fn push(mut b: Bytes, x: Int) -> Unit = _
+fn push(mut b: Buf, x: Int) -> Unit = _
 
 /// Copies src_start..src_end to dst; no-op if it won't fit.
 @intrinsic("almide_rt_bytes_copy_within")
 @writes_within(b)
-fn copy_within(mut b: Bytes, src_start: Int, src_end: Int, dst: Int) -> Unit = _
+fn copy_within(mut b: Buf, src_start: Int, src_end: Int, dst: Int) -> Unit = _
 
 /// Byte at pos != 0; false if out of range.
 @intrinsic("almide_rt_bytes_read_bool")
@@ -501,7 +501,7 @@ fn to_string_lossy(b: Bytes) -> String = _
 
 /// Appends 1 for true, 0 for false.
 @intrinsic("almide_rt_bytes_write_bool")
-fn append_bool(mut b: Bytes, x: Bool) -> Unit = _
+fn append_bool(mut b: Buf, x: Bool) -> Unit = _
 
 /// Bytewise XOR, as long as the shorter input.
 @intrinsic("almide_rt_bytes_xor")
@@ -551,7 +551,7 @@ fn next_u8(b: Bytes, pos: Int) -> (Int?, Int) = match get_u8(b, pos) {
 }
 
 /// Writes x's low 8 bits at pos in place; pos outside 0..len aborts.
-fn put_u8(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_u8(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 1) then bytes.__set_u8(b, pos, x)
   else put_out_of_range("put_u8", b, pos, 1)
 
@@ -568,12 +568,12 @@ fn next_i8(b: Bytes, pos: Int) -> (Int?, Int) = match get_i8(b, pos) {
 }
 
 /// Writes x's low 8 bits at pos in place; pos outside 0..len aborts.
-fn put_i8(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_i8(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 1) then bytes.__set_u8(b, pos, x)
   else put_out_of_range("put_i8", b, pos, 1)
 
 /// Appends x's low 8 bits in place; -1 becomes 255.
-fn append_i8(mut b: Bytes, x: Int) -> Unit = bytes.push(b, x)
+fn append_i8(mut b: Buf, x: Int) -> Unit = bytes.push(b, x)
 
 /// The byte at pos != 0; none outside 0..len.
 fn get_bool(b: Bytes, pos: Int) -> Bool? = if fits(b, pos, 1) then some(bytes.__read_bool(b, pos))
@@ -586,7 +586,7 @@ fn next_bool(b: Bytes, pos: Int) -> (Bool?, Int) = match get_bool(b, pos) {
 }
 
 /// Writes 1 for true, 0 for false at pos in place; pos outside 0..len aborts.
-fn put_bool(mut b: Bytes, pos: Int, x: Bool) -> Unit =
+fn put_bool(mut b: Buf, pos: Int, x: Bool) -> Unit =
   if fits(b, pos, 1) then bytes.__set_u8(b, pos, if x then 1 else 0)
   else put_out_of_range("put_bool", b, pos, 1)
 
@@ -608,7 +608,7 @@ fn get_u16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as u16 LE at pos in place; a window outside 0..len aborts.
-fn put_u16_le(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_u16_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_le(b, pos, x)
   else put_out_of_range("put_u16_le", b, pos, 2)
 
@@ -630,7 +630,7 @@ fn get_u16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as u16 BE at pos in place; a window outside 0..len aborts.
-fn put_u16_be(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_u16_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_be(b, pos, x)
   else put_out_of_range("put_u16_be", b, pos, 2)
 
@@ -652,7 +652,7 @@ fn get_i16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as i16 LE at pos in place; a window outside 0..len aborts.
-fn put_i16_le(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_i16_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_i16_le(b, pos, x)
   else put_out_of_range("put_i16_le", b, pos, 2)
 
@@ -674,7 +674,7 @@ fn get_i16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as i16 BE at pos in place; a window outside 0..len aborts.
-fn put_i16_be(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_i16_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_i16_be(b, pos, x)
   else put_out_of_range("put_i16_be", b, pos, 2)
 
@@ -696,7 +696,7 @@ fn get_u32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as u32 LE at pos in place; a window outside 0..len aborts.
-fn put_u32_le(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_u32_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_u32_le(b, pos, x)
   else put_out_of_range("put_u32_le", b, pos, 4)
 
@@ -718,7 +718,7 @@ fn get_u32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as u32 BE at pos in place; a window outside 0..len aborts.
-fn put_u32_be(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_u32_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_u32_be(b, pos, x)
   else put_out_of_range("put_u32_be", b, pos, 4)
 
@@ -740,7 +740,7 @@ fn get_i32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as i32 LE at pos in place; a window outside 0..len aborts.
-fn put_i32_le(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_i32_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_i32_le(b, pos, x)
   else put_out_of_range("put_i32_le", b, pos, 4)
 
@@ -762,7 +762,7 @@ fn get_i32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as i32 BE at pos in place; a window outside 0..len aborts.
-fn put_i32_be(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_i32_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_i32_be(b, pos, x)
   else put_out_of_range("put_i32_be", b, pos, 4)
 
@@ -784,7 +784,7 @@ fn get_i64_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as i64 LE at pos in place; a window outside 0..len aborts.
-fn put_i64_le(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_i64_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 8) then bytes.__set_i64_le(b, pos, x)
   else put_out_of_range("put_i64_le", b, pos, 8)
 
@@ -806,7 +806,7 @@ fn get_i64_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   else none
 
 /// Writes x as i64 BE at pos in place; a window outside 0..len aborts.
-fn put_i64_be(mut b: Bytes, pos: Int, x: Int) -> Unit =
+fn put_i64_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 8) then bytes.__set_i64_be(b, pos, x)
   else put_out_of_range("put_i64_be", b, pos, 8)
 
@@ -828,7 +828,7 @@ fn get_f32_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   else none
 
 /// Writes x as f32 LE at pos in place; a window outside 0..len aborts.
-fn put_f32_le(mut b: Bytes, pos: Int, x: Float) -> Unit =
+fn put_f32_le(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 4) then bytes.__set_f32_le(b, pos, x)
   else put_out_of_range("put_f32_le", b, pos, 4)
 
@@ -850,7 +850,7 @@ fn get_f32_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   else none
 
 /// Writes x as f32 BE at pos in place; a window outside 0..len aborts.
-fn put_f32_be(mut b: Bytes, pos: Int, x: Float) -> Unit =
+fn put_f32_be(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 4) then bytes.__set_f32_be(b, pos, x)
   else put_out_of_range("put_f32_be", b, pos, 4)
 
@@ -872,7 +872,7 @@ fn get_f64_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   else none
 
 /// Writes x as f64 LE at pos in place; a window outside 0..len aborts.
-fn put_f64_le(mut b: Bytes, pos: Int, x: Float) -> Unit =
+fn put_f64_le(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 8) then bytes.__set_f64_le(b, pos, x)
   else put_out_of_range("put_f64_le", b, pos, 8)
 
@@ -894,7 +894,7 @@ fn get_f64_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   else none
 
 /// Writes x as f64 BE at pos in place; a window outside 0..len aborts.
-fn put_f64_be(mut b: Bytes, pos: Int, x: Float) -> Unit =
+fn put_f64_be(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 8) then bytes.__set_f64_be(b, pos, x)
   else put_out_of_range("put_f64_be", b, pos, 8)
 
@@ -968,20 +968,20 @@ fn get_f16_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   else none
 
 /// Writes x rounded to f16 LE at pos in place; a window outside 0..len aborts.
-fn put_f16_le(mut b: Bytes, pos: Int, x: Float) -> Unit =
+fn put_f16_le(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_le(b, pos, __f16_bits(x))
   else put_out_of_range("put_f16_le", b, pos, 2)
 
 /// Writes x rounded to f16 BE at pos in place; a window outside 0..len aborts.
-fn put_f16_be(mut b: Bytes, pos: Int, x: Float) -> Unit =
+fn put_f16_be(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_be(b, pos, __f16_bits(x))
   else put_out_of_range("put_f16_be", b, pos, 2)
 
 /// Appends x rounded to f16 (nearest even; overflow is inf), LE.
-fn append_f16_le(mut b: Bytes, x: Float) -> Unit = bytes.append_u16_le(b, __f16_bits(x))
+fn append_f16_le(mut b: Buf, x: Float) -> Unit = bytes.append_u16_le(b, __f16_bits(x))
 
 /// Appends x rounded to f16 (nearest even; overflow is inf), BE.
-fn append_f16_be(mut b: Bytes, x: Float) -> Unit = bytes.append_u16_be(b, __f16_bits(x))
+fn append_f16_be(mut b: Buf, x: Float) -> Unit = bytes.append_u16_be(b, __f16_bits(x))
 
 // ── Cursor, buffer and sequence additions (R-bytes-05/08/13/20/22/28) ──
 /// (the n bytes at pos, pos + n); (none, pos) unless they fit or if n < 0.
@@ -992,12 +992,34 @@ fn next_bytes(b: Bytes, pos: Int, n: Int) -> (Bytes?, Int) = {
 }
 
 /// Appends src's bytes to b in place.
-fn append_bytes(mut b: Bytes, src: Bytes) -> Unit = {
+fn append_bytes(mut b: Buf, src: Bytes) -> Unit = {
   b = bytes.__concat(b, src)
 }
 
 /// An empty byte buffer.
 fn new() -> Bytes = bytes.zeros(0)
+
+/// A buffer of n zero bytes for writing in place; empty if n <= 0.
+fn buf(n: Int) -> Buf = bytes.zeros(n)
+
+/// An empty buffer for writing in place.
+fn new_buf() -> Buf = bytes.zeros(0)
+
+/// b's bytes as a value that can be shared; copies nothing. b cannot be
+/// used afterwards.
+fn freeze(own b: Buf) -> Bytes = b
+
+/// A buffer holding a copy of x's bytes, for writing in place.
+fn thaw(x: Bytes) -> Buf = fresh(x)
+
+/// A second buffer holding a copy of b's bytes.
+fn copy(b: Buf) -> Buf = fresh(b)
+
+/// A copy of b's bytes as a value; b stays usable.
+fn to_bytes(b: Buf) -> Bytes = fresh(b)
+
+// A new block with x's bytes, shared with nothing.
+local fn fresh(x: Bytes) -> Bytes = bytes.slice(x, 0, bytes.len(x))
 
 /// n-byte pieces in order, the last may be short; n <= 0 aborts.
 @sized_by(b)
@@ -1005,7 +1027,7 @@ fn chunk(b: Bytes, n: Int) -> List[Bytes] = if n <= 0 then panic("chunk size mus
 else bytes.__chunks(b, n)
 
 /// Removes and returns the last byte; none if b is empty.
-fn pop(mut b: Bytes) -> Int? = {
+fn pop(mut b: Buf) -> Int? = {
   let n = bytes.len(b)
   let last = bytes.get(b, n - 1)
   if n > 0 then {

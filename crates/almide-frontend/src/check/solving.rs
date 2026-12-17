@@ -370,6 +370,9 @@ impl Checker {
 
     fn unify_structural(&mut self, a: &Ty, b: &Ty) -> bool {
         if *a == Ty::Unknown || *b == Ty::Unknown { return true; }
+        if matches!((a, b), (Ty::Buf, Ty::Bytes) | (Ty::Bytes, Ty::Buf)) {
+            return self.in_byte_owner_module();
+        }
         if let Some(out) = self.unify_type_parameter(a, b) { return out; }
         if let Some(out) = self.unify_composite(a, b) { return out; }
         if let Some(out) = self.unify_record_like(a, b) { return out; }
@@ -836,4 +839,15 @@ fn match_arm_unit_leak(exp_str: &str) -> Option<String> {
         //   }}",
         t = exp_str
     ))
+}
+
+impl Checker {
+    /// Inside the stdlib module that owns `Buf`, a `Buf` and a `Bytes` are the
+    /// same block (#5509): its public fns take `Buf` for writing and hand it to
+    /// the `Bytes` primitives below them. Everywhere else the two stay apart,
+    /// and a `Buf` becomes a `Bytes` only through `freeze` or a copy.
+    pub(crate) fn in_byte_owner_module(&self) -> bool {
+        let Some(owner) = Ty::Buf.stdlib_module() else { return false };
+        self.current_module_prefix.as_deref() == Some(owner) && almide_lang::stdlib_info::is_bundled_module(owner)
+    }
 }
