@@ -1,7 +1,7 @@
 fn build() -> Bytes = {
   var b = bytes.buf(2)
   bytes.put_int(b, 0, 1, U8)
-  bytes.freeze(b)
+  b
 }
 
 fn main() -> Unit = println("${bytes.len(build())}")

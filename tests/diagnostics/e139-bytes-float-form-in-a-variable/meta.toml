@@ -1,0 +1,2 @@
+expects_code = "E139"
+expects_error = "the form of `bytes.put_float` is written at the call"

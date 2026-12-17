@@ -211,15 +211,40 @@ impl Checker {
                         Some((',', l, c)) => (Span { line: l, col: c + 1, end_col: c + 1 }, format!(" {form},")),
                         _ => (Span { line: cl, col: cc, end_col: cc }, format!(", {form}")),
                     });
-                    found.push((
-                        "E138",
-                        format!("`bytes.{}` is now `bytes.{new}` with the form `{form}`", call.field),
-                        format!("the width and the byte order are an argument now: `bytes.{new}(.., {form})`; the call compiles to the same read or write"),
-                        at,
-                        rename.clone().filter(|_| insert.is_some()),
-                    ));
-                    if rename.is_some() {
-                        found.push(("E138", format!("the form `{form}` for `bytes.{new}`"), String::new(), insert.as_ref().map(|(s, _)| *s), insert));
+                    let message = format!("`bytes.{}` is now `bytes.{new}` with the form `{form}`", call.field);
+                    let hint = format!("the width and the byte order are an argument now: `bytes.{new}(.., {form})`; the call compiles to the same read or write");
+                    // A call on one line is rewritten in one edit, from the
+                    // field to the `)`; one over several lines in two, the
+                    // name and the form, which `almide fix` applies together.
+                    let one_line = place.zip(close).and_then(|((l, _, f, end), (cl, cc))| {
+                        let (ol, oc) = text.open_paren((l, end))?;
+                        if cl != l || ol != l {
+                            return None;
+                        }
+                        let inside = text.slice(l, oc + 1, cc)?;
+                        let trimmed = inside.trim_end();
+                        let args = if trimmed.trim().is_empty() {
+                            form.to_string()
+                        } else if trimmed.ends_with(',') {
+                            format!("{trimmed} {form}")
+                        } else {
+                            format!("{trimmed}, {form}")
+                        };
+                        Some((Span { line: l, col: f, end_col: cc + 1 }, format!("{new}({args})")))
+                    });
+                    if let Some(fix) = one_line {
+                        found.push(("E138", message, hint, at, Some(fix)));
+                    } else {
+                        found.push(("E138", message, hint.clone(), at, rename.clone().filter(|_| insert.is_some())));
+                        if rename.is_some() && insert.is_some() {
+                            found.push((
+                                "E138",
+                                format!("the form `{form}` for `bytes.{new}`"),
+                                format!("the call is written over several lines: the form goes in as the last argument; {hint}"),
+                                insert.as_ref().map(|(s, _)| *s),
+                                insert,
+                            ));
+                        }
                     }
                     continue;
                 }

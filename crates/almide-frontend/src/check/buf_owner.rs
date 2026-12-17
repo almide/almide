@@ -74,7 +74,7 @@ impl Checker {
             let mut locals: HashSet<Sym> = params.iter().map(|p| p.name).collect();
             collect_binders(body, &mut locals);
             let lent: HashSet<Sym> = params.iter().filter(|p| !p.is_own).map(|p| p.name).collect();
-            let mut walk = Walk { ck: self, locals: &locals, lent: &lent, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false };
+            let mut walk = Walk { ck: self, locals: &locals, lent: &lent, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false, body, loops: 0 };
             walk.expr(body, Use::HandOver);
             let found = std::mem::take(&mut walk.found);
             for (code, msg, hint, at, fix) in found {
@@ -244,6 +244,10 @@ struct Walk<'a> {
     /// The call whose arguments are being walked runs a closure literal
     /// passed to it only while it runs (`list.map` and the like).
     eager_call: bool,
+    /// The body walked, and how many loops enclose the expression at hand:
+    /// a Buf is frozen into a value only where nothing names it again.
+    body: &'a Expr,
+    loops: usize,
 }
 
 impl Walk<'_> {
@@ -314,7 +318,7 @@ impl Walk<'_> {
         let mut own: HashSet<Sym> = params.iter().map(|p| p.name).collect();
         collect_binders(body, &mut own);
         let none = HashSet::new();
-        let mut inner = Walk { ck: self.ck, locals: &own, lent: &none, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false };
+        let mut inner = Walk { ck: self.ck, locals: &own, lent: &none, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false, body, loops: 0 };
         inner.expr(body, Use::HandOver);
         for (code, msg, hint, at, fix) in inner.found {
             let fix = fix.map(|(_, f)| f);
@@ -426,8 +430,29 @@ impl Walk<'_> {
     }
 
     fn looped(&mut self, f: &mut dyn FnMut(&mut Self)) {
+        self.loops += 1;
         f(self);
         f(self);
+        self.loops -= 1;
+    }
+
+    /// `name` is named after `at` in the body, or `at` is in a loop that
+    /// comes back to it.
+    fn named_again(&self, name: Sym, at: Option<Span>) -> bool {
+        let Some(at) = at else { return true };
+        if self.loops > 0 {
+            return true;
+        }
+        let mut later = false;
+        crate::ast::visit_expr(self.body, &mut |e| {
+            if let ExprKind::Ident { name: n } = &e.kind
+                && *n == name
+                && e.span.is_some_and(|s| (s.line, s.col) > (at.line, at.col))
+            {
+                later = true;
+            }
+        });
+        later
     }
 
     fn stmt(&mut self, s: &Stmt) {
@@ -478,7 +503,7 @@ impl Walk<'_> {
                 for k in children(e) {
                     let k = unparen(k);
                     match &k.kind {
-                        ExprKind::Ident { name } if self.ck.is_buf(k) && self.locals.contains(name) && !self.lent.contains(name) && !self.moved.contains_key(name) => {
+                        ExprKind::Ident { name } if self.ck.is_buf(k) && self.locals.contains(name) && !self.lent.contains(name) && !self.moved.contains_key(name) && !self.named_again(*name, k.span) => {
                             self.report(
                                 "E132",
                                 format!("the Buf `{name}` can only be lent to a call, handed over, or returned"),

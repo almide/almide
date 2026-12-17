@@ -1,0 +1,7 @@
+fn write(mut b: Buf, x: Float) -> Unit = bytes.put_float(b, 0, x, F64Le)
+
+fn main() -> Unit = {
+  var b = bytes.buf(8)
+  write(b, 1.5)
+  println("${bytes.get_float(b, 0, F64Le) ?? 0.0}")
+}

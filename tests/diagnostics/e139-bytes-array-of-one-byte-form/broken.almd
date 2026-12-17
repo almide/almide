@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let b = bytes.from_list([1, 2])
+  println("${bytes.get_int_array(b, 0, 2, U8) ?? []}")
+}
