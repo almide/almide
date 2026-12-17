@@ -836,17 +836,15 @@ impl Checker {
             Some(m) => almide_lang::fallible_hofs::is_fallible_hof(m, field.as_str()),
             None => false,
         };
-        if !known {
-            return;
-        }
-        if self.passes_failing_callback(args, field.as_str(), before) {
+        let Some(module) = module.filter(|_| known) else { return };
+        if self.passes_failing_callback(args, module, field.as_str(), before) {
             *field = almide_base::intern::sym(&format!("__fallible_{}", field.as_str()));
             self.hof_rewritten_calls.insert(object.id);
         }
     }
 
-    pub(super) fn passes_failing_callback(&self, args: &[ast::Expr], hof: &str, before: usize) -> bool {
-        let slot = almide_lang::fallible_hofs::callback_index(hof).checked_sub(before);
+    pub(super) fn passes_failing_callback(&self, args: &[ast::Expr], module: &str, hof: &str, before: usize) -> bool {
+        let slot = crate::bundled_sigs::callback_position(module, hof).and_then(|at| at.checked_sub(before));
         slot.and_then(|at| args.get(at)).is_some_and(|a| match &super::fallible_user_hof::unparenthesized(a).kind {
             ExprKind::Lambda { body, .. } => super::fallible_user_hof::body_has_own_bang(body),
             ExprKind::Ident { name, .. } => {

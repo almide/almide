@@ -40,12 +40,14 @@ fn unboxed(v: T[T[Int]]) -> (Int, U[Int]) = match v { L(C(x, y)) => (x, W(y)), _
 fn folded[A](v: T[A], z: A) -> A = match v { C(x, rest) => list.fold([1, 2], folded(rest, z), (a, y) => if y == 1 then a else x), _ => z }
 fn mapped[A](v: T[A], z: A) -> List[A] = match v { C(x, rest) => list.map([1, 2], (y) => x), _ => [z] }
 fn kept[A](v: T[A], z: A, b: Bool) -> A = match v { C(x, _) => list.fold([1], z, (if b then (a: A, y: Int) => x else (a: A, y: Int) => a)), _ => z }
+fn low(n: Int) -> Result[Int, String] = if n > 2 then err("big") else ok(n)
+fn started(xs: List[Int]) -> (Int) -> Result[Int, String] = list.fold(xs, (x: Int) => low(x)! + 1, (g: (Int) -> Result[Int, String], x: Int) => g)
 fn looked(v: List[T[Int]]) -> Int = match v { [C(_, y)] => (match y { C(0, N) => 1, C(_, C(_, _)) => 3, _ => 2 }), _ => 0 }
 fn reread(v: T[T[Int]]) -> Int = match v { C(C(_, y), _) => (match y { C(0, N) => 1, _ => if y == N then 5 else 2 }), _ => 0 }
 effect fn main() -> Unit = {
   let one = match unboxed(L(C(1, N))) { (n, W(N)) => n, _ => 0 }
   println("${captured()} ${shared()} ${one} ${folded(C((1, 2), N), (3, 4))} ${mapped(C((1, 2), N), (3, 4))} ${kept(C((1, 2), N), (3, 4), true)}")
-  println("${looked([C(1, C(0, N))])} ${looked([C(1, C(0, C(1, N)))])} ${reread(C(C(1, C(0, N)), N))} ${reread(C(C(1, N), N))}")
+  println("${looked([C(1, C(0, N))])} ${looked([C(1, C(0, C(1, N)))])} ${reread(C(C(1, C(0, N)), N))} ${reread(C(C(1, N), N))} ${started([1])(2) ?? 0}")
 }
 "#;
 
@@ -76,5 +78,5 @@ fn the_emitted_rust_builds_and_moves_nothing_it_still_lends() {
 
 #[test]
 fn a_match_reads_through_the_wrapper_its_subject_sits_in() {
-    assert_eq!(printed(&emitted(LENT)), "[true] 2 1 (1, 2) [(1, 2), (1, 2)] (1, 2)\n1 3 1 5");
+    assert_eq!(printed(&emitted(LENT)), "[true] 2 1 (1, 2) [(1, 2), (1, 2)] (1, 2)\n1 3 1 5 3");
 }

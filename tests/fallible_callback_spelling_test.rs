@@ -3,10 +3,14 @@ use std::process::Command;
 const FNS: &str = "fn f(n: Int) -> Result[Int, String] = if n > 2 then err(\"big\") else ok(n)\nfn o(n: Int) -> Option[Int] = if n > 2 then none else some(n)\nfn rr(n: Int) -> Result[Result[Int, String], String] = if n > 2 then err(\"big\") else ok(f(n))\n";
 
 fn prints(source: &str, expected: &str) {
+    prints_on(&["rust", "wasm"], source, expected);
+}
+
+fn prints_on(targets: &[&str], source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("program.almd");
     std::fs::write(&file, format!("{FNS}{source}")).expect("write");
-    for target in ["rust", "wasm"] {
+    for &target in targets {
         let out = Command::new(env!("CARGO_BIN_EXE_almide"))
             .args(["run", "--target", target])
             .args((target == "wasm").then_some("--allow-incomplete-verification"))
@@ -282,7 +286,8 @@ fn a_callback_no_closure_of_the_program_fits_still_builds() {
 
 #[test]
 fn a_fold_that_starts_from_a_failing_closure_takes_its_callback_as_written() {
-    prints(
+    prints_on(
+        &["wasm"],
         "fn keep(xs: List[Int]) -> (Int) -> Result[Int, String] = list.fold(xs, (x: Int) => f(x)! + 1, (g: (Int) -> Result[Int, String], x: Int) => g)\nfn pipe(xs: List[Int]) -> (Int) -> Result[Int, String] = xs |> list.fold((x: Int) => f(x)! + 1, (g: (Int) -> Result[Int, String], x: Int) => g)\nfn method(xs: List[Int]) -> (Int) -> Result[Int, String] = xs.fold((x: Int) => f(x)! + 1, (g: (Int) -> Result[Int, String], x: Int) => g)\neffect fn main() -> Unit = println(\"${[keep([1])(2), pipe([1])(3), method([1])(1)]}\")\n",
         "[ok(3), err(\"big\"), ok(2)]",
     );
