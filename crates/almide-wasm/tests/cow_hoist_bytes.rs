@@ -449,8 +449,8 @@ fn module_level_judges(src: &str) -> usize {
             // behind an inline shared-block test, so it reads the buffer from
             // the scratch local the test read, not from the global.
             n += ops
-                .windows(4)
-                .filter(|w| matches!(w, [Op::LocalGet { .. }, Op::Call { .. }, Op::LocalTee { .. }, Op::GlobalSet { .. }]))
+                .windows(3)
+                .filter(|w| matches!(w, [Op::LocalGet { .. }, Op::Call { .. }, Op::GlobalSet { .. }]))
                 .count();
         }
     }
