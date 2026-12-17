@@ -102,38 +102,16 @@ fn every_fallible_cell_has_its_carrier_and_no_carrier_is_orphaned() {
     }
 }
 
-fn callback_at(params: &str) -> Option<usize> {
-    let mut depth = 0i32;
-    let mut cuts = vec![0];
-    for (i, c) in params.char_indices() {
-        match c {
-            ')' | ']' if depth == 0 => {
-                cuts.push(i);
-                break;
-            }
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth -= 1,
-            ',' if depth == 0 => cuts.push(i),
-            _ => {}
-        }
-    }
-    cuts.windows(2).position(|w| has_fn_param(&params[w[0]..w[1]]))
-}
-
 #[test]
-fn every_fallible_cell_names_the_position_of_its_callback() {
+fn every_fallible_cell_declares_where_its_callback_goes() {
     for &(m, h) in FALLIBLE_HOFS {
-        let src = module_src(m);
-        let signature = [format!("fn {h}["), format!("fn {h}("), format!("fn __fallible_{h}[")]
-            .iter()
-            .find_map(|head| src.lines().find(|l| l.trim_start_matches("pub ").starts_with(head)).map(str::to_string))
-            .unwrap_or_else(|| panic!("stdlib/{m}.almd declares no `{h}`"));
-        let params = signature.split_once('(').expect("a parameter list").1;
-        assert_eq!(
-            callback_at(params),
-            Some(almide_lang::fallible_hofs::callback_index(h)),
-            "{m}.{h}: almide_types::fallible_hofs::callback_index does not point at the callback of `{signature}`"
+        assert!(
+            almide_frontend::bundled_sigs::callback_position(m, h).is_some_and(|at| at > 0),
+            "{m}.{h}: its declaration names no callback after the container, so a failing callback is never seen"
         );
+    }
+    for (m, h) in [("fs", "fold_lines"), ("fs", "for_each_line")] {
+        assert!(almide_frontend::bundled_sigs::callback_position(m, h).is_some(), "{m}.{h}");
     }
 }
 

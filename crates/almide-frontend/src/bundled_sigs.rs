@@ -19,6 +19,11 @@ pub fn lookup(module: &str, func: &str) -> Option<FnSig> {
     with_module(module, |sigs| sigs.get(&sym(func)).cloned()).flatten()
 }
 
+pub fn callback_position(module: &str, func: &str) -> Option<usize> {
+    let sig = lookup(module, func).or_else(|| lookup(module, &format!("__fallible_{func}")))?;
+    sig.params.iter().position(|(_, ty)| matches!(ty, almide_lang::types::Ty::Fn { .. }))
+}
+
 /// The `@deprecated` marker on a bundled-stdlib fn, read from the same
 /// cached parse as its signature. `env.deprecations` only holds the markers
 /// of modules the resolver registered (the auto-imported set, and whatever

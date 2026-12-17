@@ -147,8 +147,10 @@ impl<'a> Received<'a> {
             _ if !self.bound.contains(name) && (self.is_module)(*name) => (name.as_str(), usize::from(piped)),
             _ => return None,
         };
-        almide_lang::fallible_hofs::is_fallible_hof(module, field.as_str())
-            .then(|| almide_lang::fallible_hofs::callback_index(field.as_str()).checked_sub(before))?
+        if !almide_lang::fallible_hofs::is_fallible_hof(module, field.as_str()) {
+            return None;
+        }
+        crate::bundled_sigs::callback_position(module, field.as_str())?.checked_sub(before)
     }
 
     fn call_back_with_bang(&self, site: &mut Expr, done: &mut HashSet<ExprId>, next_id: &mut u32) {
