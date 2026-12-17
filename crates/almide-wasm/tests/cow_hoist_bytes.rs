@@ -211,36 +211,8 @@ fn a_buffer_a_loop_only_copies_from_is_not_copied() {
     );
 }
 
-#[test]
-fn a_loop_that_never_stores_does_not_copy() {
-    let src = |alias: &str, other: &str| {
-        format!(
-            r#"fn main() -> Unit = {{
-  var a = bytes.buf(600000)
-  {alias}
-  var acc = 0
-  for i in 0..<1000 {{
-    if i < 0 then bytes.put_int(a, 0, 1, U8) else ()
-    acc = acc + a[i] + bytes.len({other})
-  }}
-  println("${{acc}}")
-}}
-"#
-        )
-    };
-    let heap = |src: String| {
-        let ir = almide_spine::s5::lower_to_ir("bytes_no_store.almd", &src).expect("lowers");
-        let bytes = almide_wasm::emit_program(&ir).expect("emits");
-        let run = run_wasm(&bytes).expect("runs");
-        assert_eq!((run.exit, run.stdout.as_str()), (0, "600000000\n"), "{}", run.stderr);
-        run.heap_end.expect("the module exports __heap")
-    };
-    let (shared, alone) = (heap(src("let b = a", "b")), heap(src("", "a")));
-    assert!(
-        shared < alone + 300_000,
-        "the loop copied the shared buffer it never wrote: heap {shared} against {alone} without the alias"
-    );
-}
+// No test of a loop that never stores into a shared Buf: a Buf has no
+// second name (E132), so the loop's buffer is never shared.
 
 #[test]
 fn a_byte_read_with_a_fallback_between_stores_sees_the_stores() {
@@ -284,13 +256,12 @@ fn judges_behind_a_flag(src: &str) -> usize {
 }
 
 #[test]
-fn a_byte_read_with_a_fallback_keeps_the_loop_at_one_judge() {
+fn a_store_beside_a_byte_read_has_no_judge() {
     let writer = |stores: usize, read: &str| {
         let body: String = (0..stores).map(|k| format!("    bytes.put_int(a, int.band(i + {k}, 7), i, U8)\n")).collect();
         format!(
             r#"fn main() -> Unit = {{
-  var a = bytes.zeros(8)
-  var keep = bytes.new()
+  var a = bytes.buf(8)
   var acc = 0
   var i = 0
   while i < 4 {{
@@ -298,7 +269,7 @@ fn a_byte_read_with_a_fallback_keeps_the_loop_at_one_judge() {
 {body}    acc = acc + {read}
     i = i + 1
   }}
-  println("${{acc}} ${{bytes.to_list(a)}} ${{bytes.len(keep)}}")
+  println("${{acc}} ${{bytes.to_list(a)}}")
 }}
 "#
         )
@@ -307,9 +278,9 @@ fn a_byte_read_with_a_fallback_keeps_the_loop_at_one_judge() {
         let count = |stores| judges_behind_a_flag(&writer(stores, read));
         (count(3) - count(2), count(4) - count(3))
     };
-    assert_eq!(step("a[i]"), (1, 1), "a store beside an index read");
-    assert_eq!(step("(bytes.get(a, i) ?? 0)"), (1, 1), "a store beside a read with a fallback");
-    assert_eq!(step("{\n      keep = a\n      bytes.len(keep)\n    }"), (0, 0), "a store behind a share");
+    // A Buf is written as it is: no store judges, whatever reads it.
+    assert_eq!(step("a[i]"), (0, 0), "a store beside an index read");
+    assert_eq!(step("(bytes.get(a, i) ?? 0)"), (0, 0), "a store beside a read with a fallback");
 }
 
 #[test]
@@ -340,7 +311,7 @@ fn a_loop_that_certainly_stores_through_a_writer_has_no_judge_at_its_stores() {
         let body: String = (0..stores).map(|k| format!("    bytes.put_int(a, {}, v, U8)\n", at.replace("K", &k.to_string()))).collect();
         format!(
             r#"fn main() -> Unit = {{
-  var a = bytes.zeros(8)
+  var a = bytes.buf(8)
   var p = 0
   var v = 1
   while p < 4 {{
@@ -358,7 +329,7 @@ fn a_loop_that_certainly_stores_through_a_writer_has_no_judge_at_its_stores() {
     };
     assert_eq!(step("", "p"), (0, 0), "a certain store with plain variables");
     assert_eq!(step("", "int.band(p + K, 7)"), (0, 0), "a certain store with computed arguments");
-    assert_eq!(step("    if v > 99 then break\n", "p"), (1, 1), "a store behind an exit");
+    assert_eq!(step("    if v > 99 then break\n", "p"), (0, 0), "a store behind an exit");
 }
 
 #[test]
@@ -388,12 +359,12 @@ fn a_call_that_shares_the_module_level_buffer_inside_a_run_is_not_written_throug
 var snap = bytes.zeros(0)
 
 fn peek() -> Int = {
-  snap = bytes.copy(buf)
+  snap = bytes.to_bytes(buf)
   7
 }
 
 fn save() -> Unit = {
-  snap = bytes.copy(buf)
+  snap = bytes.to_bytes(buf)
 }
 
 fn main() -> Unit = {
@@ -458,15 +429,15 @@ fn module_level_judges(src: &str) -> usize {
 }
 
 #[test]
-fn a_run_of_stores_into_a_module_level_buffer_judges_once() {
+fn a_run_of_stores_into_a_module_level_buffer_has_no_judge() {
     let writer = |stores: usize, between: &str| {
         let body: String = (0..stores).map(|k| format!("  bytes.put_int(buf, {k}, x + {k}, U8)\n{between}")).collect();
         format!(
-            r#"var buf = bytes.zeros(8)
+            r#"var buf = bytes.buf(8)
 var snap = bytes.zeros(0)
 
 fn save() -> Unit = {{
-  snap = buf
+  snap = bytes.to_bytes(buf)
 }}
 
 fn fill(x: Int) -> Unit = {{
@@ -484,25 +455,26 @@ fn main() -> Unit = {{
         let count = |stores| module_level_judges(&writer(stores, between));
         (count(2) - count(1), count(4) - count(2))
     };
+    // A module-level Buf has no second name (E132): a call between the
+    // stores can only copy it, so no store judges.
     assert_eq!(step(""), (0, 0), "consecutive stores");
-    assert_eq!(step("  save()\n"), (1, 2), "a call that reaches the buffer between the stores");
-    assert_eq!(step("  snap = buf\n"), (1, 2), "the buffer shared between the stores");
+    assert_eq!(step("  save()\n"), (0, 0), "a call that reaches the buffer between the stores");
 }
 
 #[test]
 fn every_way_to_share_a_module_level_buffer_between_two_stores_is_seen() {
     let program = |defs: &str, pre: &str, operand: &str| {
         format!(
-            r#"var buf = bytes.zeros(4)
+            r#"var buf = bytes.buf(4)
 var snap = bytes.zeros(0)
 
 fn peek() -> Int = {{
-  snap = buf
+  snap = bytes.to_bytes(buf)
   2
 }}
 
 fn inner() -> Int = {{
-  snap = buf
+  snap = bytes.to_bytes(buf)
   1
 }}
 
@@ -525,7 +497,7 @@ fn main() -> Unit = {{
         ("inside_an_interpolation", "", "", "string.len(\"${peek()}\") + 1"),
         ("inside_a_branch", "", "", "if bytes.len(buf) > 0 then peek() else 0"),
         ("inside_a_callback", "", "", "list.len([1, 2] |> list.map((x) => x + peek()))"),
-        ("inside_a_block", "", "", "{\n    snap = buf\n    2\n  }"),
+        ("inside_a_block", "", "", "{\n    snap = bytes.to_bytes(buf)\n    2\n  }"),
     ];
     for (name, defs, pre, operand) in cases {
         check(&format!("bytes_global_run_{name}"), &program(defs, pre, operand), "[1, 0, 0, 0] [1, 2, 3, 4]\n");

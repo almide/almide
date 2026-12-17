@@ -262,7 +262,7 @@ effect fn width(b: Bytes) -> Int = ok(bytes.len(b))
 
 effect fn main() -> Unit = {{
   var total = 0
-  var held = bytes.zeros(64)
+  var held = bytes.buf(64)
   var i = 0
   while i < {n} {{
 {body}
@@ -276,7 +276,7 @@ effect fn main() -> Unit = {{
     flat_in(
         mut_param,
         "poke(fresh buffer)!",
-        "    var b = bytes.zeros(64)\n    poke(b, 7)!\n    total = total + (bytes.get(b, 0) ?? 0)",
+        "    var b = bytes.buf(64)\n    poke(b, 7)!\n    total = total + (bytes.get(b, 0) ?? 0)",
         "7000",
         "56000",
     );

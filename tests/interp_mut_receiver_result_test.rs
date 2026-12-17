@@ -64,7 +64,7 @@ fn list_pop_on_a_var_never_read_again_answers_the_element() {
 #[test]
 fn the_upsert_campaign_program() {
     assert_answers(
-        "fn main() -> Unit = {\n  var s7: Bytes = (if string.is_alpha(string.take(string.to_upper(\"\u{0391}\u{0392}\u{0393}\"), 2)) then bytes.from_list([2, 7])\n  else bytes.from_list([]))\n  let r8: Int? = bytes.pop(s7)\n  let r9: (String, Int) = (\"\", uint32.bit_length(uint32.from(1)))\n  println(\"r8 = ${r8}\")\n  println(\"r9 = ${r9}\")\n}\n",
+        "fn main() -> Unit = {\n  var s7: Buf = bytes.thaw(if string.is_alpha(string.take(string.to_upper(\"\u{0391}\u{0392}\u{0393}\"), 2)) then bytes.from_list([2, 7])\n  else bytes.from_list([]))\n  let r8: Int? = bytes.pop(s7)\n  let r9: (String, Int) = (\"\", uint32.bit_length(uint32.from(1)))\n  println(\"r8 = ${r8}\")\n  println(\"r9 = ${r9}\")\n}\n",
         "r8 = some(7)\nr9 = (\"\", 1)\n",
     );
 }

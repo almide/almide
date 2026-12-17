@@ -151,26 +151,30 @@ effect fn main() -> Unit = {{
 }
 
 /// A form is a constant at the call, and the call compiles to the function
-/// for that form: nothing in the module chooses a form at run time.
+/// for that form: nothing in the program chooses a form at run time.
 #[test]
 fn a_form_call_compiles_to_the_function_for_its_form() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let entry = dir.path().join("main.almd");
-    std::fs::write(
-        &entry,
-        "effect fn main() -> Unit = {\n  var b = bytes.buf(16)\n  bytes.put_int(b, 0, 7, U32Le)\n  bytes.put_float(b, 8, 1.5, F64Be)\n  println(\"${bytes.get_int(b, 0, U32Le) ?? 0} ${bytes.get_float(b, 8, F64Be) ?? 0.0}\")\n}\n",
-    )
-    .expect("main");
-    let wasm = dir.path().join("main.wasm");
-    let out = Command::new(env!("CARGO_BIN_EXE_almide"))
-        .current_dir(dir.path())
-        .args(["build", entry.to_str().unwrap(), "--target", "wasm", "-o", wasm.to_str().unwrap()])
-        .output()
-        .expect("almide build");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let module = std::fs::read(&wasm).expect("wasm");
-    let has = |name: &str| module.windows(name.len()).any(|w| w == name.as_bytes());
-    for dispatch in ["get_int", "put_int", "get_float", "put_float"] {
-        assert!(!has(dispatch), "the module has a function named {dispatch}: a form was chosen at run time");
+    use almide::ir::visit::{walk_expr, IrVisitor};
+    use almide::ir::{CallTarget, IrExpr, IrExprKind};
+    struct Calls(Vec<String>);
+    impl IrVisitor for Calls {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            if let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } = &e.kind {
+                self.0.push(format!("{module}.{func}"));
+            }
+            walk_expr(self, e);
+        }
+    }
+    let src = "effect fn main() -> Unit = {\n  var b = bytes.buf(16)\n  bytes.put_int(b, 0, 7, U32Le)\n  bytes.put_float(b, 8, 1.5, F64Be)\n  println(\"${bytes.get_int(b, 0, U32Le) ?? 0} ${bytes.get_float(b, 8, F64Be) ?? 0.0}\")\n}\n";
+    let ir = almide::wasm_leg::lower_to_ir("main.almd", src).expect("lowers");
+    let mut calls = Calls(Vec::new());
+    for f in ir.functions.iter().chain(ir.modules.iter().flat_map(|m| &m.functions)) {
+        calls.visit_expr(&f.body);
+    }
+    for want in ["bytes.put_u32_le", "bytes.put_f64_be", "bytes.get_u32_le", "bytes.get_f64_be"] {
+        assert!(calls.0.iter().any(|c| c == want), "no call to {want}: {:?}", calls.0);
+    }
+    for dispatch in ["bytes.get_int", "bytes.put_int", "bytes.get_float", "bytes.put_float"] {
+        assert!(!calls.0.iter().any(|c| c == dispatch), "a call to {dispatch} is left: a form is chosen at run time: {:?}", calls.0);
     }
 }

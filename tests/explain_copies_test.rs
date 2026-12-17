@@ -41,7 +41,9 @@ fn the_places_that_always_copy_are_listed_with_their_line() {
 fn every_place_is_listed_on_request_and_none_without_the_flag() {
     let (ok, all) = build("--explain-copies=all");
     assert!(ok, "{all}");
-    assert!(all.contains("a whole block only if it is shared"), "{all}");
+    assert!(all.contains("copies the range into a new block"), "{all}");
+    // A write into a Buf never copies (#5509): no place copies only if shared.
+    assert!(!all.contains("only if it is shared"), "{all}");
     let (ok, plain) = build("--release");
     assert!(ok, "{plain}");
     assert!(!plain.contains("copies:"), "{plain}");

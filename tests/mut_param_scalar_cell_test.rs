@@ -96,7 +96,7 @@ var x = 1.0
 
 var on = false
 
-var b: Bytes = bytes.new()
+var b: Buf = bytes.new_buf()
 
 var s = "a"
 

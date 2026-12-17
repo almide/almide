@@ -5,6 +5,7 @@ const LEN: i64 = 16;
 
 /// One cell of the writer matrix: the function it compiles to (the site
 /// the inliner reports), the call a program writes, its width and its kind.
+#[derive(Debug)]
 struct Cell {
     site: String,
     call: String,

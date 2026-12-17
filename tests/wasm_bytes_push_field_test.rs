@@ -11,24 +11,20 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-fn prints(tag: &str, source: &str, expected: &str) {
+fn refused(tag: &str, source: &str) {
     let dir = scratch(tag);
     let src = dir.join("prog.almd");
     std::fs::write(&src, source).unwrap();
-    for target in [None, Some("wasm")] {
-        let mut cmd = Command::new(almide());
-        cmd.arg("run").arg(&src);
-        if let Some(t) = target {
-            cmd.args(["--target", t]);
-        }
-        let out = cmd.output().expect("almide");
-        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert_eq!(stdout, expected, "{tag} on {target:?}:\n{stderr}");
-        assert!(out.status.success(), "{tag} on {target:?}:\n{stderr}");
-    }
+    let out = Command::new(almide()).arg("check").arg(&src).output().expect("almide");
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success(), "{tag}: a write into bytes held in a field was accepted:\n{text}");
+    assert!(text.contains("E136"), "{tag}: refused without E136:\n{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Bytes 2.0 (#5509): a Bytes is never written in place, and a Buf cannot sit
+// in a record field (E134). A write into bytes held in a field is refused
+// (E136) on every target, so no alias of the record can see it.
 const FIELDS: &str = r#"type Rec = { b: Bytes, n: Int }
 type Outer = { r: Rec, tag: String }
 
@@ -61,8 +57,8 @@ effect fn main() -> Unit = {
 "#;
 
 #[test]
-fn bytes_push_on_a_record_field_grows_that_field_only() {
-    prints("fields", FIELDS, "1\n41 1 3\n[1, 2, 11, 65, 66, 67] [1, 2] t\n[1, 2]\n");
+fn bytes_push_on_a_field_is_refused() {
+    refused("fields", FIELDS);
 }
 
 const NESTED: &str = r#"type Rec = { b: Bytes, n: Int }
@@ -95,10 +91,6 @@ effect fn main() -> Unit = {
 "#;
 
 #[test]
-fn bytes_push_on_a_nested_field_leaves_every_earlier_alias_alone() {
-    prints(
-        "nested",
-        NESTED,
-        "[1, 2, 9, 44, 65, 66, 67, 7] [1, 2] [1, 2] [1, 2, 9, 44, 65, 66, 67]\n[1, 2, 9, 44, 65, 66, 67, 7, 8] [5] t t\n",
-    );
+fn bytes_push_on_a_nested_field_is_refused() {
+    refused("nested", NESTED);
 }

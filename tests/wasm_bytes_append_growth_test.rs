@@ -31,7 +31,7 @@ fn appending_160k_values_completes_on_wasm() {
         ("bytes.append_int(b, i, U16Le)", 2),
     ] {
         let src = format!(
-            "effect fn main() -> Unit = {{\n  var b = bytes.zeros(0)\n  for i in 0..<160000 {{ {call} }}\n  println(int.to_string(bytes.len(b)))\n}}\n"
+            "effect fn main() -> Unit = {{\n  var b = bytes.buf(0)\n  for i in 0..<160000 {{ {call} }}\n  println(int.to_string(bytes.len(b)))\n}}\n"
         );
         let (ok, out, err) = run(&src, true);
         assert!(ok, "{call}: wasm run failed (quadratic growth ran out of memory before #3294):\n{err}");

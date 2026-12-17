@@ -44,8 +44,6 @@ fn add_key(mut m: Map[String, Int]) -> Unit = {
   m["z"] = 1
 }
 
-fn add_byte(mut b: Buf) -> Unit = bytes.push(b, 2)
-
 fn sum(fs: List[() -> Int]) -> Int = {
   var t = 0
   for f in fs {
@@ -72,6 +70,8 @@ fn hand(to: (() -> Int) -> Unit, f: () -> Int) -> Unit = to(f)
 
 "#;
 
+// No bytes row: the Buf that is written in place is refused in a closure
+// (E132), so no closure in a container can see the write.
 const LOCALS: &[(&str, &str, &[&str])] = &[
     ("var x = 5", "x", &["add_int(x)", "x = x + 1", "for i in 0..<2 {\n x = x + 1\n }", "if x > 0 then {\n x = 9\n } else ()"]),
     (
@@ -85,7 +85,6 @@ const LOCALS: &[(&str, &str, &[&str])] = &[
     ("var x = Wrap { r: Rec { k: 1, xs: [] } }", "(x.r.k * 10 + list.len(x.r.xs))", &["add_list(x.r.xs)", "add_int(x.r.k)"]),
     ("var x: Map[String, Int] = [:]", "map.len(x)", &["x[\"q\"] = 1", "add_key(x)"]),
     ("var x: List[String] = [\"ab\"]", "string.len(x[0])", &["x[0] = x[0] + \"c\""]),
-    ("var x = bytes.new()", "bytes.len(x)", &["bytes.push(x, 1)", "add_byte(x)"]),
 ];
 
 fn program(set_up: &str, ask: &str) -> String {

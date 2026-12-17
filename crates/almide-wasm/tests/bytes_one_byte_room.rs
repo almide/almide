@@ -49,7 +49,7 @@ fn the_aborting_ops_abort_at_every_position_outside() {
     let program = |op: &str, p: &str| {
         format!(
             r#"fn main() -> Unit = {{
-  var b = bytes.from_list([10, 20, 30])
+  var b = bytes.thaw(bytes.from_list([10, 20, 30]))
   let p = {p}
   {op}
   println("${{bytes.to_list(b)}}")

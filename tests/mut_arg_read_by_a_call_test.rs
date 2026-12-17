@@ -2,28 +2,28 @@ use std::path::Path;
 
 const CPU: &str = r#"import self.table
 
-fn peek(m: Bytes, a: Int, n: Int) -> Int = {
+fn peek(m: Span, a: Int, n: Int) -> Int = {
   let at = table.at(m, a)
   if at < 0 then 0 else bytes.get_int(m, at, I64Le) ?? 0
 }
 
-fn put(mut regs: Bytes, at: Int, v: Int) -> Unit = bytes.put_int(regs, at, v, I64Le)
+fn put(mut regs: Buf, at: Int, v: Int) -> Unit = bytes.put_int(regs, at, v, I64Le)
 
-fn set_x(mut regs: Bytes, n: Int, v: Int) -> Unit = {
+fn set_x(mut regs: Buf, n: Int, v: Int) -> Unit = {
   if n != 31 then put(regs, n * 8, v)
   if n == 40 then put(regs, 0, v + 1)
   if n == 41 then put(regs, 8, v + 2)
   if n == 42 then put(regs, 16, v + 3)
 }
 
-fn single(mut m: Bytes, t: Int, a: Int, w: Int) -> Unit = {
+fn single(mut m: Buf, t: Int, a: Int, w: Int) -> Unit = {
   set_x(m, t, peek(m, a, w))
 }
 "#;
 
-const TABLE: &str = r#"fn word(m: Bytes, a: Int) -> Int = bytes.get_int(m, a, I64Le) ?? 0
+const TABLE: &str = r#"fn word(m: Span, a: Int) -> Int = bytes.get_int(m, a, I64Le) ?? 0
 
-fn at(m: Bytes, a: Int) -> Int = {
+fn at(m: Span, a: Int) -> Int = {
   let f = word(m, 64)
   if f < 0 then -1 else f + a
 }
@@ -38,18 +38,18 @@ fn word(m: Bytes, a: Int) -> Int = {
 "#;
 
 fn main_src(with_other: bool) -> String {
-    let (import, use_it) = if with_other { ("import self.other\n", " ${other.word(m, 0)}") } else { ("", "") };
+    let (import, use_it) = if with_other { ("import self.other\n", " ${other.word(bytes.to_bytes(m), 0)}") } else { ("", "") };
     format!(
         r#"import self.cpu
 {import}
-fn run(mut m: Bytes, n: Int) -> Unit = {{
+fn run(mut m: Buf, n: Int) -> Unit = {{
   for _ in 0..<n {{
     cpu.single(m, 1, 128, 8)
   }}
 }}
 
 effect fn main() -> Unit = {{
-  var m = bytes.zeros(1048576)
+  var m = bytes.buf(1048576)
   run(m, 8)
   println("${{bytes.get_int(m, 8, I64Le) ?? 0}}{use_it}")
 }}

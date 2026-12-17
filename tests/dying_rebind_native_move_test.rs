@@ -28,12 +28,14 @@ fn go_body(rust: &str) -> &str {
 }
 
 fn tail(ty: &str, mutate: &str, after: &str) -> String {
+    // A Buf is handed over to the callee and back, so its parameter is `own`.
+    let own = if ty == "Buf" { "own " } else { "" };
     format!(
-        "fn go(s: {ty}, x: Int) -> {ty} = if x == 100 then s else {{\n  var a = s\n  {mutate}\n  {after}go(a, x + 1)\n}}\n\nfn main() -> Unit = {{\n  let r = go({}, 0)\n  println(\"done\")\n}}\n",
+        "fn go({own}s: {ty}, x: Int) -> {ty} = if x == 100 then s else {{\n  var a = s\n  {mutate}\n  {after}go(a, x + 1)\n}}\n\nfn main() -> Unit = {{\n  let r = go({}, 0)\n  println(\"done\")\n}}\n",
         match ty {
             "List[Int]" => "[]",
             "String" => "\"\"",
-            _ => "bytes.zeros(100)",
+            _ => "bytes.buf(100)",
         }
     )
 }
@@ -43,8 +45,8 @@ fn a_dying_param_rebound_before_a_self_tail_call_moves() {
     for (ty, mutate) in [
         ("List[Int]", "list.push(a, x)"),
         ("String", "string.push(a, \"b\")"),
-        ("Bytes", "bytes.put_int(a, x, 1, U8)"),
-        ("Bytes", "bytes.append_int(a, 1, U8)"),
+        ("Buf", "bytes.put_int(a, x, 1, U8)"),
+        ("Buf", "bytes.append_int(a, 1, U8)"),
     ] {
         let rust = emit_rust("move", &tail(ty, mutate, ""));
         let go = go_body(&rust);

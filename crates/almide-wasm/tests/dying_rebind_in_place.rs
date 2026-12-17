@@ -20,8 +20,10 @@ fn fold(init: &str, mutate: &str, show: &str, n: u32) -> String {
 }
 
 fn tail(ty: &str, init: &str, mutate: &str, show: &str, n: u32) -> String {
+    // A Buf is handed over to the callee and back, so its parameter is `own`.
+    let own = if ty == "Buf" { "own " } else { "" };
     format!(
-        "fn go(s: {ty}, x: Int) -> {ty} = if x == {n} then s else {{\n  var a = s\n  {mutate}\n  go(a, x + 1)\n}}\n\nfn main() -> Unit = {{\n  let r = go({init}, 0)\n  println(int.to_string({show}))\n}}\n"
+        "fn go({own}s: {ty}, x: Int) -> {ty} = if x == {n} then s else {{\n  var a = s\n  {mutate}\n  go(a, x + 1)\n}}\n\nfn main() -> Unit = {{\n  let r = go({init}, 0)\n  println(int.to_string({show}))\n}}\n"
     )
 }
 
@@ -49,12 +51,8 @@ fn len_line(n: u32) -> String {
 fn a_fold_accumulator_rebound_into_a_var_is_written_in_place() {
     in_place("fold list.push", |n| fold("[]", "list.push(a, x)", "list.len(r)", n), len_line);
     in_place("fold string append", |n| fold(r#""""#, r#"a = a + "b""#, "string.len(r)", n), len_line);
-    in_place("fold bytes.append_u8", |n| fold("bytes.zeros(0)", "bytes.append_int(a, x % 256, U8)", "bytes.len(r)", n), len_line);
-    in_place(
-        "fold bytes.put_u8",
-        |n| fold("bytes.zeros(4096)", "bytes.put_int(a, x % 4096, x % 256, U8)", "bytes.len(r)", n),
-        |_| "4096\n".to_string(),
-    );
+    // No bytes rows: a fold's accumulator is a type parameter, which a Buf
+    // cannot fill (E132), and a Bytes is never written in place.
 }
 
 #[test]
@@ -63,12 +61,12 @@ fn a_param_rebound_into_a_var_before_a_self_tail_call_is_written_in_place() {
     in_place("tail string append", |n| tail("String", r#""""#, r#"a = a + "b""#, "string.len(r)", n), len_line);
     in_place(
         "tail bytes.append_u8",
-        |n| tail("Bytes", "bytes.zeros(0)", "bytes.append_int(a, x % 256, U8)", "bytes.len(r)", n),
+        |n| tail("Buf", "bytes.buf(0)", "bytes.append_int(a, x % 256, U8)", "bytes.len(r)", n),
         len_line,
     );
     in_place(
         "tail bytes.put_u8",
-        |n| tail("Bytes", "bytes.zeros(4096)", "bytes.put_int(a, x % 4096, x % 256, U8)", "bytes.len(r)", n),
+        |n| tail("Buf", "bytes.buf(4096)", "bytes.put_int(a, x % 4096, x % 256, U8)", "bytes.len(r)", n),
         |_| "4096\n".to_string(),
     );
 }

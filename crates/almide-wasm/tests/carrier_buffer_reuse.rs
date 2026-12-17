@@ -43,7 +43,7 @@ fn program(body: &str, size: u32, calls: u32) -> String {
     format!(
         "{CALLEES}
 effect fn main() -> Unit = {{
-  var b = bytes.zeros({size})
+  var b = bytes.buf({size})
   var p = {{ bytes: bytes.zeros(8), n: 0 }}
   var acc = 0
   for i in 0..<{calls} {{

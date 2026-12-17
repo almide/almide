@@ -122,7 +122,9 @@ fn main() -> Unit = {
 "#,
         "[9, 9, 9, 4] [1, 2, 3, 4]\n",
     );
-    assert_eq!(sites, [] as [&str; 0]);
+    // A Buf lent as a Span beside its own `mut` lending is refused, so the
+    // alias is an explicit copy: nothing aliases the buffer, and the loop inlines.
+    assert_eq!(sites, ["main"]);
 }
 
 #[test]

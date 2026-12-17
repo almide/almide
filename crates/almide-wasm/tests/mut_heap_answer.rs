@@ -53,9 +53,9 @@ fn two_buffers_passed_along_allocate_nothing() {
         format!(
             r#"fn leaf(mut b: Buf, at: Int, v: Int) -> Unit = bytes.put_int(b, at, v, I64Le)
 
-fn mid(mut m: Bytes, mut b: Buf, n: Int) -> Unit = leaf(b, int.band(n, 63) * 8, n)
+fn mid(mut m: Buf, mut b: Buf, n: Int) -> Unit = leaf(b, int.band(n, 63) * 8, n)
 
-fn outer(mut m: Bytes, mut b: Buf, n: Int) -> Unit = {{
+fn outer(mut m: Buf, mut b: Buf, n: Int) -> Unit = {{
   var k = n
   while k > 0 {{
     mid(m, b, k)
@@ -65,7 +65,7 @@ fn outer(mut m: Bytes, mut b: Buf, n: Int) -> Unit = {{
 
 fn main() -> Unit = {{
   var b = bytes.buf(1024)
-  var m = bytes.zeros(4096)
+  var m = bytes.buf(4096)
   outer(m, b, {calls})
   println("${{bytes.len(b) + bytes.len(m)}}")
 }}
@@ -330,13 +330,13 @@ fn main() -> Unit = {
     );
 }
 
+// A Buf cannot sit in a record field (E134) or be captured by a closure
+// (E132): the places are variables.
 #[test]
-fn every_place_and_a_closure_take_the_buffers_back() {
+fn every_place_takes_the_buffers_back() {
     check(
         "places",
-        r#"type Cpu = { regs: Bytes, mem: Bytes, pc: Int }
-
-var shared = bytes.buf(2)
+        r#"var shared = bytes.buf(2)
 
 fn step(mut regs: Buf, mut mem: Buf, pc: Int) -> Int = {
   bytes.put_int(regs, 0, (bytes.get_int(regs, 0, U8) ?? 0) + 1, U8)
@@ -345,19 +345,21 @@ fn step(mut regs: Buf, mut mem: Buf, pc: Int) -> Int = {
 }
 
 effect fn main() -> Unit = {
-  var c = Cpu { regs: bytes.zeros(1), mem: bytes.zeros(3), pc: 0 }
-  let c0 = c
+  var regs = bytes.buf(1)
+  var mem = bytes.buf(3)
+  let mem0 = bytes.copy(mem)
+  var pc = 0
   for _ in 0..<3 {
-    let pc = step(c.regs, c.mem, c.pc)
-    c.pc = pc
+    pc = step(regs, mem, pc)
   }
-  println("${c.pc} ${bytes.to_list(c.regs)} ${bytes.to_list(c.mem)} ${bytes.to_list(c0.mem)}")
+  println("${pc} ${bytes.to_list(regs)} ${bytes.to_list(mem)} ${bytes.to_list(mem0)}")
   let k = bytes.copy(shared)
   var a = bytes.buf(2)
   let r = step(shared, a, 1)
   println("${r} ${bytes.to_list(shared)} ${bytes.to_list(a)} ${bytes.to_list(k)}")
-  let go = (at: Int) => step(a, shared, at)
-  println("${go(0)} ${go(1)} ${bytes.to_list(a)} ${bytes.to_list(shared)}")
+  let r0 = step(a, shared, 0)
+  let r1 = step(a, shared, 1)
+  println("${r0} ${r1} ${bytes.to_list(a)} ${bytes.to_list(shared)}")
 }
 "#,
         "3 [3] [1, 2, 3] [0, 0, 0]\n2 [1, 0] [0, 1] [0, 0]\n1 2 [2, 1] [1, 2]\n",
@@ -419,7 +421,7 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_fn_left_in_the_tuple_form_keeps_its_tail_callee_there() {
-    let idle = "fn idle(mut a: Bytes, mut b: Bytes, v: Int) -> Int = if v > 5 then both(a, b, v) else 0\n\n";
+    let idle = "fn idle(mut a: Buf, mut b: Buf, v: Int) -> Int = if v > 5 then both(a, b, v) else 0\n\n";
     let rest = r#"fn both(mut a: Buf, mut b: Buf, v: Int) -> Int = {
   bytes.put_int(a, 0, v, U8)
   bytes.put_int(b, 0, v + 1, U8)

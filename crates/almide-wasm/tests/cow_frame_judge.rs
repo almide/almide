@@ -176,11 +176,11 @@ fn main() -> Unit = {
 
 #[test]
 fn a_store_in_a_loop_of_the_frame_brings_no_judge() {
-    let writer = |stores: usize, share: &str| {
+    let writer = |stores: usize| {
         let body: String = (0..stores).map(|k| format!("    if i % {} == 0 then {{ out[i] = v + {k} }} else ()\n", k + 2)).collect();
         format!(
-            r#"fn write(mut out: Bytes, v: Int) -> Int = {{
-{share}  var i = 0
+            r#"fn write(mut out: Buf, v: Int) -> Int = {{
+  var i = 0
   while i < 8 {{
 {body}    i = i + 1
   }}
@@ -188,32 +188,30 @@ fn a_store_in_a_loop_of_the_frame_brings_no_judge() {
 }}
 
 fn main() -> Unit = {{
-  var a = bytes.zeros(8)
+  var a = bytes.buf(8)
   let n = write(a, 3)
   println("${{n}} ${{bytes.to_list(a)}}")
 }}
 "#
         )
     };
-    let step = |share: &str| {
-        let count = |stores| calls(&emit("frame_judge_loop_count", &writer(stores, share)));
-        (count(4) - count(3), count(5) - count(4))
-    };
-    let (plain, shared) = (step(""), step("  let keep = out\n  let _ = bytes.len(keep)\n"));
-    assert_eq!(plain.0, plain.1);
-    assert_eq!(shared.0, shared.1);
-    assert!(plain.0 < shared.0, "{} call(s) a store in the loop, {} behind a share", plain.0, shared.0);
-    check("frame_judge_loop_count", &writer(3, ""), "3 [5, 0, 3, 4, 5, 0, 4, 0]\n");
+    // A Buf has no second name (E132), so no store is behind a share: a
+    // store in the loop brings no shared-block test.
+    let count = |stores| shared_tests(&emit("frame_judge_loop_count", &writer(stores)));
+    assert_eq!((count(4) - count(3), count(5) - count(4)), (0, 0), "a store in the loop brings a shared-block test");
+    check("frame_judge_loop_count", &writer(3), "3 [5, 0, 3, 4, 5, 0, 4, 0]\n");
 }
 
-fn calls(bytes: &[u8]) -> usize {
+/// The shared-block tests in the module: a load of a block's count compared
+/// against 1 (`emit_is_shared`), the test a judge stands behind.
+fn shared_tests(bytes: &[u8]) -> usize {
+    use wasmparser::Operator as Op;
     let mut n = 0;
     for part in wasmparser::Parser::new(0).parse_all(bytes) {
         if let wasmparser::Payload::CodeSectionEntry(body) = part.expect("the module parses") {
-            let mut r = body.get_operators_reader().expect("the body reads");
-            while !r.eof() {
-                n += usize::from(matches!(r.read().expect("an operator"), wasmparser::Operator::Call { .. }));
-            }
+            let ops: Vec<Op<'_>> =
+                body.get_operators_reader().expect("the body reads").into_iter().map(|op| op.expect("an operator")).collect();
+            n += ops.windows(3).filter(|w| matches!(w, [Op::I32Load { .. }, Op::I32Const { value: 1 }, Op::I32GtU])).count();
         }
     }
     n
@@ -221,33 +219,40 @@ fn calls(bytes: &[u8]) -> usize {
 
 #[test]
 fn one_more_store_adds_no_judge() {
-    let writer = |stores: usize, share: &str| {
+    let writer = |stores: usize| {
         let body: String = (0..stores).map(|k| format!("  out[{k}] = v + {k}\n")).collect();
         format!(
-            r#"fn write(mut out: Bytes, v: Int) -> Int = {{
-{share}{body}  v
+            r#"fn write(mut out: Buf, v: Int) -> Int = {{
+{body}  v
 }}
 
 fn main() -> Unit = {{
-  var a = bytes.zeros(8)
+  var a = bytes.buf(8)
   let n = write(a, 3)
   println("${{n}} ${{bytes.to_list(a)}}")
 }}
 "#
         )
     };
-    let step = |share: &str| {
-        let count = |stores| calls(&emit("frame_judge_count", &writer(stores, share)));
-        (count(4) - count(3), count(5) - count(4))
-    };
-    let (straight, shared) = (step(""), step("  let keep = out\n  let _ = bytes.len(keep)\n"));
-    assert_eq!(straight.0, straight.1, "a store's own calls are the same at every position");
-    assert_eq!(shared.0, shared.1, "a store's own calls are the same at every position");
-    assert!(
-        straight.0 < shared.0,
-        "a store in a straight-line writer still brings a judge: {} call(s) a store, {} behind a share",
-        straight.0,
-        shared.0
-    );
-    check("frame_judge_count", &writer(4, ""), "3 [3, 4, 5, 6, 0, 0, 0, 0]\n");
+    // A Buf has no second name (E132), so no store is behind a share: a
+    // store in a straight-line writer brings no shared-block test.
+    let count = |stores| shared_tests(&emit("frame_judge_count", &writer(stores)));
+    assert_eq!((count(4) - count(3), count(5) - count(4)), (0, 0), "a store in a straight-line writer brings a shared-block test");
+    check("frame_judge_count", &writer(4), "3 [3, 4, 5, 6, 0, 0, 0, 0]\n");
+}
+
+/// The count above sees a shared-block test where one is emitted: a list,
+/// which can have a second name, still has one at its writes.
+#[test]
+fn the_shared_block_count_sees_a_list_write() {
+    let src = r#"fn main() -> Unit = {
+  var xs = [0, 0, 0, 0]
+  let ys = xs
+  xs[0] = 1
+  xs[1] = 2
+  println("${xs} ${ys}")
+}
+"#;
+    assert!(shared_tests(&emit("frame_judge_list", src)) > 0, "no shared-block test found at a list write");
+    check("frame_judge_list", src, "[1, 2, 0, 0] [0, 0, 0, 0]\n");
 }

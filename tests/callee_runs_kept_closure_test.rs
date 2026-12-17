@@ -61,13 +61,14 @@ fn add(mut l: List[Int]) -> Int = {
 }
 "#;
 
+// No bytes row: a Bytes cannot be written in place, and the Buf that can is
+// refused in a closure (E132), so no kept closure can see the write.
 const LOCALS: &[(&str, &str, &str, &str, &str)] = &[
     ("var x = 5", "x", "x", "Int", "p = p + 1"),
     ("var x: List[Int] = [7]", "(list.len(x) * 10 + x[0])", "x", "List[Int]", "list.push(p, 1)"),
     ("var x: List[Int] = [7]", "(list.len(x) * 10 + x[0])", "x", "List[Int]", "p[0] = p[0] + 1"),
     ("var x = \"ab\"", "string.len(x)", "x", "String", "p = p + \"c\""),
     ("var x: Map[String, Int] = [:]", "map.len(x)", "x", "Map[String, Int]", "p[\"k\" + int.to_string(map.len(p))] = 1"),
-    ("var x = bytes.new()", "bytes.len(x)", "x", "Bytes", "bytes.push(p, 1)"),
     ("var x = Rec { k: 1, xs: [] }", "(x.k * 10 + list.len(x.xs))", "x.xs", "List[Int]", "list.push(p, 1)"),
     ("var x = Rec { k: 1, xs: [] }", "(x.k * 10 + list.len(x.xs))", "x", "Rec", "p.k = p.k + 1"),
     ("var x = (1, [1])", "(x.0 * 10 + list.len(x.1))", "x.1", "List[Int]", "list.push(p, 1)"),

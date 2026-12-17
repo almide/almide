@@ -20,18 +20,18 @@ fn tool_available() -> bool {
 
 const MARK: i64 = 770_001_113;
 
-const HEAD: &str = "fn peek(b: Bytes, p: Int) -> Int = if p > 3 then peek(b, p - 4) else p + (bytes.get(b, p) ?? 0)
+const HEAD: &str = "fn peek(b: Span, p: Int) -> Int = if p > 3 then peek(b, p - 4) else p + (bytes.get(b, p) ?? 0)
 fn grow(mut b: Buf, v: Int) -> Unit = bytes.push(b, v)
 ";
 
 const TAIL: &str = "effect fn main() -> Unit = {\n\
-      var b = bytes.zeros(40)\n\
+      var b = bytes.buf(40)\n\
       println(\"${scan(b, 40)}\")\n\
     }\n";
 
 fn program(body: &str) -> String {
     format!(
-        "{HEAD}fn scan(mut b: Bytes, n: Int) -> Int = {{\n  var h = {MARK}\n  var p = -3\n  while p < n {{\n{body}    p = p + 1\n  }}\n  h\n}}\n{TAIL}"
+        "{HEAD}fn scan(mut b: Buf, n: Int) -> Int = {{\n  var h = {MARK}\n  var p = -3\n  while p < n {{\n{body}    p = p + 1\n  }}\n  h\n}}\n{TAIL}"
     )
 }
 
@@ -141,8 +141,8 @@ fn a_loop_that_can_resize_the_buffer_reads_its_length_at_each_test() {
     let resizes = [
         "    bytes.push(b, 1)\n",
         "    grow(b, 1)\n",
-        "    b = bytes.slice(b, 0, bytes.len(b) - 1)\n",
-        "    b = bytes.drop_end(b, 1)\n",
+        "    b = bytes.thaw(bytes.slice(b, 0, bytes.len(b) - 1))\n",
+        "    b = bytes.thaw(bytes.take(b, bytes.len(b) - 1))\n",
         "    h = h + list.len(list.map([p], (k) => bytes.len(b) + k))\n",
     ];
     for resize in resizes {
@@ -251,7 +251,7 @@ fn a_store_whose_value_reads_the_window_it_writes_tests_that_window_once() {
 
 fn floored(floor: i64, before: &str, body: &str) -> String {
     format!(
-        "{HEAD}fn scan(mut b: Bytes, n: Int) -> Int = {{\n  guard bytes.len(b) >= {floor} else -1\n{before}  var h = {MARK}\n  var p = 0\n  while p < n {{\n{body}    p = p + 1\n  }}\n  h\n}}\n{TAIL}"
+        "{HEAD}fn scan(mut b: Buf, n: Int) -> Int = {{\n  guard bytes.len(b) >= {floor} else -1\n{before}  var h = {MARK}\n  var p = 0\n  while p < n {{\n{body}    p = p + 1\n  }}\n  h\n}}\n{TAIL}"
     )
 }
 
@@ -307,7 +307,7 @@ fn a_statement_that_may_resize_the_buffer_ends_the_floor() {
         eprintln!("skip: almide binary unavailable");
         return;
     }
-    for before in ["  bytes.clear(b)\n", "  grow(b, 1)\n", "  b = bytes.slice(b, 0, 8)\n", "  let _ = bytes.pop(b)\n"] {
+    for before in ["  bytes.clear(b)\n", "  grow(b, 1)\n", "  b = bytes.thaw(bytes.slice(b, 0, 8))\n", "  let _ = bytes.pop(b)\n"] {
         let seen = scan_loops(&floored(40, before, MASKED_READ));
         assert_eq!(seen.limit_tests, 1, "after {before}: {seen:?}");
     }
@@ -324,7 +324,7 @@ fn a_floor_made_in_an_inner_block_ends_with_the_block() {
         return;
     }
     let source = format!(
-        "{HEAD}fn scan(mut b: Bytes, n: Int) -> Int = {{\n  if n > 3 then {{\n    guard bytes.len(b) >= 40 else -1\n  }} else ()\n  var h = {MARK}\n  var p = 0\n  while p < n {{\n{MASKED_READ}    p = p + 1\n  }}\n  h\n}}\n{TAIL}"
+        "{HEAD}fn scan(mut b: Buf, n: Int) -> Int = {{\n  if n > 3 then {{\n    guard bytes.len(b) >= 40 else -1\n  }} else ()\n  var h = {MARK}\n  var p = 0\n  while p < n {{\n{MASKED_READ}    p = p + 1\n  }}\n  h\n}}\n{TAIL}"
     );
     let seen = scan_loops(&source);
     assert_eq!(seen.limit_tests, 1, "{seen:?}");
@@ -340,7 +340,7 @@ fn a_guard_that_leaves_with_the_buffer_keeps_its_floor() {
     assert_eq!(scan_loops(&floored(32, "  guard n >= 0 else -2\n", MASKED)), none);
     let inside = format!("{MASKED_READ}    guard h != 5 else -2\n");
     assert_eq!(scan_loops(&floored(32, "", &inside)), none);
-    let reassigned = format!("{MASKED_READ}    guard h != 5 else {{\n      b = bytes.zeros(2)\n      -2\n    }}\n");
+    let reassigned = format!("{MASKED_READ}    guard h != 5 else {{\n      b = bytes.buf(2)\n      -2\n    }}\n");
     let seen = scan_loops(&floored(32, "", &reassigned));
     assert!(seen.limit_tests + seen.length_reads >= 1, "{seen:?}");
 }

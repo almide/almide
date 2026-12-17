@@ -6,39 +6,40 @@
 // can only be re-established from storage that outlives the loop; a value has
 // none (`let tmp = &put(b, k); b = tmp;` was rustc E0716 on native while wasm
 // printed the answer). Such a slot is carried owned instead. Byte-matches on
-// both targets.
+// both targets. The buffer is a `Buf` handed over (`own`) and back, so each
+// step writes it in place (#5509).
 type Arg =
   | Byte(Int)
   | Pair(Arg, Arg)
 
-fn put(b: Bytes, a: Arg) -> Bytes = match a {
+fn put(own b: Buf, a: Arg) -> Buf = match a {
   Byte(v) => {
-    var out = bytes.thaw(b)
+    var out = b
     bytes.push(out, v)
-    bytes.freeze(out)
+    out
   },
   Pair(k, v) => put(put(b, k), v),
 }
 
-fn extend(b: Bytes, x: Int) -> Bytes = {
-  var out = bytes.thaw(b)
+fn extend(own b: Buf, x: Int) -> Buf = {
+  var out = b
   bytes.push(out, x % 256)
-  bytes.freeze(out)
+  out
 }
 
-fn by_call(b: Bytes, n: Int) -> Bytes = if n <= 0 then b else by_call(extend(b, n), n - 1)
+fn by_call(own b: Buf, n: Int) -> Buf = if n <= 0 then b else by_call(extend(b, n), n - 1)
 
-fn by_block(b: Span, n: Int) -> Bytes = if n <= 0 then bytes.to_bytes(b)
+fn by_block(own b: Buf, n: Int) -> Buf = if n <= 0 then b
 else by_block({
-  var out = bytes.thaw(bytes.to_bytes(b))
+  var out = b
   bytes.push(out, n * 2)
-  bytes.to_bytes(out)
+  out
 }, n - 1)
 
-fn by_if(b: Bytes, n: Int) -> Bytes = if n <= 0 then b
+fn by_if(own b: Buf, n: Int) -> Buf = if n <= 0 then b
 else by_if(if n % 2 == 0 then extend(b, n) else b, n - 1)
 
-fn by_match(b: Bytes, n: Int) -> Bytes = if n <= 0 then b
+fn by_match(own b: Buf, n: Int) -> Buf = if n <= 0 then b
 else by_match(
   match n % 3 {
     0 => extend(b, 30 + n),
@@ -50,20 +51,21 @@ else by_match(
 
 fn both(a: Bytes, b: Bytes, n: Int) -> Bytes =
   if n <= 0 then bytes.from_list(bytes.to_list(a) + bytes.to_list(b))
-  else both(both(extend(a, n), b, 0), both(b, extend(a, 0), 0), n - 1)
+  else both(both(bytes.freeze(extend(bytes.thaw(a), n)), b, 0), both(b, bytes.freeze(extend(bytes.thaw(a), 0)), 0), n - 1)
 
-fn show(label: String, b: Bytes) -> Unit = println("${label}: ${int.to_string(bytes.len(b))} ${bytes.to_list(b) |> list.map((x) => int.to_string(x)) |> list.join(",")}")
+fn show(label: String, b: Span) -> Unit = println("${label}: ${int.to_string(bytes.len(b))} ${bytes.to_list(b) |> list.map((x) => int.to_string(x)) |> list.join(",")}")
 
 fn main() -> Unit = {
-  show("nested", put(bytes.new(), Pair(Byte(1), Byte(2))))
+  show("nested", put(bytes.new_buf(), Pair(Byte(1), Byte(2))))
   show(
     "deep",
-    put(bytes.new(), Pair(Pair(Byte(1), Pair(Byte(2), Byte(3))), Pair(Byte(4), Byte(5)))),
+    put(bytes.new_buf(), Pair(Pair(Byte(1), Pair(Byte(2), Byte(3))), Pair(Byte(4), Byte(5)))),
   )
-  show("call", by_call(bytes.new(), 4))
-  show("block", by_block(bytes.new(), 3))
-  show("if", by_if(bytes.new(), 5))
-  show("match", by_match(bytes.new(), 6))
+  show("call", by_call(bytes.new_buf(), 4))
+  show("block", by_block(bytes.new_buf(), 3))
+  show("if", by_if(bytes.new_buf(), 5))
+  show("match", by_match(bytes.new_buf(), 6))
   show("both", both(bytes.from_list([9]), bytes.new(), 2))
-  show("long", by_call(bytes.new(), 20000) |> bytes.slice(0, 3))
+  let long = by_call(bytes.new_buf(), 20000)
+  show("long", bytes.slice(long, 0, 3))
 }

@@ -25,7 +25,7 @@ fn program(ret_ty: &str, ret: &str, call: &str, blocks: u32) -> String {
     format!(
         "type Rec = {{ n: Int, s: String }}
 
-fn fill(mut out: Bytes, n: Int) -> {ret_ty} = {{
+fn fill(mut out: Buf, n: Int) -> {ret_ty} = {{
   var k = 0
   while k < n {{
     bytes.push(out, 7)
@@ -35,7 +35,7 @@ fn fill(mut out: Bytes, n: Int) -> {ret_ty} = {{
 }}
 
 fn run(nb: Int) -> Int = {{
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   var acc = 0
   var i = 0
   while i < nb {{
