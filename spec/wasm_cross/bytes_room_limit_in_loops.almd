@@ -3,7 +3,7 @@ fn fresh(n: Int) -> Bytes = bytes.from_list(list.map(0..<n, (i) => (i * 37 + 11)
 
 fn mix(h: Int, v: Int) -> Int = int.wrap_mul(int.bxor(h, v), 1099511628211)
 
-fn digest(b: Bytes) -> Int = {
+fn digest(b: Span) -> Int = {
   var h = 1469598103934665603
   for i in 0..<bytes.len(b) {
     h = mix(h, b[i])
@@ -13,7 +13,7 @@ fn digest(b: Bytes) -> Int = {
 
 fn peek(b: Bytes, p: Int) -> Int = (bytes.get_u16_le(b, p) ?? -9) + bytes.len(b)
 
-fn grow(mut b: Bytes, v: Int) -> Unit = {
+fn grow(mut b: Buf, v: Int) -> Unit = {
   bytes.push(b, v)
   bytes.push(b, v + 1)
 }
@@ -85,8 +85,8 @@ fn far_reads(n: Int) -> Int = {
 }
 
 fn while_writes(n: Int) -> Int = {
-  var b = fresh(n)
-  let kept = b
+  var b = bytes.thaw(fresh(n))
+  let kept = bytes.copy(b)
   var h = 15
   var p = -9
   while p < n + 9 {
@@ -107,7 +107,7 @@ fn while_writes(n: Int) -> Int = {
 }
 
 fn growing(n: Int) -> Int = {
-  var b = fresh(n)
+  var b = bytes.thaw(fresh(n))
   var h = 17
   var i = 0
   while i < 12 {
@@ -122,7 +122,7 @@ fn growing(n: Int) -> Int = {
 }
 
 fn grown_by_a_call(n: Int) -> Int = {
-  var b = fresh(n)
+  var b = bytes.thaw(fresh(n))
   var h = 19
   for i in 0..<9 {
     h = mix(h, bytes.get_u32_le(b, n + 2 * i - 2) ?? -3)
@@ -149,7 +149,7 @@ fn rebound(n: Int) -> Int = {
 
 fn nested(n: Int) -> Int = {
   var b = fresh(n)
-  var side = fresh(3)
+  var side = bytes.thaw(fresh(3))
   var h = 23
   var i = 0
   while i < 6 {

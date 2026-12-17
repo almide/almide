@@ -3,7 +3,7 @@ fn fresh(n: Int, k: Int) -> Bytes = bytes.from_list(list.map(0..<n, (i) => (i * 
 
 fn mix(h: Int, v: Int) -> Int = int.wrap_mul(int.bxor(h, v), 1099511628211)
 
-fn digest(b: Bytes) -> Int = {
+fn digest(b: Span) -> Int = {
   var h = 1469598103934665603
   for i in 0..<bytes.len(b) {
     h = mix(h, b[i])
@@ -11,10 +11,10 @@ fn digest(b: Bytes) -> Int = {
   mix(h, bytes.len(b))
 }
 
-fn grow(mut b: Bytes, v: Int) -> Unit = bytes.push(b, v)
+fn grow(mut b: Buf, v: Int) -> Unit = bytes.push(b, v)
 
 fn from_wide(n: Int, m: Int) -> Int = {
-  var out = fresh(n, 7)
+  var out = bytes.thaw(fresh(n, 7))
   let src = fresh(m, 11)
   var h = 3
   var p = -18
@@ -29,7 +29,7 @@ fn from_wide(n: Int, m: Int) -> Int = {
 }
 
 fn from_words(n: Int, m: Int) -> Int = {
-  var out = fresh(n, 13)
+  var out = bytes.thaw(fresh(n, 13))
   let src = fresh(m, 5)
   var h = 5
   for k in 0..<n + 24 {
@@ -43,7 +43,7 @@ fn from_words(n: Int, m: Int) -> Int = {
 }
 
 fn from_short(n: Int, m: Int) -> Int = {
-  var out = fresh(n, 17)
+  var out = bytes.thaw(fresh(n, 17))
   let src = fresh(m, 3)
   var h = 7
   var p = -9
@@ -58,7 +58,7 @@ fn from_short(n: Int, m: Int) -> Int = {
 }
 
 fn within_wide(n: Int) -> Int = {
-  var b = fresh(n, 19)
+  var b = bytes.thaw(fresh(n, 19))
   var h = 9
   var p = -18
   while p < n + 18 {
@@ -73,7 +73,7 @@ fn within_wide(n: Int) -> Int = {
 }
 
 fn within_words(n: Int) -> Int = {
-  var b = fresh(n, 23)
+  var b = bytes.thaw(fresh(n, 23))
   var h = 11
   for k in 0..<n + 20 {
     let p = k - 10
@@ -105,7 +105,7 @@ fn far_at(k: Int, n: Int) -> Int = {
 }
 
 fn far(n: Int) -> Int = {
-  var out = fresh(n, 29)
+  var out = bytes.thaw(fresh(n, 29))
   let src = fresh(n, 31)
   var h = 13
   var k = 0
@@ -123,7 +123,7 @@ fn far(n: Int) -> Int = {
 }
 
 fn growing(n: Int) -> Int = {
-  var out = fresh(n, 37)
+  var out = bytes.thaw(fresh(n, 37))
   let src = fresh(n + 20, 41)
   var h = 15
   for i in 0..<12 {
@@ -137,7 +137,7 @@ fn growing(n: Int) -> Int = {
 }
 
 fn grown_by_a_call(n: Int) -> Int = {
-  var out = fresh(n, 43)
+  var out = bytes.thaw(fresh(n, 43))
   let src = fresh(n + 20, 47)
   var h = 17
   for i in 0..<9 {
@@ -150,8 +150,8 @@ fn grown_by_a_call(n: Int) -> Int = {
 }
 
 fn aliased(n: Int) -> Int = {
-  var out = fresh(n, 53)
-  let kept = out
+  var out = bytes.thaw(fresh(n, 53))
+  let kept = bytes.copy(out)
   let src = fresh(n, 59)
   var h = 19
   var p = -3

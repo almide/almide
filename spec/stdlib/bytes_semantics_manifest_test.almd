@@ -821,67 +821,67 @@ test "bytes.get_f16_le_array unit=element-count" {
 }
 
 test "bytes.append_i16_be unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_i16_be(b, -2)
   assert_eq("${bytes.to_list(b)}", "[255, 254]")
 }
 
 test "bytes.append_i16_le unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_i16_le(b, -2)
   assert_eq("${bytes.to_list(b)}", "[254, 255]")
 }
 
 test "bytes.append_i32_be unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_i32_be(b, 258)
   assert_eq("${bytes.to_list(b)}", "[0, 0, 1, 2]")
 }
 
 test "bytes.append_i32_le unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_i32_le(b, 258)
   assert_eq("${bytes.to_list(b)}", "[2, 1, 0, 0]")
 }
 
 test "bytes.append_i64_be unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_i64_be(b, -2)
   assert_eq("${bytes.to_list(b)}", "[255, 255, 255, 255, 255, 255, 255, 254]")
 }
 
 test "bytes.append_i64_le unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_i64_le(b, 258)
   assert_eq("${bytes.to_list(b)}", "[2, 1, 0, 0, 0, 0, 0, 0]")
 }
 
 test "bytes.append_u16_be unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u16_be(b, 65534)
   assert_eq("${bytes.to_list(b)}", "[255, 254]")
 }
 
 test "bytes.append_u16_le unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u16_le(b, 65534)
   assert_eq("${bytes.to_list(b)}", "[254, 255]")
 }
 
 test "bytes.append_u32_be unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u32_be(b, 4294967294)
   assert_eq("${bytes.to_list(b)}", "[255, 255, 255, 254]")
 }
 
 test "bytes.append_u32_le unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u32_le(b, 258)
   assert_eq("${bytes.to_list(b)}", "[2, 1, 0, 0]")
 }
 
 test "bytes.append_u8 unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u8(b, 200)
   assert_eq("${bytes.to_list(b)}", "[200]")
 }
@@ -914,7 +914,7 @@ test "bytes.compare unit=ordering" {
 }
 
 test "bytes.copy_from unit=byte-offset" {
-  var dst = bytes.zeros(4)
+  var dst = bytes.buf(4)
   bytes.copy_from(dst, bytes.from_list([9, 8, 7, 6]), 1, 2, 2)
   assert_eq("${bytes.to_list(dst)}", "[0, 7, 6, 0]")
 }
@@ -935,7 +935,7 @@ test "bytes.is_eof unit=byte-offset" {
 }
 
 test "bytes.fill unit=byte-value" {
-  var b = bytes.zeros(3)
+  var b = bytes.buf(3)
   bytes.fill(b, 7)
   assert_eq("${bytes.to_list(b)}", "[7, 7, 7]")
 }
@@ -1002,13 +1002,13 @@ test "bytes.pad_end unit=byte-count" {
 }
 
 test "bytes.push unit=byte-value" {
-  var b = bytes.from_list([1])
+  var b = bytes.thaw(bytes.from_list([1]))
   bytes.push(b, 2)
   assert_eq("${bytes.to_list(b)}", "[1, 2]")
 }
 
 test "bytes.copy_within unit=byte-offset" {
-  var b = bytes.from_list([
+  var b = bytes.thaw(bytes.from_list([
     1,
     2,
     3,
@@ -1017,7 +1017,7 @@ test "bytes.copy_within unit=byte-offset" {
     6,
     7,
     8
-  ])
+  ]))
   bytes.copy_within(b, 0, 3, 5)
   assert_eq("${bytes.to_list(b)}", "[1, 2, 3, 4, 5, 1, 2, 3]")
 }
@@ -1044,91 +1044,91 @@ test "bytes.set unit=byte-offset" {
 }
 
 test "bytes.put_f32_be unit=byte-offset" {
-  var b = bytes.zeros(6)
+  var b = bytes.buf(6)
   bytes.put_f32_be(b, 1, 1.5)
   assert_eq("${bytes.to_list(b)}", "[0, 63, 192, 0, 0, 0]")
 }
 
 test "bytes.put_f32_le unit=byte-offset" {
-  var b = bytes.zeros(6)
+  var b = bytes.buf(6)
   bytes.put_f32_le(b, 1, 1.5)
   assert_eq("${bytes.to_list(b)}", "[0, 0, 0, 192, 63, 0]")
 }
 
 test "bytes.put_f64_be unit=byte-offset" {
-  var b = bytes.zeros(10)
+  var b = bytes.buf(10)
   bytes.put_f64_be(b, 1, 1.5)
   assert_eq("${bytes.to_list(b)}", "[0, 63, 248, 0, 0, 0, 0, 0, 0, 0]")
 }
 
 test "bytes.put_f64_le unit=byte-offset" {
-  var b = bytes.zeros(10)
+  var b = bytes.buf(10)
   bytes.put_f64_le(b, 1, 1.5)
   assert_eq("${bytes.to_list(b)}", "[0, 0, 0, 0, 0, 0, 0, 248, 63, 0]")
 }
 
 test "bytes.put_i16_be unit=byte-offset" {
-  var b = bytes.zeros(4)
+  var b = bytes.buf(4)
   bytes.put_i16_be(b, 1, -2)
   assert_eq("${bytes.to_list(b)}", "[0, 255, 254, 0]")
 }
 
 test "bytes.put_i16_le unit=byte-offset" {
-  var b = bytes.zeros(4)
+  var b = bytes.buf(4)
   bytes.put_i16_le(b, 1, -2)
   assert_eq("${bytes.to_list(b)}", "[0, 254, 255, 0]")
 }
 
 test "bytes.put_i32_be unit=byte-offset" {
-  var b = bytes.zeros(6)
+  var b = bytes.buf(6)
   bytes.put_i32_be(b, 1, -2)
   assert_eq("${bytes.to_list(b)}", "[0, 255, 255, 255, 254, 0]")
 }
 
 test "bytes.put_i32_le unit=byte-offset" {
-  var b = bytes.zeros(6)
+  var b = bytes.buf(6)
   bytes.put_i32_le(b, 1, -2)
   assert_eq("${bytes.to_list(b)}", "[0, 254, 255, 255, 255, 0]")
 }
 
 test "bytes.put_i64_be unit=byte-offset" {
-  var b = bytes.zeros(10)
+  var b = bytes.buf(10)
   bytes.put_i64_be(b, 1, -2)
   assert_eq("${bytes.to_list(b)}", "[0, 255, 255, 255, 255, 255, 255, 255, 254, 0]")
 }
 
 test "bytes.put_i64_le unit=byte-offset" {
-  var b = bytes.zeros(10)
+  var b = bytes.buf(10)
   bytes.put_i64_le(b, 1, -2)
   assert_eq("${bytes.to_list(b)}", "[0, 254, 255, 255, 255, 255, 255, 255, 255, 0]")
 }
 
 test "bytes.put_u16_be unit=byte-offset" {
-  var b = bytes.zeros(4)
+  var b = bytes.buf(4)
   bytes.put_u16_be(b, 1, 65534)
   assert_eq("${bytes.to_list(b)}", "[0, 255, 254, 0]")
 }
 
 test "bytes.put_u16_le unit=byte-offset" {
-  var b = bytes.zeros(4)
+  var b = bytes.buf(4)
   bytes.put_u16_le(b, 1, 65534)
   assert_eq("${bytes.to_list(b)}", "[0, 254, 255, 0]")
 }
 
 test "bytes.put_u32_be unit=byte-offset" {
-  var b = bytes.zeros(6)
+  var b = bytes.buf(6)
   bytes.put_u32_be(b, 1, 4294967294)
   assert_eq("${bytes.to_list(b)}", "[0, 255, 255, 255, 254, 0]")
 }
 
 test "bytes.put_u32_le unit=byte-offset" {
-  var b = bytes.zeros(6)
+  var b = bytes.buf(6)
   bytes.put_u32_le(b, 1, 4294967294)
   assert_eq("${bytes.to_list(b)}", "[0, 254, 255, 255, 255, 0]")
 }
 
 test "bytes.put_u8 unit=byte-offset" {
-  var b = bytes.zeros(3)
+  var b = bytes.buf(3)
   bytes.put_u8(b, 1, 200)
   assert_eq("${bytes.to_list(b)}", "[0, 200, 0]")
 }
@@ -1200,19 +1200,19 @@ test "bytes.get_u8 unit=byte-value" {
 }
 
 test "bytes.put_i8 unit=byte-offset" {
-  var b = bytes.zeros(3)
+  var b = bytes.buf(3)
   bytes.put_i8(b, 1, -2)
   assert_eq("${bytes.to_list(b)}", "[0, 254, 0]")
 }
 
 test "bytes.append_i8 unit=value" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_i8(b, -1)
   assert_eq("${bytes.to_list(b)}", "[255]")
 }
 
 test "bytes.put_bool unit=byte-offset" {
-  var b = bytes.zeros(3)
+  var b = bytes.buf(3)
   bytes.put_bool(b, 2, true)
   assert_eq("${bytes.to_list(b)}", "[0, 0, 1]")
 }
@@ -1222,19 +1222,19 @@ test "bytes.__f16_bits unit=bit-pattern" {
 }
 
 test "bytes.put_f16_le unit=byte-offset" {
-  var b = bytes.zeros(3)
+  var b = bytes.buf(3)
   bytes.put_f16_le(b, 1, 1.0)
   assert_eq("${bytes.to_list(b)}", "[0, 0, 60]")
 }
 
 test "bytes.put_f16_be unit=byte-offset" {
-  var b = bytes.zeros(3)
+  var b = bytes.buf(3)
   bytes.put_f16_be(b, 1, 1.0)
   assert_eq("${bytes.to_list(b)}", "[0, 60, 0]")
 }
 
 test "bytes.pop unit=byte-value" {
-  var b = bytes.from_list([7, 200])
+  var b = bytes.thaw(bytes.from_list([7, 200]))
   let last = bytes.pop(b)
   assert_eq("${"${last} ${bytes.to_list(b)}"}", "some(200) [7]")
 }

@@ -17,7 +17,7 @@
 // must keep the pre-write bytes. Eliding the COW would print the post-write value here
 // and diverge silently; COWing unconditionally would lose every write in `fill_slot`,
 // where the slot's block is unshared and the mutation must land in place.
-var arena = bytes.zeros(32)
+var arena = bytes.buf(32)
 
 var log: List[Int] = []
 
@@ -45,7 +45,7 @@ fn main() -> Unit = {
   println(int.to_string(bytes.len(arena)))
   // THE ALIASING PROBE: `snap` co-owns the slot's block, so the next write must COW
   // and leave `snap` holding the pre-write bytes — the native RcCow semantics.
-  let snap = arena
+  let snap = bytes.copy(arena)
   bytes.put_f32_le(arena, 0, 99.5)
   println(float.to_string(bytes.get_f32_le(snap, 0) ?? 0.0))
   println(show(0))

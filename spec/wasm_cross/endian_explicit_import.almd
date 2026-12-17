@@ -7,7 +7,7 @@
 import bytes
 
 effect fn main() -> Unit = {
-  var b: Bytes = bytes.zeros(0)
+  var b: Buf = bytes.buf(0)
   bytes.append_u16_le(b, 0xABCD)
   bytes.append_u32_be(b, 0xDEADBEEF)
   bytes.append_i32_le(b, -2)

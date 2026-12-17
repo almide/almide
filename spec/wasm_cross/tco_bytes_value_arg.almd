@@ -13,26 +13,26 @@ type Arg =
 
 fn put(b: Bytes, a: Arg) -> Bytes = match a {
   Byte(v) => {
-    var out = b
+    var out = bytes.thaw(b)
     bytes.push(out, v)
-    out
+    bytes.freeze(out)
   },
   Pair(k, v) => put(put(b, k), v),
 }
 
 fn extend(b: Bytes, x: Int) -> Bytes = {
-  var out = b
+  var out = bytes.thaw(b)
   bytes.push(out, x % 256)
-  out
+  bytes.freeze(out)
 }
 
 fn by_call(b: Bytes, n: Int) -> Bytes = if n <= 0 then b else by_call(extend(b, n), n - 1)
 
-fn by_block(b: Bytes, n: Int) -> Bytes = if n <= 0 then b
+fn by_block(b: Span, n: Int) -> Bytes = if n <= 0 then bytes.to_bytes(b)
 else by_block({
-  var out = b
+  var out = bytes.thaw(bytes.to_bytes(b))
   bytes.push(out, n * 2)
-  out
+  bytes.to_bytes(out)
 }, n - 1)
 
 fn by_if(b: Bytes, n: Int) -> Bytes = if n <= 0 then b

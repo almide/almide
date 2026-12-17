@@ -7,7 +7,7 @@
 // the VRM/GLB entry points); (2) a scalar reassignment of an outer `var` hits the var's STABLE
 // local — the pre-fix rebind was frame-local and last-writer-wins, so `reassign_in_arm(9)`
 // printed 1 on wasm against native's 1001 (the silent-wrong-value class, worse than the wall).
-var g = bytes.zeros(4)
+var g = bytes.buf(4)
 
 fn guarded_write(data: Bytes) -> Int = {
   if bytes.len(data) < 12 then 0

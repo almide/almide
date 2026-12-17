@@ -43,7 +43,9 @@ effect fn main() -> Unit = {
   }
   map_once()
   let bytes_once = () => {
-    bytes.put_u8(h.b, 1, 7)
+    var h_b = bytes.thaw(h.b)
+    bytes.put_u8(h_b, 1, 7)
+    h.b = bytes.freeze(h_b)
   }
   bytes_once()
   let bump = () => {

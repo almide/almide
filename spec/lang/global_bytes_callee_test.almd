@@ -8,7 +8,7 @@
 // call did not compile (E0308).
 var arena = bytes.from_list([1, 2, 3])
 
-var scratch = bytes.zeros(4)
+var scratch = bytes.buf(4)
 
 fn cursor(b: Bytes, pos: Int) -> (Int?, Int) = match bytes.get_u16_le(b, pos) {
   some(v) => (some(v), pos + 2),
@@ -19,7 +19,7 @@ fn read_at(pos: Int) -> Int = cursor(arena, pos).1
 
 fn next_at(pos: Int) -> Int = bytes.next_u16_le(arena, pos).1
 
-fn grow(mut b: Bytes, x: Int) -> Unit = bytes.push(b, x)
+fn grow(mut b: Buf, x: Int) -> Unit = bytes.push(b, x)
 
 fn stamp(pos: Int) -> Unit = bytes.put_u16_be(scratch, pos, 258)
 

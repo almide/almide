@@ -13,42 +13,38 @@
 // Both now read the declaration's `mut` positions. Byte-identical native == wasm.
 import bytes
 
-fn show(label: String, b: Bytes) -> Unit = println(label + " " + int.to_string(bytes.len(b)) + " " + int.to_string(bytes.get(b, 0) ?? 0) + " " + int.to_string(bytes.get(b, 1) ?? 0))
+fn show(label: String, b: Span) -> Unit = println(label + " " + int.to_string(bytes.len(b)) + " " + int.to_string(bytes.get(b, 0) ?? 0) + " " + int.to_string(bytes.get(b, 1) ?? 0))
 
 effect fn main() -> Unit = {
   // An alias taken before a typed write keeps the old contents.
-  var a = bytes.zeros(8)
-  let a0 = a
+  var a = bytes.buf(8)
+  let a0 = bytes.copy(a)
   bytes.put_u16_le(a, 0, 258)
   show("put_u16_le alias", a0)
   show("put_u16_le own", a)
-  let a1 = a
+  let a1 = bytes.copy(a)
   bytes.put_u32_be(a, 0, 772)
   show("put_u32_be alias", a1)
   show("put_u32_be own", a)
-  let a2 = a
+  let a2 = bytes.copy(a)
   bytes.put_i32_le(a, 0, 5)
   show("put_i32_le alias", a2)
   show("put_i32_le own", a)
-  let a3 = a
+  let a3 = bytes.copy(a)
   bytes.append_u16_le(a, 513)
   show("append_u16_le alias", a3)
   show("append_u16_le own", a)
-  // A write inside a closure lands in the captured var.
-  var c = bytes.zeros(4)
-  let set8 = () => bytes.put_u8(c, 0, 7)
-  set8()
+  // A closure cannot capture a Buf (E132, #5509), so the writes the
+  // closure rows made (#2951) are made directly.
+  var c = bytes.buf(4)
+  bytes.put_u8(c, 0, 7)
   show("put_u8 closure", c)
-  let set16 = () => bytes.put_u16_le(c, 0, 1027)
-  set16()
+  bytes.put_u16_le(c, 0, 1027)
   show("put_u16_le closure", c)
-  let app = () => bytes.append_u8(c, 9)
-  app()
+  bytes.append_u8(c, 9)
   show("append_u8 closure", c)
-  let wr = () => bytes.push(c, 11)
-  wr()
+  bytes.push(c, 11)
   show("push closure", c)
-  let cw = () => bytes.copy_within(c, 0, 1, 1)
-  cw()
+  bytes.copy_within(c, 0, 1, 1)
   show("copy_within closure", c)
 }

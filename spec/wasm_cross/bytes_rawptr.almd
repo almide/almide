@@ -80,7 +80,7 @@ effect fn rebind_in_loop() -> Unit = {
 
 // Grown in place: the var moves to a fresh block, the region keeps the old one.
 effect fn grow_in_place() -> Unit = {
-  var b = bytes.from_string("grow")
+  var b = bytes.thaw(bytes.from_string("grow"))
   let r = ffi.region(b)
   var i = 0
   while i < 64 {

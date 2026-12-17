@@ -1,9 +1,9 @@
 import bytes
 
-fn read_val(b: Bytes, off: Int) -> Float = bytes.get_f32_le(b, off) ?? 0.0
+fn read_val(b: Span, off: Int) -> Float = bytes.get_f32_le(b, off) ?? 0.0
 
 // Simulate skin.apply_skinning: function with many params and vars
-fn blend(mut verts: Bytes, vert_count: Int, stride: Int, jm: Bytes, data: Bytes, offset: Int) -> Unit = {
+fn blend(mut verts: Buf, vert_count: Int, stride: Int, jm: Span, data: Span, offset: Int) -> Unit = {
   var i = 0
   while i < vert_count {
     let dst = i * stride
@@ -89,7 +89,7 @@ fn blend(mut verts: Bytes, vert_count: Int, stride: Int, jm: Bytes, data: Bytes,
 
 effect fn main() -> Unit = {
   // Identity matrix
-  var jm = bytes.zeros(128)
+  var jm = bytes.buf(128)
   bytes.put_f32_le(jm, 0, 1.0)
   bytes.put_f32_le(jm, 20, 1.0)
   bytes.put_f32_le(jm, 40, 1.0)
@@ -99,7 +99,7 @@ effect fn main() -> Unit = {
   bytes.put_f32_le(jm, 104, 1.0)
   bytes.put_f32_le(jm, 124, 1.0)
   // Vertex: pos=(3,4,5), norm=(0,1,0)
-  var verts = bytes.zeros(44)
+  var verts = bytes.buf(44)
   bytes.put_f32_le(verts, 0, 3.0)
   bytes.put_f32_le(verts, 4, 4.0)
   bytes.put_f32_le(verts, 8, 5.0)
@@ -107,7 +107,7 @@ effect fn main() -> Unit = {
   bytes.put_f32_le(verts, 16, 1.0)
   bytes.put_f32_le(verts, 20, 0.0)
   // Skin data: joints=[0,0], weights=[0.6,0.4,0,0]
-  var data = bytes.zeros(200)
+  var data = bytes.buf(200)
   bytes.put_u8(data, 0, 0)
   // j0
   bytes.put_u8(data, 1, 0)

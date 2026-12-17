@@ -1,14 +1,14 @@
 import bytes
 
-fn mg(m: Bytes, off: Int) -> Float = bytes.get_f32_le(m, off) ?? 0.0
+fn mg(m: Span, off: Int) -> Float = bytes.get_f32_le(m, off) ?? 0.0
 
 effect fn main() -> Unit = {
-  var jm = bytes.zeros(64)
+  var jm = bytes.buf(64)
   bytes.put_f32_le(jm, 0, 1.0)
   bytes.put_f32_le(jm, 20, 1.0)
   bytes.put_f32_le(jm, 40, 1.0)
   bytes.put_f32_le(jm, 60, 1.0)
-  var verts = bytes.zeros(44)
+  var verts = bytes.buf(44)
   bytes.put_f32_le(verts, 0, 3.0)
   // px
   bytes.put_f32_le(verts, 4, 4.0)

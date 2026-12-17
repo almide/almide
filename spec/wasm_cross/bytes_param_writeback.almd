@@ -15,23 +15,23 @@
 // 31861833115, seed 509789329843 index 150) as a false `both targets disagree
 // with reference interpreter`. This fixture is the pin that keeps all three legs
 // together.
-fn fill_f32(mut b: Bytes) -> Unit = {
+fn fill_f32(mut b: Buf) -> Unit = {
   bytes.put_f32_le(b, 4, 99.0)
 }
 
-fn fill_u8(mut b: Bytes) -> Unit = {
+fn fill_u8(mut b: Buf) -> Unit = {
   bytes.put_u8(b, 0, 7)
 }
 
 // The callee observes its own write too — the effect is live inside the frame,
 // not only after the copy-out.
-fn fill_and_read(mut b: Bytes) -> Float = {
+fn fill_and_read(mut b: Buf) -> Float = {
   bytes.put_f32_le(b, 8, 5.5)
   (bytes.get_f32_le(b, 8) ?? 0.0)
 }
 
 fn main() -> Unit = {
-  var b = bytes.zeros(16)
+  var b = bytes.buf(16)
   bytes.put_f32_le(b, 4, 4.0)
   fill_f32(b)
   println("f32=" + float.to_string(bytes.get_f32_le(b, 4) ?? 0.0))
@@ -41,7 +41,7 @@ fn main() -> Unit = {
   println("inside=" + float.to_string(inside) + " outside=" + float.to_string(bytes.get_f32_le(b, 8) ?? 0.0))
   // A buffer the caller does not need afterwards still goes through a `var`:
   // a temporary argument to a `mut` parameter is E032.
-  var scratch = bytes.zeros(8)
+  var scratch = bytes.buf(8)
   fill_f32(scratch)
   println("temp_ok=yes")
 }

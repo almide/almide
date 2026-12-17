@@ -61,7 +61,7 @@ effect fn main() -> Unit = {
   let newline = 10
 
   // Reusable buffer
-  var buf = bytes.zeros(64)
+  var buf = bytes.buf(64)
 
   // ONE: repeat ALU
   io.write(io.stdout()!, bytes.from_string(">ONE Homo sapiens alu\n"))!

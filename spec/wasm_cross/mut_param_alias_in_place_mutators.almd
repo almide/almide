@@ -35,8 +35,8 @@ fn index_list(mut xs: List[String]) -> Unit = {
   println("index ys=${ys} xs=${xs}")
 }
 
-fn bytes_writes(mut b: Bytes) -> Unit = {
-  let c = b
+fn bytes_writes(mut b: Buf) -> Unit = {
+  let c = bytes.copy(b)
   bytes.put_u8(b, 0, 9)
   bytes.put_i16_be(b, 1, 1027)
   bytes.put_f32_le(b, 4, 2.5)
@@ -44,8 +44,8 @@ fn bytes_writes(mut b: Bytes) -> Unit = {
   println("set c=${bytes.to_list(c)} b=${bytes.to_list(b)}")
 }
 
-fn bytes_grow(mut b: Bytes) -> Unit = {
-  let c = b
+fn bytes_grow(mut b: Buf) -> Unit = {
+  let c = bytes.copy(b)
   bytes.push(b, 1)
   bytes.append_u8(b, 2)
   bytes.append_u32_be(b, 3)
@@ -59,7 +59,9 @@ fn fields(mut h: Holder) -> Unit = {
   let kept = h.xs
   let kept_b = h.b
   list.push(h.xs, 9)
-  bytes.put_u8(h.b, 0, 7)
+  var h_b = bytes.thaw(h.b)
+  bytes.put_u8(h_b, 0, 7)
+  h.b = bytes.freeze(h_b)
   println("field kept=${kept} xs=${h.xs} kept_b=${bytes.to_list(kept_b)} b=${bytes.to_list(h.b)}")
 }
 
@@ -81,7 +83,7 @@ effect fn main() -> Unit = {
   let names_held = names
   index_list(names)
   println("caller names_held=${names_held} names=${names}")
-  var b = bytes.from_list([
+  var b = bytes.thaw(bytes.from_list([
     1,
     2,
     3,
@@ -90,8 +92,8 @@ effect fn main() -> Unit = {
     6,
     7,
     8
-  ])
-  let b_held = b
+  ]))
+  let b_held = bytes.copy(b)
   bytes_writes(b)
   bytes_grow(b)
   println("caller b_held=${bytes.to_list(b_held)} b=${bytes.to_list(b)}")

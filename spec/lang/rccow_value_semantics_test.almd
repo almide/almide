@@ -13,7 +13,7 @@ type Pack = { tag: String, buf: Bytes }
 
 test "bytes copy then mutate one side" {
   var a: Bytes = bytes.from_list([1, 2, 3])
-  var b: Bytes = a
+  var b: Buf = bytes.thaw(a)
   bytes.put_u8(b, 0, 99)
   assert_eq(bytes.get(a, 0) ?? 0, 1)
   assert_eq(bytes.get(b, 0) ?? 0, 99)
@@ -32,7 +32,9 @@ test "matrix copy stays independent of derived result" {
 test "record copy shields the original's bytes field" {
   let p1 = Pack { tag: "p1", buf: bytes.from_list([7, 8]) }
   var p2 = p1
-  bytes.put_u8(p2.buf, 1, 42)
+  var p2_buf = bytes.thaw(p2.buf)
+  bytes.put_u8(p2_buf, 1, 42)
+  p2.buf = bytes.freeze(p2_buf)
   assert_eq(bytes.get(p1.buf, 1) ?? 0, 8)
   assert_eq(bytes.get(p2.buf, 1) ?? 0, 42)
 }
@@ -45,7 +47,7 @@ test "bytes passed to a fn keep caller value" {
 }
 
 fn poke(b: Bytes) -> Int = {
-  var mine: Bytes = b
+  var mine: Buf = bytes.thaw(b)
   bytes.put_u8(mine, 0, 50)
   bytes.get(mine, 0) ?? 0
 }

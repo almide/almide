@@ -15,15 +15,15 @@ test "eof detection" {
 }
 
 test "read_u8_at advances and returns Some when in-range" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u8(b, 0xAA)
   bytes.append_u8(b, 0xBB)
   let (v1, p1) = bytes.next_u8(b, 0)
   assert_eq(p1, 1)
-  assert_eq(v1 |> option.unwrap_or(0), 0xAA)
+  assert_eq(v1 ?? 0, 0xAA)
   let (v2, p2) = bytes.next_u8(b, p1)
   assert_eq(p2, 2)
-  assert_eq(v2 |> option.unwrap_or(0), 0xBB)
+  assert_eq(v2 ?? 0, 0xBB)
 }
 
 test "read_u8_at returns none at EOF without advancing" {
@@ -34,7 +34,7 @@ test "read_u8_at returns none at EOF without advancing" {
 }
 
 test "chained u32 reads via cursor pattern" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u32_le(b, 100)
   bytes.append_u32_le(b, 200)
   bytes.append_u32_le(b, 300)
@@ -44,39 +44,39 @@ test "chained u32 reads via cursor pattern" {
   assert_eq(p1, 4)
   assert_eq(p2, 8)
   assert_eq(p3, 12)
-  assert_eq(a |> option.unwrap_or(0), 100)
-  assert_eq(c |> option.unwrap_or(0), 200)
+  assert_eq(a ?? 0, 100)
+  assert_eq(c ?? 0, 200)
 }
 
 test "read_f64_le_at round-trip" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_f64_le(b, 1.5)
   bytes.append_f64_le(b, -2.25)
   let (x, p1) = bytes.next_f64_le(b, 0)
   let (y, p2) = bytes.next_f64_le(b, p1)
   assert_eq(p1, 8)
   assert_eq(p2, 16)
-  assert_eq(x |> option.unwrap_or(0.0), 1.5)
-  assert_eq(y |> option.unwrap_or(0.0), -2.25)
+  assert_eq(x ?? 0.0, 1.5)
+  assert_eq(y ?? 0.0, -2.25)
 }
 
 test "read_u32_be_at" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u32_be(b, 0x01020304)
   let (v, p) = bytes.next_u32_be(b, 0)
   assert_eq(p, 4)
-  assert_eq(v |> option.unwrap_or(0), 0x01020304)
+  assert_eq(v ?? 0, 0x01020304)
 }
 
 test "take_at copies n bytes" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u8(b, 1)
   bytes.append_u8(b, 2)
   bytes.append_u8(b, 3)
   bytes.append_u8(b, 4)
-  let (slice, p) = bytes.next_bytes(b, 1, 2)
+  let (slice, p) = bytes.next_bytes(bytes.to_bytes(b), 1, 2)
   assert_eq(p, 3)
-  let s = slice |> option.unwrap_or(bytes.new())
+  let s = slice ?? bytes.new()
   assert_eq(bytes.len(s), 2)
   assert_eq(bytes.get(s, 0) ?? 0, 2)
   assert_eq(bytes.get(s, 1) ?? 0, 3)
@@ -91,11 +91,11 @@ test "take_at returns none when not enough bytes" {
 
 // ── New _at scalars (u16_be, i16_le, i16_be) — completes le/be symmetry ──
 test "read_u16_be_at advances and is big-endian" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u16_be(b, 0x1234)
   let (v, p) = bytes.next_u16_be(b, 0)
   assert_eq(p, 2)
-  assert_eq(v |> option.unwrap_or(0), 0x1234)
+  assert_eq(v ?? 0, 0x1234)
 }
 
 test "read_u16_be_at none at EOF without advancing" {
@@ -106,32 +106,32 @@ test "read_u16_be_at none at EOF without advancing" {
 }
 
 test "read_i16_le_at sign-extends negatives" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_i16_le(b, -1)
   let (v, p) = bytes.next_i16_le(b, 0)
   assert_eq(p, 2)
-  assert_eq(v |> option.unwrap_or(0), -1)
+  assert_eq(v ?? 0, -1)
 }
 
 test "read_i16_be_at sign-extends negatives" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_i16_be(b, -42)
   let (v, p) = bytes.next_i16_be(b, 0)
   assert_eq(p, 2)
-  assert_eq(v |> option.unwrap_or(0), -42)
+  assert_eq(v ?? 0, -42)
 }
 
 // ── read_bool_at / read_f16_le_at ──
 test "read_bool_at advances and returns Some" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u8(b, 1)
   bytes.append_u8(b, 0)
   let (v1, p1) = bytes.next_bool(b, 0)
   assert_eq(p1, 1)
-  assert_eq(v1 |> option.unwrap_or(false), true)
+  assert_eq(v1 ?? false, true)
   let (v2, p2) = bytes.next_bool(b, p1)
   assert_eq(p2, 2)
-  assert_eq(v2 |> option.unwrap_or(true), false)
+  assert_eq(v2 ?? true, false)
 }
 
 test "read_bool_at none at EOF" {
@@ -143,12 +143,12 @@ test "read_bool_at none at EOF" {
 
 test "read_f16_le_at advances by 2 and decodes half" {
   // 0x3C00 = 1.0 in IEEE-754 half. LE bytes = 00 3C.
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u8(b, 0x00)
   bytes.append_u8(b, 0x3C)
   let (v, p) = bytes.next_f16_le(b, 0)
   assert_eq(p, 2)
-  assert_eq(v |> option.unwrap_or(0.0), 1.0)
+  assert_eq(v ?? 0.0, 1.0)
 }
 
 test "read_f16_le_at none at partial EOF" {

@@ -1,11 +1,11 @@
 // bytes high-level operations: reverse / fill / map_each / insert / remove_at /
 // chunks / split / lines.
 test "reverse" {
-  var b = bytes.new()
+  var b = bytes.new_buf()
   bytes.append_u8(b, 1)
   bytes.append_u8(b, 2)
   bytes.append_u8(b, 3)
-  let r = bytes.reverse(b)
+  let r = bytes.reverse(bytes.to_bytes(b))
   assert_eq(bytes.len(r), 3)
   assert_eq(bytes.get(r, 0) ?? 0, 3)
   assert_eq(bytes.get(r, 1) ?? 0, 2)
@@ -13,7 +13,7 @@ test "reverse" {
 }
 
 test "fill in-place" {
-  var b = bytes.zeros(4)
+  var b = bytes.buf(4)
   bytes.fill(b, 0xAB)
   assert_eq(bytes.get(b, 0) ?? 0, 0xAB)
   assert_eq(bytes.get(b, 3) ?? 0, 0xAB)
@@ -54,9 +54,9 @@ test "chunks" {
   let b = bytes.from_string("abcdefg")
   let cs = bytes.chunk(b, 3)
   assert_eq(list.len(cs), 3)
-  let c0 = list.get(cs, 0) |> option.unwrap_or(bytes.new())
-  let c1 = list.get(cs, 1) |> option.unwrap_or(bytes.new())
-  let c2 = list.get(cs, 2) |> option.unwrap_or(bytes.new())
+  let c0 = list.get(cs, 0) ?? bytes.new()
+  let c1 = list.get(cs, 1) ?? bytes.new()
+  let c2 = list.get(cs, 2) ?? bytes.new()
   assert_eq(bytes.len(c0), 3)
   assert_eq(bytes.len(c1), 3)
   assert_eq(bytes.len(c2), 1)
@@ -68,9 +68,9 @@ test "split on comma" {
   let b = bytes.from_string("a,bb,ccc")
   let parts = bytes.split(b, bytes.from_string(","))
   assert_eq(list.len(parts), 3)
-  let p0 = list.get(parts, 0) |> option.unwrap_or(bytes.new())
-  let p1 = list.get(parts, 1) |> option.unwrap_or(bytes.new())
-  let p2 = list.get(parts, 2) |> option.unwrap_or(bytes.new())
+  let p0 = list.get(parts, 0) ?? bytes.new()
+  let p1 = list.get(parts, 1) ?? bytes.new()
+  let p2 = list.get(parts, 2) ?? bytes.new()
   assert_eq(bytes.len(p0), 1)
   assert_eq(bytes.len(p1), 2)
   assert_eq(bytes.len(p2), 3)
@@ -118,12 +118,12 @@ test "assert_eq and assert_ne take Bytes operands" {
 }
 
 fn dirtied(n: Int) -> Int = {
-  var b = bytes.zeros(n)
+  var b = bytes.buf(n)
   bytes.fill(b, 0xFF)
   bytes.get(b, n - 1) ?? 0
 }
 
-fn nonzero_seen(b: Bytes, step: Int) -> Int = {
+fn nonzero_seen(b: Span, step: Int) -> Int = {
   let n = bytes.len(b)
   var seen = 0
   for i in 0..<(n / step) {
@@ -144,7 +144,7 @@ test "zeros over a block used before reads zero" {
 }
 
 test "zeros past the memory reached so far reads zero" {
-  var b = bytes.zeros(5000000)
+  var b = bytes.buf(5000000)
   assert_eq(nonzero_seen(b, 509), 0)
   bytes.fill(b, 7)
   assert_eq(bytes.get(b, 4999999) ?? 0, 7)

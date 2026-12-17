@@ -26,7 +26,7 @@ fn show_map(mut m: Map[String, Int]) -> Unit = {
   println("map ${m}")
 }
 
-fn show_bytes(mut b: Bytes) -> Unit = {
+fn show_bytes(mut b: Buf) -> Unit = {
   bytes.push(b, 3)
   println("bytes ${bytes.to_list(b)}")
 }
@@ -66,7 +66,7 @@ effect fn main() -> Unit = {
   show_str(s)
   var m: Map[String, Int] = [:]
   show_map(m)
-  var b = bytes.zeros(1)
+  var b = bytes.buf(1)
   show_bytes(b)
   var p: P = { x: 1, tags: ["t"] }
   show_rec(p)

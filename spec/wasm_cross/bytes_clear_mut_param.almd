@@ -7,23 +7,23 @@
 // passes a `var`. The clear persists to the caller and the buffer grows again
 // from empty. The Unit helper and the value-returning helper take C-132's two
 // write-back shapes (the buffer alone, and the value paired with the buffer).
-fn wipe(mut b: Bytes) -> Unit = bytes.clear(b)
+fn wipe(mut b: Buf) -> Unit = bytes.clear(b)
 
-fn wipe_and_count(mut b: Bytes) -> Int = {
+fn wipe_and_count(mut b: Buf) -> Int = {
   let before = bytes.len(b)
   bytes.clear(b)
   bytes.push(b, 5)
   before
 }
 
-fn refill(mut b: Bytes, v: Int) -> Unit = {
+fn refill(mut b: Buf, v: Int) -> Unit = {
   bytes.clear(b)
   bytes.append_u8(b, v)
   bytes.append_u16_le(b, 258)
 }
 
 fn main() -> Unit = {
-  var b = bytes.from_list([1, 2, 3, 4])
+  var b = bytes.thaw(bytes.from_list([1, 2, 3, 4]))
   wipe(b)
   println("A.len=" + int.to_string(bytes.len(b)))
   bytes.push(b, 9)

@@ -3,7 +3,7 @@ fn fresh(n: Int) -> Bytes = bytes.from_list(list.map(0..<n, (i) => (i * 37 + 11)
 
 fn mix(h: Int, v: Int) -> Int = int.wrap_mul(int.bxor(h, v), 1099511628211)
 
-fn digest(b: Bytes) -> Int = {
+fn digest(b: Span) -> Int = {
   var h = 1469598103934665603
   for i in 0..<bytes.len(b) {
     h = mix(h, b[i])
@@ -133,7 +133,7 @@ fn writes(n: Int) -> Int = {
 fn puts(n: Int) -> Int = {
   var h = 13
   for p in 0..<n {
-    var b = fresh(n)
+    var b = bytes.thaw(fresh(n))
     if p + 2 <= n then bytes.put_u16_le(b, p, 43690)
     else ()
     if p + 4 <= n then bytes.put_u32_be(b, p, 305419896)

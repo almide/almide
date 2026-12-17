@@ -1,7 +1,7 @@
 // @contract: C-229
 fn mix(h: Int, v: Int) -> Int = int.wrap_mul(int.bxor(h, v), 1099511628211)
 
-fn digest(b: Bytes) -> Int = {
+fn digest(b: Span) -> Int = {
   var h = 1469598103934665603
   for i in 0..<bytes.len(b) {
     h = mix(h, b[i])
@@ -12,7 +12,7 @@ fn digest(b: Bytes) -> Int = {
 fn fresh(n: Int, k: Int) -> Bytes = bytes.from_list(list.map(0..<n, (i) => (i * k + 3) % 251))
 
 fn tally(n: Int, m: Int) -> Int = {
-  var counts = bytes.zeros(4 * m)
+  var counts = bytes.buf(4 * m)
   let src = fresh(n, 37)
   var i = 0
   while i < n {
@@ -24,7 +24,7 @@ fn tally(n: Int, m: Int) -> Int = {
 }
 
 fn same_width(n: Int) -> Int = {
-  var b = fresh(n, 7)
+  var b = bytes.thaw(fresh(n, 7))
   var p = 0
   while p + 8 <= n {
     let q = p + 1
@@ -41,7 +41,7 @@ fn same_width(n: Int) -> Int = {
 }
 
 fn wider_read(n: Int) -> Int = {
-  var b = fresh(n, 11)
+  var b = bytes.thaw(fresh(n, 11))
   var h = 5
   var p = 0
   while p + 4 <= n {
@@ -53,7 +53,7 @@ fn wider_read(n: Int) -> Int = {
 }
 
 fn narrower_read(n: Int) -> Int = {
-  var b = fresh(n, 13)
+  var b = bytes.thaw(fresh(n, 13))
   var p = 0
   while p + 8 <= n {
     bytes.put_i64_le(b, p, (bytes.get_u16_le(b, p) ?? 5) * 65537 + (bytes.get_u32_be(b, p) ?? 2))
@@ -63,7 +63,7 @@ fn narrower_read(n: Int) -> Int = {
 }
 
 fn other_buffer(n: Int) -> Int = {
-  var b = fresh(n, 17)
+  var b = bytes.thaw(fresh(n, 17))
   let c = fresh(n / 2, 19)
   var p = 0
   while p + 4 <= n {
@@ -74,7 +74,7 @@ fn other_buffer(n: Int) -> Int = {
 }
 
 fn other_position(n: Int) -> Int = {
-  var b = fresh(n, 23)
+  var b = bytes.thaw(fresh(n, 23))
   var p = 0
   while p + 2 <= n {
     let q = n - 1 - p
@@ -85,8 +85,8 @@ fn other_position(n: Int) -> Int = {
 }
 
 fn aliased(n: Int) -> Int = {
-  var b = fresh(n, 29)
-  let kept = b
+  var b = bytes.thaw(fresh(n, 29))
+  let kept = bytes.copy(b)
   var p = 0
   while p + 4 <= n {
     bytes.put_u32_le(b, p, (bytes.get_u32_le(b, p) ?? 0) + 1)
@@ -113,7 +113,7 @@ effect fn main() -> Unit = {
     println("${n} ${tally(n, 5)} ${same_width(n)} ${wider_read(n)} ${narrower_read(n)}")
     println("${n} ${other_buffer(n)} ${other_position(n)} ${aliased(n)}")
   }
-  var last = bytes.zeros(6)
+  var last = bytes.buf(6)
   let far = 3
   bytes.put_u32_le(last, far, (bytes.get_u32_le(last, far) ?? 0) + 1)
   println("not reached ${digest(last)}")

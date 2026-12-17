@@ -9,7 +9,7 @@ effect fn main() -> Unit = {
   let z = 0.0
   let nan_div = z / z
   let canon = 0x7FF8000000000000
-  var b = bytes.zeros(0)
+  var b = bytes.buf(0)
   bytes.append_f64_le(b, nan_div)
   bytes.append_f32_le(b, nan_div)
   println(if (bytes.get_i64_le(b, 0) ?? 0) == canon then "f64write:canonical" else "f64write:RAW-LEAK")
@@ -22,7 +22,7 @@ effect fn main() -> Unit = {
   let payload = float.from_bits(0 - 256)
   let arith = 0.0 - nan_div
   for (name, x) in [("payload", payload), ("negated", -nan_div), ("arith", arith)] {
-    var c = bytes.zeros(0)
+    var c = bytes.buf(0)
     bytes.append_f64_le(c, x)
     bytes.append_f64_be(c, x)
     bytes.append_f32_le(c, x)
