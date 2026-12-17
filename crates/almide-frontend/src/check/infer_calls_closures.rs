@@ -820,7 +820,7 @@ impl Checker {
         }
     }
 
-    fn normalize_fallible_hof_callback(&mut self, callee: &mut ast::Expr, args: &[ast::Expr], receiver: Option<&Ty>) {
+    fn normalize_fallible_hof_callback(&mut self, callee: &mut ast::Expr, args: &[ast::Expr], receiver: Option<&Ty>, before: usize) {
         if self.env.in_test_block {
             return;
         }
@@ -839,14 +839,15 @@ impl Checker {
         if !known {
             return;
         }
-        if self.passes_failing_callback(args) {
+        if self.passes_failing_callback(args, field.as_str(), before) {
             *field = almide_base::intern::sym(&format!("__fallible_{}", field.as_str()));
             self.hof_rewritten_calls.insert(object.id);
         }
     }
 
-    pub(super) fn passes_failing_callback(&self, args: &[ast::Expr]) -> bool {
-        args.iter().any(|a| match &super::fallible_user_hof::unparenthesized(a).kind {
+    pub(super) fn passes_failing_callback(&self, args: &[ast::Expr], hof: &str, before: usize) -> bool {
+        let slot = almide_lang::fallible_hofs::callback_index(hof).checked_sub(before);
+        slot.and_then(|at| args.get(at)).is_some_and(|a| match &super::fallible_user_hof::unparenthesized(a).kind {
             ExprKind::Lambda { body, .. } => super::fallible_user_hof::body_has_own_bang(body),
             ExprKind::Ident { name, .. } => {
                 self.fallible_marker_fns.contains(name) && self.env.lookup_var(name.as_str()).is_none()
@@ -939,7 +940,7 @@ impl Checker {
         type_args: &Option<Vec<ast::TypeExpr>>,
     ) -> Ty {
         let receiver = self.method_receiver(callee, args.iter().chain(named_args.iter().map(|(_, a)| a)));
-        self.normalize_fallible_hof_callback(callee, args, receiver.as_ref());
+        self.normalize_fallible_hof_callback(callee, args, receiver.as_ref(), usize::from(receiver.is_some()));
         if matches!(callee.kind, ExprKind::Ident { .. } | ExprKind::Member { .. }) {
             let slot_params: Option<Vec<Ty>> = self.lookup_call_sig(callee).map(|s| s.params.into_iter().map(|(_, t)| t).collect());
             self.check_effect_fn_args(args, slot_params.as_deref());
@@ -1146,7 +1147,7 @@ impl Checker {
 
     fn infer_pipe_direct(&mut self, left: &mut Box<ast::Expr>, right: &mut Box<ast::Expr>) -> Ty {
         if let ExprKind::Call { callee, args, .. } = &mut right.kind {
-            self.normalize_fallible_hof_callback(callee, args, None);
+            self.normalize_fallible_hof_callback(callee, args, None, 1);
         }
         if let ExprKind::Call { callee, args, .. } = &mut right.kind
             && matches!(args.first().map(|a| &a.kind), Some(ExprKind::Placeholder))

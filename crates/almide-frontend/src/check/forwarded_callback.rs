@@ -125,9 +125,9 @@ impl<'a> Received<'a> {
         if !named_args.is_empty() {
             return None;
         }
-        if self.is_library_hof(callee, piped) {
-            let arg = args.iter().map(unparenthesized).find(|a| self.is_cb(a))?;
-            return Some((Site::Library, arg));
+        if let Some(at) = self.library_slot(callee, piped) {
+            let arg = unparenthesized(args.get(at)?);
+            return self.is_cb(arg).then_some((Site::Library, arg));
         }
         let (name, before) = match &callee.kind {
             ExprKind::Ident { name } if !self.bound.contains(name) => (*name, usize::from(piped)),
@@ -139,28 +139,29 @@ impl<'a> Received<'a> {
         self.is_cb(arg).then_some((Site::User(name), arg))
     }
 
-    fn is_library_hof(&self, callee: &Expr, piped: bool) -> bool {
-        let ExprKind::Member { object, field } = &callee.kind else { return false };
-        let ExprKind::Ident { name } = &object.kind else { return false };
-        let module = match self.containers.get(name) {
-            Some(container) if !piped => container.as_str(),
-            _ if !self.bound.contains(name) && (self.is_module)(*name) => name.as_str(),
-            _ => return false,
+    fn library_slot(&self, callee: &Expr, piped: bool) -> Option<usize> {
+        let ExprKind::Member { object, field } = &callee.kind else { return None };
+        let ExprKind::Ident { name } = &object.kind else { return None };
+        let (module, before) = match self.containers.get(name) {
+            Some(container) if !piped => (container.as_str(), 1),
+            _ if !self.bound.contains(name) && (self.is_module)(*name) => (name.as_str(), usize::from(piped)),
+            _ => return None,
         };
         almide_lang::fallible_hofs::is_fallible_hof(module, field.as_str())
+            .then(|| almide_lang::fallible_hofs::callback_index(field.as_str()).checked_sub(before))?
     }
 
     fn call_back_with_bang(&self, site: &mut Expr, done: &mut HashSet<ExprId>, next_id: &mut u32) {
         if let ExprKind::Pipe { right, .. } = &mut site.kind {
-            self.lambda_for_callback(right, done, next_id);
+            self.lambda_for_callback(right, true, done, next_id);
         } else {
-            self.lambda_for_callback(site, done, next_id);
+            self.lambda_for_callback(site, false, done, next_id);
         }
     }
 
-    fn lambda_for_callback(&self, call: &mut Expr, done: &mut HashSet<ExprId>, next_id: &mut u32) {
-        let ExprKind::Call { args, .. } = &mut call.kind else { return };
-        let Some(arg) = args.iter_mut().find(|a| self.is_cb(unparenthesized(a))) else { return };
+    fn lambda_for_callback(&self, call: &mut Expr, piped: bool, done: &mut HashSet<ExprId>, next_id: &mut u32) {
+        let ExprKind::Call { callee, args, .. } = &mut call.kind else { return };
+        let Some(arg) = self.library_slot(callee, piped).and_then(|at| args.get_mut(at)) else { return };
         let span = arg.span;
         let mut make = |kind: ExprKind| {
             *next_id += 1;

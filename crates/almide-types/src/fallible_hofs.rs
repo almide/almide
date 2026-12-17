@@ -128,6 +128,14 @@ pub fn is_fallible_hof(module: &str, hof: &str) -> bool {
     FALLIBLE_HOFS.iter().any(|&(m, h)| m == module && h == hof)
 }
 
+pub fn callback_index(hof: &str) -> usize {
+    match hof {
+        "upsert" => 3,
+        "fold" | "scan" | "zip_with" | "update" | "binary_search_by" | "binary_search_with" | "fold_lines" => 2,
+        _ => 1,
+    }
+}
+
 /// Is `module.name` one of the `__fallible_*` carriers the rewrite targets?
 pub fn is_fallible_carrier(module: &str, name: &str) -> bool {
     name.strip_prefix("__fallible_").is_some_and(|hof| is_fallible_hof(module, hof))

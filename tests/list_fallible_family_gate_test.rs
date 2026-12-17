@@ -102,6 +102,41 @@ fn every_fallible_cell_has_its_carrier_and_no_carrier_is_orphaned() {
     }
 }
 
+fn callback_at(params: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut cuts = vec![0];
+    for (i, c) in params.char_indices() {
+        match c {
+            ')' | ']' if depth == 0 => {
+                cuts.push(i);
+                break;
+            }
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => cuts.push(i),
+            _ => {}
+        }
+    }
+    cuts.windows(2).position(|w| has_fn_param(&params[w[0]..w[1]]))
+}
+
+#[test]
+fn every_fallible_cell_names_the_position_of_its_callback() {
+    for &(m, h) in FALLIBLE_HOFS {
+        let src = module_src(m);
+        let signature = [format!("fn {h}["), format!("fn {h}("), format!("fn __fallible_{h}[")]
+            .iter()
+            .find_map(|head| src.lines().find(|l| l.trim_start_matches("pub ").starts_with(head)).map(str::to_string))
+            .unwrap_or_else(|| panic!("stdlib/{m}.almd declares no `{h}`"));
+        let params = signature.split_once('(').expect("a parameter list").1;
+        assert_eq!(
+            callback_at(params),
+            Some(almide_lang::fallible_hofs::callback_index(h)),
+            "{m}.{h}: almide_types::fallible_hofs::callback_index does not point at the callback of `{signature}`"
+        );
+    }
+}
+
 #[test]
 fn the_public_try_family_is_empty() {
     for &module in MODULES {

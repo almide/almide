@@ -63,7 +63,7 @@ impl Checker {
         let builtin_module = builtin_module_for_type(&obj_concrete);
         if !self.env.in_test_block
             && builtin_module.is_some_and(|m| almide_lang::fallible_hofs::is_fallible_hof(m, field.as_str()))
-            && self.passes_failing_callback(args)
+            && self.passes_failing_callback(args, field.as_str(), 1)
         {
             *field = sym(&format!("__fallible_{}", field.as_str()));
         }
