@@ -101,7 +101,7 @@ fn main() -> Unit = {
   let t = go(held, 0)
   println("${held} ${t}")
   var b = bytes.zeros(2)
-  var c = b
+  var c = bytes.thaw(b)
   bytes.put_u8(c, 0, 5)
   println("${bytes.get(b, 0) ?? (0 - 1)} ${bytes.get(c, 0) ?? (0 - 1)}")
   println(keep("hi"))

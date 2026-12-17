@@ -111,26 +111,26 @@ fn a_unique_receiver_is_mutated_in_place() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-const ALIASING: &str = r#"fn touch(mut b: Bytes) -> Unit = {
+const ALIASING: &str = r#"fn touch(mut b: Buf) -> Unit = {
   bytes.copy_within(b, 1, 3, 0)
 }
 
 effect fn main() -> Unit = {
-  var c = bytes.from_list([1, 2, 3, 4, 5, 6])
-  let alias = c
+  var c = bytes.thaw(bytes.from_list([1, 2, 3, 4, 5, 6]))
+  let alias = bytes.copy(c)
   bytes.copy_within(c, 0, 3, 2)
   bytes.copy_within(c, 0, 1, 5)
   println("${bytes.to_list(alias)} ${bytes.to_list(c)}")
-  var d = c
+  var d = bytes.thaw(bytes.to_bytes(c))
   bytes.fill(d, 9)
   println("${bytes.to_list(c)} ${bytes.to_list(d)}")
-  var e = d
+  var e = bytes.thaw(bytes.to_bytes(d))
   bytes.clear(e)
   println("${bytes.to_list(d)} ${bytes.len(e)}")
-  var g = c
+  var g = bytes.copy(c)
   touch(g)
   println("${bytes.to_list(c)} ${bytes.to_list(g)}")
-  var h = bytes.from_list([1, 2, 3, 4, 5, 6])
+  var h = bytes.thaw(bytes.from_list([1, 2, 3, 4, 5, 6]))
   bytes.copy_within(h, 0, 2, -1)
   bytes.copy_within(h, 4, 2, 0)
   bytes.copy_within(h, -3, 2, 0)

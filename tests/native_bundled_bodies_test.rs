@@ -24,10 +24,10 @@ fn main() -> Unit = {
 }
 "#, "9\nA\n", true),
         ("bytes_alias_and_scope", r#"
-fn fits(b: Bytes, pos: Int, w: Int) -> Bool = false
+fn fits(b: Span, pos: Int, w: Int) -> Bool = false
 fn main() -> Unit = {
-  var b = bytes.from_list([1, 2, 3])
-  let kept = b
+  var b = bytes.thaw(bytes.from_list([1, 2, 3]))
+  let kept = bytes.copy(b)
   bytes.put_u8(b, 1, 259)
   println(int.to_string(bytes.get(b, 1) ?? -1))
   println(int.to_string(bytes.get(kept, 1) ?? -1))
@@ -36,13 +36,13 @@ fn main() -> Unit = {
 "#, "3\n2\nown\n", true),
         ("bytes_overlapping_copy", r#"
 fn main() -> Unit = {
-  var b = bytes.from_list([1, 2, 3, 4])
-  let original = b
-  bytes.copy_from(b, b, 1, 0, 3)
+  var b = bytes.thaw(bytes.from_list([1, 2, 3, 4]))
+  let original = bytes.copy(b)
+  bytes.copy_from(b, bytes.copy(b), 1, 0, 3)
   bytes.put_u8(b, 0, 9)
   println("${bytes.to_list(b)}")
   println("${bytes.to_list(original)}")
-  bytes.copy_from(b, b, 0, 1, 3)
+  bytes.copy_from(b, bytes.copy(b), 0, 1, 3)
   println("${bytes.to_list(b)}")
 }
 "#, "[9, 1, 2, 3]\n[1, 2, 3, 4]\n[1, 2, 3, 3]\n", true),
@@ -62,7 +62,7 @@ fn main() -> Unit = {
 "#, "before\n", false),
         ("bytes_bounds", r#"
 fn main() -> Unit = {
-  var b = bytes.from_list([1, 2, 3])
+  var b = bytes.thaw(bytes.from_list([1, 2, 3]))
   println("before")
   bytes.put_u8(b, -1, 4)
   println("after")

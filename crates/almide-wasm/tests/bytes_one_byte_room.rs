@@ -75,7 +75,7 @@ fn a_hoisted_length_never_goes_stale() {
     let (exit, out, oracle_exit, oracle_out) = run(
         "one_byte_hoist_push",
         r#"fn main() -> Unit = {
-  var b = bytes.from_list([1, 2, 3])
+  var b = bytes.thaw(bytes.from_list([1, 2, 3]))
   var acc = 0
   var i = 0
   while i < 5 {
@@ -83,7 +83,7 @@ fn a_hoisted_length_never_goes_stale() {
     acc = acc + b[i]
     i = i + 1
   }
-  var c = bytes.from_list([5, 6, 7])
+  var c = bytes.thaw(bytes.from_list([5, 6, 7]))
   for k in 0..<3 {
     c[k] = c[2 - k] + 1
   }

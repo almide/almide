@@ -384,9 +384,9 @@ fn main() -> Unit = {
         (
             "byte_words",
             r#"
-fn size(b: Bytes) -> Int = bytes.len(b)
+fn size(b: Span) -> Int = bytes.len(b)
 fn main() -> Unit = {
- var b = bytes.zeros(8)
+ var b = bytes.buf(8)
  bytes.put_u32_le(b, 0, 0x11223344)
  bytes.put_u16_be(b, 4, 0x5566)
  println(int.to_string(size(b)))

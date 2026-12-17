@@ -12,18 +12,18 @@ fn counts(src: &str) -> (String, u64, u64, u64) {
     (r.stdout, c.bytes, c.allocs, c.frees)
 }
 
-const CALLEES: &str = r#"fn poke_r(mut b: Bytes, i: Int) -> Int! = {
+const CALLEES: &str = r#"fn poke_r(mut b: Buf, i: Int) -> Int! = {
   guard i >= 0 else err("neg")
   bytes.put_u8(b, i, 1)
   ok(i)
 }
 
-fn poke_twice(mut b: Bytes, i: Int) -> Int! = {
+fn poke_twice(mut b: Buf, i: Int) -> Int! = {
   let n = poke_r(b, i)!
   ok(n)
 }
 
-fn poke_unit(mut b: Bytes, i: Int) -> Unit! = {
+fn poke_unit(mut b: Buf, i: Int) -> Unit! = {
   guard i >= 0 else err("neg")
   bytes.put_u8(b, i, 2)
   ok(())
@@ -31,7 +31,7 @@ fn poke_unit(mut b: Bytes, i: Int) -> Unit! = {
 
 type Pair = { bytes: Bytes, n: Int }
 
-fn poke_both(mut b: Bytes, mut p: Pair, i: Int) -> Int! = {
+fn poke_both(mut b: Buf, mut p: Pair, i: Int) -> Int! = {
   guard i >= 0 else err("neg")
   bytes.put_u8(b, i, 3)
   p.n = p.n + 1

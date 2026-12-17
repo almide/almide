@@ -1,9 +1,9 @@
 use std::process::Command;
 
-const SRC: &str = r#"fn bump(mut b: Bytes, i: Int) -> Unit = bytes.put_u8(b, i, (bytes.get_u8(b, i) ?? 0) + 1)
+const SRC: &str = r#"fn bump(mut b: Buf, i: Int) -> Unit = bytes.put_u8(b, i, (bytes.get_u8(b, i) ?? 0) + 1)
 
 effect fn main() -> Unit = {
-  var b = bytes.zeros(64)
+  var b = bytes.buf(64)
   for i in 0..<8 {
     bump(b, i)
   }

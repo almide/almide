@@ -1,6 +1,6 @@
 use std::process::Command;
 
-const BUFFER: &str = r#"var buf = bytes.zeros(64)
+const BUFFER: &str = r#"var buf = bytes.buf(64)
 var seen = 0
 
 fn peek() -> Int = bytes.len(buf) + seen
@@ -23,7 +23,7 @@ fn split(o: Int) -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  let before = buf
+  let before = bytes.copy(buf)
   for i in 0..<3 { fill(i * 20, float.from(i) + 0.25) }
   split(62)
   var sum = 0

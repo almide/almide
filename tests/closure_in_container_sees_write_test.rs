@@ -44,7 +44,7 @@ fn add_key(mut m: Map[String, Int]) -> Unit = {
   m["z"] = 1
 }
 
-fn add_byte(mut b: Bytes) -> Unit = bytes.push(b, 2)
+fn add_byte(mut b: Buf) -> Unit = bytes.push(b, 2)
 
 fn sum(fs: List[() -> Int]) -> Int = {
   var t = 0

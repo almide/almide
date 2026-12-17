@@ -121,13 +121,13 @@ fn main() -> Unit = {
 
 #[test]
 fn an_escaping_closure_keeps_the_value_it_saw() {
-    let src = r#"fn maker(mut b: Bytes) -> (Int) -> Int = {
+    let src = r#"fn maker(mut b: Buf) -> (Int) -> Int = {
   bytes.put_u8(b, 0, 1)
   (k: Int) => bytes.get_u8(b, k) ?? -1
 }
 
 fn main() -> Unit = {
-  var m = bytes.zeros(2)
+  var m = bytes.buf(2)
   let g = maker(m)
   bytes.put_u8(m, 0, 9)
   println("${g(0)} ${bytes.to_list(m)}")
@@ -138,7 +138,7 @@ fn main() -> Unit = {
 
 #[test]
 fn every_exit_writes_back_and_releases_the_cell() {
-    let src = r#"fn rec(mut b: Bytes, n: Int) -> Int = {
+    let src = r#"fn rec(mut b: Buf, n: Int) -> Int = {
   let w = (k: Int) => bytes.put_u8(b, k, k + 1)
   w(n)
   if n <= 0 then bytes.len(b)
@@ -149,7 +149,7 @@ fn every_exit_writes_back_and_releases_the_cell() {
   }
 }
 
-fn early(mut b: Bytes, n: Int) -> Int = {
+fn early(mut b: Buf, n: Int) -> Int = {
   let rd = (k: Int) => bytes.get_u8(b, k) ?? 0
   bytes.put_u8(b, 0, n)
   guard rd(0) > 3 else -1
@@ -157,7 +157,7 @@ fn early(mut b: Bytes, n: Int) -> Int = {
   rd(1)
 }
 
-effect fn fails(mut b: Bytes, text: String) -> Int = {
+effect fn fails(mut b: Buf, text: String) -> Int = {
   let w = (k: Int) => bytes.put_u8(b, 2, k)
   w(77)
   let v = int.parse(text)!
@@ -165,7 +165,7 @@ effect fn fails(mut b: Bytes, text: String) -> Int = {
   v
 }
 
-fn twice(mut a: Bytes, mut b: Bytes) -> Int = {
+fn twice(mut a: Buf, mut b: Buf) -> Int = {
   let w = (i: Int) => bytes.put_u8(a, i, 1)
   w(0)
   bytes.put_u8(b, 1, 5)
@@ -174,14 +174,14 @@ fn twice(mut a: Bytes, mut b: Bytes) -> Int = {
 }
 
 effect fn main() -> Unit = {
-  var m = bytes.zeros(4)
+  var m = bytes.buf(4)
   println("${rec(m, 2)} ${bytes.to_list(m)}")
   println("${early(m, 2)} ${bytes.to_list(m)}")
   println("${early(m, 9)} ${bytes.to_list(m)}")
   println("${fails(m, "x") ?? -9} ${bytes.to_list(m)}")
   println("${fails(m, "8") ?? -9} ${bytes.to_list(m)}")
-  var t = bytes.zeros(3)
-  var u = bytes.zeros(3)
+  var t = bytes.buf(3)
+  var u = bytes.buf(3)
   println("${twice(t, u)} ${bytes.to_list(t)} ${bytes.to_list(u)}")
 }
 "#;

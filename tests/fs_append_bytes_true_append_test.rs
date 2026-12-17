@@ -25,9 +25,9 @@ effect fn main() -> Unit = {
   let f1 = fs.read_bytes("f1.bin")!
   let n = bytes.len(f1)
   let got = bytes.slice(f1, n - 204803, n)
-  var want = bytes.from_list([7, 8, 9])
+  var want = bytes.thaw(bytes.from_list([7, 8, 9]))
   bytes.append_bytes(want, tail)
-  println("f1 tail_same=${got == want} zeros_before=${bytes.get(f1, n - 204804) ?? -1}")
+  println("f1 tail_same=${got == bytes.to_bytes(want)} zeros_before=${bytes.get(f1, n - 204804) ?? -1}")
 }
 "#;
 

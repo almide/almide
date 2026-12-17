@@ -256,7 +256,7 @@ fn an_error_exit_releases_the_frame_like_the_ok_exit() {
 fn an_effect_call_releases_its_heap_argument_credit() {
     fn mut_param(n: u32, body: &str) -> String {
         format!(
-            r#"effect fn poke(mut b: Bytes, v: Int) -> Unit = bytes.put_u8(b, 0, v)
+            r#"effect fn poke(mut b: Buf, v: Int) -> Unit = bytes.put_u8(b, 0, v)
 
 effect fn width(b: Bytes) -> Int = ok(bytes.len(b))
 
@@ -333,7 +333,7 @@ effect fn main() -> Unit = {{
 fn append_heap(n: u32) -> (u64, String) {
     let src = format!(
         r#"effect fn main() -> Unit = {{
-  var b = bytes.zeros(0)
+  var b = bytes.buf(0)
   for i in 0..<{n} {{
     bytes.append_u16_le(b, i)
   }}

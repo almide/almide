@@ -116,10 +116,10 @@ fn the_whole_family_and_nothing_else_inlines() {
         body.push_str(&format!("  bytes.{name}(b, 8, {})\n", values(kind)[0]));
     }
     let src = format!(
-        r#"fn put_mine(mut b: Bytes, pos: Int, x: Int) -> Unit = if pos >= 0 then bytes.put_u8(b, pos, x) else ()
+        r#"fn put_mine(mut b: Buf, pos: Int, x: Int) -> Unit = if pos >= 0 then bytes.put_u8(b, pos, x) else ()
 
 effect fn main() -> Unit = {{
-  var b = bytes.zeros({LEN})
+  var b = bytes.buf({LEN})
 {body}  put_mine(b, 1, 7)
   bytes.append_u8(b, 9)
   println("${{bytes.to_list(b)}} ${{bytes.get_u8(b, 1) ?? -1}}")
@@ -136,20 +136,20 @@ effect fn main() -> Unit = {{
 
 #[test]
 fn inlined_writes_keep_value_semantics() {
-    let src = r#"var g = bytes.zeros(4)
+    let src = r#"var g = bytes.buf(4)
 
-fn fill(mut b: Bytes, x: Int) -> Unit = {
+fn fill(mut b: Buf, x: Int) -> Unit = {
   bytes.put_u16_le(b, 0, x)
   bytes.put_u16_be(b, 2, x)
 }
 
 effect fn main() -> Unit = {
-  var b = bytes.zeros(4)
-  let snap = b
+  var b = bytes.buf(4)
+  let snap = bytes.copy(b)
   bytes.put_u32_le(b, 0, 0x01020304)
   fill(b, 0x0506)
   bytes.put_i8(g, 3, -2)
-  let gs = g
+  let gs = bytes.copy(g)
   bytes.put_u8(g, 0, 1)
   println("${bytes.to_list(snap)} ${bytes.to_list(b)} ${bytes.to_list(gs)} ${bytes.to_list(g)}")
 }

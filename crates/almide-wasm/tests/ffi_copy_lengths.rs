@@ -4,13 +4,13 @@ use harness::run_wasm;
 const SRC: &str = r#"import ffi
 
 fn pattern(n: Int) -> Bytes = {
-  var b = bytes.zeros(n)
+  var b = bytes.buf(n)
   var i = 0
   while i < n {
     bytes.put_u8(b, i, (i * 37 + 11) % 251)
     i = i + 1
   }
-  b
+  bytes.freeze(b)
 }
 
 effect fn main() -> Unit = {
@@ -35,10 +35,10 @@ effect fn main() -> Unit = {
       let target = ffi.alloc(96)!
       ffi.write(target, off, bytes.slice(src, 3, 3 + n))!
       let back = ffi.read(target, 0, 96)!
-      var want = bytes.zeros(96)
+      var want = bytes.buf(96)
       bytes.copy_from(want, src, off, 3, n)
       writes = writes + 1
-      if back != want then {
+      if back != bytes.to_bytes(want) then {
         wrong_writes = wrong_writes + 1
       }
     }

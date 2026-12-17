@@ -13,7 +13,7 @@ fn almide_bin() -> String {
 }
 
 const SRC: &str = r#"
-var buf = bytes.zeros(8)
+var buf = bytes.buf(8)
 var xs: List[Int] = [1, 2, 3]
 
 fn write(o: Int, x: Float) -> Unit = {
@@ -22,7 +22,7 @@ fn write(o: Int, x: Float) -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  let snap = buf
+  let snap = bytes.copy(buf)
   write(0, 1.5)
   for i in 0..<3 { bytes.put_u8(buf, 1, i + 1) }
   list.push(xs, list.len(xs) + 1)

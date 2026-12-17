@@ -7,13 +7,13 @@ const PROGRAM: &str = r#"effect fn nan_bits() -> Int = 0 - 256
 
 effect fn main() -> Unit = {
   let x = float.from_bits(nan_bits()!)
-  var a = bytes.zeros(0)
+  var a = bytes.buf(0)
   bytes.append_f64_le(a, x)
   bytes.append_f64_be(a, x)
   bytes.append_f32_le(a, x)
   bytes.append_f32_be(a, x)
   println("append=${bytes.to_list(a)}")
-  var s = bytes.zeros(24)
+  var s = bytes.buf(24)
   bytes.put_f64_le(s, 0, x)
   bytes.put_f64_be(s, 8, x)
   bytes.put_f32_le(s, 16, x)

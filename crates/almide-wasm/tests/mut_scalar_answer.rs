@@ -15,7 +15,7 @@ fn check(name: &str, src: &str, expected: &str) {
     }
 }
 
-const PUT: &str = r#"fn put(mut out: Bytes, at: Int, v: Int) -> Int = {
+const PUT: &str = r#"fn put(mut out: Buf, at: Int, v: Int) -> Int = {
   bytes.put_u16_le(out, at, v)
   at + 2
 }
@@ -87,7 +87,7 @@ fn float_and_bool_answers_ride_their_own_registers() {
   k * 2.0 + 0.5
 }
 
-fn set_if_room(mut b: Bytes, i: Int, v: Int) -> Bool = {
+fn set_if_room(mut b: Buf, i: Int, v: Int) -> Bool = {
   let fits = i < bytes.len(b)
   if fits then bytes.put_u8(b, i, v) else ()
   fits
@@ -99,7 +99,7 @@ fn main() -> Unit = {
   for i in 0..<3 {
     m = m + grow(xs, m + 1.0)
   }
-  var b = bytes.zeros(3)
+  var b = bytes.buf(3)
   var hits = 0
   for i in 0..<5 {
     if set_if_room(b, i, 9 - i) then {
@@ -117,14 +117,14 @@ fn main() -> Unit = {
 fn a_guard_exit_answers_through_the_register() {
     check(
         "answer_guard",
-        r#"fn put_checked(mut out: Bytes, at: Int, v: Int) -> Int = {
+        r#"fn put_checked(mut out: Buf, at: Int, v: Int) -> Int = {
   guard at + 2 <= bytes.len(out) else 0 - 1
   bytes.put_u16_le(out, at, v)
   at + 2
 }
 
 fn main() -> Unit = {
-  var out = bytes.zeros(4)
+  var out = bytes.buf(4)
   var at = 0
   var log: List[Int] = []
   for i in 0..<4 {
@@ -145,7 +145,7 @@ fn main() -> Unit = {
 fn a_recursive_answer_is_read_before_the_outer_one_is_stored() {
     check(
         "answer_recursion",
-        r#"fn fill(mut b: Bytes, i: Int) -> Int =
+        r#"fn fill(mut b: Buf, i: Int) -> Int =
   if i >= bytes.len(b) then 0
   else {
     bytes.put_u8(b, i, i * 3)
@@ -153,7 +153,7 @@ fn a_recursive_answer_is_read_before_the_outer_one_is_stored() {
   }
 
 fn main() -> Unit = {
-  var b = bytes.zeros(5)
+  var b = bytes.buf(5)
   let n = fill(b, 1)
   println("${n} ${bytes.to_list(b)}")
 }
@@ -280,13 +280,13 @@ fn drive(n: Int) -> Int = {
   at
 }
 
-local fn hidden(mut out: Bytes, at: Int) -> Int = {
+local fn hidden(mut out: Buf, at: Int) -> Int = {
   bytes.put_u8(out, at, 7)
   at + 1
 }
 
 fn drive_hidden(n: Int) -> Int = {
-  var out = bytes.zeros(n)
+  var out = bytes.buf(n)
   var at = 0
   for i in 0..<n {
     at = hidden(out, at)
@@ -431,7 +431,7 @@ fn main() -> Unit = {
 fn two_recursive_sites_with_a_store_between() {
     check_form(
         "answer_double_recursion",
-        r#"fn zig(mut b: Bytes, i: Int) -> Int =
+        r#"fn zig(mut b: Buf, i: Int) -> Int =
   if i >= bytes.len(b) then 0
   else {
     let before = zig(b, i + 2)
@@ -440,7 +440,7 @@ fn two_recursive_sites_with_a_store_between() {
   }
 
 fn main() -> Unit = {
-  var z = bytes.zeros(7)
+  var z = bytes.buf(7)
   let total = zig(z, 0)
   println("${total} ${bytes.to_list(z)}")
 }

@@ -16,25 +16,25 @@ fn almide_bin() -> String {
 const SRC: &str = r#"
 var keep = bytes.zeros(0)
 
-fn getf(b: Bytes, i: Int) -> Float = bytes.get_f32_le(b, i * 4) ?? 0.0
+fn getf(b: Span, i: Int) -> Float = bytes.get_f32_le(b, i * 4) ?? 0.0
 
-fn setf(mut b: Bytes, i: Int, v: Float) -> Unit = bytes.put_f32_le(b, i * 4, v)
+fn setf(mut b: Buf, i: Int, v: Float) -> Unit = bytes.put_f32_le(b, i * 4, v)
 
 fn grab(b: Bytes, i: Int) -> Float = {
   keep = b
   getf(b, i)
 }
 
-fn bump(mut buf: Bytes, n: Int) -> Unit = {
+fn bump(mut buf: Buf, n: Int) -> Unit = {
   for i in 0..<n { setf(buf, i, getf(buf, i) + 1.0) }
 }
 
-fn bump_grab(mut buf: Bytes, i: Int) -> Unit = setf(buf, i, grab(buf, i) + 10.0)
+fn bump_grab(mut buf: Buf, i: Int) -> Unit = setf(buf, i, grab(bytes.to_bytes(buf), i) + 10.0)
 
 effect fn main() -> Unit = {
-  var buf = bytes.zeros(16)
+  var buf = bytes.buf(16)
   bump(buf, 4)
-  let old = buf
+  let old = bytes.copy(buf)
   for i in 0..<4 { setf(buf, i, getf(buf, i) + 1.0) }
   bump(buf, 2)
   bump_grab(buf, 0)
@@ -48,17 +48,17 @@ const WANT: &str = "1 1 13 4 2 2 3\n";
 const SCALE: &str = r#"
 import env
 
-fn getf(b: Bytes, i: Int) -> Float = bytes.get_f32_le(b, i * 4) ?? 0.0
+fn getf(b: Span, i: Int) -> Float = bytes.get_f32_le(b, i * 4) ?? 0.0
 
-fn setf(mut b: Bytes, i: Int, v: Float) -> Unit = bytes.put_f32_le(b, i * 4, v)
+fn setf(mut b: Buf, i: Int, v: Float) -> Unit = bytes.put_f32_le(b, i * 4, v)
 
-fn bump(mut buf: Bytes, n: Int) -> Unit = {
+fn bump(mut buf: Buf, n: Int) -> Unit = {
   for i in 0..<n { setf(buf, i, getf(buf, i) + 1.0) }
 }
 
 effect fn main() -> Unit = {
   let n = 50000
-  var buf = bytes.zeros(20 * 1024 * 1024)
+  var buf = bytes.buf(20 * 1024 * 1024)
   if (list.get(env.args(), 0) ?? "a") == "a" then bump(buf, n)
   else {
     for i in 0..<n { setf(buf, i, getf(buf, i) + 1.0) }

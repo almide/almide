@@ -50,25 +50,25 @@ fn main() -> Unit = {
 fn a_share_inside_the_frame_is_not_written_through() {
     check(
         "frame_alias_inside",
-        r#"fn snap_mid(mut out: Bytes, v: Int) -> Bytes = {
+        r#"fn snap_mid(mut out: Buf, v: Int) -> Bytes = {
   bytes.put_u8(out, 0, v)
-  let mid = out
+  let mid = bytes.copy(out)
   bytes.put_u8(out, 1, v)
-  mid
+  bytes.freeze(mid)
 }
 
-fn pair(mut out: Bytes) -> (Bytes, Int) = {
+fn pair(mut out: Buf) -> (Bytes, Int) = {
   bytes.put_u8(out, 0, 1)
-  (out, {
+  (bytes.to_bytes(out), {
     bytes.put_u8(out, 1, 2)
     5
   })
 }
 
 fn main() -> Unit = {
-  var a = bytes.zeros(2)
+  var a = bytes.buf(2)
   let m = snap_mid(a, 7)
-  var b = bytes.zeros(2)
+  var b = bytes.buf(2)
   let (first, five) = pair(b)
   println("${bytes.to_list(m)} ${bytes.to_list(a)} ${bytes.to_list(first)} ${five} ${bytes.to_list(b)}")
 }
@@ -116,7 +116,7 @@ fn main() -> Unit = {
 fn stores_behind_a_branch_or_in_a_loop_land_in_the_callers_copy() {
     check(
         "frame_uncertain_stores",
-        r#"fn mark(mut out: Bytes, n: Int) -> Unit = {
+        r#"fn mark(mut out: Buf, n: Int) -> Unit = {
   var i = 0
   while i < n {
     if i % 2 == 0 then bytes.put_u8(out, i, i + 1) else ()
@@ -125,7 +125,7 @@ fn stores_behind_a_branch_or_in_a_loop_land_in_the_callers_copy() {
   }
 }
 
-fn maybe(mut out: Bytes, go: Bool) -> Int = {
+fn maybe(mut out: Buf, go: Bool) -> Int = {
   if go then {
     bytes.put_u16_le(out, 0, 513)
     bytes.put_u8(out, 2, 7)
@@ -134,13 +134,13 @@ fn maybe(mut out: Bytes, go: Bool) -> Int = {
 }
 
 fn main() -> Unit = {
-  var a = bytes.zeros(6)
-  let b = a
+  var a = bytes.buf(6)
+  let b = bytes.copy(a)
   mark(a, 6)
-  var c = bytes.zeros(3)
-  let d = c
+  var c = bytes.buf(3)
+  let d = bytes.copy(c)
   let n = maybe(c, false)
-  let e = c
+  let e = bytes.copy(c)
   let m = maybe(c, true)
   println("${bytes.to_list(b)} ${bytes.to_list(a)} ${bytes.to_list(d)} ${n} ${bytes.to_list(e)} ${m} ${bytes.to_list(c)}")
 }
@@ -153,19 +153,19 @@ fn main() -> Unit = {
 fn a_share_inside_a_loop_of_the_frame_is_not_written_through() {
     check(
         "frame_uncertain_share",
-        r#"fn snaps(mut out: Bytes, n: Int) -> List[Bytes] = {
+        r#"fn snaps(mut out: Buf, n: Int) -> List[Bytes] = {
   var kept: List[Bytes] = []
   var i = 0
   while i < n {
     bytes.put_u8(out, i, i + 1)
-    kept = kept + [out]
+    kept = kept + [bytes.to_bytes(out)]
     i = i + 1
   }
   kept
 }
 
 fn main() -> Unit = {
-  var a = bytes.zeros(3)
+  var a = bytes.buf(3)
   let shots = snaps(a, 3)
   println("${list.map(shots, (x) => bytes.to_list(x))} ${bytes.to_list(a)}")
 }

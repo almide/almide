@@ -26,13 +26,13 @@ fn never_copies(name: &str, src: &str, buffers: u64) {
     assert!(bytes < (buffers + 1) * BUFFER, "{name}: {bytes} heap bytes for {buffers} buffers of {BUFFER} bytes: a call copied one");
 }
 
-const LEN_BESIDE: &str = r#"fn push(mut m: Bytes, at: Int, b: Bytes) -> Int = {
+const LEN_BESIDE: &str = r#"fn push(mut m: Buf, at: Int, b: Bytes) -> Int = {
   let s = at - bytes.len(b)
   bytes.copy_from(m, b, s, 0, bytes.len(b))
   s
 }
 
-fn prep(mut m: Bytes, args: List[Bytes]) -> Int = {
+fn prep(mut m: Buf, args: List[Bytes]) -> Int = {
   var at = push(m, bytes.len(m) - 64, bytes.from_string("exe"))
   for a in args {
     at = push(m, at, a)
@@ -41,7 +41,7 @@ fn prep(mut m: Bytes, args: List[Bytes]) -> Int = {
 }
 
 fn main() -> Unit = {
-  var m = bytes.zeros(1048576)
+  var m = bytes.buf(1048576)
   var s = 0
   for i in 0..<40 {
     s = s + prep(m, [bytes.from_string("ab")])
@@ -57,14 +57,14 @@ fn a_length_read_beside_the_buffer_lends_it_to_the_call() {
 
 #[test]
 fn a_length_read_after_the_buffer_sees_it_before_the_call_writes() {
-    let src = r#"fn grow(mut m: Bytes, before: Int, again: Int) -> Int = {
+    let src = r#"fn grow(mut m: Buf, before: Int, again: Int) -> Int = {
   bytes.push(m, 7)
   bytes.push(m, 8)
   before * 1000 + again * 10 + bytes.len(m)
 }
 
 fn main() -> Unit = {
-  var m = bytes.zeros(1048576)
+  var m = bytes.buf(1048576)
   var s = 0
   for i in 0..<20 {
     s = grow(m, bytes.len(m) - 1048576, bytes.len(m) % 7)
@@ -97,12 +97,12 @@ fn main() -> Unit = {
 fn a_bang_elsewhere_in_the_callee_never_copies_the_buffer() {
     let src = r#"effect fn shut(k: Int) -> Result[Unit, String] = if k > 1000 then err("x") else ok(())
 
-fn poke(mut m: Bytes, at: Int) -> Int = {
+fn poke(mut m: Buf, at: Int) -> Int = {
   bytes.put_u32_le(m, at, 7)
   at
 }
 
-effect fn answer(mut m: Bytes, nr: Int) -> Int = match nr {
+effect fn answer(mut m: Buf, nr: Int) -> Int = match nr {
   1 => poke(m, 64),
   57 => {
     shut(nr)!
@@ -112,7 +112,7 @@ effect fn answer(mut m: Bytes, nr: Int) -> Int = match nr {
 }
 
 effect fn main() -> Unit = {
-  var m = bytes.zeros(1048576)
+  var m = bytes.buf(1048576)
   var s = 0
   for i in 0..<40 {
     s = s + answer(m, 1)!

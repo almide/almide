@@ -39,14 +39,14 @@ fn appending_160k_values_completes_on_wasm() {
     }
 }
 
-const FAMILY: &str = r#"fn fill(mut p: Bytes) -> Unit = {
+const FAMILY: &str = r#"fn fill(mut p: Buf) -> Unit = {
   bytes.append_u32_be(p, 7)
   bytes.append_u32_be(p, bytes.len(bytes.from_string("hé")))
   bytes.append_bytes(p, bytes.from_string("hé"))
 }
 
 effect fn main() -> Unit = {
-  var b = bytes.zeros(0)
+  var b = bytes.buf(0)
   bytes.append_u16_le(b, -2)
   bytes.append_u16_be(b, 65535)
   bytes.append_i16_le(b, -300)
@@ -62,7 +62,7 @@ effect fn main() -> Unit = {
   bytes.append_f64_le(b, -2.25)
   bytes.append_f64_be(b, 0.0 / 0.0)
   bytes.append_u8(b, 300)
-  let snap = b
+  let snap = bytes.copy(b)
   bytes.push(b, 513)
   bytes.append_u32_be(b, 3735928559)
   bytes.append_i64_be(b, -5)
@@ -80,7 +80,7 @@ effect fn main() -> Unit = {
   println(int.to_string(bytes.len(snap)))
   println(int.to_string(bytes.len(b)))
   println(bytes.to_list(b) |> list.map((x) => int.to_string(x)) |> list.join(","))
-  var big = bytes.zeros(3)
+  var big = bytes.buf(3)
   for i in 0..<5000 { bytes.append_f64_le(big, float.from(i)) }
   println(int.to_string(bytes.len(big)))
   println(float.to_string(bytes.get_f64_le(big, 3 + 8 * 4999) ?? 0.0))

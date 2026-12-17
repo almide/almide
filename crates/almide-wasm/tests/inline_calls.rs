@@ -96,10 +96,10 @@ effect fn main() -> Unit = {
 fn a_byte_view_param_reads_the_callers_buffer() {
     check(
         "inl_byte_view",
-        r#"fn room(b: Bytes, pos: Int, w: Int) -> Bool = pos >= 0 and pos <= bytes.len(b) - w
+        r#"fn room(b: Span, pos: Int, w: Int) -> Bool = pos >= 0 and pos <= bytes.len(b) - w
 
 effect fn main() -> Unit = {
-  var b = bytes.zeros(4)
+  var b = bytes.buf(4)
   println("${room(b, 0, 4)} ${room(b, 1, 4)} ${room(b, -1, 1)}")
   bytes.push(b, 7)
   println("${room(b, 1, 4)} ${bytes.len(b)}")

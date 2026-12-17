@@ -20,22 +20,22 @@ fn check(name: &str, src: &str, expected: &str) -> Vec<String> {
 fn a_site_under_a_loop_runs_in_the_loop() {
     let sites = check(
         "inline_forms",
-        r#"fn put(mut out: Bytes, at: Int, v: Int) -> Int = {
+        r#"fn put(mut out: Buf, at: Int, v: Int) -> Int = {
   bytes.put_u16_le(out, at, v)
   at + 2
 }
 
-fn tag(mut out: Bytes, i: Int) -> String = {
+fn tag(mut out: Buf, i: Int) -> String = {
   bytes.put_u8(out, i, 65 + i)
   "t${i}"
 }
 
-fn mark(mut out: Bytes, at: Int) -> Unit = {
+fn mark(mut out: Buf, at: Int) -> Unit = {
   bytes.put_u8(out, at, 255)
 }
 
 fn main() -> Unit = {
-  var out = bytes.zeros(12)
+  var out = bytes.buf(12)
   var at = 0
   for i in 0..<4 {
     at = put(out, at, 257 * (i + 1))
@@ -46,7 +46,7 @@ fn main() -> Unit = {
     k = k + 2
   }
   var names: List[String] = []
-  var tags = bytes.zeros(3)
+  var tags = bytes.buf(3)
   for i in 0..<3 {
     let n = tag(tags, i)
     list.push(names, n)
@@ -63,7 +63,7 @@ fn main() -> Unit = {
 fn two_sites_and_two_callers_share_no_local() {
     let sites = check(
         "inline_fresh_locals",
-        r#"fn run(mut out: Bytes, at: Int, n: Int, v: Int) -> Int = {
+        r#"fn run(mut out: Buf, at: Int, n: Int, v: Int) -> Int = {
   var p = at
   for j in 0..<n {
     let w = match j % 2 {
@@ -77,7 +77,7 @@ fn two_sites_and_two_callers_share_no_local() {
 }
 
 fn twice(k: Int) -> List[Int] = {
-  var out = bytes.zeros(12)
+  var out = bytes.buf(12)
   var at = 0
   for i in 0..<k {
     at = run(out, at, 2, 10 * (i + 1))
@@ -87,7 +87,7 @@ fn twice(k: Int) -> List[Int] = {
 }
 
 fn main() -> Unit = {
-  var out = bytes.zeros(4)
+  var out = bytes.buf(4)
   var at = 0
   var i = 0
   while i < 2 {
@@ -106,16 +106,16 @@ fn main() -> Unit = {
 fn a_by_value_alias_of_the_buffer_keeps_the_bytes_of_the_call() {
     let sites = check(
         "inline_alias_arg",
-        r#"fn stamp(mut out: Bytes, src: Bytes, i: Int) -> Unit = {
+        r#"fn stamp(mut out: Buf, src: Span, i: Int) -> Unit = {
   bytes.put_u8(out, i, 9)
   bytes.put_u8(out, i + 1, src[i] + 1)
 }
 
 fn main() -> Unit = {
-  var a = bytes.from_list([1, 2, 3, 4])
-  let before = a
+  var a = bytes.thaw(bytes.from_list([1, 2, 3, 4]))
+  let before = bytes.copy(a)
   for i in 0..<3 {
-    stamp(a, a, i)
+    stamp(a, bytes.copy(a), i)
   }
   println("${bytes.to_list(a)} ${bytes.to_list(before)}")
 }
@@ -166,11 +166,11 @@ fn main() -> Unit = {
 fn a_written_out_fn_inside_a_written_out_fn() {
     let sites = check(
         "inline_nested",
-        r#"fn byte(mut out: Bytes, i: Int, v: Int) -> Unit = {
+        r#"fn byte(mut out: Buf, i: Int, v: Int) -> Unit = {
   bytes.put_u8(out, i, v)
 }
 
-fn row(mut out: Bytes, r: Int) -> Int = {
+fn row(mut out: Buf, r: Int) -> Int = {
   var c = 0
   while c < 3 {
     if c == r then break else ()
@@ -181,7 +181,7 @@ fn row(mut out: Bytes, r: Int) -> Int = {
 }
 
 fn main() -> Unit = {
-  var out = bytes.zeros(9)
+  var out = bytes.buf(9)
   var total = 0
   for r in 0..<3 {
     let c = row(out, r)
@@ -199,14 +199,14 @@ fn main() -> Unit = {
 fn mutual_recursion_is_written_out_one_level() {
     let sites = check(
         "inline_mutual",
-        r#"fn ping(mut out: Bytes, n: Int) -> Unit = {
+        r#"fn ping(mut out: Buf, n: Int) -> Unit = {
   for k in 0..<n {
     bytes.push(out, 1)
     pong(out, n - 1)
   }
 }
 
-fn pong(mut out: Bytes, n: Int) -> Unit = {
+fn pong(mut out: Buf, n: Int) -> Unit = {
   for k in 0..<n {
     bytes.push(out, 2)
     ping(out, n - 1)
@@ -214,7 +214,7 @@ fn pong(mut out: Bytes, n: Int) -> Unit = {
 }
 
 fn main() -> Unit = {
-  var out = bytes.new()
+  var out = bytes.new_buf()
   ping(out, 2)
   println("${bytes.to_list(out)}")
 }
@@ -228,39 +228,39 @@ fn main() -> Unit = {
 fn what_is_not_admitted_keeps_its_call() {
     let sites = check(
         "inline_declined",
-        r#"var store = bytes.zeros(3)
+        r#"var store = bytes.buf(3)
 
-fn guarded(mut out: Bytes, i: Int) -> Int = {
+fn guarded(mut out: Buf, i: Int) -> Int = {
   guard i < bytes.len(out) else 0 - 1
   bytes.put_u8(out, i, 7)
   i + 1
 }
 
-fn down(mut out: Bytes, i: Int) -> Unit = {
+fn down(mut out: Buf, i: Int) -> Unit = {
   if i >= 0 then {
     bytes.put_u8(out, i, i + 1)
     down(out, i - 1)
   } else ()
 }
 
-fn mark(mut out: Bytes, i: Int) -> Unit = {
+fn mark(mut out: Buf, i: Int) -> Unit = {
   bytes.put_u8(out, i, 255)
 }
 
 fn main() -> Unit = {
-  var out = bytes.zeros(4)
+  var out = bytes.buf(4)
   var last = 0
   for i in 0..<6 {
     last = guarded(out, i)
   }
-  var d = bytes.zeros(3)
+  var d = bytes.buf(3)
   for r in 0..<2 {
     down(d, 2)
   }
   for i in 0..<3 {
     mark(store, i)
   }
-  var once = bytes.zeros(2)
+  var once = bytes.buf(2)
   mark(once, 1)
   println("${last} ${bytes.to_list(out)} ${bytes.to_list(d)} ${bytes.to_list(store)} ${bytes.to_list(once)}")
 }
@@ -279,7 +279,7 @@ fn grow(mut ys: List[Int]) -> List[Int] = {
   ys
 }
 
-fn put(mut out: Bytes, at: Int, v: Int) -> Int = {
+fn put(mut out: Buf, at: Int, v: Int) -> Int = {
   bytes.put_u8(out, at, v)
   at + 1
 }
@@ -287,7 +287,7 @@ fn put(mut out: Bytes, at: Int, v: Int) -> Int = {
 fn main() -> Unit = {
   var ys = [1, 2, 3]
   var zs = [9]
-  var out = bytes.zeros(4)
+  var out = bytes.buf(4)
   var total = 0
   for i in 0..<4 {
     ys = keep(grow(ys))

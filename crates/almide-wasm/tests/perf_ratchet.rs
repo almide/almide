@@ -154,7 +154,7 @@ fn short_copy_kernel(len: usize, rounds: usize) -> String {
     format!(
         r#"fn main() -> Unit = {{
   let src = bytes.zeros(64)
-  var dst = bytes.zeros(64)
+  var dst = bytes.buf(64)
   var r = 0
   while r < {rounds} {{
     bytes.copy_from(dst, src, 8, 4, {len})
