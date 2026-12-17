@@ -263,7 +263,7 @@ impl Checker {
             | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
             | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
             | Ty::Float32 | Ty::Float64
-            | Ty::Unit | Ty::Bytes | Ty::Matrix | Ty::RawPtr => true,
+            | Ty::Unit | Ty::Bytes | Ty::Buf | Ty::Matrix | Ty::RawPtr => true,
             Ty::TypeVar(_) => super::types::is_inference_var(&named).is_none(),
             Ty::Variant { .. }
             | Ty::Named(..)

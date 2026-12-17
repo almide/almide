@@ -216,6 +216,7 @@ mod tests {
             protocol_bounds: Default::default(),
             protocol_bound_args: Default::default(),
             mut_params: vec![],
+            own_params: vec![],
         }
     }
 

@@ -462,6 +462,10 @@ pub struct Param {
     /// Caller must pass a `var` binding (not `let` or temporary).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_mut: bool,
+    /// `own` parameter modifier: the caller hands the value over and may not
+    /// use its name again (#5509 stage 1). Only a `Buf` may be passed this way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_own: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

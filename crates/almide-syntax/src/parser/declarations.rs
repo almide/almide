@@ -825,6 +825,7 @@ impl Parser {
             default: None,
             attrs: Vec::new(),
             is_mut,
+            is_own: false,
         });
         self.advance();
         if self.check(TokenType::Comma) {
@@ -842,6 +843,14 @@ impl Parser {
         if is_mut {
             self.advance();
         }
+        // `own` is a keyword only here, before a parameter name and its colon,
+        // so a variable or function named `own` keeps working.
+        let is_own = !is_mut
+            && self.check_ident("own")
+            && self.peek_at(2).is_some_and(|t| t.token_type == TokenType::Colon);
+        if is_own {
+            self.advance();
+        }
         let name = self.expect_any_param_name()?;
         self.expect(TokenType::Colon)?;
         let ty = self.parse_type_expr()?;
@@ -849,7 +858,7 @@ impl Parser {
             self.advance();
             *has_default = true;
             let default = Some(Box::new(self.parse_expr()?));
-            return Ok(Param { name, ty, default, attrs, is_mut });
+            return Ok(Param { name, ty, default, attrs, is_mut, is_own });
         }
         if *has_default {
             return Err(format!(
@@ -857,6 +866,6 @@ impl Parser {
                 name
             ));
         }
-        Ok(Param { name, ty, default: None, attrs, is_mut })
+        Ok(Param { name, ty, default: None, attrs, is_mut, is_own })
     }
 }

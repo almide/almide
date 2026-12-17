@@ -16,6 +16,7 @@ mod auto_try;
 mod declared_repr;
 mod secret_eq;
 mod effect_slot_sweep;
+mod buf_erase;
 mod ir_signatures;
 pub mod place_guard;
 pub use ir_signatures::{entry_fn_ir_signatures, stdlib_fn_ir_signatures};
@@ -287,6 +288,7 @@ fn lower_program_with_prefix(prog: &ast::Program, env: &TypeEnv, type_map: &Type
     let mut program = build_ir_program(ctx, functions, top_lets, type_decls, env);
     finalize_ir_program(&mut program, env, &annotated_result_vars);
     normalize_effect_fn_types(&mut program);
+    buf_erase::erase_program(&mut program);
 
     program
 }

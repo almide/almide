@@ -127,7 +127,8 @@ fn covering_rows(ty: &Ty) -> Result<&'static [&'static str], &'static str> {
         Ty::Bool => Ok(&["bool"]),
         Ty::Unit => Ok(&["unit"]),
         Ty::String => Ok(&["string"]),
-        Ty::Bytes => Ok(&["bytes", "mut_bytes", "two", "ret_bytes"]),
+        Ty::Bytes => Ok(&["bytes", "two", "ret_bytes"]),
+        Ty::Buf => Ok(&["mut_bytes"]),
         Ty::Matrix => Ok(&["matrix", "ret_matrix"]),
         Ty::Applied(id, _) => match id {
             TypeConstructorId::List => Ok(&["list", "list_str", "mut_list"]),
@@ -162,7 +163,7 @@ fn every_ty_variant() -> Vec<(Ty, &'static str)> {
         (Ty::Int, "Int"), (Ty::Int8, "Int8"), (Ty::Int16, "Int16"), (Ty::Int32, "Int32"), (Ty::Int64, "Int64"),
         (Ty::UInt8, "UInt8"), (Ty::UInt16, "UInt16"), (Ty::UInt32, "UInt32"), (Ty::UInt64, "UInt64"),
         (Ty::Float, "Float"), (Ty::Float32, "Float32"), (Ty::Float64, "Float64"),
-        (Ty::Bool, "Bool"), (Ty::Unit, "Unit"), (Ty::String, "String"), (Ty::Bytes, "Bytes"),
+        (Ty::Bool, "Bool"), (Ty::Unit, "Unit"), (Ty::String, "String"), (Ty::Bytes, "Bytes"), (Ty::Buf, "Buf"),
         (Ty::Matrix, "Matrix"), (Ty::RawPtr, "Handle"),
         (Ty::Applied(TypeConstructorId::List, vec![Ty::Int].into()), "List[Int]"),
         (Ty::Applied(TypeConstructorId::Map, vec![Ty::String, Ty::Int].into()), "Map[String, Int]"),

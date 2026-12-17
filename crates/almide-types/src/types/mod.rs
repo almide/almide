@@ -66,6 +66,10 @@ pub enum Ty {
     Bool,
     Unit,
     Bytes,
+    /// A byte buffer with exactly one owner (#5509 stage 1). The checker
+    /// keeps it apart from `Bytes`; lowering turns it into `Bytes`, so no
+    /// backend ever sees it.
+    Buf,
     Matrix,
     /// The opaque foreign token `Handle` (ADR-0031 D1): `*mut u8` on native,
     /// an address scalar on wasm. Only passed back to an `@extern` fn; no
@@ -177,12 +181,15 @@ pub struct FnSig {
     pub protocol_bound_args: std::collections::HashMap<(Sym, Sym), Vec<Ty>>,
     /// Which parameters are `mut` (in-place mutation). Indices into `params`.
     pub mut_params: Vec<usize>,
+    /// Which parameters are `own` (the caller hands the value over, #5509
+    /// stage 1). Indices into `params`.
+    pub own_params: Vec<usize>,
 }
 
 #[macro_export]
 macro_rules! fn_sig {
     (params: $params:expr, ret: $ret:expr, is_effect: $eff:expr) => {
-        FnSig { params: $params, ret: $ret, is_effect: $eff, generics: vec![], structural_bounds: std::collections::HashMap::new(), protocol_bounds: std::collections::HashMap::new(), protocol_bound_args: std::collections::HashMap::new(), mut_params: vec![] }
+        FnSig { params: $params, ret: $ret, is_effect: $eff, generics: vec![], structural_bounds: std::collections::HashMap::new(), protocol_bounds: std::collections::HashMap::new(), protocol_bound_args: std::collections::HashMap::new(), mut_params: vec![], own_params: vec![] }
     };
 }
 
@@ -395,6 +402,8 @@ impl Ty {
             Ty::Applied(TypeConstructorId::Option, _) => "option",
             Ty::String => "string",
             Ty::Bytes => "bytes",
+            // A `Buf` method is a `bytes` fn: `b.put_u8(0, 1)` is `bytes.put_u8(b, 0, 1)`.
+            Ty::Buf => "bytes",
             Ty::Int => "int",
             Ty::Float => "float",
             Ty::Int8 => "int8",
@@ -446,6 +455,7 @@ impl Ty {
             Ty::Bool => "Bool",
             Ty::Unit => "Unit",
             Ty::Bytes => "Bytes",
+            Ty::Buf => "Buf",
             Ty::Matrix => "Matrix",
             Ty::RawPtr => "Handle",
             Ty::Never => "Never",
@@ -598,7 +608,7 @@ impl Ty {
     /// occurs_in, contains_typevar, collect_typevars, etc.
     pub fn children(&self) -> Vec<&Ty> {
         match self {
-            Ty::Int | Ty::Float | Ty::String | Ty::Bool | Ty::Unit | Ty::Bytes | Ty::Matrix | Ty::RawPtr
+            Ty::Int | Ty::Float | Ty::String | Ty::Bool | Ty::Unit | Ty::Bytes | Ty::Buf | Ty::Matrix | Ty::RawPtr
             | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
             | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
             | Ty::Float32 | Ty::Float64
@@ -645,7 +655,7 @@ impl Ty {
         F: Fn(&Ty) -> Ty,
     {
         match self {
-            Ty::Int | Ty::Float | Ty::String | Ty::Bool | Ty::Unit | Ty::Bytes | Ty::Matrix | Ty::RawPtr
+            Ty::Int | Ty::Float | Ty::String | Ty::Bool | Ty::Unit | Ty::Bytes | Ty::Buf | Ty::Matrix | Ty::RawPtr
             | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64 | Ty::Float32 | Ty::Float64
             | Ty::TypeVar(_) | Ty::Never | Ty::Unknown | Ty::ConstValue { .. } => self.clone(),
             Ty::ConstParam { name, ty } => Ty::ConstParam { name: *name, ty: Box::new(f(ty)) },
@@ -694,7 +704,7 @@ impl Ty {
         F: FnMut(&Ty) -> Ty,
     {
         match self {
-            Ty::Int | Ty::Float | Ty::String | Ty::Bool | Ty::Unit | Ty::Bytes | Ty::Matrix | Ty::RawPtr
+            Ty::Int | Ty::Float | Ty::String | Ty::Bool | Ty::Unit | Ty::Bytes | Ty::Buf | Ty::Matrix | Ty::RawPtr
             | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64 | Ty::Float32 | Ty::Float64
             | Ty::TypeVar(_) | Ty::Never | Ty::Unknown | Ty::ConstValue { .. } => self.clone(),
             Ty::ConstParam { name, ty } => Ty::ConstParam { name: *name, ty: Box::new(f(ty)) },
@@ -773,6 +783,7 @@ impl Ty {
             Ty::Bool => Some("Bool"),
             Ty::Unit => Some("Unit"),
             Ty::Bytes => Some("Bytes"),
+            Ty::Buf => Some("Buf"),
             Ty::Matrix => Some("Matrix"),
             Ty::RawPtr => Some("Handle"),
             Ty::Applied(id, _) => Some(match id {
