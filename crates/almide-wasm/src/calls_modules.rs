@@ -395,6 +395,12 @@ impl Emitter<'_> {
                 {
                     return Ok(out);
                 }
+                // The conversions that copy (#5509) copy inside the bytes
+                // module, so the copy is listed here, at the call that asks
+                // for it, not in the module's body.
+                if module.as_str() == "bytes" && matches!(func.as_str(), "thaw" | "copy" | "to_bytes") {
+                    crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::BlockCopy);
+                }
                 self.lower_linked_call(module.as_str(), func.as_str(), args, tail)
             }
             _ => unreachable!("module dispatch"),
