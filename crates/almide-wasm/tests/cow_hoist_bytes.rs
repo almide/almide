@@ -445,9 +445,12 @@ fn module_level_judges(src: &str) -> usize {
         if let wasmparser::Payload::CodeSectionEntry(body) = part.expect("the module parses") {
             let ops: Vec<Op<'_>> =
                 body.get_operators_reader().expect("the body reads").into_iter().map(|op| op.expect("an operator")).collect();
+            // A judge calls `$cow` and stores the result back. The call sits
+            // behind an inline shared-block test, so it reads the buffer from
+            // the scratch local the test read, not from the global.
             n += ops
-                .windows(5)
-                .filter(|w| matches!(w, [Op::GlobalGet { .. }, Op::Call { .. }, Op::LocalSet { .. }, Op::LocalGet { .. }, Op::GlobalSet { .. }]))
+                .windows(4)
+                .filter(|w| matches!(w, [Op::LocalGet { .. }, Op::Call { .. }, Op::LocalTee { .. }, Op::GlobalSet { .. }]))
                 .count();
         }
     }
