@@ -908,6 +908,22 @@ notes = [
   "2026-12-15, 0.72.0 (#5357): a `match` with a missing arm is E010 whatever the types beside it are. `match (g, b) { (_, true) => 1 }` passed `check` when `g` was a function, a `Map`, a `Set`, `Bytes`, a `Matrix`, a sized number or of a parameter type, as did `match n { 1 => 1 }` on an `Int8`; native did not build it and wasm trapped. Add the missing arm. An arm after a catch-all on such a type is E014",
 ]
 
+[[epoch]]
+n = 20
+since = "0.73.0"
+name = "bytes-buf-span"
+summary = "Bytes is a value that is never written in place; a Buf is a buffer with one owner, written in place with no check and no copy; a Span is a lent read-only view of either (#5509). The writers take `mut b: Buf`, and the checker keeps each Buf with one owner (E132-E137), so whether a write copies no longer depends on the rest of the program. `almide fix` rewrites a program written for in-place Bytes. Measured on this repository: 103 programs under spec/, tests/, research/ and proofs/ changed; 16 of them in part by hand, where a record's Bytes field was written in place, a closure wrote a captured buffer, or a fixture is meant to fail with E032."
+breaks = [
+  "a writer (`bytes.put_*`, `append_*`, `push`, `pop`, `fill`, `clear`, `copy_from`, `copy_within`, `b[i] = v`) takes a `Buf`: given `Bytes` it is E136. `almide fix` makes the written variable a Buf (`bytes.zeros(n)` → `bytes.buf(n)`, `bytes.new()` → `bytes.new_buf()`, otherwise `bytes.thaw(..)`) and a written `mut b: Bytes` parameter `mut b: Buf`",
+  "a `Buf` named where its block would get a second name is E132: in a literal, a string, a closure, a generic argument, or a parameter lent to the function handed over. `almide fix` passes `bytes.to_bytes(b)`, the copy a write used to make of shared Bytes",
+  "a `Buf` used after it was handed over (`let c = b`, an `own` parameter, the result) is E133. `almide fix` hands over `bytes.copy(b)`",
+  "a `Buf` or `Span` inside another type (a list, record, option, tuple, function type) is E134, and so is a `Span` returned or held by a module-level var",
+  "one `Buf` passed directly to a `mut` or `own` parameter and to another parameter of the same call is E135. `almide fix` passes `bytes.copy(b)` for the pass that only reads",
+  "a `Buf` passed where `Bytes` is kept (a `Bytes` parameter of a user function, a stdlib function whose result holds bytes, a result declared `Bytes`) is E137. `almide fix` turns a read-only `Bytes` parameter of the same module into `Span`, returns `bytes.freeze(b)`, and passes `bytes.to_bytes(b)` elsewhere",
+  "a record's `Bytes` field is not written in place: thaw it into a local `Buf`, write, and assign `bytes.freeze(..)` back",
+  "the arguments of a call are finished before a `mut` lend: in `f(mut b, g(b))` a stdlib `g` that builds a value from `b` runs before `b` is lent, as a user function already did (#5512)",
+]
+
 # DEPRECATIONS — spellings accepted for a window, with the epoch that removes them
 # =============================================================
 
