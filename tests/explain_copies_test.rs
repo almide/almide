@@ -1,0 +1,48 @@
+use std::process::Command;
+
+const SRC: &str = r#"fn bump(mut b: Bytes, i: Int) -> Unit = bytes.put_u8(b, i, (bytes.get_u8(b, i) ?? 0) + 1)
+
+effect fn main() -> Unit = {
+  var b = bytes.zeros(64)
+  for i in 0..<8 {
+    bump(b, i)
+  }
+  let head = bytes.slice(b, 0, 4)
+  let both = [1, 2] + [3]
+  println("${bytes.len(head)} ${list.len(both)}")
+}
+"#;
+
+fn build(flag: &str) -> (bool, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"ec\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("manifest");
+    std::fs::create_dir_all(dir.path().join("src")).expect("src");
+    let entry = dir.path().join("src/main.almd");
+    std::fs::write(&entry, SRC).expect("main");
+    let out = dir.path().join("ec.wasm");
+    let o = Command::new(env!("CARGO_BIN_EXE_almide"))
+        .current_dir(dir.path())
+        .args(["build", "src/main.almd", "--target", "wasm", flag, "-o", out.to_str().unwrap()])
+        .output()
+        .expect("spawn almide build");
+    (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
+}
+
+#[test]
+fn the_places_that_always_copy_are_listed_with_their_line() {
+    let (ok, stderr) = build("--explain-copies");
+    assert!(ok, "{stderr}");
+    assert!(stderr.contains("copies: 2 places always copy a whole block"), "{stderr}");
+    assert!(stderr.contains("src/main.almd:8:14  in main: copies the range into a new block"), "{stderr}");
+    assert!(stderr.contains("src/main.almd:9:21  in main: builds a new block from both sides"), "{stderr}");
+}
+
+#[test]
+fn every_place_is_listed_on_request_and_none_without_the_flag() {
+    let (ok, all) = build("--explain-copies=all");
+    assert!(ok, "{all}");
+    assert!(all.contains("a whole block only if it is shared"), "{all}");
+    let (ok, plain) = build("--release");
+    assert!(ok, "{plain}");
+    assert!(!plain.contains("copies:"), "{plain}");
+}
