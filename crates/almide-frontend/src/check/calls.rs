@@ -626,7 +626,15 @@ impl Checker {
             }
             let site = ArgSite { fn_name: name, param_name: pname };
             let lent = Ty::Bytes;
-            let aty = if self.lends_buf_for_reading(name, sig, i, pty, aty) { &lent } else { aty };
+            let aty = if self.lends_buf_for_reading(name, sig, i, pty, aty) {
+                &lent
+            } else if let Some(wants_buf) = self.crosses_buf_line(pty, aty) {
+                let at = self.arg_spans.get(i).copied().flatten();
+                self.buf_crossings.push((at, wants_buf));
+                pty
+            } else {
+                aty
+            };
             let fired = self.unify_call_arg(site, pty, aty, &sig.structural_bounds, &apart, bindings);
             if !fired { self.current_span = saved_span; }
             e005_fired.push(fired);
@@ -807,7 +815,7 @@ impl Checker {
                 None => match arg_tys.get(i) { Some(t) => t.clone(), None => continue },
             };
             let expected = if bindings.is_empty() { pty.clone() } else { crate::types::substitute(pty, bindings) };
-            if self.lends_buf_for_reading(name, sig, i, pty, &aty) {
+            if self.lends_buf_for_reading(name, sig, i, pty, &aty) || self.crosses_buf_line(pty, &aty).is_some() {
                 continue;
             }
             if expected != Ty::Unknown {
@@ -1255,6 +1263,21 @@ fn argv_reader_hint(name: &str) -> Option<String> {
 }
 
 impl Checker {
+    /// A `Bytes` passed where a `Buf` is written (`Some(true)`), or a `Buf`
+    /// passed where a `Bytes` is kept (`Some(false)`). The call is taken as
+    /// typed and the crossing is reported once types are solved, with the
+    /// rewrite that keeps the program's meaning (`check_buf_ownership`).
+    fn crosses_buf_line(&self, pty: &Ty, aty: &Ty) -> Option<bool> {
+        if self.in_byte_owner_module() {
+            return None;
+        }
+        match (pty, resolve_ty(aty, &self.uf)) {
+            (Ty::Buf, Ty::Bytes) => Some(true),
+            (Ty::Bytes, Ty::Buf) => Some(false),
+            _ => None,
+        }
+    }
+
     /// A `Buf` may be lent to a `Bytes` parameter of a stdlib fn for reading
     /// (#5509): the fn neither writes it (`mut`), takes it (`own`), nor can
     /// hand any of its bytes back, because no byte type is in its result. So

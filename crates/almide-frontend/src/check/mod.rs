@@ -137,6 +137,10 @@ pub struct Checker {
     /// handed over (`own`). A name not in the map was lent for reading. Read
     /// by the `Buf` ownership check once types are solved.
     pub(crate) arg_modes: std::collections::HashMap<ast::ExprId, buf_owner::ArgMode>,
+    /// Call arguments on the wrong side of the `Bytes` / `Buf` line: where,
+    /// and whether the parameter wanted a `Buf`. Each is reported by the
+    /// `Buf` ownership check.
+    pub(crate) buf_crossings: Vec<(Option<crate::ast::Span>, bool)>,
     /// Argument spans for the current call. Set before `check_named_call_*`
     /// so E005 can point at the exact argument expression.
     pub(crate) arg_spans: Vec<Option<crate::ast::Span>>,
@@ -646,6 +650,7 @@ impl Checker {
             last_mut_params: Vec::new(),
             last_own_params: Vec::new(),
             arg_modes: std::collections::HashMap::new(),
+            buf_crossings: Vec::new(),
             arg_spans: Vec::new(),
             shadowed_receiver: None,
             named_arg_meta: None,
