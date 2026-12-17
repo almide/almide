@@ -3,10 +3,14 @@ use std::process::Command;
 const FNS: &str = "fn f(n: Int) -> Result[Int, String] = if n > 2 then err(\"big\") else ok(n)\nfn o(n: Int) -> Option[Int] = if n > 2 then none else some(n)\nfn rr(n: Int) -> Result[Result[Int, String], String] = if n > 2 then err(\"big\") else ok(f(n))\n";
 
 fn prints(source: &str, expected: &str) {
+    prints_on(&["rust", "wasm"], source, expected);
+}
+
+fn prints_on(targets: &[&str], source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("program.almd");
     std::fs::write(&file, format!("{FNS}{source}")).expect("write");
-    for target in ["rust", "wasm"] {
+    for &target in targets {
         let out = Command::new(env!("CARGO_BIN_EXE_almide"))
             .args(["run", "--target", target])
             .args((target == "wasm").then_some("--allow-incomplete-verification"))
@@ -278,4 +282,44 @@ fn a_callback_no_closure_of_the_program_fits_still_builds() {
         "fn h(xs: List[String], g: (String, String) -> String) -> String = list.fold(xs, \"\", g)\neffect fn main() -> Unit = println(\"a\")\n",
         "a",
     );
+}
+
+#[test]
+fn a_fold_that_starts_from_a_failing_closure_takes_its_callback_as_written() {
+    prints_on(
+        &["wasm"],
+        "fn keep(xs: List[Int]) -> (Int) -> Result[Int, String] = list.fold(xs, (x: Int) => f(x)! + 1, (g: (Int) -> Result[Int, String], x: Int) => g)\nfn pipe(xs: List[Int]) -> (Int) -> Result[Int, String] = xs |> list.fold((x: Int) => f(x)! + 1, (g: (Int) -> Result[Int, String], x: Int) => g)\nfn method(xs: List[Int]) -> (Int) -> Result[Int, String] = xs.fold((x: Int) => f(x)! + 1, (g: (Int) -> Result[Int, String], x: Int) => g)\neffect fn main() -> Unit = println(\"${[keep([1])(2), pipe([1])(3), method([1])(1)]}\")\n",
+        "[ok(3), err(\"big\"), ok(2)]",
+    );
+}
+
+#[test]
+fn a_callback_kept_as_the_start_of_a_fold_is_not_passed_on() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("program.almd");
+    let source = "fn h(xs: List[Int], g: (Int) -> Int) -> Int = list.fold(xs, g, (a: (Int) -> Int, x: Int) => a)(1)\nfn t() -> Result[Int, String] = h([1], (x: Int) => f(x)!)\neffect fn main() -> Unit = println(\"${[t()]}\")\n";
+    std::fs::write(&file, format!("{FNS}{source}")).expect("write");
+    let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg("check").arg(&file).output().expect("run almide");
+    assert!(!out.status.success(), "{source}");
+    let said = [out.stdout, out.stderr].concat();
+    assert!(String::from_utf8_lossy(&said).contains("E005"), "{}", String::from_utf8_lossy(&said));
+}
+
+#[test]
+fn a_computed_callee_fails_before_its_arguments() {
+    let fails = "fn no() -> Result[Int, String] = err(\"callee\")\nfn no1() -> Result[(List[Int]) -> Int, String] = err(\"callee\")\nfn no2() -> Result[(List[Int], Int) -> Int, String] = err(\"callee\")\nfn xs() -> Result[List[Int], String] = err(\"argument\")\nfn n() -> Result[Int, String] = err(\"argument\")\n";
+    for call in [
+        "(no1()!)(xs()!)",
+        "(no2()!)(xs()!, 1)",
+        "(no2()!)([1], n()!)",
+        "(no1()!)((1, xs()!).1)",
+        "(no1()!)([n()!])",
+        "(match no()! { _ => ((x: Int, y: Int) => x) })(1, n()!)",
+        "(match no()! { _ => ((x: Map[String, Int], y: Int) => y) })([\"a\": n()!], (1, n()!).1)",
+    ] {
+        prints(
+            &format!("{fails}fn t() -> Result[Int, String] = ok({call})\neffect fn main() -> Unit = println(\"${{[t()]}}\")\n"),
+            "[err(\"callee\")]",
+        );
+    }
 }

@@ -29,6 +29,7 @@ def Ty.open : Ty → Bool
   | .tv _ => true
   | .opt t | .res t | .list t => t.open
   | .pair a b | .data _ a b | .fn a b | .dict a b => a.open || b.open
+  | .fn2 a b c => a.open || b.open || c.open
   | _ => false
 
 def Ty.text (N : Names) : Ty → String
@@ -42,6 +43,7 @@ def Ty.text (N : Names) : Ty → String
   | .list t => s!"List[{t.text N}]"
   | .data k a b => N.data k ++ bracketed ([a.text N, b.text N].take (N.vars k))
   | .fn a b => s!"({a.text N}) -> {b.text N}"
+  | .fn2 a b c => s!"({a.text N}, {b.text N}) -> {c.text N}"
   | .dict k v => s!"Map[{k.text N}, {v.text N}]"
   | .tv i => varName i
 
@@ -226,6 +228,17 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
       | some (.fn _ b) => some b
       | _ => none
     s!"((x{Γ.length}: {a.text N}) => {body.text N (some a :: Γ) inner})"
+  | .lam2 a b body =>
+    let inner := match want with
+      | some (.fn2 _ _ c) => some c
+      | _ => none
+    s!"((x{Γ.length}: {a.text N}, x{Γ.length + 1}: {b.text N}) => {body.text N (some b :: some a :: Γ) inner})"
+  | .app2 f x y =>
+    match f with
+    | .var i => s!"{nameOf Γ i}({x.text N Γ none}, {y.text N Γ none})"
+    | _ => s!"({f.text N Γ none})({x.text N Γ none}, {y.text N Γ none})"
+  | .fold xs z f | .tryFold xs z f =>
+    s!"list.fold({xs.text N Γ none}, {z.text N Γ none}, {f.text N Γ none})"
   | .scope lift body =>
     let inner := match lift, want with
       | false, t => t
@@ -266,7 +279,7 @@ partial def showText (N : Names) (t : Ty) (k : Nat) (e : String) : String :=
   | .data j a b =>
     let shows := ([a, b].take (N.vars j)).map fun t => s!", (v{k}: {t.text N}) => {showText N t (k + 1) s!"v{k}"}"
     s!"{N.pre}d{j}({e}{String.join shows})"
-  | .fn _ _ => "\"fn\""
+  | .fn _ _ | .fn2 _ _ _ => "\"fn\""
   | .dict a b =>
     let one := s!"{showText N a (k + 1) s!"v{k}.0"} + \": \" + {showText N b (k + 1) s!"v{k}.1"}"
     s!"(\"<\" + list.join(list.map(map.to_list({e}), (v{k}: ({a.text N}, {b.text N})) => {one}), \", \") + \">\")"

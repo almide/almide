@@ -552,6 +552,7 @@ impl Lower<'_> {
             IrExprKind::ForIn { iterable, .. } if !matches!(iterable.ty, Ty::Applied(TypeConstructorId::List, _)) => vec![iterable.as_mut()],
             IrExprKind::MapLiteral { entries } => entries.iter_mut().flat_map(|(k, v)| [k, v]).collect(),
             IrExprKind::Record { fields, .. } => fields.iter_mut().map(|(_, f)| f).collect(),
+            IrExprKind::Lambda { body, .. } => vec![body.as_mut()],
             IrExprKind::List { elements } | IrExprKind::Tuple { elements } => elements.iter_mut().collect(),
             IrExprKind::BinOp { op: BinOp::ConcatStr | BinOp::ConcatList, left, right } => {
                 vec![left.as_mut(), right.as_mut()]

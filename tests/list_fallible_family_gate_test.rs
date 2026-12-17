@@ -103,6 +103,19 @@ fn every_fallible_cell_has_its_carrier_and_no_carrier_is_orphaned() {
 }
 
 #[test]
+fn every_fallible_cell_declares_where_its_callback_goes() {
+    for &(m, h) in FALLIBLE_HOFS {
+        assert!(
+            almide_frontend::bundled_sigs::callback_position(m, h).is_some_and(|at| at > 0),
+            "{m}.{h}: its declaration names no callback after the container, so a failing callback is never seen"
+        );
+    }
+    for (m, h) in [("fs", "fold_lines"), ("fs", "for_each_line")] {
+        assert!(almide_frontend::bundled_sigs::callback_position(m, h).is_some(), "{m}.{h}");
+    }
+}
+
+#[test]
 fn the_public_try_family_is_empty() {
     for &module in MODULES {
         for (name, _) in decls(module) {
