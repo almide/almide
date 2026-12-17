@@ -37,6 +37,7 @@ impl Checker {
         self.check_pure_attrs(program);
         self.record_outside_guarantee(program);
         self.check_lent_region_escapes(program);
+        self.check_buf_ownership(program);
     }
 
     /// Type-check a module's declarations. Populates type_map for all expressions.

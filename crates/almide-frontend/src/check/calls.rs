@@ -442,6 +442,7 @@ impl Checker {
         let call_span = self.current_span;
 
         self.last_mut_params = self.mut_arg_positions(&sig);
+        self.last_own_params = sig.own_params.clone();
 
         self.check_effect_isolation(name, &sig);
         if sig.is_effect && !sig.ret.is_result() && let Some(s) = self.current_span {
@@ -909,6 +910,7 @@ impl Checker {
     }
     fn check_unresolved_named_call(&mut self, name: &str, arg_tys: &[Ty]) -> Ty {
         self.last_mut_params = vec![];
+        self.last_own_params = vec![];
         if let Some(ty) = self.try_unresolved_call_ctor_or_var(name, arg_tys) {
             return ty;
         }

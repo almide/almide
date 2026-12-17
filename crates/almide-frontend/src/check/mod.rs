@@ -1,6 +1,7 @@
 mod types;
 mod fallible_user_hof;
 mod lent_region_escape;
+mod buf_owner;
 mod toplet_order;
 mod infer;
 pub(crate) mod calls;
@@ -130,6 +131,12 @@ pub struct Checker {
     /// Set by `check_named_call_with_type_args`, consumed by callers
     /// that have access to argument expressions for mutability validation.
     pub(crate) last_mut_params: Vec<usize>,
+    /// `own` parameter indices from the same signature (#5509).
+    pub(crate) last_own_params: Vec<usize>,
+    /// How each plain-name argument was passed: lent for writing (`mut`) or
+    /// handed over (`own`). A name not in the map was lent for reading. Read
+    /// by the `Buf` ownership check once types are solved.
+    pub(crate) arg_modes: std::collections::HashMap<ast::ExprId, buf_owner::ArgMode>,
     /// Argument spans for the current call. Set before `check_named_call_*`
     /// so E005 can point at the exact argument expression.
     pub(crate) arg_spans: Vec<Option<crate::ast::Span>>,
@@ -637,6 +644,8 @@ impl Checker {
             call_span_hint: None,
             member_call_type_args: None,
             last_mut_params: Vec::new(),
+            last_own_params: Vec::new(),
+            arg_modes: std::collections::HashMap::new(),
             arg_spans: Vec::new(),
             shadowed_receiver: None,
             named_arg_meta: None,

@@ -32,6 +32,8 @@ impl Checker {
 
     pub(crate) fn validate_mut_args(&mut self, fn_name: &str, arg_exprs: &[&ast::Expr]) {
         let mut_params = std::mem::take(&mut self.last_mut_params);
+        let own_params = std::mem::take(&mut self.last_own_params);
+        self.note_arg_modes(arg_exprs, &mut_params, &own_params);
         let mut places: Vec<(Vec<String>, &ast::Expr)> = Vec::new();
         for &idx in &mut_params {
             if idx >= arg_exprs.len() { continue; }
