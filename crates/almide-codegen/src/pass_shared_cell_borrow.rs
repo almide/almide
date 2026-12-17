@@ -72,11 +72,25 @@ fn hoist_match_subjects(
     };
     let subj_ty = subject.ty.clone();
     let v = vt.alloc(sym("__scb_subj"), subj_ty.clone(), Mutability::Let, span);
+    let (value, lent) = match subject.kind {
+        IrExprKind::Borrow { expr, as_str, mutable: false } => {
+            let owned = match &expr.kind {
+                IrExprKind::Var { .. } => *expr,
+                _ => IrExpr { ty: expr.ty.clone(), span: expr.span, def_id: None, kind: IrExprKind::Clone { expr } },
+            };
+            (owned, Some(as_str))
+        }
+        kind => (IrExpr { kind, ty: subj_ty.clone(), span: subject.span, def_id: subject.def_id }, None),
+    };
     let bind = IrStmt {
-        kind: IrStmtKind::Bind { var: v, mutability: Mutability::Let, ty: subj_ty.clone(), value: *subject },
+        kind: IrStmtKind::Bind { var: v, mutability: Mutability::Let, ty: subj_ty.clone(), value },
         span,
     };
-    let subj_var = IrExpr { kind: IrExprKind::Var { id: v }, ty: subj_ty, span, def_id: None };
+    let subj_var = IrExpr { kind: IrExprKind::Var { id: v }, ty: subj_ty.clone(), span, def_id: None };
+    let subj_var = match lent {
+        Some(as_str) => IrExpr { kind: IrExprKind::Borrow { expr: Box::new(subj_var), as_str, mutable: false }, ty: subj_ty, span, def_id: None },
+        None => subj_var,
+    };
     let hoisted = IrExpr {
         kind: IrExprKind::Match { subject: Box::new(subj_var), arms },
         ty: ty.clone(),

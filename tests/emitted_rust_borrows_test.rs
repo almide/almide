@@ -21,18 +21,59 @@ effect fn main() -> Unit = {
 }
 "#;
 
-#[test]
-fn the_emitted_rust_builds_and_moves_nothing_it_still_lends() {
+const LENT: &str = r#"
+type P = { a: Int, b: Int }
+type R = { a: String }
+type T[A] = | N | L(A) | C(A, T[A])
+type U[A] = | W(T[A])
+fn captured() -> List[Bool] = {
+  var x: Option[P] = list.get([P { a: 0, b: 1 }], 1)
+  list.map([3], (y: Int) => match x { some(P { a: _, b: z }) => z > 0, _ => true })
+}
+fn shared() -> Int = {
+  var x: Result[List[R], String] = ok([R { a: "" }])
+  let n = (match x { _ => 2 })
+  x = ((y: Int) => x)(1)
+  n
+}
+fn unboxed(v: T[T[Int]]) -> (Int, U[Int]) = match v { L(C(x, y)) => (x, W(y)), _ => (7, W(N)) }
+fn folded[A](v: T[A], z: A) -> A = match v { C(x, rest) => list.fold([1, 2], folded(rest, z), (a, y) => if y == 1 then a else x), _ => z }
+fn mapped[A](v: T[A], z: A) -> List[A] = match v { C(x, rest) => list.map([1, 2], (y) => x), _ => [z] }
+fn looked(v: List[T[Int]]) -> Int = match v { [C(_, y)] => (match y { C(0, N) => 1, C(_, C(_, _)) => 3, _ => 2 }), _ => 0 }
+fn reread(v: T[T[Int]]) -> Int = match v { C(C(_, y), _) => (match y { C(0, N) => 1, _ => if y == N then 5 else 2 }), _ => 0 }
+effect fn main() -> Unit = {
+  let one = match unboxed(L(C(1, N))) { (n, W(N)) => n, _ => 0 }
+  println("${captured()} ${shared()} ${one} ${folded(C((1, 2), N), (3, 4))} ${mapped(C((1, 2), N), (3, 4))}")
+  println("${looked([C(1, C(0, N))])} ${looked([C(1, C(0, C(1, N)))])} ${reread(C(C(1, C(0, N)), N))} ${reread(C(C(1, N), N))}")
+}
+"#;
+
+fn emitted(program: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
-    let (source, rust, bin) = (dir.path().join("p.almd"), dir.path().join("p.rs"), dir.path().join("p.bin"));
-    std::fs::write(&source, PROGRAM).expect("write");
+    let source = dir.path().join("p.almd");
+    std::fs::write(&source, program).expect("write");
     let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg(&source).args(["--target", "rust"]).output().expect("run almide");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let emitted = String::from_utf8_lossy(&out.stdout);
-    assert!(emitted.contains("for y in s.into_iter()"), "a loop that keeps its list does not copy it");
-    std::fs::write(&rust, emitted.as_bytes()).expect("write");
-    let built = Command::new("rustc").args(["--edition", "2021", "-o"]).arg(&bin).arg(&rust).output().expect("run rustc");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn printed(rust: &str) -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (source, bin) = (dir.path().join("p.rs"), dir.path().join("p.bin"));
+    std::fs::write(&source, rust).expect("write");
+    let built = Command::new("rustc").args(["--edition", "2021", "-o"]).arg(&bin).arg(&source).output().expect("run rustc");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let ran = Command::new(&bin).output().expect("run the program");
-    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim_end(), "4 6 3 1 2 6 2 3 4");
+    String::from_utf8_lossy(&Command::new(&bin).output().expect("run the program").stdout).trim_end().to_string()
+}
+
+#[test]
+fn the_emitted_rust_builds_and_moves_nothing_it_still_lends() {
+    let rust = emitted(PROGRAM);
+    assert!(rust.contains("for y in s.into_iter()"), "a loop that keeps its list does not copy it");
+    assert_eq!(printed(&rust), "4 6 3 1 2 6 2 3 4");
+}
+
+#[test]
+fn a_match_reads_through_the_wrapper_its_subject_sits_in() {
+    assert_eq!(printed(&emitted(LENT)), "[true] 2 1 (1, 2) [(1, 2), (1, 2)]\n1 3 1 5");
 }

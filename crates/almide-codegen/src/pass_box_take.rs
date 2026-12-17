@@ -153,9 +153,20 @@ impl Cx<'_> {
                 }
             }
             IrExprKind::Match { subject, arms } => {
-                let keep_place = self.subject_reread(&subject, &arms) || !arms.iter().any(|a| binds_any(&a.pattern));
+                let binds = arms.iter().any(|a| binds_any(&a.pattern));
+                let keep_place = self.subject_reread(&subject, &arms) || !binds;
+                let looked_into = !binds
+                    && (self.box_binder_read(&subject).is_some() || self.boxed_member(&subject))
+                    && arms.iter().any(|a| self.looks_into_a_box(&a.pattern));
+                let subject = self.lower(*subject, keep_place);
+                let subject = if looked_into {
+                    let (ty, span) = (subject.ty.clone(), subject.span);
+                    IrExpr { kind: IrExprKind::Borrow { expr: Box::new(subject), as_str: false, mutable: false }, ty, span, def_id: None }
+                } else {
+                    subject
+                };
                 IrExprKind::Match {
-                    subject: Box::new(self.lower(*subject, keep_place)),
+                    subject: Box::new(subject),
                     arms: arms.into_iter().map(|a| IrMatchArm {
                         pattern: a.pattern,
                         guard: a.guard.map(|g| self.lower(g, false)),
@@ -168,6 +179,23 @@ impl Cx<'_> {
             }
         };
         IrExpr { kind, ty, span, def_id }
+    }
+
+    fn looks_into_a_box(&self, pat: &IrPattern) -> bool {
+        let slot = |ctor: &str, field: &str, p: &IrPattern| {
+            let boxed = self.ann.boxed_fields.contains(&(ctor.to_string(), field.to_string()));
+            (boxed && !matches!(p, IrPattern::Wildcard)) || self.looks_into_a_box(p)
+        };
+        match pat {
+            IrPattern::Constructor { name, args } => args.iter().enumerate().any(|(i, a)| slot(name.as_str(), &i.to_string(), a)),
+            IrPattern::RecordPattern { name, fields, .. } => fields.iter()
+                .any(|f| f.pattern.as_ref().is_some_and(|p| slot(name.as_str(), f.name.as_str(), p))),
+            IrPattern::Some { inner } | IrPattern::Ok { inner } | IrPattern::Err { inner } | IrPattern::As { inner, .. } => {
+                self.looks_into_a_box(inner)
+            }
+            IrPattern::Tuple { elements } => elements.iter().any(|e| self.looks_into_a_box(e)),
+            _ => false,
+        }
     }
 
     fn subject_reread(&self, subject: &IrExpr, arms: &[IrMatchArm]) -> bool {
