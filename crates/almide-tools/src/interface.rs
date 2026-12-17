@@ -130,6 +130,10 @@ pub struct ParamExport {
     /// a `let`, a non-`mut` parameter or a temporary argument is E032.
     #[serde(default, rename = "mut", skip_serializing_if = "std::ops::Not::not")]
     pub is_mut: bool,
+    /// The `own` modifier: the caller hands its `Buf` over and does not use
+    /// the name again (E133, #5509).
+    #[serde(default, rename = "own", skip_serializing_if = "std::ops::Not::not")]
+    pub is_own: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -289,6 +293,7 @@ fn extract_functions(program: &IrProgram, cx: &ExtractCtx) -> Vec<FunctionExport
         let name = user_fn_source_name(func.name.as_str()).to_string();
         let written = spelling.fns.get(name.as_str()).filter(|(ps, _)| ps.len() == func.params.len());
         let written_ret = written.map(|(_, r)| r);
+        let owned = spelling.owns.get(name.as_str()).cloned().unwrap_or_default();
         let (ret, error) = if func.is_effect {
             match &func.ret_ty {
                 Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => {
@@ -318,6 +323,7 @@ fn extract_functions(program: &IrProgram, cx: &ExtractCtx) -> Vec<FunctionExport
                 name: p.name.to_string(),
                 ty: cx.spelled(written.map(|(ps, _)| &ps[i]), &p.ty),
                 is_mut: p.is_mut,
+                is_own: owned.get(i).copied().unwrap_or(false),
             }).collect(),
             ret,
             effect: func.is_effect,
@@ -506,6 +512,7 @@ fn resolve_ty_structural(ty: &Ty, records: &RecordLookup, variants: &VariantLook
 struct Spelling {
     aliases: HashSet<std::string::String>,
     fns: HashMap<std::string::String, (Vec<TypeExpr>, TypeExpr)>,
+    owns: HashMap<std::string::String, Vec<bool>>,
     types: HashMap<std::string::String, TypeExpr>,
 }
 
@@ -522,6 +529,7 @@ impl Spelling {
             return Spelling { aliases, ..Spelling::default() };
         };
         let mut fns = HashMap::new();
+        let mut owns = HashMap::new();
         let mut types = HashMap::new();
         for d in &ast.decls {
             match d {
@@ -529,6 +537,7 @@ impl Spelling {
                     fns.entry(name.to_string()).or_insert_with(|| {
                         (params.iter().map(|p| p.ty.clone()).collect(), return_type.clone())
                     });
+                    owns.entry(name.to_string()).or_insert_with(|| params.iter().map(|p| p.is_own).collect());
                 }
                 Decl::Type { name, ty, .. } => {
                     types.entry(name.to_string()).or_insert_with(|| ty.clone());
@@ -536,7 +545,7 @@ impl Spelling {
                 _ => {}
             }
         }
-        Spelling { aliases, fns, types }
+        Spelling { aliases, fns, owns, types }
     }
 }
 
@@ -561,6 +570,11 @@ impl ExtractCtx {
         let Some(te) = written else { return base };
         if let TypeExpr::Simple { name } = te {
             if self.spelling.aliases.contains(name.as_str()) {
+                return TypeRef::Named { name: name.to_string(), args: Vec::new() };
+            }
+            // Lowering erases `Buf` and `Span` to `Bytes` (#5509); the
+            // interface says what the declaration says.
+            if matches!(name.as_str(), "Buf" | "Span") && matches!(ty, Ty::Bytes) {
                 return TypeRef::Named { name: name.to_string(), args: Vec::new() };
             }
         }

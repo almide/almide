@@ -47,6 +47,7 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
             }
         }
     }
+    specialize_byte_form(ctx, &mut target, &mut ir_args);
     rewrite_crossmodule_ufcs(ctx, &mut target, &mut ir_args);
     rewrite_local_ufcs(ctx, &mut target, &mut ir_args);
 
@@ -558,3 +559,22 @@ include!("calls_testing_assert.rs");
 include!("calls_abort_site.rs");
 include!("calls_caller_package.rs");
 include!("calls_spread_record.rs");
+
+/// `bytes.get_int(b, at, U32Le)` is `bytes.get_u32_le(b, at)`: a call that
+/// takes a form names it as a constant (the checker refuses any other, E139),
+/// and becomes the function for that form, so no form is chosen at run time
+/// (#5509).
+pub(super) fn specialize_byte_form(ctx: &LowerCtx, target: &mut CallTarget, args: &mut Vec<IrExpr>) {
+    let CallTarget::Module { module, func, def_id } = target else { return };
+    if module.as_str() != "bytes" || crate::bytes_forms::form_fn(func.as_str()).is_none() {
+        return;
+    }
+    let Some(IrExpr { kind: IrExprKind::Call { target: CallTarget::Named { name }, args: ctor_args, .. }, .. }) = args.last() else { return };
+    if !ctor_args.is_empty() {
+        return;
+    }
+    let Some(new) = crate::bytes_forms::specialized(func.as_str(), name.as_str()) else { return };
+    args.pop();
+    *def_id = ctx.def_map.get(&sym(&format!("bytes.{new}"))).copied();
+    *func = sym(&new);
+}

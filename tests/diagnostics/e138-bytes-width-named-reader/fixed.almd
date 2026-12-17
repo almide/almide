@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let b = bytes.from_list([1, 0, 0, 0])
+  println("${bytes.get_int(b, 0, U32Le) ?? 0}")
+}

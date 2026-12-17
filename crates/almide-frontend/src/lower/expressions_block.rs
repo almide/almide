@@ -314,7 +314,8 @@ fn lower_pipe(ctx: &mut LowerCtx, left: &ast::Expr, right: &ast::Expr, ty: Ty, s
             let ir_left = lower_expr(ctx, left);
             let mut all_args = vec![ir_left];
             all_args.extend(args.iter().map(|a| lower_expr(ctx, a)));
-            let target = lower_call_target(ctx, callee);
+            let mut target = lower_call_target(ctx, callee);
+            super::calls::specialize_byte_form(ctx, &mut target, &mut all_args);
             super::calls::hand_back_final_results(&target, &mut all_args);
             let ta = type_args.as_ref().map(|tas| tas.iter().map(|t| super::types::resolve_type_expr_env(ctx, t)).collect()).unwrap_or_default();
             let resolved_ty = if matches!(ty, Ty::Unknown) {
