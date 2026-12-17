@@ -53,6 +53,15 @@ impl Emitter<'_> {
             return Ok(());
         }
         self.emit_read_mut_var(id, idx, ty, global);
+        if ty == crate::bytes::BYTES && self.is_unique(*id) {
+            // A Buf: nothing else holds its block, so it is written as it is.
+            self.emit_assert_unique_on_stack();
+            if !global {
+                self.settle_tomb_read(id, ty);
+            }
+            self.witness_mut_read(*id, global);
+            return Ok(());
+        }
         if matches!(ty, SliceTy::List(_) | SliceTy::Scalar(Scalar::Bytes)) {
             let scr = self.scr_i32_local;
             let cow = self.cow_fn_of(ty);

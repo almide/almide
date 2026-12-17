@@ -241,6 +241,13 @@ fn emit_program_pass(
         runs_kept_closures,
         private_mut,
         frozen_globals: crate::program_tables::frozen_globals(ir),
+        unique_vars: std::iter::once(&ir.var_table)
+            .chain(ir.modules.iter().map(|m| &m.var_table))
+            .enumerate()
+            .flat_map(|(space, vt)| {
+                vt.entries.iter().enumerate().filter(|(_, v)| v.unique).map(move |(i, _)| (space as u32, VarId(i as u32)))
+            })
+            .collect(),
         ..FnWork::default()
     };
     work.deep_global_base.set(crate::deep_walk::global_base(global_decls.len()));

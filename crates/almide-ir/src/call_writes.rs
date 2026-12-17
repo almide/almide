@@ -358,8 +358,13 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
                 return;
             }
             let handed = match &e.kind {
+                // A stdlib read that answers a scalar reads the buffer in
+                // place. One that builds a value from it (`bytes.copy(b)`,
+                // `bytes.slice(b, ..)`) is a call that takes the buffer, so
+                // it runs first and the `mut` lend after it is the last use.
                 IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
-                    if writes_no_variable(module.as_str(), func.as_str(), args) =>
+                    if writes_no_variable(module.as_str(), func.as_str(), args)
+                        && !almide_lang::types::is_heap_ty(&e.ty) =>
                 {
                     false
                 }

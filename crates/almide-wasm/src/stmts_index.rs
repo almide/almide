@@ -13,10 +13,38 @@ impl Emitter<'_> {
         i.i32_and();
     }
 
+    /// A variable the source declared `Buf` (#5509).
+    pub(crate) fn is_unique(&self, id: VarId) -> bool {
+        self.work.unique_vars.contains(&(self.var_space, id))
+    }
+
+    /// With `ALMIDE_BUF_ASSERT=1` at compile time, a write through a `Buf`
+    /// traps when its block is shared: the run checks the checker's claim.
+    /// Off, nothing is emitted.
+    pub(crate) fn emit_assert_unique(&mut self, block: u32) {
+        if std::env::var_os("ALMIDE_BUF_ASSERT").is_none() {
+            return;
+        }
+        self.emit_is_shared(block);
+        self.f.instructions().if_(BlockType::Empty).unreachable().end();
+    }
+
+    pub(crate) fn emit_assert_unique_on_stack(&mut self) {
+        if std::env::var_os("ALMIDE_BUF_ASSERT").is_none() {
+            return;
+        }
+        let scr = self.scr_i32_local;
+        self.f.instructions().local_tee(scr);
+        self.emit_assert_unique(scr);
+    }
+
     pub(crate) fn emit_local_cow(&mut self, target: VarId, cow: u32, hb: u32) {
         let idx = self.locals[&target].0;
         let flag = self.cow_flag_of(target);
-        if self.cow_prejudged.contains(&target) {
+        if cow == F_COW && self.is_unique(target) {
+            self.emit_assert_unique(idx);
+            self.f.instructions().local_get(idx).local_set(hb);
+        } else if self.cow_prejudged.contains(&target) {
             self.f.instructions().local_get(idx).local_set(hb);
             self.witness_judged_earlier(idx);
         } else if let Some(flag) = flag {
@@ -46,6 +74,9 @@ impl Emitter<'_> {
         let (idx, declared) = self.locals[&target];
         let cow = self.cow_fn_of(declared);
         let flag = self.cow_flag_of(target);
+        if cow == F_COW && self.is_unique(target) {
+            return;
+        }
         crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteSharedHoisted);
         if let Some(flag) = flag {
             self.f.instructions().local_get(flag).i32_eqz().if_(BlockType::Empty).local_get(idx).call(cow);
@@ -205,6 +236,10 @@ impl Emitter<'_> {
         self.f.instructions().end();
         match slot {
             None => self.emit_local_cow(*target, F_COW, hb),
+            Some(g) if self.is_unique(*target) => {
+                self.f.instructions().global_get(g).local_set(hb);
+                self.emit_assert_unique(hb);
+            }
             Some(g) => {
                 crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
                 self.f.instructions().global_get(g).local_set(hb);

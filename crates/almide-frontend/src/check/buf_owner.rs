@@ -72,7 +72,8 @@ impl Checker {
             };
             let mut locals: HashSet<Sym> = params.iter().map(|p| p.name).collect();
             collect_binders(body, &mut locals);
-            let mut walk = Walk { ck: self, locals: &locals, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new() };
+            let lent: HashSet<Sym> = params.iter().filter(|p| !p.is_own).map(|p| p.name).collect();
+            let mut walk = Walk { ck: self, locals: &locals, lent: &lent, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new() };
             walk.expr(body, Use::HandOver);
             let found = std::mem::take(&mut walk.found);
             for (code, msg, hint, at, fix) in found {
@@ -229,6 +230,9 @@ type Found = (&'static str, String, String, Option<Span>, Option<(Span, String)>
 struct Walk<'a> {
     ck: &'a Checker,
     locals: &'a HashSet<Sym>,
+    /// The parameters lent to this function (all but `own` ones): the caller
+    /// keeps them, so they are never handed over.
+    lent: &'a HashSet<Sym>,
     /// Names handed over on some path to here, with where.
     moved: HashMap<Sym, Option<Span>>,
     found: Vec<Found>,
@@ -259,6 +263,16 @@ impl Walk<'_> {
         match use_ {
             Use::Lend(_) => {}
             Use::HandOver => {
+                if self.lent.contains(&name) {
+                    self.report(
+                        "E132",
+                        format!("the Buf `{name}` is lent to this function, so it cannot be handed over"),
+                        format!("the caller keeps a lent Buf: hand over a copy, `bytes.copy({name})`, or declare the parameter `own {name}: Buf`"),
+                        at,
+                        Some(format!("bytes.copy({name})")),
+                    );
+                    return;
+                }
                 if !self.locals.contains(&name) {
                     self.report(
                         "E132",
@@ -468,7 +482,8 @@ impl Walk<'_> {
                 // and writes is followed through its body like any other.
                 let mut own: HashSet<Sym> = params.iter().map(|p| p.name).collect();
                 collect_binders(body, &mut own);
-                let mut inner = Walk { ck: self.ck, locals: &own, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new() };
+                let none = HashSet::new();
+                let mut inner = Walk { ck: self.ck, locals: &own, lent: &none, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new() };
                 inner.expr(body, Use::HandOver);
                 for (code, msg, hint, at, fix) in inner.found {
                     let fix = fix.map(|(_, f)| f);
@@ -763,7 +778,8 @@ impl Checker {
     fn report_buf_results(&mut self, program: &crate::ast::Program) {
         let mut found: Vec<(Sym, Option<Span>, bool)> = Vec::new();
         for decl in &program.decls {
-            let Decl::Fn { return_type, body: Some(body), .. } = decl else { continue };
+            let Decl::Fn { params, return_type, body: Some(body), .. } = decl else { continue };
+            let lent: HashSet<Sym> = params.iter().filter(|p| !p.is_own).map(|p| p.name).collect();
             fn holds_bytes(t: &Ty) -> bool {
                 matches!(t, Ty::Bytes) || t.children().into_iter().any(holds_bytes)
             }
@@ -776,7 +792,7 @@ impl Checker {
                 if let ExprKind::Ident { name } = &t.kind
                     && (self.is_buf(t) || self.is_span(t))
                 {
-                    found.push((*name, t.span, self.is_buf(t)));
+                    found.push((*name, t.span, self.is_buf(t) && !lent.contains(name)));
                 }
             }
             // A `guard .. else x` leaves the function with x.
@@ -789,7 +805,7 @@ impl Checker {
                             if let ExprKind::Ident { name } = &t.kind
                                 && (self.is_buf(t) || self.is_span(t))
                             {
-                                found.push((*name, t.span, self.is_buf(t)));
+                                found.push((*name, t.span, self.is_buf(t) && !lent.contains(name)));
                             }
                         }
                     }
@@ -800,7 +816,7 @@ impl Checker {
             let (how, rewrite) = if buf {
                 (format!("hand the buffer over as Bytes with `bytes.freeze({name})`"), format!("bytes.freeze({name})"))
             } else {
-                (format!("a Span is lent for the call only: return a copy, `bytes.to_bytes({name})`"), format!("bytes.to_bytes({name})"))
+                (format!("`{name}` is lent to this function: return a copy, `bytes.to_bytes({name})`"), format!("bytes.to_bytes({name})"))
             };
             self.emit_buf_error(
                 "E137",

@@ -150,6 +150,10 @@ pub(crate) struct FnWork {
     pub(crate) runs_kept_closures: Vec<bool>,
     pub(crate) private_mut: Vec<Vec<bool>>,
     pub(crate) frozen_globals: std::collections::HashSet<crate::GVar>,
+    /// The variables the source declared `Buf` (#5509), by var space: the
+    /// checker has proved nothing else holds their block, so a write through
+    /// one is made in place with no shared-block test.
+    pub(crate) unique_vars: std::collections::HashSet<(u32, almide_ir::VarId)>,
     pub(crate) region_used: std::cell::Cell<bool>,
     pub(crate) meter_reads_pending: std::cell::Cell<u32>,
     pub(crate) meter_reads: std::cell::RefCell<HashMap<String, u32>>,

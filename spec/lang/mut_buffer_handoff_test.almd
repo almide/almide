@@ -20,7 +20,7 @@ fn keep_then_poke(mut b: Buf) -> Bytes = {
 
 fn poke_and_hand(mut b: Buf) -> Bytes = {
   poke(b, 0, 7)
-  bytes.freeze(b)
+  bytes.freeze(bytes.copy(b))
 }
 
 fn hand_then_poke(mut b: Buf) -> Int = {

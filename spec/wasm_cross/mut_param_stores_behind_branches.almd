@@ -33,7 +33,7 @@ fn spread(mut out: Buf, src: Bytes, step: Int) -> Int = {
 }
 
 fn late(mut out: Buf, stop: Int) -> Bytes = {
-  guard stop > 0 else bytes.freeze(out)
+  guard stop > 0 else bytes.freeze(bytes.copy(out))
   var i = 0
   while i < stop {
     bytes.put_u8(out, i, 40 + i)
@@ -41,7 +41,7 @@ fn late(mut out: Buf, stop: Int) -> Bytes = {
   }
   if stop > 2 then bytes.put_u8(out, 0, 99)
   else ()
-  bytes.freeze(out)
+  bytes.freeze(bytes.copy(out))
 }
 
 fn snaps(mut out: Buf, n: Int) -> List[Bytes] = {
