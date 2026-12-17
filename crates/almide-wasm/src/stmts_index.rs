@@ -13,9 +13,12 @@ impl Emitter<'_> {
         i.i32_and();
     }
 
-    /// A variable the source declared `Buf` (#5509).
+    /// A variable the source declared `Buf` (#5509), written as it is. One a
+    /// closure captured lives in a cell, and the closure's environment may
+    /// still hold its block when it is written (a closure lent to `list.map`
+    /// and the like): it keeps the shared test.
     pub(crate) fn is_unique(&self, id: VarId) -> bool {
-        self.work.unique_vars.contains(&(self.var_space, id))
+        self.work.unique_vars.contains(&(self.var_space, id)) && !self.cells.contains(&id)
     }
 
     /// With `ALMIDE_BUF_ASSERT=1` at compile time, a write through a `Buf`
