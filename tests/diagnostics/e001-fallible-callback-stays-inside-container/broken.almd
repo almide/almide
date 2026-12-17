@@ -1,9 +1,10 @@
 // E001: a FALLIBLE callback handed to a HOF that has no fallible form. The
 // stdlib HOFs of the fallible matrix (`list.map`, `set.map`, `map.fold`, …) are
 // rewritten before inference to their `__fallible_*` carrier, so the traversal
-// itself becomes fallible; a USER HOF generic in its callback's result has no
-// carrier, so the callback's Result rides through the container and the
-// mismatch lands as `Set[Result[..]]` vs `Result[Set[..]]`.
+// itself becomes fallible, and a user HOF that only calls its callback or hands
+// it straight to such a HOF gets a fallible copy. A USER HOF that binds the
+// callback to another name first has no copy, so the callback's
+// Result rides through the container and the mismatch lands as `Set[Result[..]]` vs `Result[Set[..]]`.
 //
 // Under the generic "fix the expression type" that dead-ends: nothing says
 // which spellings work. The shape is recognizable (a Result one level inside
@@ -11,7 +12,10 @@
 // that do accept the callback — read from the same table the rewrite reads.
 fn parse1(s: String) -> Result[Int, String] = int.parse(s)
 
-fn each_of[A, B](xs: Set[A], f: (A) -> B) -> Set[B] = set.map(xs, f)
+fn each_of[A, B](xs: Set[A], f: (A) -> B) -> Set[B] = {
+  let g = f
+  set.map(xs, g)
+}
 
 fn all_parsed(xs: Set[String]) -> Result[Set[Int], String] = each_of(xs, (x) => parse1(x)!)
 
