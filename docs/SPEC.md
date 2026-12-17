@@ -482,12 +482,18 @@ what a function costs follows from its declaration alone.
   result), or it is an error (E132). A name handed over is not used again
   (E133). A parameter lent to a function is never handed over (E132).
 - A `Span` parameter takes `Bytes`, a `Buf` or a `Span` without a copy; a
-  `Span` is never returned, stored or captured (E134, E132). A stdlib function
-  whose result holds no bytes takes a `Buf` or a `Span` where it declares
-  `Bytes`; any other `Bytes` parameter does not (E137).
-- `almide fix` rewrites a program written for in-place `Bytes`: a written
-  variable becomes a `Buf`, a read-only parameter a `Span`, and a `Buf` kept as
-  `Bytes` is frozen or copied, as a write used to copy shared `Bytes`.
+  `Span` is never returned or stored (E134). A stdlib function, or a function
+  bound to host code (`@extern`), whose result holds no bytes takes a `Buf` or
+  a `Span` where it declares `Bytes`; any other `Bytes` parameter does not
+  (E137). `+` on bytes reads both operands and makes new `Bytes`.
+- A closure that names a `Buf` or a `Span` from outside is E132, unless it is
+  passed straight to an eager collection function (`list.map`, `list.filter`,
+  `option.map`, …) and only reads the bytes there: the closure runs only while
+  that call runs, so the bytes are lent to the call.
+- `almide fix` rewrites a program written for in-place `Bytes`, across every
+  module of the project: a written variable becomes a `Buf`, a read-only
+  parameter a `Span`, a `Buf` put into the value a function returns is frozen,
+  and a `Buf` kept elsewhere is copied, as a write used to copy shared `Bytes`.
 Sized integer and floating-point types are described in the
 [type-system reference](specs/type-system.md).
 
