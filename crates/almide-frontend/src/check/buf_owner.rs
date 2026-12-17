@@ -52,6 +52,12 @@ impl Checker {
     }
 
     pub(super) fn check_buf_ownership(&mut self, program: &crate::ast::Program) {
+        // The module that owns `Buf` implements it on `Bytes`: there the two
+        // are one block by design (`in_byte_owner_module`).
+        if self.in_byte_owner_module() {
+            self.buf_crossings.clear();
+            return;
+        }
         self.reject_nested_buf_types(program);
         self.report_buf_crossings(program);
         self.report_buf_results(program);
@@ -377,6 +383,10 @@ impl Walk<'_> {
         match &e.kind {
             ExprKind::Ident { name } if self.ck.is_buf(e) => self.name(*name, use_, e.span),
             ExprKind::Paren { expr } => self.expr(expr, use_),
+            // `ok(b)` as a result hands b over inside it.
+            ExprKind::Ok { expr } | ExprKind::Some { expr } | ExprKind::Err { expr } if use_ == Use::HandOver => {
+                self.expr(expr, Use::HandOver)
+            }
             // `b[i]` reads one byte; `for x in b` reads them in turn.
             ExprKind::IndexAccess { object, index } => {
                 self.expr(index, Use::Plain);
@@ -738,7 +748,10 @@ impl Checker {
         let mut found: Vec<(Sym, Option<Span>, bool)> = Vec::new();
         for decl in &program.decls {
             let Decl::Fn { return_type, body: Some(body), .. } = decl else { continue };
-            if !matches!(self.resolve_type_expr(return_type), Ty::Bytes) {
+            fn holds_bytes(t: &Ty) -> bool {
+                matches!(t, Ty::Bytes) || t.children().into_iter().any(holds_bytes)
+            }
+            if !holds_bytes(&self.resolve_type_expr(return_type)) {
                 continue;
             }
             let mut tails: Vec<&Expr> = Vec::new();
@@ -787,7 +800,8 @@ impl Checker {
 fn tail_exprs<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
     match &e.kind {
         ExprKind::Block { expr: Some(t), .. } => tail_exprs(t, out),
-        ExprKind::Paren { expr } | ExprKind::Scoped { body: expr, .. } => tail_exprs(expr, out),
+        ExprKind::Paren { expr } | ExprKind::Scoped { body: expr, .. }
+        | ExprKind::Ok { expr } | ExprKind::Some { expr } | ExprKind::Err { expr } => tail_exprs(expr, out),
         ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
             tail_exprs(then, out);
             tail_exprs(else_, out);

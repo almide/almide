@@ -629,7 +629,7 @@ fn __tm_inline(b: Bytes, n: Int, p0: Int, depth: Int) -> Result[(Value, Int), St
 // A one-line basic string from p, at its `"`: the text and the position
 // after the closing quote.
 fn __tm_basic(b: Bytes, n: Int, p0: Int) -> Result[(String, Int), String] = {
-  var out = bytes.new()
+  var out = bytes.new_buf()
   var p = p0 + 1
   var failure = ""
   var done = false
@@ -657,10 +657,10 @@ fn __tm_basic(b: Bytes, n: Int, p0: Int) -> Result[(String, Int), String] = {
   if failure == "" then ok((__tm_utf8(out), p)) else err(failure)
 }
 
-fn __tm_utf8(out: Bytes) -> String = bytes.to_string(out) ?? ""
+fn __tm_utf8(out: Span) -> String = bytes.to_string(out) ?? ""
 
 // The escape at p (at its `\`), written to `out`; the position after it.
-fn __tm_escape(b: Bytes, p: Int, mut out: Bytes) -> Result[Int, String] = {
+fn __tm_escape(b: Bytes, p: Int, mut out: Buf) -> Result[Int, String] = {
   let e = __tm_at(b, p + 1)
   if e == 98 then {
     bytes.push(out, 8)
@@ -717,7 +717,7 @@ fn __tm_hex(c: Int) -> Int =
   else -1
 
 // `cp` as UTF-8.
-fn __tm_put_cp(mut out: Bytes, cp: Int) -> Unit =
+fn __tm_put_cp(mut out: Buf, cp: Int) -> Unit =
   if cp < 128 then bytes.push(out, cp)
   else if cp < 2048 then {
     bytes.push(out, 192 + cp / 64)
@@ -759,7 +759,7 @@ fn __tm_literal(b: Bytes, n: Int, p0: Int) -> Result[(String, Int), String] = {
 // quotes is not part of it, a newline in it is a line feed, and up to two
 // quotes may stand before the closing three.
 fn __tm_ml(b: Bytes, n: Int, p0: Int, q: Int) -> Result[(String, Int), String] = {
-  var out = bytes.new()
+  var out = bytes.new_buf()
   var p = p0 + 3
   if __tm_at(b, p) == 10 then {
     p = p + 1
@@ -965,7 +965,7 @@ fn __tm_digits(b: Bytes, from: Int, to: Int, radix: Int) -> Bool = {
 
 // The bytes of [from, to) without `_`.
 fn __tm_plain(b: Bytes, from: Int, to: Int) -> String = {
-  var out = bytes.new()
+  var out = bytes.new_buf()
   for i in from..<to {
     let c = __tm_at(b, i)
     if c != 95 then bytes.push(out, c) else ()
