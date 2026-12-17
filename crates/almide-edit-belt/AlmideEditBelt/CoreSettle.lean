@@ -7,6 +7,7 @@ def solve : Ty → Ty → Nat → Option Ty
   | .opt a, .opt b, j | .res a, .res b, j | .list a, .list b, j => solve a b j
   | .pair a b, .pair c d, j | .fn a b, .fn c d, j | .dict a b, .dict c d, j => (solve a c j).or (solve b d j)
   | .data _ a b, .data _ c d, j => (solve a c j).or (solve b d j)
+  | .fn2 a b c, .fn2 d e f, j => ((solve a d j).or (solve b e j)).or (solve c f j)
   | _, _, _ => none
 
 def retyped (s : Ty) : Expr → Expr
@@ -108,6 +109,15 @@ partial def Expr.settle (W : World) (S : Scope) (Γ : Ctx) (e : Expr) : Expr :=
     let b := if b.bangs then Expr.scope true b else b
     .lam a (b.settle W { S with ret := none } (⟨.fixed, a⟩ :: captured Γ))
   | .app f e => .app (go f) (go e)
+  | .lam2 a c b =>
+    let b := match b with
+      | .scope _ d => if d.bangs then b else d
+      | _ => if b.bangs then Expr.scope true b else b
+    .lam2 a c (b.settle W { S with ret := none } (⟨.fixed, c⟩ :: ⟨.fixed, a⟩ :: captured Γ))
+  | .app2 f x y => .app2 (go f) (go x) (go y)
+  | .fold xs z f | .tryFold xs z f =>
+    let f := go f
+    if f.isTry then .tryFold (go xs) (go z) f else .fold (go xs) (go z) f
   | e => e
 partial def Arms.settle (W : World) (S : Scope) (Γ : Ctx) (s : Ty) : Arms → Arms
   | .nil => .nil
