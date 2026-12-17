@@ -443,11 +443,22 @@ impl Walk<'_> {
                     w.stmts(body);
                 });
             }
-            ExprKind::Lambda { body, .. } => {
+            ExprKind::Lambda { params, body } => {
+                // Names the closure binds itself are its own; a Buf it makes
+                // and writes is followed through its body like any other.
+                let mut own: HashSet<Sym> = params.iter().map(|p| p.name).collect();
+                collect_binders(body, &mut own);
+                let mut inner = Walk { ck: self.ck, locals: &own, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new() };
+                inner.expr(body, Use::HandOver);
+                for (code, msg, hint, at, fix) in inner.found {
+                    let fix = fix.map(|(_, f)| f);
+                    self.report(code, msg, hint, at, fix);
+                }
                 let mut captured: Vec<(Sym, Option<Span>)> = Vec::new();
                 crate::ast::visit_expr(body, &mut |x| {
                     if let ExprKind::Ident { name } = &x.kind
                         && self.locals.contains(name)
+                        && !own.contains(name)
                         && (self.ck.is_buf(x) || self.ck.is_span(x))
                     {
                         captured.push((*name, x.span));
@@ -608,7 +619,7 @@ impl Checker {
         // Names are looked up in the function the argument is in first (its
         // `var`s, then its `mut` parameters), then among the module's `var`s.
         let mut idents: HashMap<(usize, usize, usize), (usize, Sym)> = HashMap::new();
-        let mut inits: HashMap<(usize, Sym), Span> = HashMap::new();
+        let mut inits: HashMap<(usize, Sym), Vec<Span>> = HashMap::new();
         let mut params: HashMap<(usize, Sym), Span> = HashMap::new();
         let mut globals: HashMap<Sym, Span> = HashMap::new();
         for (k, decl) in program.decls.iter().enumerate() {
@@ -641,12 +652,17 @@ impl Checker {
                         if let Stmt::Var { name, value, .. } = st
                             && let Some(sp) = value.span
                         {
-                            inits.insert((k, *name), sp);
+                            inits.entry((k, *name)).or_default().push(sp);
                         }
                     }
                 }
             });
         }
+        // The `var` a use names is the nearest one declared before it.
+        let nearest = |k: usize, n: Sym, at: Option<Span>| -> Option<Span> {
+            let at = at?;
+            inits.get(&(k, n))?.iter().filter(|s| (s.line, s.col) < (at.line, at.col)).max_by_key(|s| (s.line, s.col)).copied()
+        };
         let source = self.source_text.clone().unwrap_or_default();
         let fn_decls: HashMap<Sym, Span> = program.decls.iter().filter_map(|d| match d {
             Decl::Fn { name, span: Some(sp), .. } => Some((*name, *sp)),
@@ -657,8 +673,8 @@ impl Checker {
             let name = found.map(|(_, n)| n);
             if wants_buf {
                 let fix = found.and_then(|(k, n)| {
-                    if let Some(sp) = inits.get(&(k, n)).or_else(|| (!params.contains_key(&(k, n))).then(|| globals.get(&n)).flatten()) {
-                        return buf_init_fix(&source, *sp);
+                    if let Some(sp) = nearest(k, n, at).or_else(|| (!params.contains_key(&(k, n))).then(|| globals.get(&n).copied()).flatten()) {
+                        return buf_init_fix(&source, sp);
                     }
                     // The parameter list may run over several lines.
                     let decl = params.get(&(k, n))?;
@@ -670,7 +686,7 @@ impl Checker {
                     Some((Span { line: at + 1, col, end_col: end }, format!("mut {n}: Buf")))
                 });
                 let shown = name.map_or("this value".to_string(), |n| format!("`{n}`"));
-                let closing = found.and_then(|(k, n)| inits.get(&(k, n)).or_else(|| globals.get(&n)).copied())
+                let closing = found.and_then(|(k, n)| nearest(k, n, at).or_else(|| globals.get(&n).copied()))
                     .and_then(|sp| buf_init_fixes(&source, sp)).filter(|f| f.len() == 2).map(|f| f[1].clone());
                 if let Some((sp, text)) = closing {
                     self.emit_buf_error(
@@ -734,6 +750,22 @@ impl Checker {
                     found.push((*name, t.span, self.is_buf(t)));
                 }
             }
+            // A `guard .. else x` leaves the function with x.
+            crate::ast::visit_expr(body, &mut |e| {
+                for st in stmt_list(e) {
+                    if let Stmt::Guard { else_, .. } = st {
+                        let mut left: Vec<&Expr> = Vec::new();
+                        tail_exprs(else_, &mut left);
+                        for t in left {
+                            if let ExprKind::Ident { name } = &t.kind
+                                && (self.is_buf(t) || self.is_span(t))
+                            {
+                                found.push((*name, t.span, self.is_buf(t)));
+                            }
+                        }
+                    }
+                }
+            });
         }
         for (name, at, buf) in found {
             let (how, rewrite) = if buf {
@@ -774,7 +806,7 @@ impl Checker {
             return;
         }
         self.diagnostics.retain(|d| {
-            let same_place = matches!((d.line, d.col), (Some(l), Some(c)) if reported.contains(&(l, c)));
+            let same_place = d.line.is_some_and(|l| reported.iter().any(|&(rl, _)| rl == l));
             let bytes_buf = d.code == Some("E001") && d.message.contains("Buf") && d.message.contains("Bytes");
             let written = d.code == Some("E131") && d.message == "Bytes cannot be written in place";
             !(same_place && (bytes_buf || written))

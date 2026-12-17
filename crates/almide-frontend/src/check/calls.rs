@@ -1286,8 +1286,9 @@ impl Checker {
         matches!(pty, Ty::Span) && matches!(resolve_ty(aty, &self.uf), Ty::Bytes | Ty::Buf | Ty::Span)
     }
 
-    /// A `Buf` may be lent to a `Bytes` parameter of a stdlib fn for reading
-    /// (#5509): the fn neither writes it (`mut`), takes it (`own`), nor can
+    /// A `Buf` may be lent to a `Bytes` parameter of a stdlib fn (#5509),
+    /// for reading or, through a `mut` parameter, for writing in place; a
+    /// `Span` for reading only. The fn does not take it (`own`) and cannot
     /// hand any of its bytes back, because no byte type is in its result. So
     /// when the call returns, nothing else holds the buffer's block, and a
     /// later write through the `Buf` cannot be seen through a `Bytes`.
@@ -1295,9 +1296,10 @@ impl Checker {
         fn holds_bytes(t: &Ty) -> bool {
             matches!(t, Ty::Bytes | Ty::Buf | Ty::TypeVar(_)) || t.children().into_iter().any(holds_bytes)
         }
+        let lent = resolve_ty(aty, &self.uf);
+        let writes = sig.mut_params.contains(&i);
         matches!(pty, Ty::Bytes)
-            && matches!(resolve_ty(aty, &self.uf), Ty::Buf | Ty::Span)
-            && !sig.mut_params.contains(&i)
+            && (matches!(lent, Ty::Buf) || (matches!(lent, Ty::Span) && !writes))
             && !sig.own_params.contains(&i)
             && !holds_bytes(&sig.ret)
             && name.split_once('.').is_some_and(|(m, _)| almide_lang::stdlib_info::is_bundled_module(m))
