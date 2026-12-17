@@ -12,7 +12,7 @@ impl Lower<'_> {
         }
         let own: HashSet<VarId> = params.iter().map(|(v, _)| *v).collect();
         let captured: Vec<VarId> = almide_ir::free_vars::free_vars(body, &own).into_iter()
-            .filter(|v| self.ref_binders.contains(v) && is_copy_scalar(&self.vt.get(*v).ty))
+            .filter(|v| self.ref_binders.contains(v) && almide_ir::top_let_storage::clone_free(&self.vt.get(*v).ty))
             .collect();
         if captured.is_empty() {
             return;
