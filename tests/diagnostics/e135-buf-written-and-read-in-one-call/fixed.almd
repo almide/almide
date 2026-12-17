@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  var b = bytes.thaw(bytes.from_list([1, 2, 3, 4]))
+  bytes.copy_from(b, bytes.copy(b), 2, 0, 2)
+  println("${bytes.to_list(bytes.to_bytes(b))}")
+}

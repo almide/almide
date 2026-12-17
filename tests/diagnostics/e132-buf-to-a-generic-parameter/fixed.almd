@@ -1,0 +1,8 @@
+fn keep[T](x: T) -> T = x
+
+fn main() -> Unit = {
+  var b = bytes.buf(2)
+  let c = keep(bytes.to_bytes(b))
+  bytes.put_u8(b, 0, 1)
+  println("${bytes.len(c)}")
+}

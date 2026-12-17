@@ -1,0 +1,8 @@
+type Packet = { data: Bytes }
+
+fn main() -> Unit = {
+  var b = bytes.buf(2)
+  let p = Packet { data: b }
+  bytes.put_u8(b, 0, 1)
+  println("${bytes.len(p.data)}")
+}

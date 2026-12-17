@@ -124,6 +124,12 @@ equal to the set of codes the compiler emits.
 | [E129](E129.md) | a native fn's declaration names no capability kind or no parameter |
 | [E130](E130.md) | a native fn's declaration is not in effect yet |
 | [E131](E131.md) | an index its value does not take, or an assignment through a slot that may be absent |
+| [E132](E132.md) | a Buf named where its block would get a second name |
+| [E133](E133.md) | a Buf used after it was handed over |
+| [E134](E134.md) | a Buf or a Span inside another type |
+| [E135](E135.md) | one Buf passed twice to a call that writes or takes it |
+| [E136](E136.md) | Bytes written in place |
+| [E137](E137.md) | a Buf or a Span lent where Bytes is kept |
 | [E420](E420.md) | Function visibility violation |
 
 Retired codes: **E039** (the result.collect/collect_map deprecation window — the fns are removed, `result.partition` is the substance) and **E040** (the json.*/value.* alias deprecation window) each fired

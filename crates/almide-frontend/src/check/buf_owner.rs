@@ -56,9 +56,11 @@ impl Checker {
         // are one block by design (`in_byte_owner_module`).
         if self.in_byte_owner_module() {
             self.buf_crossings.clear();
+            self.buf_generic_lends.clear();
             return;
         }
         self.reject_nested_buf_types(program);
+        self.report_generic_lends(program);
         self.report_buf_crossings(program);
         self.report_buf_results(program);
         self.report_buf_assignments(program);
@@ -84,7 +86,15 @@ impl Checker {
         if let Some(sp) = at {
             self.buf_reported.insert((sp.line, sp.col));
         }
-        let mut d = err(msg, hint, "Buf".to_string()).with_code(code);
+        let d = err(msg, hint, "Buf".to_string());
+        let mut d = match code {
+            "E132" => d.with_code("E132"),
+            "E133" => d.with_code("E133"),
+            "E134" => d.with_code("E134"),
+            "E135" => d.with_code("E135"),
+            "E136" => d.with_code("E136"),
+            _ => d.with_code("E137"),
+        };
         if let Some((sp, text)) = fix {
             d = d.with_machine_fix(sp.line, sp.col, sp.end_col, text);
         }
@@ -723,11 +733,17 @@ impl Checker {
                     let written = format!("{p}: Bytes");
                     let (at, line) = source.lines().enumerate().skip(decl.line.checked_sub(1)?).take(24).find(|(_, l)| l.contains(&written))?;
                     let byte = line.find(&written)?;
-                    if line[..byte].ends_with("mut ") || line[..byte].ends_with("own ") {
+                    if line[..byte].ends_with("own ") {
                         return None;
                     }
+                    // A `mut` parameter a Buf is passed to is written: it becomes a Buf.
+                    let (byte, written, to) = if line[..byte].ends_with("mut ") {
+                        (byte - 4, format!("mut {written}"), format!("mut {p}: Buf"))
+                    } else {
+                        (byte, written, format!("{p}: Span"))
+                    };
                     let col = line[..byte].chars().count() + 1;
-                    Some((Span { line: at + 1, col, end_col: col + written.chars().count() }, format!("{p}: Span")))
+                    Some((Span { line: at + 1, col, end_col: col + written.chars().count() }, to))
                 });
                 let fix = param_fix.or_else(|| name.zip(at).map(|(n, sp)| (sp, format!("bytes.to_bytes({n})"))));
                 let shown = name.map_or("this value".to_string(), |n| format!("`{n}`"));
@@ -912,6 +928,43 @@ impl Checker {
                 "a Buf holds bytes no other name holds: assign `bytes.thaw(x)` for a buffer with x's bytes".to_string(),
                 Some(sp),
                 fix,
+            );
+        }
+    }
+}
+
+impl Checker {
+    /// A `Buf` or `Span` passed where a type parameter is declared: the
+    /// callee may return it or keep it, which would give the block a second
+    /// name. A copy keeps the meaning a `Bytes` had there.
+    fn report_generic_lends(&mut self, program: &crate::ast::Program) {
+        let lends = std::mem::take(&mut self.buf_generic_lends);
+        if lends.is_empty() {
+            return;
+        }
+        let mut idents: HashMap<(usize, usize, usize), Sym> = HashMap::new();
+        for decl in &program.decls {
+            let body = match decl {
+                Decl::Fn { body: Some(body), .. } | Decl::Test { body, .. } => body,
+                _ => continue,
+            };
+            crate::ast::visit_expr(body, &mut |e| {
+                if let ExprKind::Ident { name } = &e.kind
+                    && let Some(sp) = e.span
+                {
+                    idents.insert((sp.line, sp.col, sp.end_col), *name);
+                }
+            });
+        }
+        for at in lends {
+            let name = at.and_then(|sp| idents.get(&(sp.line, sp.col, sp.end_col)).copied());
+            let shown = name.map_or("this value".to_string(), |n| format!("`{n}`"));
+            self.emit_buf_error(
+                "E132",
+                format!("{shown} is passed to a parameter of a type parameter, which a Buf or a Span cannot be"),
+                "a generic function may return or keep its argument, which would give the block a second name; pass `bytes.to_bytes(b)` for a copy".to_string(),
+                at,
+                name.zip(at).map(|(n, sp)| (sp, format!("bytes.to_bytes({n})"))),
             );
         }
     }

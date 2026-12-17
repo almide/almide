@@ -1,0 +1,6 @@
+fn main() -> Unit = {
+  var b = bytes.buf(2)
+  let c = bytes.copy(b)
+  bytes.put_u8(b, 0, 1)
+  println("${bytes.len(c)}")
+}

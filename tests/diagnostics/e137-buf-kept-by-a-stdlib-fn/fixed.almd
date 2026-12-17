@@ -1,0 +1,6 @@
+fn main() -> Unit = {
+  var b = bytes.buf(4)
+  let head = bytes.slice(bytes.to_bytes(b), 0, 2)
+  bytes.put_u8(b, 0, 1)
+  println("${bytes.to_list(head)}")
+}

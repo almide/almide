@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  var b = bytes.buf(4)
+  bytes.put_u8(b, 0, 7)
+  println("${bytes.len(b)}")
+}

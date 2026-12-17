@@ -1,0 +1,2 @@
+expects_code = "E132"
+expects_error = "is passed to a parameter of a type parameter"

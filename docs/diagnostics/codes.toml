@@ -598,6 +598,36 @@ severity = "error"
 since = "0.72.0"
 decision = "no"
 
+[E132]
+severity = "error"
+since = "0.73.0"
+decision = "no"
+
+[E133]
+severity = "error"
+since = "0.73.0"
+decision = "no"
+
+[E134]
+severity = "error"
+since = "0.73.0"
+decision = "no"
+
+[E135]
+severity = "error"
+since = "0.73.0"
+decision = "no"
+
+[E136]
+severity = "error"
+since = "0.73.0"
+decision = "no"
+
+[E137]
+severity = "error"
+since = "0.73.0"
+decision = "no"
+
 [E420]
 severity = "error"
 since = "0.13.3"

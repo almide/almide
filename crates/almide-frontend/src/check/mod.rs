@@ -144,6 +144,9 @@ pub struct Checker {
     /// Where the `Buf` ownership check reported, so the plain type mismatch
     /// at the same place is not said twice.
     pub(crate) buf_reported: std::collections::HashSet<(usize, usize)>,
+    /// A `Buf` or `Span` passed to a parameter typed by a type parameter:
+    /// the callee could hand it back or keep it, so it would get a second name.
+    pub(crate) buf_generic_lends: Vec<Option<crate::ast::Span>>,
     /// Argument spans for the current call. Set before `check_named_call_*`
     /// so E005 can point at the exact argument expression.
     pub(crate) arg_spans: Vec<Option<crate::ast::Span>>,
@@ -655,6 +658,7 @@ impl Checker {
             arg_modes: std::collections::HashMap::new(),
             buf_crossings: Vec::new(),
             buf_reported: std::collections::HashSet::new(),
+            buf_generic_lends: Vec::new(),
             arg_spans: Vec::new(),
             shadowed_receiver: None,
             named_arg_meta: None,
