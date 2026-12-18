@@ -8,8 +8,8 @@ fn get_family() -> Vec<(String, &'static str)> {
         .iter()
         .enumerate()
         .filter_map(|(k, l)| {
-            let rest = l.strip_prefix("mod fn get_").or_else(|| l.strip_prefix("fn get_"))?;
-            let name = format!("get_{}", &rest[..rest.find('(')?]);
+            let rest = l.strip_prefix("mod fn try_get_").or_else(|| l.strip_prefix("fn try_get_"))?;
+            let name = format!("try_get_{}", &rest[..rest.find('(')?]);
             let body = format!("{} {}", l, lines.get(k + 1).unwrap_or(&""));
             let checked = body.contains("then some(bytes.__read_") || l.ends_with(" = bytes.get(b, pos)");
             if name.ends_with("_array") || !checked {
@@ -28,9 +28,9 @@ fn get_family() -> Vec<(String, &'static str)> {
 }
 
 /// The call a program writes for a reader the matrix names by the function it
-/// compiles to (#5509): `get_u32_le` is `bytes.try_get_int(b, p, U32Le)`.
+/// compiles to (#5509): `try_get_u32_le` is `bytes.try_get_int(b, p, U32Le)`.
 fn call(name: &str, p: &str) -> String {
-    let Some(rest) = name.strip_prefix("get_").filter(|r| *r != "bool") else {
+    let Some(rest) = name.strip_prefix("try_get_").filter(|r| *r != "bool") else {
         return format!("bytes.{name}(b, {p})");
     };
     let (kind, form) = match rest {
@@ -42,7 +42,7 @@ fn call(name: &str, p: &str) -> String {
             (kind, format!("{}{}", w.to_uppercase(), if order == "le" { "Le" } else { "Be" }))
         }
     };
-    format!("bytes.get_{kind}(b, {p}, {form})")
+    format!("bytes.try_get_{kind}(b, {p}, {form})")
 }
 
 fn sites(name: &str, src: &str) -> Vec<String> {
@@ -75,7 +75,7 @@ fn fallback(kind: &str) -> &'static str {
 fn every_reader_reads_its_window_in_place_at_every_edge() {
     let fam = get_family();
     assert!(fam.len() >= 17, "the matrix lost cells: {fam:?}");
-    assert!(fam.iter().any(|(n, _)| n == "get_u8"), "the one-byte read left the matrix: {fam:?}");
+    assert!(fam.iter().any(|(n, _)| n == "try_get_u8"), "the one-byte read left the matrix: {fam:?}");
     for (name, kind) in fam {
         let d = fallback(kind);
         let mut body = String::new();
@@ -156,7 +156,7 @@ effect fn main() -> Unit = {
 "#;
     let out = agree("rd_control", src);
     assert_eq!(out, "0 84148994 67305985 67305985\n");
-    assert_eq!(sites("rd_control", src), vec!["bytes.get_u32_le".to_string()]);
+    assert_eq!(sites("rd_control", src), vec!["bytes.try_get_u32_le".to_string()]);
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn main() -> Unit = {
   println("${sum(b, 16)}")
 }
 "#;
-    assert_eq!(sites("reader_panic_fallback", src), vec!["bytes.get_i64_le", "bytes.get_u16_le"]);
+    assert_eq!(sites("reader_panic_fallback", src), vec!["bytes.try_get_i64_le", "bytes.try_get_u16_le"]);
     assert_eq!(agree("reader_panic_fallback", src), "1735596774209231896\n");
 }
 

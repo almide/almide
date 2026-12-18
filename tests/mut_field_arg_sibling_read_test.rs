@@ -47,6 +47,8 @@ fn mutators() -> Vec<Mutator> {
             if !after.starts_with("mut ") { continue; }
             let Some(close) = after.rfind(") ->") else { continue };
             let params = split_params(&after[..close]);
+            // A Reader moves through bytes; the mutators here write a buffer.
+            if module == "bytes" && !params[0].ends_with(": Buf") { continue; }
             let rest_types: Vec<String> = params[1..]
                 .iter()
                 .map(|p| p.split_once(':').map_or(p.as_str(), |(_, ty)| ty).trim().to_string())
