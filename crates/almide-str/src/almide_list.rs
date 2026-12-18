@@ -1072,6 +1072,12 @@ impl<T: PartialEq> PartialEq for AlmideList<T> {
     }
 }
 
+impl<T: PartialEq> PartialEq<[T]> for AlmideList<T> {
+    fn eq(&self, o: &[T]) -> bool {
+        self.as_slice() == o
+    }
+}
+
 impl<T: PartialEq> PartialEq<AlmideList<T>> for [T] {
     fn eq(&self, o: &AlmideList<T>) -> bool {
         self == o.as_slice()
