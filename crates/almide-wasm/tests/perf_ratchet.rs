@@ -233,7 +233,7 @@ fn byte_kernel(n: usize, rounds: usize, store: bool) -> String {
     };
     format!(
         r#"fn main() -> Unit = {{
-  var b = bytes.zeros({n})
+  var b = bytes.buf({n})
 {decl}  var r = 0
   while r < {rounds} {{
     for i in 0..<{n} {{

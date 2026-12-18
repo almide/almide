@@ -73,7 +73,10 @@ test "enumerate, zip, zip_with, filter_map, find_map, reduce, scan" {
   assert_eq(list.enumerate(bytes.to_list(b([9, 8]))), [(0, 9), (1, 8)])
   assert_eq(list.zip(bytes.to_list(x), ["a", "b"]), [(1, "a"), (2, "b")])
   assert_eq(list.zip_with(bytes.to_list(x), [10, 20, 30], (p, q) => p + q), [11, 22, 33])
-  assert_eq(list.filter_map(bytes.to_list(x), (v) => if v % 2 == 1 then some(v * 10) else none), [10, 30])
+  assert_eq(
+    list.filter_map(bytes.to_list(x), (v) => if v % 2 == 1 then some(v * 10) else none),
+    [10, 30],
+  )
   let found = list.find_map(bytes.to_list(x), (v) => if v > 1 then some(v * 10) else none)
   assert_eq(found, some(20))
   assert_eq(list.reduce(bytes.to_list(x), (p, q) => p * 10 + q), some(123))

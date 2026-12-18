@@ -147,7 +147,10 @@ test "bytes.copy_within unit=byte-offset" {
 
 test "bytes.get_bool unit=byte-offset" {
   let bb = bytes.from_list([0, 1, 2])
-  let sm_out = "${(bytes.try_get_bool(bb, 0) ?? false)} ${(bytes.try_get_bool(bb, 1) ?? false)} ${(bytes.try_get_bool(bb, 2) ?? false)}"
+  let sm_out = "${(bytes.try_get_bool(bb, 0) ?? false)} ${(bytes.try_get_bool(bb, 1) ?? false)} ${(bytes.try_get_bool(
+    bb,
+    2,
+  ) ?? false)}"
   assert_eq("${sm_out}", "false true true")
 }
 

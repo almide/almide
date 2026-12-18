@@ -640,21 +640,6 @@ fn children(e: &Expr) -> Vec<&Expr> {
     }
 }
 
-/// Where an expression starts and ends on one line, its text.
-fn one_line_text<'s>(source: &'s str, sp: Span) -> Option<&'s str> {
-    let line = source.lines().nth(sp.line.checked_sub(1)?)?;
-    let (from, to) = (sp.col.checked_sub(1)?, sp.end_col.checked_sub(1)?);
-    if to <= from {
-        return None;
-    }
-    let start = line.char_indices().nth(from).map(|(i, _)| i)?;
-    let end = line.char_indices().nth(to).map_or(line.len(), |(i, _)| i);
-    let text = line.get(start..end)?;
-    let rest = line.get(end..)?.trim_start();
-    let balanced = text.chars().fold(0i32, |d, c| match c { '(' | '[' | '{' => d + 1, ')' | ']' | '}' => d - 1, _ => d }) == 0;
-    (balanced && (rest.is_empty() || rest.starts_with("//"))).then_some(text)
-}
-
 /// The rewrite of a `var`'s initializer (and its `: Bytes` annotation, when
 /// it has one on the same line) that makes the variable a `Buf`.
 fn buf_init_fix(source: &str, init: Span) -> Option<(Span, String)> {

@@ -164,7 +164,16 @@ effect fn main() -> Result[Unit, String] = {
   var u = Holder { buf: [0, 0, 0, 0], n: 0 }
   upd(u)
   println("inside a mut-parameter fn:            ${u.n} ${u.buf}")
-  var w = Holder { buf: [0, 0, 0, 0, 0, 0, 0, 0], n: 0 }
+  var w = Holder { buf: [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ], n: 0 }
   for j in 0..<3 {
     w.n = put(w.buf, w.n, 257 * (j + 1))
   }

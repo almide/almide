@@ -56,7 +56,12 @@ fn narrower_read(n: Int) -> Int = {
   var b = bytes.thaw(fresh(n, 13))
   var p = 0
   while p + 8 <= n {
-    bytes.put_int(b, p, (bytes.try_get_int(b, p, U16Le) ?? 5) * 65537 + (bytes.try_get_int(b, p, U32Be) ?? 2), I64Le)
+    bytes.put_int(
+      b,
+      p,
+      (bytes.try_get_int(b, p, U16Le) ?? 5) * 65537 + (bytes.try_get_int(b, p, U32Be) ?? 2),
+      I64Le,
+    )
     p = p + 2
   }
   digest(b)
@@ -67,7 +72,12 @@ fn other_buffer(n: Int) -> Int = {
   let c = fresh(n / 2, 19)
   var p = 0
   while p + 4 <= n {
-    bytes.put_int(b, p, (bytes.try_get_int(c, p, U32Le) ?? 9) + (bytes.try_get_int(b, p, U32Le) ?? 3), U32Le)
+    bytes.put_int(
+      b,
+      p,
+      (bytes.try_get_int(c, p, U32Le) ?? 9) + (bytes.try_get_int(b, p, U32Le) ?? 3),
+      U32Le,
+    )
     p = p + 1
   }
   digest(b)

@@ -51,7 +51,11 @@ else by_match(
 
 fn both(a: Bytes, b: Bytes, n: Int) -> Bytes =
   if n <= 0 then bytes.from_list(bytes.to_list(a) + bytes.to_list(b))
-  else both(both(bytes.freeze(extend(bytes.thaw(a), n)), b, 0), both(b, bytes.freeze(extend(bytes.thaw(a), 0)), 0), n - 1)
+  else both(
+    both(bytes.freeze(extend(bytes.thaw(a), n)), b, 0),
+    both(b, bytes.freeze(extend(bytes.thaw(a), 0)), 0),
+    n - 1,
+  )
 
 fn show(label: String, b: Span) -> Unit = println("${label}: ${int.to_string(bytes.len(b))} ${bytes.to_list(b) |> list.map((x) => int.to_string(x)) |> list.join(",")}")
 

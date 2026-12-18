@@ -34,7 +34,8 @@ fn declared() -> Vec<Declared> {
             let Some(inner) = l.strip_prefix("@sized_by(").and_then(|r| r.strip_suffix(')')) else { continue };
             let sized_by = inner.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
             let sig = lines[i + 1..].iter().find(|l| !l.starts_with('@') && !l.starts_with("///")).unwrap();
-            let rest = sig.trim_start_matches("pub ");
+            // `mod fn`: a width function the form calls lower to (#5509).
+            let rest = sig.trim_start_matches("pub ").trim_start_matches("mod ");
             let effect = rest.starts_with("effect ");
             let rest = rest.trim_start_matches("effect ");
             let Some(rest) = rest.strip_prefix("fn ") else { panic!("{stem}: @sized_by above a non-fn line: {sig}") };

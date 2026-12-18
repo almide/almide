@@ -1,17 +1,17 @@
 diff --git a/crates/almide-wasm/src/emitter_vars.rs b/crates/almide-wasm/src/emitter_vars.rs
-index 9b84abb8f..a567d7c05 100644
+index f5fb51a3f..769bf5571 100644
 --- a/crates/almide-wasm/src/emitter_vars.rs
 +++ b/crates/almide-wasm/src/emitter_vars.rs
-@@ -60,13 +60,12 @@ impl Emitter<'_> {
-             if cow == crate::F_COW && (global || !self.cells.contains(id)) {
+@@ -78,13 +78,12 @@ impl Emitter<'_> {
+                 // from it could be either one to the ownership check.
                  self.f.instructions().local_set(scr);
                  self.emit_is_shared(scr);
 -                self.f.instructions().if_(wasm_encoder::BlockType::Empty).local_get(scr).call(cow);
 +                self.f.instructions().if_(wasm_encoder::BlockType::Empty).local_get(scr);
                  crate::witness::bounds::judge(self.f);
-                 self.f.instructions().local_tee(scr);
                  self.emit_store_mut_var(*id, idx, ty, global)?;
                  self.f.instructions().end();
+                 self.emit_read_mut_var(id, idx, ty, global);
              } else {
 -                self.f.instructions().call(cow);
                  crate::witness::bounds::judge(self.f);

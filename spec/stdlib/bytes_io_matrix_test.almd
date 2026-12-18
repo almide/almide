@@ -398,7 +398,10 @@ test "i64_le: append, put, get, next, array" {
   var two = bytes.new_buf()
   bytes.append_int(two, -4611686018427387909, I64Le)
   bytes.append_int(two, -4611686018427387909, I64Le)
-  assert_eq(bytes.try_get_int_array(two, 0, 2, I64Le), some([-4611686018427387909, -4611686018427387909]))
+  assert_eq(
+    bytes.try_get_int_array(two, 0, 2, I64Le),
+    some([-4611686018427387909, -4611686018427387909]),
+  )
   assert_eq(bytes.try_get_int_array(two, 0, 0, I64Le), some([]))
   assert_eq(bytes.try_get_int_array(two, 1, 2, I64Le), none)
   assert_eq(bytes.try_get_int_array(two, 0, 3, I64Le), none)
@@ -461,7 +464,10 @@ test "i64_be: append, put, get, next, array" {
   var two = bytes.new_buf()
   bytes.append_int(two, -4611686018427387909, I64Be)
   bytes.append_int(two, -4611686018427387909, I64Be)
-  assert_eq(bytes.try_get_int_array(two, 0, 2, I64Be), some([-4611686018427387909, -4611686018427387909]))
+  assert_eq(
+    bytes.try_get_int_array(two, 0, 2, I64Be),
+    some([-4611686018427387909, -4611686018427387909]),
+  )
   assert_eq(bytes.try_get_int_array(two, 0, 0, I64Be), some([]))
   assert_eq(bytes.try_get_int_array(two, 1, 2, I64Be), none)
   assert_eq(bytes.try_get_int_array(two, 0, 3, I64Be), none)

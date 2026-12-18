@@ -195,7 +195,10 @@ test "a Buf or a Span is lent to + and the sum is new Bytes" {
   assert_eq(bytes.to_list(bytes.freeze(b)), [7, 9])
 }
 
-fn word_sum(m: Span, n: Int) -> Int = list.range(0, n) |> list.map((k) => bytes.try_get_int(m, k, U8) ?? 0) |> list.fold(0, (a, x) => a + x)
+fn word_sum(m: Span, n: Int) -> Int = list.range(0, n) |> list.map((k) => bytes.try_get_int(m, k, U8) ?? 0) |> list.fold(
+  0,
+  (a, x) => a + x,
+)
 
 test "a closure passed to an eager call reads a captured Buf or Span" {
   var b = bytes.buf(3)

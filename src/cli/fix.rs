@@ -463,7 +463,6 @@ fn run_fix_engine(file: &str, source: &str, keep_siblings: bool) -> (String, Vec
                 let back = before_round.get(path).or_else(|| original.get(path));
                 if let Some(t) = back { let _ = std::fs::write(path, t); }
             }
-            current = before_round;
             break;
         }
         working = candidate;

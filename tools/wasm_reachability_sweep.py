@@ -191,6 +191,13 @@ NAMED_CANDIDATES = {
     "Regex": ['regex.new("a")'],
     "IpAddr": ['match net.parse_ip("10.0.0.1") { ok(a) => a, err(e) => panic(e) }'],
     "IpRange": ['match net.parse_range("10.0.0.0/8") { ok(r) => r, err(e) => panic(e) }'],
+    # Bytes 2.0 (#5509): a Buf is made by bytes.buf; a Span parameter lends a
+    # Bytes; the form of a width read or write is written at the call.
+    "Buf": ["bytes.buf(8)"],
+    "Span": ["bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8])"],
+    "Reader": ["bytes.reader(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]))"],
+    "IntForm": ["U16Le", "U8"],
+    "FloatForm": ["F32Le"],
 }
 
 
@@ -376,8 +383,11 @@ def programs(f, args, tv="Int"):
     all_binds = "".join(f"  var a{i} = {a}\n" for i, (a, _) in enumerate(args))
     all_names = ", ".join(f"a{i}" for i in range(len(args)))
     mixed_binds, mixed_names = "", []
+    # A width form is written at the call or refused (E139, #5509): it goes
+    # inline like a scalar, never through a binding.
+    forms = set(NAMED_CANDIDATES["IntForm"]) | set(NAMED_CANDIDATES["FloatForm"])
     for i, (a, kind) in enumerate(args):
-        if kind in scalar:
+        if kind in scalar or a in forms:
             mixed_names.append(a)
         else:
             mixed_binds += f"  var a{i} = {a}\n"

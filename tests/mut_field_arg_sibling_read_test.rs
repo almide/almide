@@ -147,7 +147,10 @@ fn run_native(src: &str, dir: &Path, label: &str) -> String {
 #[test]
 fn every_in_place_mutator_with_a_field_receiver_evaluates_sibling_reads_before_the_borrow() {
     let ms = mutators();
-    assert!(ms.len() >= 25, "found only {} mutators — the signature scan broke", ms.len());
+    // Bytes 2.0 (#5509) folded the width-named writers (`put_u16_le`, …)
+    // into one function per verb with the form as an argument: the scan finds
+    // 13 now, where it found several dozen before.
+    assert!(ms.len() >= 13, "found only {} mutators — the signature scan broke", ms.len());
     for (m, f) in [("bytes", "put_int"), ("bytes", "copy_within"), ("string", "push"), ("list", "push")] {
         assert!(ms.iter().any(|x| x.module == m && x.name == f), "{m}.{f} missing from the matrix");
     }
