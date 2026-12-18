@@ -337,14 +337,17 @@ fn wasm_reader_closure_observes_writer_closure() {
 
 #[test]
 fn wasm_bytes_mutable_capture_through_closure() {
-    assert_cross_target_effect_main(
+    // A closure that writes the bytes it captures would keep a second name for
+    // a block written in place: Bytes 2.0 (#5509) refuses the capture (E132).
+    assert_refused(
         "effect fn main() -> Unit = {\n\
-         \x20 var buf: Bytes = bytes.zeros(0)\n\
+         \x20 var buf = bytes.buf(0)\n\
          \x20 let f = () => { bytes.push(buf, 65) }\n\
          \x20 f()\n\
          \x20 f()\n\
          \x20 println(int.to_string(bytes.len(buf)))\n\
          }\n",
+        "E132",
     );
 }
 

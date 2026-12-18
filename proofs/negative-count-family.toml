@@ -297,6 +297,11 @@ position = [
   "bytes.put_float.pos",
   "bytes.get_int_array.pos",
   "bytes.get_float_array.pos",
+  "bytes.try_get_bool.pos",
+  "bytes.try_get_int.pos",
+  "bytes.try_get_float.pos",
+  "bytes.try_get_int_array.pos",
+  "bytes.try_get_float_array.pos",
 ]
 # value: a value carried into the result (an element, a byte, a range endpoint, a codepoint, a step), not a count
 value = [
@@ -320,8 +325,17 @@ checked = [
   "string.byte_slice.start",
   "string.byte_slice.end",
   "bytes.next_bytes.n",
+  "bytes.try_get_int_array.count",
+  "bytes.try_get_float_array.count",
+  "bytes.read_bytes.n",
+]
+# strict: a read or a cut that stops outside the bytes (#5509: bytes.get_int_array, bytes.span, bytes.need): a negative count, offset or size is a window that does not fit, and the program stops there, as it does for any window past the end
+strict = [
   "bytes.get_int_array.count",
   "bytes.get_float_array.count",
+  "bytes.span.at",
+  "bytes.span.n",
+  "bytes.need.n",
 ]
 # raw-memory: a raw-pointer length under `import ffi`. Empty since ADR-0031 removed the bytes raw-pointer spellings: a Region carries its own length
 raw_memory = []

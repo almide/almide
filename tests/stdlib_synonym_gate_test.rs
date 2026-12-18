@@ -7,12 +7,11 @@ const SYNONYM_VOCABULARIES: &[&[&str]] = &[&["len", "length", "size"]];
 
 const NOT_SURFACE: &[&str] = &["prim"];
 
-const ALLOWED: &[(&str, &str, &str)] = &[
-    ("bytes", "get_u8", "byte-width matrix: the u8 read cell, the same byte `get` reads"),
-    ("bytes", "append_i8", "byte-width matrix: the i8 append cell, the same low byte `push` appends"),
-];
+// Empty since Bytes 2.0 (#5509) folded the byte-width functions into one per
+// verb: `get_u8` and `append_i8` are no longer public.
+const ALLOWED: &[(&str, &str, &str)] = &[];
 
-const ALLOWED_CEILING: usize = 2;
+const ALLOWED_CEILING: usize = 0;
 
 struct SurfaceFn {
     name: String,
