@@ -5,6 +5,16 @@ type T[A] = | C0 | C2(A, T[A])
 
 fn keyed(n: Int) -> Int = list.fold(map.keys([C0: ""]), n, (a: Int, b: T[Bool]) => a + 1)
 
+fn kept(x2: T[Int], x0: Int) -> T[Int] = match x2 {
+  C2(x4, x3) => C2(1, kept(x3, { let g: (Int) -> Int = (y: Int) => x4; x0 })),
+  _ => C0,
+}
+
+fn depth(t: T[Int]) -> Int = match t {
+  C2(_, r) => 1 + depth(r),
+  _ => 0,
+}
+
 fn listed(n: Int) -> Int = list.fold([C0], n, (a: Int, b: T[String]) => a + 2)
 
 fn same[A: Eq](xs: List[Int], x3: A, x1: A, k: (Int) -> Int) -> Int = match xs {
@@ -17,7 +27,7 @@ fn passed() -> Result[Int, String] = {
   ok(n)
 }
 
-effect fn main() -> Unit = println("${keyed(1)} ${listed(1)} ${passed() ?? 9}")
+effect fn main() -> Unit = println("${keyed(1)} ${listed(1)} ${passed() ?? 9} ${depth(kept(C2(5, C2(6, C0)), 3))}")
 "#;
 
 const SETS_OF_FUNCTIONS: &str = r#"
@@ -56,7 +66,7 @@ fn the_emitted_rust_pins_a_unit_constructor_and_compares_a_list_with_a_lent_one(
     let built = Command::new("rustc").args(["--edition", "2021", "-o"]).arg(&bin).arg(&rust).output().expect("run rustc");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&bin).output().expect("run the program");
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "2 3 2\n");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "2 3 2 2\n");
 }
 
 #[test]
