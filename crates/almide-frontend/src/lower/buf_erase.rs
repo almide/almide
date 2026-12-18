@@ -12,8 +12,15 @@ use almide_ir::visit_mut::{walk_expr_mut, walk_pattern_mut, walk_stmt_mut, IrMut
 use almide_ir::*;
 use crate::types::Ty;
 
-fn has_buf(ty: &Ty) -> bool {
-    matches!(ty, Ty::Buf | Ty::Span) || ty.children().into_iter().any(has_buf)
+/// Whether `ty` is or holds a `Buf` or a `Span`. A type shares its parts
+/// (`let t2 = (t1, t1)` names t1's type twice), so each part is looked at
+/// once: a type built by doubling costs its distinct parts, not its expansion.
+pub(crate) fn has_buf(ty: &Ty) -> bool {
+    fn walk<'t>(ty: &'t Ty, seen: &mut std::collections::HashSet<*const Ty>) -> bool {
+        matches!(ty, Ty::Buf | Ty::Span)
+            || ty.children().into_iter().any(|c| seen.insert(c as *const Ty) && walk(c, seen))
+    }
+    walk(ty, &mut std::collections::HashSet::new())
 }
 
 fn erase(ty: &mut Ty) {

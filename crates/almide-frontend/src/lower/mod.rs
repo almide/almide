@@ -16,7 +16,7 @@ mod auto_try;
 mod declared_repr;
 mod secret_eq;
 mod effect_slot_sweep;
-mod buf_erase;
+pub(crate) mod buf_erase;
 mod span_cut;
 mod ir_signatures;
 pub mod place_guard;

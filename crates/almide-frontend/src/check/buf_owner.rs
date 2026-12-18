@@ -118,11 +118,23 @@ impl Checker {
     }
 
     fn is_buf(&self, e: &Expr) -> bool {
-        self.type_map.get(&e.id).is_some_and(|t| matches!(super::resolve_ty(t, &self.uf), Ty::Buf))
+        self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Buf)))
     }
 
     fn is_span(&self, e: &Expr) -> bool {
-        self.type_map.get(&e.id).is_some_and(|t| matches!(super::resolve_ty(t, &self.uf), Ty::Span))
+        self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Span)))
+    }
+
+    /// What `resolve_ty(t)` would answer for a test of the outermost type
+    /// alone. Resolving keeps the outermost constructor of anything that is
+    /// not a type variable, so only a variable is resolved; the type map is
+    /// resolved before these checks run, and copying every expression's whole
+    /// type again to read its head was most of their cost.
+    fn head_is(&self, t: &Ty, test: impl Fn(&Ty) -> bool) -> bool {
+        match t {
+            Ty::TypeVar(_) => test(&super::resolve_ty(t, &self.uf)),
+            _ => test(t),
+        }
     }
 
     /// A `Buf` may be the type of a variable, a parameter or a function's
@@ -149,8 +161,14 @@ impl Checker {
                     if let Some(body) = body {
                         crate::ast::visit_expr(body, &mut |e| {
                             if let Some(t) = self.type_map.get(&e.id) {
-                                let t = super::resolve_ty(t, &self.uf);
-                                if buf_inside(&t) {
+                                let resolved;
+                                let t = if t.has_infer_var() {
+                                    resolved = super::resolve_ty(t, &self.uf);
+                                    &resolved
+                                } else {
+                                    t
+                                };
+                                if buf_inside(t) {
                                     found.push((e.span, format!("this expression has the type {}", t.display())));
                                 }
                             }
@@ -185,7 +203,7 @@ impl Checker {
 
 /// `Buf` or `Span` somewhere strictly inside `t`.
 fn buf_inside(t: &Ty) -> bool {
-    t.children().into_iter().any(|c| matches!(c, Ty::Buf | Ty::Span) || buf_inside(c))
+    t.children().into_iter().any(crate::lower::buf_erase::has_buf)
 }
 
 fn unparen(e: &Expr) -> &Expr {
@@ -983,7 +1001,7 @@ impl Checker {
             _ => None,
         }).collect();
         let module_bytes: HashSet<Sym> = self.env.scopes.first().into_iter().flatten()
-            .filter(|(_, t)| matches!(super::resolve_ty(t, &self.uf), Ty::Bytes))
+            .filter(|(_, t)| self.head_is(t, |h| matches!(h, Ty::Bytes)))
             .map(|(n, _)| *n)
             .collect();
         for decl in &program.decls {
@@ -996,7 +1014,7 @@ impl Checker {
             let mut bytes_vars: HashSet<Sym> = HashSet::new();
             crate::ast::visit_expr(body, &mut |e| {
                 if let ExprKind::Ident { name } = &e.kind
-                    && self.type_map.get(&e.id).is_some_and(|t| matches!(super::resolve_ty(t, &self.uf), Ty::Bytes))
+                    && self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Bytes)))
                 {
                     bytes_vars.insert(*name);
                 }
@@ -1036,7 +1054,7 @@ impl Checker {
                 }
             });
             for (name, ty) in self.env.scopes.first().into_iter().flatten() {
-                if matches!(super::resolve_ty(ty, &self.uf), Ty::Buf) {
+                if self.head_is(ty, |h| matches!(h, Ty::Buf)) {
                     bufs.insert(*name);
                 }
             }
@@ -1045,7 +1063,7 @@ impl Checker {
                     if let Stmt::Assign { name, value, .. } = st
                         && bufs.contains(name)
                         && let Some(sp) = value.span
-                        && self.type_map.get(&value.id).is_some_and(|t| matches!(super::resolve_ty(t, &self.uf), Ty::Bytes))
+                        && self.type_map.get(&value.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Bytes)))
                     {
                         found.push((*name, sp));
                     }
