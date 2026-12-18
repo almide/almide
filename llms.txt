@@ -393,6 +393,36 @@ Comparing two tokens yourself: hold both as `Secret[String]` (`env.secret`,
 `hash.md5` / `hash.sha1` are not in the stdlib: they were removed at dialect
 epoch 15; use `hash.sha256`.
 
+### Bytes, Buf and Span
+
+`Bytes` is a value: shared freely, never written in place. A buffer you write
+is a `Buf` (`bytes.buf(n)`, `bytes.new_buf()`, `bytes.thaw(x)` for a copy of
+`Bytes`), held by one name; a helper that writes it takes `mut b: Buf`, and
+`bytes.freeze(b)` hands it back as `Bytes` without a copy. A function that only
+reads takes `b: Span`, which accepts `Bytes`, a `Buf` or a `Span` without a
+copy. Numbers name their form at the call (`U32Le`, `F64Be`, ...).
+`bytes.get_int` stops the program when the bytes are not there;
+`bytes.try_get_int` answers `none` — use it for bytes from outside. A fixed
+record is read through a span cut once: `let h = bytes.span(b, at, 16)`, then
+`bytes.get_int(h, 4, U32Le)` at constant positions inside the 16 (E140).
+
+```almide check
+fn header(mut out: Buf, kind: Int, len: Int) -> Unit = {
+  bytes.append_int(out, kind, U8)
+  bytes.append_int(out, len, U32Le)
+}
+
+fn kind_of(b: Span) -> Int? = bytes.try_get_int(b, 0, U8)
+
+fn main() -> Unit = {
+  var out = bytes.new_buf()
+  header(out, 7, 300)
+  let packet = bytes.freeze(out)
+  let h = bytes.span(packet, 0, 5)
+  println("${kind_of(packet) ?? -1} ${bytes.get_int(h, 1, U32Le)}")
+}
+```
+
 ### Secrets: `random.bytes`, never `random.int`
 
 A token, key, password, nonce or session id comes from `random.bytes(n)`:
