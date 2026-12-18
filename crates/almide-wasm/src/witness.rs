@@ -231,7 +231,7 @@ impl WitnessRecorder {
     /// occupant first (dec-old): a real release only when that block was
     /// bound earlier in the same iteration (#2757, witness_paths.rs).
     /// The bind that follows stores into a slot known to hold NULL.
-    pub fn next_bind_into_null(&mut self, on: bool) {
+    pub(crate) fn next_bind_into_null(&mut self, on: bool) {
         self.bind_into_null = on;
     }
 
