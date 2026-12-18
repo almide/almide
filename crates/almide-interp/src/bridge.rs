@@ -146,8 +146,6 @@ fn bytes_fn(func: &str, args: &[Value]) -> Option<Flow> {
                 .collect();
             Flow::val(Value::str(String::from_utf8_lossy(&octets?).into_owned()))
         }
-        // The Buf conversions (#5509): a value here is shared and copied on
-        // write (`Rc::make_mut`), so a copy is the value itself.
         "freeze" | "thaw" | "copy" | "to_bytes" => Flow::val(args.first()?.clone()),
         "new_buf" => Flow::val(Value::list(Vec::new())),
         "zeros" | "buf" => {

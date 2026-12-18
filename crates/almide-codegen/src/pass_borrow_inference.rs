@@ -417,7 +417,6 @@ fn intrinsic_borrow_mode_from_type_expr(ty: &almide_lang::ast::TypeExpr) -> Para
                 | "Bool" | "Unit"
                     => ParamBorrow::Own,
                 "String" => ParamBorrow::RefStr,
-                // `Buf` and `Span` are `Bytes` in the runtime (#5509).
                 "Bytes" | "Buf" | "Span" => ParamBorrow::Ref,
                 "Value" | "Matrix" | "AlmideMatrix" => ParamBorrow::Ref,
                 _ => ParamBorrow::Own,

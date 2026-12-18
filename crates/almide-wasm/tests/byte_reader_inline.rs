@@ -27,8 +27,6 @@ fn get_family() -> Vec<(String, &'static str)> {
         .collect()
 }
 
-/// The call a program writes for a reader the matrix names by the function it
-/// compiles to (#5509): `try_get_u32_le` is `bytes.try_get_int(b, p, U32Le)`.
 fn call(name: &str, p: &str) -> String {
     let Some(rest) = name.strip_prefix("try_get_").filter(|r| *r != "bool") else {
         return format!("bytes.{name}(b, {p})");

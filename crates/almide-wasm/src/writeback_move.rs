@@ -89,7 +89,6 @@ pub(crate) enum Emptied {
 mod move_in_site;
 use move_in_site::{move_in_site, MoveIn, Place, Subject};
 
-/// The vars `body` binds in exactly one place and never assigns.
 pub(crate) fn once_bound(body: &IrExpr) -> std::collections::HashSet<VarId> {
     struct Count(std::collections::HashMap<VarId, (u32, bool)>);
     impl IrVisitor for Count {
@@ -108,8 +107,6 @@ pub(crate) fn once_bound(body: &IrExpr) -> std::collections::HashSet<VarId> {
     c.0.into_iter().filter(|(_, (binds, assigned))| *binds == 1 && !assigned).map(|(v, _)| v).collect()
 }
 
-/// A statement whose whole value is one call: what the call moved in is
-/// still NULL when the statement ends.
 fn is_one_call(s: &IrStmt) -> bool {
     let value = match &s.kind {
         IrStmtKind::Bind { value, .. } | IrStmtKind::Assign { value, .. } => value,
@@ -163,7 +160,6 @@ impl Emitter<'_> {
         mut lower: impl FnMut(&mut Self, &IrStmt) -> Result<(), crate::EmitError>,
     ) -> Result<(), crate::EmitError> {
         let mut settle: Option<MoveIn> = None;
-        // What a statement outside left NULL is not known inside this list.
         self.known_empty.clear();
         let outer = self.moves.move_in.take();
         let outer_judged = self.judged_global;
@@ -183,8 +179,6 @@ impl Emitter<'_> {
             self.bind_into_null = self.null_temp_bind(stmts, tail, i);
             let owed_before = self.owed_empty.clone();
             lower(self, s)?;
-            // A temp the previous statement bound into NULL that this one did
-            // not empty is released and emptied now, before it is bound again.
             for t in owed_before {
                 if self.owed_empty.contains(&t) {
                     let value = IrExpr { kind: IrExprKind::Var { id: t }, ty: almide_types::types::Ty::Unit, span: None, def_id: None };
@@ -201,9 +195,6 @@ impl Emitter<'_> {
             if settle.as_ref().is_some_and(|m| m.last == i) {
                 self.settle_subject(settle.take().and_then(|m| m.subject));
             }
-            // A statement that is one call leaves the locals it moved in NULL
-            // for the next statement (`Emitter::known_empty`); a store to one
-            // since (`emit_store_var`) takes it out again.
             self.known_empty = if is_one_call(s) { nulled.into_iter().collect() } else { Default::default() };
         }
         self.known_empty.clear();
@@ -445,9 +436,6 @@ impl Emitter<'_> {
         Ok(Some(emptied))
     }
 
-    /// `t = f(..)` then `x = t`, with t bound only here: the next statement
-    /// moves t out and empties it (`take_moved_temp`), so the slot is NULL
-    /// each time the bind runs, the first time included (locals start 0).
     fn null_temp_bind(&self, stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<VarId> {
         let IrStmtKind::Bind { var, value, .. } = &stmts.get(i)?.kind else { return None };
         if !matches!(value.kind, IrExprKind::Call { .. }) || movable_temp(stmts, tail, i + 1) != Some(*var) {
@@ -461,9 +449,6 @@ impl Emitter<'_> {
         (alone && idx >= self.rc_param_ceiling && self.rc_droppable(ty)).then_some(*var)
     }
 
-    /// A temp bound into NULL must be empty again before it is bound next:
-    /// the statement after its bind empties it when it moves it out; when
-    /// that statement did not, it is released and emptied here.
     pub(crate) fn settle_owed_empty(&mut self, moved: Option<u32>, value: &IrExpr) {
         let IrExprKind::Var { id } = &value.kind else { return };
         let Some(k) = self.owed_empty.iter().position(|t| t == id) else { return };

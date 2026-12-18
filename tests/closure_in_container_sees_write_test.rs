@@ -70,8 +70,6 @@ fn hand(to: (() -> Int) -> Unit, f: () -> Int) -> Unit = to(f)
 
 "#;
 
-// No bytes row: the Buf that is written in place is refused in a closure
-// (E132), so no closure in a container can see the write.
 const LOCALS: &[(&str, &str, &[&str])] = &[
     ("var x = 5", "x", &["add_int(x)", "x = x + 1", "for i in 0..<2 {\n x = x + 1\n }", "if x > 0 then {\n x = 9\n } else ()"]),
     (

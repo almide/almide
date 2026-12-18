@@ -170,9 +170,6 @@ fn report_fix_result(outcome: FixOutcome, dry_run: bool, json: bool) {
     }
 }
 
-/// The diagnostics of checking `source` as the entry, how many parse errors
-/// it has, and whether its imports failed to resolve: a module that no longer
-/// parses leaves nothing to check, which is no improvement (`run_fix_engine`).
 fn collect_diagnostics(file: &str, source: &str) -> (Vec<Diagnostic>, usize, bool) {
     let tokens = almide::lexer::Lexer::tokenize(source);
     let mut parser = almide::parser::Parser::new(tokens).with_file(file);
@@ -206,8 +203,6 @@ fn infer_entry(file: &str, source: &str, prog: &mut almide::ast::Program) -> (Ve
         .entry(manifest)
         .or_insert_with(|| super::dep_paths_for(file))
         .clone();
-    // The modules a native callback names are checked as `almide check` checks
-    // them, though the entry does not import them.
     let resolved = almide::resolve::resolve_imports_with_deps(file, prog, &dep_paths)
         .and_then(|mut r| almide::resolve::include_native_callback_modules(file, &dep_paths, &mut r).map(|_| r));
     let imports_unresolved = resolved.is_err();
@@ -218,8 +213,6 @@ fn infer_entry(file: &str, source: &str, prog: &mut almide::ast::Program) -> (Ve
     checker.set_source(file, source);
     checker.diagnostics = canon.diagnostics;
     almide::resolve::refresh_module_toplets(&mut checker, &modules);
-    // A Buf or a Span lent to a function of another module of the project is
-    // fixed at that function's parameter when it only reads it (`p: Span`).
     for (name, mod_prog, _, _) in &modules {
         if almide::stdlib::is_stdlib_module(name) { continue; }
         let Some((path, text)) = sources.get(name) else { continue };
@@ -229,9 +222,6 @@ fn infer_entry(file: &str, source: &str, prog: &mut almide::ast::Program) -> (Ve
         }
     }
     let mut diagnostics = checker.infer_program(prog);
-    // The project's own modules are checked too, as `almide check` does, so
-    // that their rewrites reach their own files (see `run_fix_engine`). Each
-    // diagnostic carries the module's path.
     let mut module_diags = Vec::new();
     for (name, mod_prog, pkg_id, _) in &mut modules {
         if almide::stdlib::is_stdlib_module(name) { continue; }
@@ -377,9 +367,6 @@ fn drop_emptied_line(before: &str, after: String, line: usize) -> String {
     out
 }
 
-/// Where a diagnostic's rewrite belongs: the entry itself, another source
-/// file of the same project, or nowhere `almide fix` may write (the standard
-/// library, a fetched dependency, a file outside the project).
 enum FixTarget {
     Entry,
     Sibling(std::path::PathBuf),
@@ -404,13 +391,6 @@ fn fix_target(entry: &str, entry_canon: Option<&std::path::Path>, root: Option<&
     }
 }
 
-/// The fix engine. A diagnostic's rewrite is applied to the file the
-/// diagnostic names, never by line number to another file: checking the entry
-/// also checks the project's own modules, and their rewrites are written to
-/// those modules. They are written to disk between rounds, since the next
-/// check reads them from there; a round that is refused puts them back, and
-/// the end leaves each one as the least broken round left it. `keep_siblings`
-/// false (a dry run) puts every module back as it was.
 fn run_fix_engine(file: &str, source: &str, keep_siblings: bool) -> (String, Vec<FixItJson>, Vec<std::path::PathBuf>) {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -418,17 +398,10 @@ fn run_fix_engine(file: &str, source: &str, keep_siblings: bool) -> (String, Vec
     let root = project_root(file);
     let mut working = source.to_string();
     let mut applied: Vec<FixItJson> = Vec::new();
-    // Each module touched: its text before the engine ran, and now.
     let mut original: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut current: BTreeMap<PathBuf, String> = BTreeMap::new();
     let (mut diagnostics, parse_errors, unresolved_at_start) = collect_diagnostics(file, &working);
     let mut broken = brokenness(&diagnostics, parse_errors);
-    // A round may leave more errors than it removed: a migration that turns
-    // a variable into a `Buf` moves the error to the callers that pass it, and
-    // to the places its value is put (#5509). Every round that parses is
-    // taken, until no rewrite is left or the rounds run out; the result is the
-    // least broken state any round reached, which is the input when none
-    // improved on it.
     let mut best = (broken, working.clone(), applied.len(), current.clone());
     for _ in 0..MAX_FIX_ROUNDS {
         let mut for_entry: Vec<Diagnostic> = Vec::new();

@@ -1,20 +1,7 @@
-//! `Buf` leaves the IR here (#5509).
-//!
-//! The checker keeps `Buf` apart from `Bytes`: it is the only byte type that
-//! can be written, and it has exactly one owner. Past the checker the two
-//! share one representation, so lowering turns every `Buf` into `Bytes` and
-//! no later pass or backend sees `Buf`. What the type said is kept as a mark
-//! on the variables that held a `Buf` ([`VarInfo::unique`]): a write through
-//! one of them may skip the shared-block test, because the checker has proved
-//! nothing else holds that block.
-
 use almide_ir::visit_mut::{walk_expr_mut, walk_pattern_mut, walk_stmt_mut, IrMutVisitor};
 use almide_ir::*;
 use crate::types::Ty;
 
-/// Whether `ty` is or holds a `Buf` or a `Span`. A type shares its parts
-/// (`let t2 = (t1, t1)` names t1's type twice), so each part is looked at
-/// once: a type built by doubling costs its distinct parts, not its expansion.
 pub(crate) fn has_buf(ty: &Ty) -> bool {
     fn walk<'t>(ty: &'t Ty, seen: &mut std::collections::HashSet<*const Ty>) -> bool {
         matches!(ty, Ty::Buf | Ty::Span)
@@ -85,8 +72,6 @@ fn erase_top_lets(top_lets: &mut [IrTopLet]) {
     }
 }
 
-/// Mark the variables a `Buf` was bound to, then erase the type everywhere
-/// in the table.
 fn erase_vars(var_table: &mut VarTable) {
     for v in &mut var_table.entries {
         if matches!(v.ty, Ty::Buf) {

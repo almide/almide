@@ -107,8 +107,6 @@ fn a_write_to_a_mut_bytes_copies_nothing_in_any_program() {
     }
 }
 
-/// A function that only reads takes a `Span`: a `Buf` lent to it in a loop is
-/// not copied, and neither is one read through a form (#5509).
 #[test]
 fn a_span_read_of_a_buf_copies_nothing() {
     let src = |n: u32| format!(
@@ -150,8 +148,6 @@ effect fn main() -> Unit = {{
     assert!(long - short < BLOCK, "1000 more lends of a Buf to a Span allocated {} more bytes ({short} -> {long})", long - short);
 }
 
-/// A form is a constant at the call, and the call compiles to the function
-/// for that form: nothing in the program chooses a form at run time.
 #[test]
 fn a_form_call_compiles_to_the_function_for_its_form() {
     use almide::ir::visit::{walk_expr, IrVisitor};

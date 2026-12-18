@@ -337,8 +337,6 @@ fn wasm_reader_closure_observes_writer_closure() {
 
 #[test]
 fn wasm_bytes_mutable_capture_through_closure() {
-    // A closure that writes the bytes it captures would keep a second name for
-    // a block written in place: Bytes 2.0 (#5509) refuses the capture (E132).
     assert_refused(
         "effect fn main() -> Unit = {\n\
          \x20 var buf = bytes.buf(0)\n\

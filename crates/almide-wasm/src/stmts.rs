@@ -246,8 +246,6 @@ impl Emitter<'_> {
             self.release_val(declared);
         } else {
             if self.rc_droppable(declared) {
-                // A temp bound into a slot the statement after its last bind
-                // emptied holds NULL: nothing to release (#5509).
                 if self.bind_into_null != Some(*var) {
                     let dec = self.dec_fn_of(declared);
                     self.f.instructions().local_get(idx).call(dec);
@@ -256,7 +254,6 @@ impl Emitter<'_> {
                 }
                 self.rc_own(idx, declared);
                 if self.witness.is_some() && moved.is_none() {
-                    // No release was emitted above: the witness logs none.
                     let into_null = self.bind_into_null == Some(*var);
                     if let Some(w) = self.witness.as_mut() {
                         w.next_bind_into_null(into_null);

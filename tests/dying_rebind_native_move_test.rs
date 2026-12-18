@@ -28,7 +28,6 @@ fn go_body(rust: &str) -> &str {
 }
 
 fn tail(ty: &str, mutate: &str, after: &str) -> String {
-    // A Buf is handed over to the callee and back, so its parameter is `own`.
     let own = if ty == "Buf" { "own " } else { "" };
     format!(
         "fn go({own}s: {ty}, x: Int) -> {ty} = if x == 100 then s else {{\n  var a = s\n  {mutate}\n  {after}go(a, x + 1)\n}}\n\nfn main() -> Unit = {{\n  let r = go({}, 0)\n  println(\"done\")\n}}\n",

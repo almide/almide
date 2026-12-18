@@ -566,10 +566,6 @@ include!("calls_abort_site.rs");
 include!("calls_caller_package.rs");
 include!("calls_spread_record.rs");
 
-/// `bytes.get_int(b, at, U32Le)` is `bytes.get_u32_le(b, at)`: a call that
-/// takes a form names it as a constant (the checker refuses any other, E139),
-/// and becomes the function for that form, so no form is chosen at run time
-/// (#5509).
 pub(super) fn specialize_byte_form(ctx: &LowerCtx, target: &mut CallTarget, args: &mut Vec<IrExpr>) {
     let CallTarget::Module { module, func, def_id } = target else { return };
     if module.as_str() != "bytes" || crate::bytes_forms::form_fn(func.as_str()).is_none() {
@@ -585,10 +581,6 @@ pub(super) fn specialize_byte_form(ctx: &LowerCtx, target: &mut CallTarget, args
     *func = sym(&new);
 }
 
-/// `bytes.thaw(x)` copies `x` into a buffer nothing else holds. When `x` is a
-/// call that always answers a new block (`bytes.slice`, `bytes.zeros`,
-/// `bytes.from_list`), that block is already held by nothing else, so it is
-/// the buffer: the second copy is not made (#5509).
 pub(super) fn thaw_of_fresh(target: &CallTarget, args: &mut Vec<IrExpr>) -> Option<IrExpr> {
     let CallTarget::Module { module, func, .. } = target else { return None };
     if module.as_str() != "bytes" || func.as_str() != "thaw" || args.len() != 1 {

@@ -439,9 +439,6 @@ impl Emitter<'_> {
         args: &[IrExpr],
         tail: bool,
     ) -> ArmResult {
-        // The conversions that copy (#5509) copy inside the bytes module, so
-        // the copy is listed here, at the call that asks for it, not in the
-        // module's body.
         if copies_block(func) {
             crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::BlockCopy);
         }
@@ -679,8 +676,6 @@ impl Emitter<'_> {
     }
 }
 
-/// The bytes conversions (#5509) that hand back a new block: the copy the
-/// explain-copies report lists at the call.
 fn copies_block(func: &str) -> bool {
     matches!(func, "thaw" | "copy" | "to_bytes")
 }

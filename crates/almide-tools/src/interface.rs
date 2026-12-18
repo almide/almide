@@ -572,8 +572,6 @@ impl ExtractCtx {
             if self.spelling.aliases.contains(name.as_str()) {
                 return TypeRef::Named { name: name.to_string(), args: Vec::new() };
             }
-            // Lowering erases `Buf` and `Span` to `Bytes` (#5509); the
-            // interface says what the declaration says.
             if matches!(name.as_str(), "Buf" | "Span") && matches!(ty, Ty::Bytes) {
                 return TypeRef::Named { name: name.to_string(), args: Vec::new() };
             }

@@ -842,10 +842,6 @@ fn match_arm_unit_leak(exp_str: &str) -> Option<String> {
 }
 
 impl Checker {
-    /// Inside the stdlib module that owns `Buf`, a `Buf` and a `Bytes` are the
-    /// same block (#5509): its public fns take `Buf` for writing and hand it to
-    /// the `Bytes` primitives below them. Everywhere else the two stay apart,
-    /// and a `Buf` becomes a `Bytes` only through `freeze` or a copy.
     pub(crate) fn in_byte_owner_module(&self) -> bool {
         let Some(owner) = Ty::Buf.stdlib_module() else { return false };
         let here = self.current_module_prefix.as_deref().or(self.stdlib_source_module.as_deref());

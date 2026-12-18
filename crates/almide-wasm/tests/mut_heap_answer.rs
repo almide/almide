@@ -330,8 +330,6 @@ fn main() -> Unit = {
     );
 }
 
-// A Buf cannot sit in a record field (E134) or be captured by a closure
-// (E132): the places are variables.
 #[test]
 fn every_place_takes_the_buffers_back() {
     check(

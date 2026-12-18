@@ -109,7 +109,6 @@ fn wasm_closure_list_in_record_field() {
 
 #[test]
 fn wasm_bytes_set_at_shared_through_closure() {
-    // Two closures sharing a buffer one of them writes: refused (E132, #5509).
     assert_refused(
         "effect fn main() -> Unit = {\n\
          \x20 var b = bytes.thaw(bytes.from_list([1, 1, 1]))\n\

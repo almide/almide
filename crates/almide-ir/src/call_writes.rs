@@ -358,11 +358,6 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
                 return;
             }
             let handed = match &e.kind {
-                // A stdlib read whose answer can hold no bytes (an `Int`, an
-                // `Int?`, a `String`) reads the buffer in place. One whose
-                // answer can (`bytes.copy(b)`, `bytes.slice(b, ..)`) is a call
-                // that takes the buffer, so it runs first and the `mut` lend
-                // after it is the last use.
                 IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
                     if writes_no_variable(module.as_str(), func.as_str(), args)
                         && !may_hold_bytes(&e.ty) =>
@@ -384,8 +379,6 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
     s.found
 }
 
-/// Whether a value of type `t` can hold a byte block: a byte type, or a type
-/// this cannot see into (a named type, a type variable, a function).
 fn may_hold_bytes(t: &almide_lang::types::Ty) -> bool {
     use almide_lang::types::Ty;
     match t {

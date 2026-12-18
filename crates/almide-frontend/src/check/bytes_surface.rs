@@ -1,25 +1,8 @@
-//! The surface of `bytes` after Bytes 2.0 (#5509), see `crate::bytes_forms`.
-//!
-//! - E138: a call to a function `bytes` no longer has: one named for its width
-//!   (`bytes.get_u32_le(b, at)`, now `bytes.try_get_int(b, at, U32Le)`), or one of
-//!   the list-shaped functions (`bytes.filter(b, f)`, now
-//!   `bytes.from_list(list.filter(bytes.to_list(b), f))`). Each carries the
-//!   rewrite `almide fix` applies.
-//! - E138 too: `bytes.try_get_bool(..)` taken apart as an Option (`??`, a
-//!   `match` on `some` / `none`). It answered `Bool?`; it now stops outside
-//!   the bytes, and `try_get_bool` is the read that answers none.
-//! - E139: a form not written at the call. The form picks the function the
-//!   call compiles to, so it is a constant: a form chosen at run time would be
-//!   a dispatch on every read, which nothing in the source would show.
-
 use super::{err, Checker};
 use crate::ast::{Decl, Expr, ExprKind, Span};
 use crate::bytes_forms::{folded, form_fn, form_suffix, list_shaped, reads_from_back};
 use std::collections::HashSet;
 
-/// A call on `bytes`: where its callee is written, the field, the spans of
-/// the arguments written in the parentheses, the constructor-like name of the
-/// last one, and whether the call is the right of `|>`.
 struct BytesCall {
     id: crate::ast::ExprId,
     callee: Option<Span>,
@@ -27,7 +10,6 @@ struct BytesCall {
     args: Vec<Option<Span>>,
     last_form: Option<String>,
     piped: bool,
-    /// `x |> bytes.f`, with no parentheses.
     bare: bool,
 }
 
@@ -79,8 +61,6 @@ fn calls_of(body: &Expr) -> Vec<BytesCall> {
     out
 }
 
-/// The expressions whose value is taken apart as an Option: the left of
-/// `??`, and the subject of a `match` with a `some` or `none` arm.
 fn read_as_option(body: &Expr) -> HashSet<crate::ast::ExprId> {
     use crate::ast::Pattern;
     let mut out = HashSet::new();
@@ -96,7 +76,6 @@ fn read_as_option(body: &Expr) -> HashSet<crate::ast::ExprId> {
     out
 }
 
-/// Positions in the source as (line, column), both from 1, columns in chars.
 struct Text<'s> {
     lines: Vec<&'s str>,
 }
@@ -110,7 +89,6 @@ impl<'s> Text<'s> {
         self.lines.get(line.checked_sub(1)?)?.chars().nth(col.checked_sub(1)?)
     }
 
-    /// The position after (line, col), across line ends; empty lines are passed over.
     fn next(&self, line: usize, col: usize) -> Option<(usize, usize)> {
         if col < self.lines.get(line.checked_sub(1)?)?.chars().count() {
             return Some((line, col + 1));
@@ -125,7 +103,6 @@ impl<'s> Text<'s> {
         None
     }
 
-    /// The `)` that closes the `(` at (line, col), skipping strings.
     fn closing(&self, mut at: (usize, usize)) -> Option<(usize, usize)> {
         let mut depth = 0i32;
         let mut quote = false;
@@ -154,7 +131,6 @@ impl<'s> Text<'s> {
         }
     }
 
-    /// The last character before (line, col) that is not white space, and where.
     fn before(&self, (mut line, mut col): (usize, usize)) -> Option<(char, usize, usize)> {
         loop {
             if col > 1 {
@@ -171,7 +147,6 @@ impl<'s> Text<'s> {
         }
     }
 
-    /// The first `(` at or after (line, col).
     fn open_paren(&self, mut at: (usize, usize)) -> Option<(usize, usize)> {
         loop {
             match self.char_at(at.0, at.1)? {
@@ -182,15 +157,12 @@ impl<'s> Text<'s> {
         }
     }
 
-    /// The text from `from` up to, not including, `to`, on one line.
     fn slice(&self, line: usize, from: usize, to: usize) -> Option<String> {
         let l = self.lines.get(line.checked_sub(1)?)?;
         Some(l.chars().skip(from.checked_sub(1)?).take(to.checked_sub(from)?).collect())
     }
 }
 
-/// Where `bytes.<field>` is written for this callee: (line, column of
-/// `bytes`, column of the field, column past the field).
 fn callee_text(text: &Text, callee: Option<Span>, field: &str) -> Option<(usize, usize, usize, usize)> {
     let sp = callee?;
     let whole = format!("bytes.{field}");
@@ -222,9 +194,6 @@ impl Checker {
             let as_option = read_as_option(body);
             for call in calls_of(body) {
                 let at = call.callee;
-                // `bytes.get_bool` answered `Bool?` before #5509; it now stops
-                // outside the bytes, and the read that answers none is
-                // `try_get_bool`. A call taken apart as an Option is the old one.
                 if call.field == "get_bool" && as_option.contains(&call.id) {
                     reported.extend(at.map(|s| s.line));
                     let fix = callee_text(&text, call.callee, &call.field).map(|(l, _, f, end)| (Span { line: l, col: f, end_col: end }, "try_get_bool".to_string()));
@@ -242,8 +211,6 @@ impl Checker {
                     let place = callee_text(&text, call.callee, &call.field);
                     let close = place.and_then(|(l, _, _, end)| text.open_paren((l, end))).and_then(|p| text.closing(p));
                     let rename = place.map(|(l, _, f, end)| (Span { line: l, col: f, end_col: end }, new.clone()));
-                    // After `(` the form goes in as it is; after a trailing `,`
-                    // it goes right after that comma, with its own.
                     let insert = close.map(|(cl, cc)| match text.before((cl, cc)) {
                         Some(('(', _, _)) => (Span { line: cl, col: cc, end_col: cc }, form.to_string()),
                         Some((',', l, c)) => (Span { line: l, col: c + 1, end_col: c + 1 }, format!(" {form},")),
@@ -251,9 +218,6 @@ impl Checker {
                     });
                     let message = format!("`bytes.{}` is now `bytes.{new}` with the form `{form}`", call.field);
                     let hint = format!("the width and the byte order are an argument now: `bytes.{new}(.., {form})`; the call compiles to the same read or write");
-                    // A call on one line is rewritten in one edit, from the
-                    // field to the `)`; one over several lines in two, the
-                    // name and the form, which `almide fix` applies together.
                     let one_line = place.zip(close).and_then(|((l, _, f, end), (cl, cc))| {
                         let (ol, oc) = text.open_paren((l, end))?;
                         if cl != l || ol != l {
@@ -322,7 +286,6 @@ impl Checker {
                 }
             }
         }
-        // The call to a function `bytes` no longer offers is said once, here.
         if !reported.is_empty() {
             self.diagnostics.retain(|d| {
                 let same_line = d.line.is_some_and(|l| reported.contains(&l));
@@ -347,10 +310,6 @@ impl Checker {
         }
     }
 
-    /// `bytes.f(b, rest)` → `list.f(bytes.to_list(b), rest)`, and `b |>
-    /// bytes.f(rest)` → `b |> bytes.to_list |> list.f(rest)`, each followed by
-    /// `bytes.from_list` when f answered Bytes. Only a call written on one
-    /// line is rewritten.
     fn list_shaped_fix(&self, text: &Text, call: &BytesCall, answers_bytes: bool) -> Option<(Span, String)> {
         let f = call.field.as_str();
         let (line, start, _, end) = callee_text(text, call.callee, f)?;

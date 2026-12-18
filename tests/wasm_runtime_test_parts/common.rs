@@ -10,8 +10,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// The checker refuses `source` with `code` (a program the language no longer
-/// admits, kept as the record of what it refuses).
 fn assert_refused(source: &str, code: &str) {
     let dir = tempfile::tempdir().unwrap();
     let src_path = dir.path().join("test.almd");

@@ -843,8 +843,6 @@ impl Parser {
         if is_mut {
             self.advance();
         }
-        // `own` is a keyword only here, before a parameter name and its colon,
-        // so a variable or function named `own` keeps working.
         let is_own = !is_mut
             && self.check_ident("own")
             && self.peek_at(2).is_some_and(|t| t.token_type == TokenType::Colon);

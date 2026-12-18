@@ -7,8 +7,6 @@ const SYNONYM_VOCABULARIES: &[&[&str]] = &[&["len", "length", "size"]];
 
 const NOT_SURFACE: &[&str] = &["prim"];
 
-// Empty since Bytes 2.0 (#5509) folded the byte-width functions into one per
-// verb: `get_u8` and `append_i8` are no longer public.
 const ALLOWED: &[(&str, &str, &str)] = &[];
 
 const ALLOWED_CEILING: usize = 0;
@@ -134,8 +132,6 @@ fn surface_modules() -> Vec<&'static str> {
 }
 
 #[test]
-// The ceiling is 0 now: clippy reads `len() <= 0` as a test that can only be
-// equal, which is the point while it stays shrink-only.
 #[allow(clippy::absurd_extreme_comparisons)]
 fn every_alias_class_has_one_live_spelling() {
     let allowed: BTreeSet<(&str, &str)> = ALLOWED.iter().map(|(m, f, _)| (*m, *f)).collect();

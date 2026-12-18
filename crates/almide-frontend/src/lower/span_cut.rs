@@ -1,12 +1,3 @@
-//! A span cut from bytes, lowered (#5509, the third of the three reads).
-//!
-//! `let s = bytes.span(b, at, n)` binds `s` to the position the span starts
-//! at, after `bytes.__cut` checks once that n bytes of b are there; a
-//! `bytes.need(r, n)` first binds r's bytes and moves r past the n. A read
-//! of `s` at a constant k (E140 holds k inside n) becomes the read of the
-//! bytes at `s + k`, with no check of its own: the wasm emitter knows the cut
-//! covers it (`Emitter::learn_cut`); the other targets read in place.
-
 use super::expressions::lower_expr;
 use super::LowerCtx;
 use crate::types::Ty;
@@ -40,7 +31,6 @@ fn bytes_call(ctx: &LowerCtx, func: &str, args: Vec<IrExpr>, ty: Ty, span: Optio
     ctx.mk(IrExprKind::Call { target: CallTarget::Module { module: sym("bytes"), func: sym(func), def_id }, args, type_args: Vec::new() }, ty, span)
 }
 
-/// `let s = bytes.span(..)` / `bytes.need(..)` with a constant length.
 pub(super) fn lower_cut_bind(ctx: &mut LowerCtx, name: &str, value: &ast::Expr, mutability: Mutability, span: Option<ast::Span>) -> Option<IrStmtKind> {
     if mutability != Mutability::Let {
         return None;
@@ -68,8 +58,6 @@ pub(super) fn lower_cut_bind(ctx: &mut LowerCtx, name: &str, value: &ast::Expr, 
         let b = ctx.mk(IrExprKind::Var { id: base }, Ty::Bytes, span);
         (base, bytes_call(ctx, "__cut", vec![b, at, int(ctx, n)], Ty::Int, span))
     } else {
-        // The Reader's bytes, bound beside the span: r may move on, and
-        // its bytes stay what the span reads.
         let data = ctx.mk(IrExprKind::Member { object: Box::new(base_ir.clone()), field: sym("data") }, Ty::Bytes, span);
         let tmp = ctx.var_table.alloc(sym("__need_of"), Ty::Bytes, Mutability::Let, span);
         pre.push(IrStmt { kind: IrStmtKind::Bind { var: tmp, mutability: Mutability::Let, ty: Ty::Bytes, value: data }, span });
@@ -88,8 +76,6 @@ pub(super) fn lower_cut_bind(ctx: &mut LowerCtx, name: &str, value: &ast::Expr, 
     Some(IrStmtKind::Bind { var, mutability: Mutability::Let, ty: Ty::Int, value })
 }
 
-/// The binds a cut needs before it (`lower_cut_bind`'s block) go in the
-/// enclosing list, so they live as long as the span.
 pub(super) fn hoist_cut_preludes(ctx: &LowerCtx, stmts: Vec<IrStmt>) -> Vec<IrStmt> {
     if ctx.span_cuts.is_empty() {
         return stmts;
@@ -109,8 +95,6 @@ pub(super) fn hoist_cut_preludes(ctx: &LowerCtx, stmts: Vec<IrStmt>) -> Vec<IrSt
     out
 }
 
-/// A read of a cut span: `bytes.get_int(s, k, Form)`, `get_float`,
-/// `get_bool`, `len`, `to_bytes`.
 pub(super) fn lower_cut_read(ctx: &mut LowerCtx, callee: &ast::Expr, args: &[ast::Expr], span: Option<ast::Span>) -> Option<IrExpr> {
     if ctx.span_cuts.is_empty() {
         return None;
@@ -143,8 +127,6 @@ pub(super) fn lower_cut_read(ctx: &mut LowerCtx, callee: &ast::Expr, args: &[ast
             let ty = if float { Ty::Float } else { Ty::Int };
             let b = var(ctx, base, Ty::Bytes);
             let p = pos(ctx, k);
-            // One-byte reads and the f16 BE read have no unchecked primitive
-            // on every target: they read through the checked function.
             let read = match suffix {
                 "u8" => bytes_call(ctx, "__index", vec![b, p], Ty::Int, span),
                 "i8" | "f16_be" => bytes_call(ctx, &format!("get_{suffix}"), vec![b, p], ty, span),

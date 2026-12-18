@@ -7,8 +7,6 @@ struct Mutator {
     params: Vec<String>,
 }
 
-/// The receiver: a field of `r`, or for bytes the Buf `b`, which a record
-/// field cannot hold (E134).
 fn receiver_of(module: &str) -> &'static str {
     match module {
         "bytes" => "b",
@@ -47,7 +45,6 @@ fn mutators() -> Vec<Mutator> {
             if !after.starts_with("mut ") { continue; }
             let Some(close) = after.rfind(") ->") else { continue };
             let params = split_params(&after[..close]);
-            // A Reader moves through bytes; the mutators here write a buffer.
             if module == "bytes" && !params[0].ends_with(": Buf") { continue; }
             let rest_types: Vec<String> = params[1..]
                 .iter()
@@ -82,7 +79,6 @@ fn statements(ms: &[Mutator], hoisted: bool, indent: &str) -> String {
             out.push_str(&format!("{indent}{}.{}({recv}, {})\n", m.module, m.name, args.join(", ")));
         } else {
             let names: Vec<String> = (0..args.len()).map(|j| format!("a{i}_{j}")).collect();
-            // A form is a constant at the call (E139), so it is not bound.
             let is_form = |t: &str| t == "IntForm" || t == "FloatForm";
             let mut passed = Vec::new();
             for ((n, a), t) in names.iter().zip(&args).zip(&m.params) {
@@ -147,9 +143,6 @@ fn run_native(src: &str, dir: &Path, label: &str) -> String {
 #[test]
 fn every_in_place_mutator_with_a_field_receiver_evaluates_sibling_reads_before_the_borrow() {
     let ms = mutators();
-    // Bytes 2.0 (#5509) folded the width-named writers (`put_u16_le`, …)
-    // into one function per verb with the form as an argument: the scan finds
-    // 13 now, where it found several dozen before.
     assert!(ms.len() >= 13, "found only {} mutators — the signature scan broke", ms.len());
     for (m, f) in [("bytes", "put_int"), ("bytes", "copy_within"), ("string", "push"), ("list", "push")] {
         assert!(ms.iter().any(|x| x.module == m && x.name == f), "{m}.{f} missing from the matrix");

@@ -533,10 +533,6 @@ impl Drop for SlotHeldGlobalsGuard {
     }
 }
 
-/// `bytes.freeze(b)` answers the Buf it is handed as Bytes (#5509): the two
-/// are one value once lowered, and the checker has made b unusable after the
-/// call. On the native route, which renders no Almide body of `bytes`, the
-/// call is the value itself.
 fn erase_freeze(ir: &mut almide_ir::IrProgram) {
     use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
     use almide_ir::{CallTarget, IrExprKind};

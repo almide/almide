@@ -812,9 +812,6 @@ fn own_module_project(name: &str, module_src: &str) -> std::path::PathBuf {
 
 const MODULE_WRITING_BYTES: &str = "fn size() -> Int = {\n  var b = bytes.zeros(4)\n  bytes.put_u8(b, 0, 7)\n  bytes.len(b)\n}\n";
 
-/// Fixing the entry also fixes the project's own modules, each in its own
-/// file (#5509): before, a module's rewrite was never seen, and a rewrite
-/// reported for one file could be applied by line number to another.
 #[test]
 fn fix_on_the_entry_rewrites_the_projects_own_module_in_its_own_file() {
     let root = own_module_project("own-module", MODULE_WRITING_BYTES);

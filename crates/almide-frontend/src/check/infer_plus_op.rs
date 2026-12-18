@@ -6,8 +6,6 @@ impl Checker {
         if *lc == Ty::Bytes && *rc == Ty::Bytes {
             return Ty::Bytes;
         }
-        // `+` copies both operands into new Bytes and keeps neither, so a
-        // `Buf` or a `Span` is lent to it as it is (#5509).
         let bytes_like = |t: &Ty| matches!(t, Ty::Bytes | Ty::Buf | Ty::Span);
         if bytes_like(lc) && bytes_like(rc) {
             return Ty::Bytes;

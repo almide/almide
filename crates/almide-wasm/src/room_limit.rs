@@ -291,9 +291,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// A read of a span at a constant position inside it: `pos` is the cut's
-    /// variable plus k, `b` the bytes it was cut from, and k + width bytes of
-    /// the cut's n (#5509, the third read).
     fn cut_covers(&self, b: &IrExpr, pos: &IrExpr, width: u8) -> bool {
         let IrExprKind::Var { id: base } = b.kind else { return false };
         let (at, k) = match &pos.kind {
@@ -328,7 +325,6 @@ impl Emitter<'_> {
             return;
         }
         match unsettled(s, &|t, k| self.keeps_length(t, k)) {
-            // The start is a `let`: only its bytes can move.
             Some(vars) => self.cut_facts.retain(|_, (base, _)| !vars.contains(base)),
             None => self.cut_facts.clear(),
         }

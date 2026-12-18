@@ -13,17 +13,10 @@ impl Emitter<'_> {
         i.i32_and();
     }
 
-    /// A variable the source declared `Buf` (#5509), written as it is. One a
-    /// closure captured lives in a cell, and the closure's environment may
-    /// still hold its block when it is written (a closure lent to `list.map`
-    /// and the like): it keeps the shared test.
     pub(crate) fn is_unique(&self, id: VarId) -> bool {
         self.work.unique_vars.contains(&(self.var_space, id)) && !self.cells.contains(&id)
     }
 
-    /// With `ALMIDE_BUF_ASSERT=1` at compile time, a write through a `Buf`
-    /// traps when its block is shared: the run checks the checker's claim.
-    /// Off, nothing is emitted.
     pub(crate) fn emit_assert_unique(&mut self, block: u32) {
         if !almide_base::env::flag("ALMIDE_BUF_ASSERT") {
             return;
@@ -41,9 +34,6 @@ impl Emitter<'_> {
         self.emit_assert_unique(scr);
     }
 
-    /// Takes the block of `target` for a write into `hb`. False when no
-    /// copy-on-write call was made (a Buf, which nothing else holds): the
-    /// variable keeps its block, and there is no rebind to record.
     pub(crate) fn emit_local_cow(&mut self, target: VarId, cow: u32, hb: u32) -> bool {
         let idx = self.locals[&target].0;
         let flag = self.cow_flag_of(target);
@@ -78,8 +68,6 @@ impl Emitter<'_> {
         true
     }
 
-    /// The witness side of [`Self::emit_local_cow`]: a rebind when the block
-    /// was taken by a call, a read of the variable when it was written as it is.
     pub(crate) fn witness_local_cow(&mut self, target: VarId, rebound: bool) {
         if rebound {
             self.witness_mut_rebind(target, false);

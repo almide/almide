@@ -3,8 +3,6 @@ use harness::run_wasm;
 
 const LEN: i64 = 16;
 
-/// One cell of the writer matrix: the function it compiles to (the site
-/// the inliner reports), the call a program writes, its width and its kind.
 #[derive(Debug)]
 struct Cell {
     site: String,
@@ -14,7 +12,6 @@ struct Cell {
 }
 
 impl Cell {
-    /// `bytes.put_int(b, at, v, U32Le)`, or `bytes.put_bool(b, at, v)`.
     fn write(&self, at: impl std::fmt::Display, v: &str) -> String {
         match self.call.split_once(' ') {
             Some((f, form)) => format!("bytes.{f}(b, {at}, {v}, {form})"),
@@ -22,7 +19,6 @@ impl Cell {
         }
     }
 
-    /// The name the out-of-range message gives: `put_int(.., U32Le)`.
     fn written(&self) -> String {
         match self.call.split_once(' ') {
             Some((f, form)) => format!("{f}(.., {form})"),
@@ -30,7 +26,6 @@ impl Cell {
         }
     }
 
-    /// The read of the same cell: `bytes.try_get_int(b, p, U32Le)`.
     fn read(&self) -> String {
         match self.call.split_once(' ') {
             Some((f, form)) => format!("bytes.{}(b, p, {form})", f.replacen("put_", "try_get_", 1)),
@@ -39,7 +34,6 @@ impl Cell {
     }
 }
 
-/// Every form of `put_int` and `put_float` (#5509), and `put_bool`.
 fn put_family() -> Vec<Cell> {
     let ints = [("U8", "u8", 1), ("I8", "i8", 1), ("U16Le", "u16_le", 2), ("U16Be", "u16_be", 2), ("I16Le", "i16_le", 2), ("I16Be", "i16_be", 2), ("U32Le", "u32_le", 4), ("U32Be", "u32_be", 4), ("I32Le", "i32_le", 4), ("I32Be", "i32_be", 4), ("I64Le", "i64_le", 8), ("I64Be", "i64_be", 8)];
     let floats = [("F16Le", "f16_le", 2), ("F16Be", "f16_be", 2), ("F32Le", "f32_le", 4), ("F32Be", "f32_be", 4), ("F64Le", "f64_le", 8), ("F64Be", "f64_be", 8)];

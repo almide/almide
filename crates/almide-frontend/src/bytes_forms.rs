@@ -1,13 +1,3 @@
-//! The forms of the numbers `bytes` reads and writes (#5509).
-//!
-//! Sixteen functions (`get_int`, `try_get_int`, `read_int`, `put_float`, …) take the form as their last
-//! argument, a constructor of `IntForm` or `FloatForm` written at the call.
-//! The checker refuses any other argument (E139), and lowering replaces the
-//! call with the function for that form (`get_u32_le`), so no form is chosen
-//! at run time. A program written with the width in the name (`get_u32_le`) is
-//! moved to the ten by `almide fix` (E138); so is one calling a list-shaped
-//! function `bytes` no longer has (`bytes.filter`).
-
 /// The integer forms: (constructor, the suffix of the function for it).
 pub const INT_FORMS: [(&str, &str); 12] = [
     ("U8", "u8"), ("I8", "i8"),
@@ -84,8 +74,6 @@ pub fn folded(name: &str) -> Option<(String, &'static str)> {
         return None;
     }
     let kind = if float { "float" } else { "int" };
-    // A width getter answered an Option: its place is the read that still
-    // does, `try_get_int`; `get_int` stops outside the bytes instead.
     let verb = if verb == "get" { "try_get" } else { verb };
     Some((if array { format!("{verb}_{kind}_array") } else { format!("{verb}_{kind}") }, ctor))
 }

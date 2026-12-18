@@ -410,8 +410,6 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
         if never_inlined(f, count[name], shadowed) {
             continue;
         }
-        // A span's cut stays a call: the emitter reads the bound result as
-        // the span's start (`Emitter::learn_cut`).
         if module == Some("bytes") && name == "__cut" {
             continue;
         }

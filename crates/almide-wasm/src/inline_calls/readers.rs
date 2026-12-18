@@ -122,10 +122,6 @@ pub(super) fn reader_body(f: &IrFunction, fns: &HashSet<String>, module: &str, d
     Some(body)
 }
 
-/// A read that stops outside the bytes (`bytes.get_u32_le`, #5509): `if
-/// <room test> then <read> else <a call that does not return>`. Inlined at
-/// the call, the room test and the read share one window, as a write's do,
-/// and no Option is made.
 pub(super) fn strict_reader_body(f: &IrFunction, fns: &HashSet<String>, module: &str, decls: &[IrFunction]) -> Option<IrExpr> {
     if !is_scalar(&f.ret_ty) || f.ret_ty == Ty::Unit || f.ret_ty == Ty::Never {
         return None;

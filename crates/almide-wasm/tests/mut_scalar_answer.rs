@@ -220,8 +220,6 @@ fn an_alias_taken_before_the_calls_keeps_its_bytes() {
     );
 }
 
-// No field or tuple-slot place: a Buf cannot be held there (E134).
-
 #[test]
 fn a_module_level_buffer_and_the_register_stay_apart() {
     check(
@@ -430,8 +428,6 @@ fn main() -> Unit = {
         1,
     );
 }
-
-// No place inside a module-level record: a Buf cannot be held there (E134).
 
 #[test]
 fn sites_inside_a_closure_and_after_it() {

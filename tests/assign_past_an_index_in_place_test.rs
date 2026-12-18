@@ -67,7 +67,6 @@ fn a_write_through_an_index_and_fields_does_not_copy_the_list() {
 
 #[test]
 fn a_write_into_a_buffer_does_not_copy_it() {
-    // A Buf cannot sit in a record field (E134), so the buffer is a variable.
     check(&long_row("var b = bytes.buf(list.len(row))", "b[k] = k % 7", "b[199999]"), "2\n");
 }
 

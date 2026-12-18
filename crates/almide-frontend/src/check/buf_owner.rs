@@ -1,28 +1,9 @@
-//! A `Buf` has exactly one owner (#5509).
-//!
-//! Once types are solved, every place a `Buf` is named is one of:
-//!
-//! - lent to a call: for writing (`mut`) or for reading. The caller keeps it.
-//! - handed over: to an `own` parameter, into a new `let` / `var`, by an
-//!   assignment, or as the value a function returns. The old name is done.
-//! - anything else: put in a list or record, captured by a closure, compared,
-//!   printed. Each would leave two names holding one block, so each is an
-//!   error with the way out (`bytes.copy`, `bytes.to_bytes`, `bytes.freeze`).
-//!
-//! A name is followed through the body in evaluation order. After it is
-//! handed over, using it again is an error until it is assigned anew. A
-//! branch that hands it over counts as handed over after the branch; a loop
-//! body is walked twice so that a hand-over in one turn meets the use in the
-//! next. The rules look at nothing outside the function, so a function's
-//! cost is decided by its own declaration (promise 2 of #5509).
-
 use super::{err, Checker};
 use crate::ast::{Decl, Expr, ExprKind, Span, Stmt};
 use crate::types::Ty;
 use almide_base::intern::Sym;
 use std::collections::{HashMap, HashSet};
 
-/// How a plain-name argument was passed, recorded while checking the call.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ArgMode {
     Mut,
@@ -41,8 +22,6 @@ impl Checker {
         for (i, arg) in args.iter().enumerate() {
             let arg = unparen(arg);
             if !matches!(arg.kind, ExprKind::Ident { .. }) {
-                // A block, `if` or `match` passed to an `own` parameter hands
-                // over the value it ends in.
                 if own_params.contains(&i) {
                     self.arg_modes.insert(arg.id, ArgMode::Own);
                 }
@@ -57,8 +36,6 @@ impl Checker {
     }
 
     pub(super) fn check_buf_ownership(&mut self, program: &crate::ast::Program) {
-        // The module that owns `Buf` implements it on `Bytes`: there the two
-        // are one block by design (`in_byte_owner_module`).
         if self.in_byte_owner_module() {
             self.buf_crossings.clear();
             self.buf_generic_lends.clear();
@@ -88,8 +65,6 @@ impl Checker {
         }
         self.drop_mismatches_reported_as_buf();
         self.check_span_cuts(program);
-        // Expression ids are numbered per module: the modes noted while
-        // checking this one must not be read for the next.
         self.arg_modes.clear();
     }
 
@@ -125,11 +100,6 @@ impl Checker {
         self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Span)))
     }
 
-    /// What `resolve_ty(t)` would answer for a test of the outermost type
-    /// alone. Resolving keeps the outermost constructor of anything that is
-    /// not a type variable, so only a variable is resolved; the type map is
-    /// resolved before these checks run, and copying every expression's whole
-    /// type again to read its head was most of their cost.
     fn head_is(&self, t: &Ty, test: impl Fn(&Ty) -> bool) -> bool {
         match t {
             Ty::TypeVar(_) => test(&super::resolve_ty(t, &self.uf)),
@@ -137,9 +107,6 @@ impl Checker {
         }
     }
 
-    /// A `Buf` may be the type of a variable, a parameter or a function's
-    /// result, and nothing else: inside a list, record, option or closure it
-    /// would be a second name for the block that the rules above cannot follow.
     fn reject_nested_buf_types(&mut self, program: &crate::ast::Program) {
         let mut found: Vec<(Option<Span>, String)> = Vec::new();
         for decl in &program.decls {
@@ -201,7 +168,6 @@ impl Checker {
     }
 }
 
-/// `Buf` or `Span` somewhere strictly inside `t`.
 fn buf_inside(t: &Ty) -> bool {
     t.children().into_iter().any(crate::lower::buf_erase::has_buf)
 }
@@ -213,7 +179,6 @@ fn unparen(e: &Expr) -> &Expr {
     }
 }
 
-/// The statements an expression holds directly: a block's, or a loop body's.
 fn stmt_list(e: &Expr) -> &[Stmt] {
     match &e.kind {
         ExprKind::Block { stmts, .. } | ExprKind::While { body: stmts, .. } | ExprKind::ForIn { body: stmts, .. } => stmts,
@@ -251,25 +216,16 @@ fn binders_of(e: &Expr, out: &mut HashSet<Sym>) {
     }
 }
 
-/// Code, message, hint, where, and the rewrite that keeps the meaning a
-/// program written before `Buf` had (a copy where `Bytes` was copied on write).
 type Found = (&'static str, String, String, Option<Span>, Option<(Span, String)>);
 
 struct Walk<'a> {
     ck: &'a Checker,
     locals: &'a HashSet<Sym>,
-    /// The parameters lent to this function (all but `own` ones): the caller
-    /// keeps them, so they are never handed over.
     lent: &'a HashSet<Sym>,
-    /// Names handed over on some path to here, with where.
     moved: HashMap<Sym, Option<Span>>,
     found: Vec<Found>,
     seen: HashSet<(u32, u32, &'static str)>,
-    /// The call whose arguments are being walked runs a closure literal
-    /// passed to it only while it runs (`list.map` and the like).
     eager_call: bool,
-    /// The body walked, and how many loops enclose the expression at hand:
-    /// a Buf is frozen into a value only where nothing names it again.
     body: &'a Expr,
     loops: usize,
 }
@@ -330,15 +286,8 @@ impl Walk<'_> {
         }
     }
 
-    /// A closure literal. A Buf or a Span it names from outside would be a
-    /// second name for the block, kept as long as the closure is: an error,
-    /// unless the closure is passed straight to a call that runs it only
-    /// while it runs (`eager`) and reads the bytes there without writing or
-    /// taking them. That is a lend, like passing the bytes to the call.
     fn lambda(&mut self, e: &Expr, eager: bool) {
         let ExprKind::Lambda { params, body } = &e.kind else { return };
-        // Names the closure binds itself are its own; a Buf it makes
-        // and writes is followed through its body like any other.
         let mut own: HashSet<Sym> = params.iter().map(|p| p.name).collect();
         collect_binders(body, &mut own);
         let none = HashSet::new();
@@ -389,9 +338,6 @@ impl Walk<'_> {
         }
     }
 
-    /// The arguments of one call: everything nested is evaluated first, left
-    /// to right; then the plain names are lent or handed over together, so a
-    /// name passed twice where either pass writes or takes it is an error.
     fn args<'e>(&mut self, args: impl Iterator<Item = &'e Expr>) {
         let mut direct: Vec<(&Expr, Sym, Use)> = Vec::new();
         let eager = std::mem::replace(&mut self.eager_call, false);
@@ -412,8 +358,6 @@ impl Walk<'_> {
         let strong = |u: &Use| matches!(u, Use::HandOver | Use::Lend(Some(ArgMode::Mut)));
         for (i, (a, name, u)) in direct.iter().enumerate() {
             let clash = direct.iter().enumerate().any(|(j, (_, n, v))| j != i && n == name && (strong(u) || strong(v)));
-            // The pass that only reads is the one rewritten to a copy: a copy
-            // cannot be written through or handed back.
             if clash && !strong(u) {
                 self.report(
                     "E135",
@@ -462,8 +406,6 @@ impl Walk<'_> {
         self.loops -= 1;
     }
 
-    /// `name` is named after `at` in the body, or `at` is in a loop that
-    /// comes back to it.
     fn named_again(&self, name: Sym, at: Option<Span>) -> bool {
         let Some(at) = at else { return true };
         if self.loops > 0 {
@@ -519,12 +461,9 @@ impl Walk<'_> {
         match &e.kind {
             ExprKind::Ident { name } if self.ck.is_buf(e) => self.name(*name, use_, e.span),
             ExprKind::Paren { expr } => self.expr(expr, use_),
-            // `ok(b)` as a result hands b over inside it.
             ExprKind::Ok { expr } | ExprKind::Some { expr } | ExprKind::Err { expr } if use_ == Use::HandOver => {
                 self.expr(expr, Use::HandOver)
             }
-            // A value built as the result: a local Buf put into it is handed
-            // over, frozen into Bytes, without a copy (`bytes.freeze`).
             ExprKind::Record { .. } | ExprKind::SpreadRecord { .. } | ExprKind::List { .. } | ExprKind::Tuple { .. } if use_ == Use::HandOver => {
                 for k in children(e) {
                     let k = unparen(k);
@@ -545,12 +484,10 @@ impl Walk<'_> {
                     }
                 }
             }
-            // `a + b` on bytes copies both into new Bytes.
             ExprKind::Binary { op, left, right } if op.as_str() == "+" && (self.ck.is_buf(left) || self.ck.is_span(left) || self.ck.is_buf(right) || self.ck.is_span(right)) => {
                 self.expr(left, Use::Lend(None));
                 self.expr(right, Use::Lend(None));
             }
-            // `b[i]` reads one byte; `for x in b` reads them in turn.
             ExprKind::IndexAccess { object, index } => {
                 self.expr(index, Use::Plain);
                 self.expr(object, Use::Lend(None));
@@ -628,7 +565,6 @@ impl Walk<'_> {
     }
 }
 
-/// The direct sub-expressions of the forms the walk does not treat itself.
 fn children(e: &Expr) -> Vec<&Expr> {
     match &e.kind {
         ExprKind::Member { object: x, .. } | ExprKind::TupleIndex { object: x, .. }
@@ -658,17 +594,11 @@ fn children(e: &Expr) -> Vec<&Expr> {
     }
 }
 
-/// The rewrite of a `var`'s initializer (and its `: Bytes` annotation, when
-/// it has one on the same line) that makes the variable a `Buf`.
 fn buf_init_fix(source: &str, init: Span) -> Option<(Span, String)> {
     buf_init_fixes(source, init).and_then(|f| f.into_iter().next())
 }
 
-/// [`buf_init_fix`] as edits: one, or for an initializer over several lines,
-/// an opening `bytes.thaw(` and the `)` after its last line.
 fn buf_init_fixes(source: &str, init: Span) -> Option<Vec<(Span, String)>> {
-    // The initializer starts after the `=` of its `var` (or assignment) on
-    // the line its span starts on: a call's span may start at its parenthesis.
     let line = source.lines().nth(init.line.checked_sub(1)?)?;
     let eq = line.find(" = ")?;
     let start_col = line[..eq + 3].chars().count() + 1 + line[eq + 3..].chars().take_while(|c| c.is_whitespace()).count();
@@ -687,9 +617,6 @@ fn buf_init_fixes(source: &str, init: Span) -> Option<Vec<(Span, String)>> {
     ])
 }
 
-/// Where the expression starting at `line:col` ends: the line and the column
-/// just past its last character, found by following brackets and strings to
-/// the first line end outside them.
 fn expr_end(source: &str, line: usize, col: usize) -> Option<(usize, usize)> {
     let lines: Vec<&str> = source.lines().collect();
     let mut depth = 0i32;
@@ -725,7 +652,6 @@ fn expr_end(source: &str, line: usize, col: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// The initializer that makes a variable a `Buf` with the same bytes.
 fn as_buf_init(init: &str) -> String {
     if init == "bytes.new()" {
         return "bytes.new_buf()".to_string();
@@ -737,17 +663,11 @@ fn as_buf_init(init: &str) -> String {
 }
 
 impl Checker {
-    /// Report each call argument on the wrong side of the `Bytes` / `Buf`
-    /// line. A program written when `Bytes` was written in place gets the
-    /// rewrite that keeps its meaning: the variable it writes becomes a `Buf`,
-    /// and a `Buf` kept as `Bytes` is copied, as a write used to copy it.
     fn report_buf_crossings(&mut self, program: &crate::ast::Program) {
         let crossings = std::mem::take(&mut self.buf_crossings);
         if crossings.is_empty() {
             return;
         }
-        // Names are looked up in the function the argument is in first (its
-        // `var`s, then its `mut` parameters), then among the module's `var`s.
         let mut idents: HashMap<(usize, usize, usize), (usize, Sym)> = HashMap::new();
         let mut inits: HashMap<(usize, Sym), Vec<Span>> = HashMap::new();
         let mut params: HashMap<(usize, Sym), Span> = HashMap::new();
@@ -788,7 +708,6 @@ impl Checker {
                 }
             });
         }
-        // The `var` a use names is the nearest one declared before it.
         let nearest = |k: usize, n: Sym, at: Option<Span>| -> Option<Span> {
             let at = at?;
             inits.get(&(k, n))?.iter().filter(|s| (s.line, s.col) < (at.line, at.col)).max_by_key(|s| (s.line, s.col)).copied()
@@ -810,7 +729,6 @@ impl Checker {
                     if let Some(sp) = nearest(k, n, at).or_else(|| (!params.contains_key(&(k, n))).then(|| globals.get(&n).copied()).flatten()) {
                         return buf_init_fix(&source, sp);
                     }
-                    // The parameter list may run over several lines.
                     let decl = params.get(&(k, n))?;
                     let written = format!("mut {n}: Bytes");
                     let (at, line) = source.lines().enumerate().skip(decl.line.checked_sub(1)?).take(24).find(|(_, l)| l.contains(&written))?;
@@ -839,11 +757,6 @@ impl Checker {
                     fix,
                 );
             } else {
-                // A function of this module that takes `p: Bytes` reads the
-                // argument through a `Span` instead, which takes any bytes
-                // without a copy; a function elsewhere gets a copy.
-                // A function of another module of the project that only
-                // lends the parameter: the fix is there, `p: Span`.
                 let foreign = callee.as_ref().filter(|_| !to_mut).and_then(|(f, p)| {
                     let (module, func) = f.rsplit_once('.')?;
                     let module = module.rsplit('.').next().unwrap_or(module);
@@ -869,7 +782,6 @@ impl Checker {
                 let param_fix = callee.as_ref().and_then(|(f, p)| {
                     let key = almide_base::intern::sym(f.rsplit('.').next().unwrap_or(f));
                     let decl = fn_decls.get(&key)?;
-                    // Only a parameter its function reads in place becomes a Span.
                     if !to_mut && !bodies.get(&key).is_some_and(|b| lend_only(b, *p)) {
                         return None;
                     }
@@ -879,7 +791,6 @@ impl Checker {
                     if line[..byte].ends_with("own ") {
                         return None;
                     }
-                    // A `mut` parameter a Buf is passed to is written: it becomes a Buf.
                     let (byte, written, to) = if line[..byte].ends_with("mut ") {
                         (byte - 4, format!("mut {written}"), format!("mut {p}: Buf"))
                     } else {
@@ -888,8 +799,6 @@ impl Checker {
                     let col = line[..byte].chars().count() + 1;
                     Some((Span { line: at + 1, col, end_col: col + written.chars().count() }, to))
                 });
-                // A copy passed to a `mut` parameter would be a temporary the
-                // write is lost into: that parameter is moved where it is declared.
                 let fix = param_fix.or_else(|| if to_mut { None } else { name.zip(at).map(|(n, sp)| (sp, format!("bytes.to_bytes({n})"))) });
                 let shown = name.map_or("this value".to_string(), |n| format!("`{n}`"));
                 self.emit_buf_error(
@@ -903,8 +812,6 @@ impl Checker {
         }
     }
 
-    /// A function declared to return `Bytes` whose result is a `Buf` it
-    /// owns: the buffer is handed over as it is (`bytes.freeze`).
     fn report_buf_results(&mut self, program: &crate::ast::Program) {
         let mut found: Vec<(Sym, Option<Span>, bool)> = Vec::new();
         for decl in &program.decls {
@@ -925,7 +832,6 @@ impl Checker {
                     found.push((*name, t.span, self.is_buf(t) && !lent.contains(name)));
                 }
             }
-            // A `guard .. else x` leaves the function with x.
             crate::ast::visit_expr(body, &mut |e| {
                 for st in stmt_list(e) {
                     if let Stmt::Guard { else_, .. } = st {
@@ -974,8 +880,6 @@ fn tail_exprs<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
 }
 
 impl Checker {
-    /// A type mismatch between `Bytes` and `Buf` at a place the ownership
-    /// check reported is the same fault, said once there with its rewrite.
     fn drop_mismatches_reported_as_buf(&mut self) {
         let reported = std::mem::take(&mut self.buf_reported);
         if reported.is_empty() {
@@ -989,8 +893,6 @@ impl Checker {
         });
     }
 
-    /// `b = <a Bytes>` where `b` is a `Buf`: the new value becomes a buffer
-    /// of its own, as the write after it used to copy it.
     fn report_buf_assignments(&mut self, program: &crate::ast::Program) {
         let source = self.source_text.clone().unwrap_or_default();
         let mut found: Vec<(Sym, Span)> = Vec::new();
@@ -1034,7 +936,6 @@ impl Checker {
                     {
                         index_writes.push((*target, *sp, inits.get(target).or_else(|| globals.get(target)).copied()));
                     }
-                    // `out = b` where `out` holds Bytes and `b` is a Buf.
                     if let Stmt::Assign { name, value, .. } = st
                         && (bytes_vars.contains(name) || module_bytes.contains(name))
                         && let ExprKind::Ident { name: from } = &value.kind
@@ -1105,9 +1006,6 @@ impl Checker {
 }
 
 impl Checker {
-    /// A `Buf` or `Span` passed where a type parameter is declared: the
-    /// callee may return it or keep it, which would give the block a second
-    /// name. A copy keeps the meaning a `Bytes` had there.
     fn report_generic_lends(&mut self, program: &crate::ast::Program) {
         let lends = std::mem::take(&mut self.buf_generic_lends);
         if lends.is_empty() {
@@ -1141,8 +1039,6 @@ impl Checker {
     }
 }
 
-/// Every use of `p` in `body` reads it in place: an argument of a call, the
-/// object of an index, or what a `for` walks. Nothing keeps it.
 fn lend_only(body: &Expr, p: Sym) -> bool {
     let is_p = |e: &Expr| matches!(&unparen(e).kind, ExprKind::Ident { name } if *name == p);
     let mut all = 0usize;
@@ -1167,9 +1063,6 @@ fn lend_only(body: &Expr, p: Sym) -> bool {
     all == lent
 }
 
-/// Where `{p}: Bytes` is written in the parameter list of the function
-/// declared at `decl` (the list may run over several lines), unless it is
-/// `mut` or `own`.
 fn bytes_param_text(source: &str, decl: Span, p: Sym) -> Option<Span> {
     let written = format!("{p}: Bytes");
     let (at, line) = source.lines().enumerate().skip(decl.line.checked_sub(1)?).take(24).find(|(_, l)| l.contains(&written))?;
@@ -1200,8 +1093,6 @@ pub fn lend_only_byte_params(program: &crate::ast::Program, source: &str) -> Vec
     out
 }
 
-/// A call to a standard-library function that runs a closure passed to it
-/// only while the call runs and keeps none: the eager collection functions.
 fn runs_closures_in_place(callee: &Expr) -> bool {
     matches!(&callee.kind, ExprKind::Member { object, .. }
         if matches!(&object.kind, ExprKind::Ident { name } if matches!(name.as_str(), "list" | "option" | "result" | "map" | "set" | "string")))

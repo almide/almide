@@ -195,15 +195,11 @@ fn main() -> Unit = {{
 "#
         )
     };
-    // A Buf has no second name (E132), so no store is behind a share: a
-    // store in the loop brings no shared-block test.
     let count = |stores| shared_tests(&emit("frame_judge_loop_count", &writer(stores)));
     assert_eq!((count(4) - count(3), count(5) - count(4)), (0, 0), "a store in the loop brings a shared-block test");
     check("frame_judge_loop_count", &writer(3), "3 [5, 0, 3, 4, 5, 0, 4, 0]\n");
 }
 
-/// The shared-block tests in the module: a load of a block's count compared
-/// against 1 (`emit_is_shared`), the test a judge stands behind.
 fn shared_tests(bytes: &[u8]) -> usize {
     use wasmparser::Operator as Op;
     let mut n = 0;
@@ -234,15 +230,11 @@ fn main() -> Unit = {{
 "#
         )
     };
-    // A Buf has no second name (E132), so no store is behind a share: a
-    // store in a straight-line writer brings no shared-block test.
     let count = |stores| shared_tests(&emit("frame_judge_count", &writer(stores)));
     assert_eq!((count(4) - count(3), count(5) - count(4)), (0, 0), "a store in a straight-line writer brings a shared-block test");
     check("frame_judge_count", &writer(4), "3 [3, 4, 5, 6, 0, 0, 0, 0]\n");
 }
 
-/// The count above sees a shared-block test where one is emitted: a list,
-/// which can have a second name, still has one at its writes.
 #[test]
 fn the_shared_block_count_sees_a_list_write() {
     let src = r#"fn main() -> Unit = {

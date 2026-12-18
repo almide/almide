@@ -22,9 +22,6 @@ fn refused(tag: &str, source: &str) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Bytes 2.0 (#5509): a Bytes is never written in place, and a Buf cannot sit
-// in a record field (E134). A write into bytes held in a field is refused
-// (E136) on every target, so no alias of the record can see it.
 const FIELDS: &str = r#"type Rec = { b: Bytes, n: Int }
 type Outer = { r: Rec, tag: String }
 

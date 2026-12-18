@@ -55,12 +55,8 @@ impl Emitter<'_> {
         }
         self.emit_read_mut_var(id, idx, ty, global);
         if ty == crate::bytes::BYTES && self.is_unique(*id) {
-            // A Buf: nothing else holds its block, so it is written as it is.
             self.emit_assert_unique_on_stack();
             if global {
-                // As a store through an index into a module-level Buf: the
-                // variable is recorded as holding its block afresh, so the
-                // module arm that writes it is audited.
                 self.witness_global_in_place(*id);
             } else {
                 self.settle_tomb_read(id, ty);
@@ -73,9 +69,6 @@ impl Emitter<'_> {
             let cow = self.cow_fn_of(ty);
             crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
             if cow == crate::F_COW && (global || !self.cells.contains(id)) {
-                // The value is read back from the variable, not from `scr`:
-                // past the test, `scr` holds either block, and a value read
-                // from it could be either one to the ownership check.
                 self.f.instructions().local_set(scr);
                 self.emit_is_shared(scr);
                 self.f.instructions().if_(wasm_encoder::BlockType::Empty).local_get(scr).call(cow);

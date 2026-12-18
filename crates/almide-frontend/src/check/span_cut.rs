@@ -1,18 +1,3 @@
-//! A span cut from bytes (#5509, the third of the three reads).
-//!
-//! `let s = bytes.span(b, at, 16)` and `let s = bytes.need(r, 16)` check once
-//! that 16 bytes are there. After that, `bytes.get_int(s, 4, U32Le)` names a
-//! constant position, and the compiler checks it against the 16 here, so the
-//! read asks no question of its own when it runs (lowering turns it into a
-//! read of the bytes the span was cut from). E140 holds a cut to that shape:
-//!
-//! - the cut is the whole value of a `let`, and its length is a number;
-//! - the span is only read: the first argument of `bytes.get_int`,
-//!   `get_float` or `get_bool` at a constant position inside the length, of
-//!   `bytes.len`, or of `bytes.to_bytes`; not passed on, not captured;
-//! - the bytes a `span` was cut from are not assigned, written or handed over
-//!   while the span is still read, so what it reads stays where it was cut.
-
 use super::buf_owner::ArgMode;
 use super::{err, Checker};
 use crate::ast::{visit_expr, Decl, Expr, ExprKind, Span, Stmt};
@@ -20,7 +5,6 @@ use crate::bytes_forms::form_suffix;
 use almide_base::intern::Sym;
 use std::collections::HashSet;
 
-/// `bytes.span(..)` or `bytes.need(..)`: which, and its arguments.
 fn cut_call(e: &Expr) -> Option<(&'static str, &[Expr])> {
     let ExprKind::Call { callee, args, .. } = &e.kind else { return None };
     let ExprKind::Member { object, field } = &callee.kind else { return None };
@@ -50,7 +34,6 @@ fn ident(e: &Expr) -> Option<Sym> {
     }
 }
 
-/// How many bytes a read of a span takes: `bytes.get_int(s, k, U32Le)` is 4.
 fn read_width(field: &str, args: &[Expr]) -> Option<i64> {
     let form = |float: bool| {
         let last = args.get(2)?;
@@ -83,8 +66,6 @@ type Found = Vec<(String, String, Option<Span>)>;
 struct Cut {
     name: Sym,
     len: i64,
-    /// The variable a `span` was cut from; a `need` reads a Reader's bytes,
-    /// which no write reaches.
     base: Option<Sym>,
     at: Option<Span>,
 }
@@ -151,7 +132,6 @@ impl Checker {
         }
     }
 
-    /// Every use of the span after its `let`, up to a new binding of its name.
     fn check_cut_uses(&self, cut: &Cut, rest: &[Stmt], tail: Option<&Expr>, found: &mut Found) {
         let name = cut.name;
         let mentions = |e: &Expr| {
@@ -180,7 +160,6 @@ impl Checker {
         let tail = if shadowed { None } else { tail };
         let tail_uses = tail.is_some_and(mentions);
         roots.extend(tail);
-        // The reads of the span: the first argument of a reading call.
         let mut allowed: HashSet<crate::ast::ExprId> = HashSet::new();
         let mut in_lambda: HashSet<crate::ast::ExprId> = HashSet::new();
         for root in &roots {
@@ -205,8 +184,6 @@ impl Checker {
                         allowed.insert(first.id);
                     }
                     "get_int" | "get_float" | "get_bool" => {
-                        // Said once: a read that breaks a rule here is not also
-                        // a use of the span outside a read.
                         allowed.insert(first.id);
                         let at = args.get(1).and_then(int_literal);
                         let w = read_width(field, args);
@@ -239,7 +216,6 @@ impl Checker {
                 }
             });
         }
-        // The bytes a span was cut from stay as they are while it is read.
         let Some(base) = cut.base else { return };
         let written_in = |e: &Expr| {
             let mut w = false;
@@ -268,7 +244,6 @@ impl Checker {
     }
 }
 
-/// The expressions a statement holds at its top.
 fn stmt_roots(st: &Stmt) -> Vec<&Expr> {
     match st {
         Stmt::Let { value, .. } | Stmt::Var { value, .. } | Stmt::Assign { value, .. } | Stmt::LetDestructure { value, .. } => vec![value],

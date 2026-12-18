@@ -1,7 +1,3 @@
-//! The cost rows of the three reads (#5509 §7), held on the wasm a program
-//! builds to: a `get_int` asks one room question and makes no Option; reads
-//! of a span cut once ask none of their own.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -26,13 +22,10 @@ const MARK: i64 = 770_001_337;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Seen {
-    /// `i32.load offset=4`: a block's length, read for a room question.
     length_reads: usize,
-    /// Loads of the bytes themselves, 8 bytes or fewer.
     loads: usize,
 }
 
-/// The function of `source` that holds MARK, counted.
 fn seen(source: &str) -> Seen {
     let tmp = tempfile::Builder::new().prefix("almide-three-reads-").tempdir().unwrap();
     let src = tmp.path().join("main.almd");

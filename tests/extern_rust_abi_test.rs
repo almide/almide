@@ -184,8 +184,6 @@ fn every_parameter_type_names_rows_that_exist() {
     for (ty, spelling) in every_ty_variant() {
         let rows = match covering_rows(&ty) {
             Ok(rows) => rows,
-            // A Span is lent within Almide only (#5509): no extern fn takes
-            // one, so it has no row by design.
             Err(_) if matches!(ty, Ty::Span) => continue,
             Err(why) => panic!("{spelling} is a parameter type: {why}"),
         };

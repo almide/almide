@@ -2,8 +2,6 @@ fn shipped_v1(src: &str) -> String {
     almide_mir::pipeline::try_render_rust_source(src).unwrap_or_else(|e| panic!("the v1 render walled: {e:?}\n{src}"))
 }
 
-// The fold sits in a generic fn that takes the closure as a value, the shape
-// the removed `bytes.fold` had, so the render dispatches it through a table.
 const PROGRAM: &str = r#"fn a0() -> Bytes = bytes.zeros(1)
 fn fold_bytes[B](b: Bytes, init: B, f: (B, Int) -> B) -> B = list.fold(bytes.to_list(b), init, f)
 effect fn main() -> Unit = {

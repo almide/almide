@@ -19,9 +19,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// A module-level Buf written as it is (#5509): no copy-on-write call
-    /// takes its block, so the holder is recorded as judged, with no release
-    /// of the block it keeps.
     pub(crate) fn witness_global_in_place(&mut self, id: almide_ir::VarId) {
         if self.witness.is_none() {
             return;

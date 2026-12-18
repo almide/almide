@@ -178,8 +178,6 @@ effect fn main() -> Unit = {
     );
 }
 
-// No Buf here: a Buf is refused in a closure (E132), so no closure can
-// read the buffer a callee writes.
 #[test]
 fn other_heap_values() {
     prints_everywhere(

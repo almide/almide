@@ -211,9 +211,6 @@ fn a_buffer_a_loop_only_copies_from_is_not_copied() {
     );
 }
 
-// No test of a loop that never stores into a shared Buf: a Buf has no
-// second name (E132), so the loop's buffer is never shared.
-
 #[test]
 fn a_byte_read_with_a_fallback_between_stores_sees_the_stores() {
     check(
@@ -278,7 +275,6 @@ fn a_store_beside_a_byte_read_has_no_judge() {
         let count = |stores| judges_behind_a_flag(&writer(stores, read));
         (count(3) - count(2), count(4) - count(3))
     };
-    // A Buf is written as it is: no store judges, whatever reads it.
     assert_eq!(step("a[i]"), (0, 0), "a store beside an index read");
     assert_eq!(step("(bytes.get(a, i) ?? 0)"), (0, 0), "a store beside a read with a fallback");
 }
@@ -416,9 +412,6 @@ fn module_level_judges(src: &str) -> usize {
         if let wasmparser::Payload::CodeSectionEntry(body) = part.expect("the module parses") {
             let ops: Vec<Op<'_>> =
                 body.get_operators_reader().expect("the body reads").into_iter().map(|op| op.expect("an operator")).collect();
-            // A judge calls `$cow` and stores the result back. The call sits
-            // behind an inline shared-block test, so it reads the buffer from
-            // the scratch local the test read, not from the global.
             n += ops
                 .windows(3)
                 .filter(|w| matches!(w, [Op::LocalGet { .. }, Op::Call { .. }, Op::GlobalSet { .. }]))
@@ -455,8 +448,6 @@ fn main() -> Unit = {{
         let count = |stores| module_level_judges(&writer(stores, between));
         (count(2) - count(1), count(4) - count(2))
     };
-    // A module-level Buf has no second name (E132): a call between the
-    // stores can only copy it, so no store judges.
     assert_eq!(step(""), (0, 0), "consecutive stores");
     assert_eq!(step("  save()\n"), (0, 0), "a call that reaches the buffer between the stores");
 }

@@ -125,8 +125,6 @@ pub(crate) fn put_out_of_range(module: &str, func: &str, slot: &Value, rest: &[V
         .then(|| format!("bytes.{}: {width}-byte write at {pos} is out of range for length {len}", written_name(func)))
 }
 
-/// The call a program writes for a bytes writer: `put_u32_le` is written
-/// `put_int(.., U32Le)` (#5509). The stdlib's own message says the same.
 fn written_name(func: &str) -> String {
     let Some(rest) = func.strip_prefix("put_") else { return func.to_string() };
     let (kind, form) = match rest {

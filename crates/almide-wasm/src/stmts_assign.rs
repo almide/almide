@@ -32,8 +32,6 @@ impl Emitter<'_> {
                     self.rc_inc_top();
                 }
                 let rhs_spends_var = self.assign_rhs_spends_var(value, *var);
-                // `m = t` right after `t = f(m)` moved m into the call: the slot
-                // holds NULL, and there is nothing to release (#5509).
                 let old_is_null = local.is_some_and(|idx| self.known_empty.contains(&idx))
                     && !self.cells.contains(var)
                     && matches!(value.kind, almide_ir::IrExprKind::Var { id } if id != *var);

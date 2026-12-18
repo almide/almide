@@ -1270,10 +1270,6 @@ fn argv_reader_hint(name: &str) -> Option<String> {
 }
 
 impl Checker {
-    /// A `Bytes` passed where a `Buf` is written (`Some(true)`), or a `Buf`
-    /// passed where a `Bytes` is kept (`Some(false)`). The call is taken as
-    /// typed and the crossing is reported once types are solved, with the
-    /// rewrite that keeps the program's meaning (`check_buf_ownership`).
     fn crosses_buf_line(&self, pty: &Ty, aty: &Ty) -> Option<bool> {
         if self.in_byte_owner_module() {
             return None;
@@ -1285,28 +1281,16 @@ impl Checker {
         }
     }
 
-    /// Inside the module that owns `Buf`, the three byte types are one block
-    /// (`in_byte_owner_module`), so an argument of one fills a parameter of
-    /// another as it is.
     fn same_block_in_owner_module(&self, pty: &Ty, aty: &Ty) -> bool {
         self.in_byte_owner_module()
             && matches!(pty, Ty::Bytes | Ty::Buf | Ty::Span)
             && matches!(resolve_ty(aty, &self.uf), Ty::Bytes | Ty::Buf | Ty::Span)
     }
 
-    /// Any bytes are lent to a `Span` parameter as they are: a `Bytes`, a
-    /// `Buf` or another `Span`. The callee reads them and keeps none.
     fn lends_to_span(&self, pty: &Ty, aty: &Ty) -> bool {
         matches!(pty, Ty::Span) && matches!(resolve_ty(aty, &self.uf), Ty::Bytes | Ty::Buf | Ty::Span)
     }
 
-    /// A `Buf` may be lent to a `Bytes` parameter of a stdlib fn or of a
-    /// function bound to host code (`@extern`) (#5509),
-    /// for reading or, through a `mut` parameter, for writing in place; a
-    /// `Span` for reading only. The fn does not take it (`own`) and cannot
-    /// hand any of its bytes back, because no byte type is in its result. So
-    /// when the call returns, nothing else holds the buffer's block, and a
-    /// later write through the `Buf` cannot be seen through a `Bytes`.
     fn lends_buf_for_reading(&self, name: &str, sig: &crate::types::FnSig, i: usize, pty: &Ty, aty: &Ty) -> bool {
         fn holds_bytes(t: &Ty) -> bool {
             matches!(t, Ty::Bytes | Ty::Buf | Ty::TypeVar(_)) || t.children().into_iter().any(holds_bytes)

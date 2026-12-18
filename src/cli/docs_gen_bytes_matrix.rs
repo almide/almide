@@ -1,8 +1,5 @@
 use almide::interface::FunctionExport;
 
-/// The numbers `bytes` reads and writes, after Bytes 2.0 (#5509): one function
-/// per verb, the form an argument written at the call. Each with its number of
-/// parameters.
 const VERBS: &[(&str, usize)] = &[
     ("get_int", 3),
     ("try_get_int", 3),
@@ -27,8 +24,6 @@ const VERBS: &[(&str, usize)] = &[
     ("append_bool", 2),
 ];
 
-/// The widths and orders a form names; a public function spelled with one
-/// (`get_u32_le`) is a width-named function Bytes 2.0 folded away.
 const WIDTHS: &[&str] = &["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "f16", "f32", "f64"];
 
 fn is_width_named(name: &str) -> bool {

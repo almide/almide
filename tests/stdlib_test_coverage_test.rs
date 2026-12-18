@@ -266,10 +266,6 @@ impl<'a> Observe<'a> {
                 if self.stdlib.contains(&name) && (obs || e.ty == almide::types::Ty::Unit) {
                     self.called.insert(name);
                 }
-                // A Unit call is its own effect, as above. Lowering may call it
-                // by another name than the one written (a bytes form call,
-                // `append_float(b, x, F32Le)`, becomes `append_f32_le`), so its
-                // line counts for the name spelled there too.
                 if e.ty == almide::types::Ty::Unit
                     && let Some(sp) = &e.span
                 {

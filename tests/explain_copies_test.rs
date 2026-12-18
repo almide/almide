@@ -46,16 +46,12 @@ fn every_place_is_listed_on_request_and_none_without_the_flag() {
     let (ok, all) = build("--explain-copies=all");
     assert!(ok, "{all}");
     assert!(all.contains("copies the range into a new block"), "{all}");
-    // A write into a Buf never copies (#5509): no place copies only if shared.
     assert!(!all.contains("only if it is shared"), "{all}");
     let (ok, plain) = build("--release");
     assert!(ok, "{plain}");
     assert!(!plain.contains("copies:"), "{plain}");
 }
 
-/// A conversion that copies is listed at the call that asks for it, where the
-/// program can be changed: a `Bytes` thawed to be written and returned copies
-/// it on every call.
 #[test]
 fn a_thaw_is_listed_at_its_call() {
     let src = "fn extend(b: Bytes, x: Int) -> Bytes = {\n  var out = bytes.thaw(b)\n  bytes.push(out, x)\n  bytes.freeze(out)\n}\n\neffect fn main() -> Unit = {\n  let b = extend(bytes.from_list([1]), 2)\n  println(\"${bytes.len(b)}\")\n}\n";

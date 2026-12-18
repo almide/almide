@@ -406,7 +406,6 @@ impl Ty {
             Ty::Applied(TypeConstructorId::Option, _) => "option",
             Ty::String => "string",
             Ty::Bytes => "bytes",
-            // A `Buf` method is a `bytes` fn: `b.put_u8(0, 1)` is `bytes.put_u8(b, 0, 1)`.
             Ty::Buf | Ty::Span => "bytes",
             Ty::Int => "int",
             Ty::Float => "float",

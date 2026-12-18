@@ -492,7 +492,6 @@ fn floor_param(t: &TypeExpr, type_params: &BTreeSet<String>) -> Option<FloorPara
             "Float" => Some(FloorParam::Float),
             "Float32" => Some(FloorParam::Float32),
             "String" => Some(FloorParam::Str),
-            // Buf and Span are Bytes once lowered (#5509).
             "Bytes" | "Buf" | "Span" => Some(FloorParam::Bytes),
             "Matrix" => Some(FloorParam::Matrix(false)),
             "Handle" => Some(FloorParam::Runtime(crate::native_runtime_types::FFI_BLOCK, false)),
