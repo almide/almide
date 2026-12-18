@@ -59,6 +59,8 @@ impl Checker {
         self.env.import_table = mod_table;
         self.env.admit_selected_vars();
         self.diagnostics.extend(diags);
+        let file = self.source_file.clone();
+        crate::dialect_check::check_regrouped_coalesce(prog, file.as_deref(), &mut self.diagnostics);
         self.check_top_let_shapes(&prog.decls);
         crate::canonicalize::resolve::register_scoped_bare_type_keys(&mut self.env, Some(module_name));
 
