@@ -598,10 +598,20 @@ name = "get_bool"
 index_unit = "byte-offset"
 setup = [
   "let bb = bytes.from_list([0, 1, 2])",
-  'let sm_out = "${(bytes.get_bool(bb, 0) ?? false)} ${(bytes.get_bool(bb, 1) ?? false)} ${(bytes.get_bool(bb, 2) ?? false)}"',
+  'let sm_out = "${bytes.get_bool(bb, 0)} ${bytes.get_bool(bb, 1)} ${bytes.get_bool(bb, 2)}"',
 ]
 probe = "sm_out"
 expect = "false true true"
+
+[[bytes.fn]]
+name = "try_get_bool"
+index_unit = "byte-offset"
+setup = [
+  "let bb = bytes.from_list([0, 1, 2])",
+  'let sm_out = "${(bytes.try_get_bool(bb, 0) ?? false)} ${(bytes.try_get_bool(bb, 1) ?? false)} ${(bytes.try_get_bool(bb, 3) ?? false)}"',
+]
+probe = "sm_out"
+expect = "false true false"
 
 [[bytes.fn]]
 name = "remove_at"
@@ -1436,13 +1446,25 @@ expect = "3"
 [[bytes.fn]]
 name = "get_int"
 index_unit = "value"
-probe = '(bytes.get_int(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0, U32Le) ?? 0)'
+probe = 'bytes.get_int(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 0, U32Le)'
 expect = "4244504319"
+
+[[bytes.fn]]
+name = "try_get_int"
+index_unit = "value"
+probe = '(bytes.try_get_int(bytes.from_list([255, 254, 253, 252, 251, 250, 249, 248]), 6, U32Le) ?? 0)'
+expect = "0"
 
 [[bytes.fn]]
 name = "get_float"
 index_unit = "value"
-probe = '(bytes.get_float(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63]), 0, F64Le) ?? 0.0)'
+probe = 'bytes.get_float(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63]), 0, F64Le)'
+expect = "1.5"
+
+[[bytes.fn]]
+name = "try_get_float"
+index_unit = "value"
+probe = '(bytes.try_get_float(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63]), 0, F64Le) ?? 0.0)'
 expect = "1.5"
 
 [[bytes.fn]]
@@ -1468,14 +1490,99 @@ expect = "8/1.5"
 [[bytes.fn]]
 name = "get_int_array"
 index_unit = "element-count"
-probe = '(bytes.get_int_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2, U32Le) ?? [])'
+probe = 'bytes.get_int_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 2, U32Le)'
 expect = "[67305985, 134678021]"
+
+[[bytes.fn]]
+name = "try_get_int_array"
+index_unit = "element-count"
+probe = '(bytes.try_get_int_array(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]), 0, 3, U32Le) ?? [])'
+expect = "[]"
 
 [[bytes.fn]]
 name = "get_float_array"
 index_unit = "element-count"
-probe = '(bytes.get_float_array(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63, 0, 0, 0, 0, 0, 0, 4, 64]), 0, 2, F64Le) ?? [])'
+probe = 'bytes.get_float_array(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63, 0, 0, 0, 0, 0, 0, 4, 64]), 0, 2, F64Le)'
 expect = "[1.5, 2.5]"
+
+[[bytes.fn]]
+name = "try_get_float_array"
+index_unit = "element-count"
+probe = '(bytes.try_get_float_array(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63, 0, 0, 0, 0, 0, 0, 4, 64]), 0, 2, F64Le) ?? [])'
+expect = "[1.5, 2.5]"
+
+[[bytes.fn]]
+name = "reader"
+index_unit = "cursor"
+setup = [
+  'let r = bytes.reader(bytes.from_list([1, 2, 3]))',
+]
+probe = '"${r.pos}/${bytes.remaining(r)}"'
+expect = "0/3"
+
+[[bytes.fn]]
+name = "remaining"
+index_unit = "byte-count"
+setup = [
+  'var r = bytes.reader(bytes.from_list([1, 2, 3, 4, 5]))',
+  'let _ = bytes.read_int(r, U16Le)',
+]
+probe = 'bytes.remaining(r)'
+expect = "3"
+
+[[bytes.fn]]
+name = "read_int"
+index_unit = "cursor"
+setup = [
+  'var r = bytes.reader(bytes.from_list([1, 2, 3, 4, 5]))',
+  'let a = bytes.read_int(r, U32Le) ?? -1',
+  'let b = bytes.read_int(r, U16Le) ?? -1',
+]
+probe = '"${a} ${b} ${r.pos}"'
+expect = "67305985 -1 4"
+
+[[bytes.fn]]
+name = "read_float"
+index_unit = "cursor"
+setup = [
+  'var r = bytes.reader(bytes.from_list([0, 0, 192, 63]))',
+  'let a = bytes.read_float(r, F32Le) ?? -1.0',
+]
+probe = '"${a} ${r.pos}"'
+expect = "1.5 4"
+
+[[bytes.fn]]
+name = "read_bytes"
+index_unit = "byte-count"
+setup = [
+  'var r = bytes.reader(bytes.from_list([1, 2, 3, 4]))',
+  'let a = bytes.read_bytes(r, 3) ?? bytes.new()',
+  'let b = bytes.read_bytes(r, 3) ?? bytes.new()',
+]
+probe = '"${bytes.to_list(a)} ${bytes.len(b)} ${r.pos}"'
+expect = "[1, 2, 3] 0 3"
+
+[[bytes.fn]]
+name = "span"
+index_unit = "byte-offset"
+setup = [
+  'let b = bytes.from_list([9, 1, 0, 2, 0, 7])',
+  'let s = bytes.span(b, 1, 4)',
+  'let sm_out = "${bytes.get_int(s, 0, U16Le)} ${bytes.get_int(s, 2, U16Le)} ${bytes.len(s)}"',
+]
+probe = "sm_out"
+expect = "1 2 4"
+
+[[bytes.fn]]
+name = "need"
+index_unit = "cursor"
+setup = [
+  'var r = bytes.reader(bytes.from_list([5, 0, 0, 0, 6, 0]))',
+  'let s = bytes.need(r, 4)',
+  'let sm_out = "${bytes.get_int(s, 0, U32Le)} ${r.pos} ${bytes.to_list(bytes.to_bytes(s))}"',
+]
+probe = "sm_out"
+expect = "5 4 [5, 0, 0, 0]"
 
 [[bytes.fn]]
 name = "put_int"

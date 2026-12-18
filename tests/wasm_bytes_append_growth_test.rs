@@ -83,7 +83,7 @@ effect fn main() -> Unit = {
   var big = bytes.buf(3)
   for i in 0..<5000 { bytes.append_float(big, float.from(i), F64Le) }
   println(int.to_string(bytes.len(big)))
-  println(float.to_string(bytes.get_float(big, 3 + 8 * 4999, F64Le) ?? 0.0))
+  println(float.to_string(bytes.try_get_float(big, 3 + 8 * 4999, F64Le) ?? 0.0))
 }
 "#;
 

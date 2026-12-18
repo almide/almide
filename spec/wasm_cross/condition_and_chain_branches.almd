@@ -155,7 +155,7 @@ fn window_sum(b: Span, from: Int) -> Int = {
   var p = from
   var sum = 0
   while p >= 0 and p + 4 <= bytes.len(b) and sum < 100000 {
-    sum = sum + (bytes.get_int(b, p, U32Le) ?? -1)
+    sum = sum + (bytes.try_get_int(b, p, U32Le) ?? -1)
     p = p + 3
   }
   sum * 100 + p

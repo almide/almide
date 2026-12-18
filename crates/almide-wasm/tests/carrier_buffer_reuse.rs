@@ -49,7 +49,7 @@ effect fn main() -> Unit = {{
   for i in 0..<{calls} {{
     {body}
   }}
-  println(\"${{acc}} ${{bytes.get_int(b, 1, U8) ?? 0}} ${{p.n}}\")
+  println(\"${{acc}} ${{bytes.try_get_int(b, 1, U8) ?? 0}} ${{p.n}}\")
 }}
 "
     )

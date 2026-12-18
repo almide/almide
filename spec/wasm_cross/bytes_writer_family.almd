@@ -73,11 +73,11 @@ fn main() -> Unit = {
     0,
     0
   ])
-  println(int.to_string(bytes.get_int(sr, 0, U16Le) ?? 0))
-  println(int.to_string(bytes.get_int(sr, 4, U16Be) ?? 0))
-  println(int.to_string(bytes.get_int(sr, 0, U32Le) ?? 0))
-  println(int.to_string(bytes.get_int(sr, 0, I32Le) ?? 0))
-  println(float.to_string(bytes.get_float(bytes.from_list([0, 0, 192, 63]), 0, F32Le) ?? 0.0))
+  println(int.to_string(bytes.try_get_int(sr, 0, U16Le) ?? 0))
+  println(int.to_string(bytes.try_get_int(sr, 4, U16Be) ?? 0))
+  println(int.to_string(bytes.try_get_int(sr, 0, U32Le) ?? 0))
+  println(int.to_string(bytes.try_get_int(sr, 0, I32Le) ?? 0))
+  println(float.to_string(bytes.try_get_float(bytes.from_list([0, 0, 192, 63]), 0, F32Le) ?? 0.0))
   // ── the serialization cursor: BE twins, bool, and the length-prefixed
   // string (#1099 closed the wasm self-host gap) ──
   var w = bytes.buf(0)

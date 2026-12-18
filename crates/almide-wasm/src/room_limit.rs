@@ -291,7 +291,64 @@ impl Emitter<'_> {
         }
     }
 
+    /// A read of a span at a constant position inside it: `pos` is the cut's
+    /// variable plus k, `b` the bytes it was cut from, and k + width bytes of
+    /// the cut's n (#5509, the third read).
+    fn cut_covers(&self, b: &IrExpr, pos: &IrExpr, width: u8) -> bool {
+        let IrExprKind::Var { id: base } = b.kind else { return false };
+        let (at, k) = match &pos.kind {
+            IrExprKind::Var { id } => (*id, 0),
+            IrExprKind::BinOp { op: BinOp::AddInt, left, right } => match (&left.kind, literal(right)) {
+                (IrExprKind::Var { id }, Some(k)) => (*id, k),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        match self.cut_facts.get(&at) {
+            Some(&(cut_base, n)) => cut_base == base && k >= 0 && k.checked_add(i64::from(width)).is_some_and(|end| end <= n),
+            None => false,
+        }
+    }
+
+    pub(crate) fn learn_cut(&mut self, s: &IrStmt) {
+        let IrStmtKind::Bind { var, mutability: almide_ir::Mutability::Let, value, .. } = &s.kind else { return };
+        let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &value.kind else { return };
+        if module.as_str() != "bytes" || func.as_str() != "__cut" {
+            return;
+        }
+        let [IrExpr { kind: IrExprKind::Var { id: base }, .. }, _, n] = args.as_slice() else { return };
+        let buffer = self.locals.get(base).is_some_and(|&(_, t)| t == crate::bytes::BYTES) && !self.cells.contains(base);
+        if let (true, Some(n)) = (buffer, literal(n)) {
+            self.cut_facts.insert(*var, (*base, n));
+        }
+    }
+
+    pub(crate) fn end_cuts_in(&mut self, s: &IrStmt) {
+        if self.cut_facts.is_empty() {
+            return;
+        }
+        match unsettled(s, &|t, k| self.keeps_length(t, k)) {
+            // The start is a `let`: only its bytes can move.
+            Some(vars) => self.cut_facts.retain(|_, (base, _)| !vars.contains(base)),
+            None => self.cut_facts.clear(),
+        }
+    }
+
+    pub(crate) fn drop_cuts_of(&mut self, stmts: &[IrStmt]) {
+        if self.cut_facts.is_empty() {
+            return;
+        }
+        for s in stmts {
+            if let IrStmtKind::Bind { var, .. } = &s.kind {
+                self.cut_facts.remove(var);
+            }
+        }
+    }
+
     fn room_free(&self, b: &IrExpr, pos: &IrExpr, width: u8) -> bool {
+        if self.cut_covers(b, pos, width) {
+            return true;
+        }
         let IrExprKind::Var { id } = b.kind else { return false };
         let Some(&floor) = self.len_floors.get(&id) else { return false };
         let Some(last) = floor.checked_sub(i64::from(width)) else { return false };

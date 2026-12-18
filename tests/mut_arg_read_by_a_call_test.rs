@@ -4,7 +4,7 @@ const CPU: &str = r#"import self.table
 
 fn peek(m: Span, a: Int, n: Int) -> Int = {
   let at = table.at(m, a)
-  if at < 0 then 0 else bytes.get_int(m, at, I64Le) ?? 0
+  if at < 0 then 0 else bytes.try_get_int(m, at, I64Le) ?? 0
 }
 
 fn put(mut regs: Buf, at: Int, v: Int) -> Unit = bytes.put_int(regs, at, v, I64Le)
@@ -21,7 +21,7 @@ fn single(mut m: Buf, t: Int, a: Int, w: Int) -> Unit = {
 }
 "#;
 
-const TABLE: &str = r#"fn word(m: Span, a: Int) -> Int = bytes.get_int(m, a, I64Le) ?? 0
+const TABLE: &str = r#"fn word(m: Span, a: Int) -> Int = bytes.try_get_int(m, a, I64Le) ?? 0
 
 fn at(m: Span, a: Int) -> Int = {
   let f = word(m, 64)
@@ -33,7 +33,7 @@ const OTHER: &str = r#"var SEEN: Bytes = bytes.new()
 
 fn word(m: Bytes, a: Int) -> Int = {
   SEEN = m
-  bytes.get_int(m, a, I64Le) ?? 0
+  bytes.try_get_int(m, a, I64Le) ?? 0
 }
 "#;
 
@@ -51,7 +51,7 @@ fn run(mut m: Buf, n: Int) -> Unit = {{
 effect fn main() -> Unit = {{
   var m = bytes.buf(1048576)
   run(m, 8)
-  println("${{bytes.get_int(m, 8, I64Le) ?? 0}}{use_it}")
+  println("${{bytes.try_get_int(m, 8, I64Le) ?? 0}}{use_it}")
 }}
 "#
     )

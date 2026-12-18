@@ -10,14 +10,14 @@ test "append_u16_le writes 2 bytes little-endian" {
   var b = bytes.new_buf()
   bytes.append_int(b, 0xABCD, U16Le)
   assert_eq(bytes.len(b), 2)
-  assert_eq(bytes.get_int(b, 0, U16Le) ?? 0, 0xABCD)
+  assert_eq(bytes.try_get_int(b, 0, U16Le) ?? 0, 0xABCD)
 }
 
 test "append_u32_le writes 4 bytes" {
   var b = bytes.new_buf()
   bytes.append_int(b, 0xDEADBEEF, U32Le)
   assert_eq(bytes.len(b), 4)
-  assert_eq(bytes.get_int(b, 0, U32Le) ?? 0, 0xDEADBEEF)
+  assert_eq(bytes.try_get_int(b, 0, U32Le) ?? 0, 0xDEADBEEF)
 }
 
 test "append_i32_le round-trip" {
@@ -25,15 +25,15 @@ test "append_i32_le round-trip" {
   bytes.append_int(b, -1, I32Le)
   bytes.append_int(b, 2147483647, I32Le)
   assert_eq(bytes.len(b), 8)
-  assert_eq(bytes.get_int(b, 0, I32Le) ?? 0, -1)
-  assert_eq(bytes.get_int(b, 4, I32Le) ?? 0, 2147483647)
+  assert_eq(bytes.try_get_int(b, 0, I32Le) ?? 0, -1)
+  assert_eq(bytes.try_get_int(b, 4, I32Le) ?? 0, 2147483647)
 }
 
 test "append_i64_le round-trip" {
   var b = bytes.new_buf()
   bytes.append_int(b, -42, I64Le)
   assert_eq(bytes.len(b), 8)
-  assert_eq(bytes.get_int(b, 0, I64Le) ?? 0, -42)
+  assert_eq(bytes.try_get_int(b, 0, I64Le) ?? 0, -42)
 }
 
 test "append_f32_le round-trip via f64" {
@@ -41,15 +41,15 @@ test "append_f32_le round-trip via f64" {
   bytes.append_float(b, 1.5, F32Le)
   bytes.append_float(b, -0.25, F32Le)
   assert_eq(bytes.len(b), 8)
-  assert_eq(bytes.get_float(b, 0, F32Le) ?? 0.0, 1.5)
-  assert_eq(bytes.get_float(b, 4, F32Le) ?? 0.0, -0.25)
+  assert_eq(bytes.try_get_float(b, 0, F32Le) ?? 0.0, 1.5)
+  assert_eq(bytes.try_get_float(b, 4, F32Le) ?? 0.0, -0.25)
 }
 
 test "append_f64_le round-trip" {
   var b = bytes.new_buf()
   bytes.append_float(b, 3.14159265358979, F64Le)
   assert_eq(bytes.len(b), 8)
-  assert_eq(bytes.get_float(b, 0, F64Le) ?? 0.0, 3.14159265358979)
+  assert_eq(bytes.try_get_float(b, 0, F64Le) ?? 0.0, 3.14159265358979)
 }
 
 test "interleaved appends accumulate length" {
@@ -59,6 +59,6 @@ test "interleaved appends accumulate length" {
   bytes.append_float(b, 3.0, F64Le)
   assert_eq(bytes.len(b), 1 + 4 + 8)
   assert_eq(bytes.get(b, 0) ?? 0, 1)
-  assert_eq(bytes.get_int(b, 1, U32Le) ?? 0, 2)
-  assert_eq(bytes.get_float(b, 5, F64Le) ?? 0.0, 3.0)
+  assert_eq(bytes.try_get_int(b, 1, U32Le) ?? 0, 2)
+  assert_eq(bytes.try_get_float(b, 5, F64Le) ?? 0.0, 3.0)
 }

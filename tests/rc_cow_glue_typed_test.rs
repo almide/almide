@@ -1,7 +1,7 @@
 use std::process::Command;
 
 const SOURCE: &str = r#"effect fn main() -> Unit = {
-  let r3: Int = bytes.get_int(
+  let r3: Int = bytes.try_get_int(
     option.unwrap_or_else(
       list.find(list.repeat(bytes.from_list([0, 2, 1]), 5), (s2) => false),
       () => bytes.from_list([7, 0, 0, 0]),

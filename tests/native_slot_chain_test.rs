@@ -28,7 +28,7 @@ effect fn main() -> Unit = {
   split(62)
   var sum = 0
   for i in 0..<64 { sum = sum + (bytes.get(buf, i) ?? 0) * (i + 1) }
-  let first = bytes.get_float(buf, 4, F32Le) ?? -1.0
+  let first = bytes.try_get_float(buf, 4, F32Le) ?? -1.0
   println("${sum} ${first} ${seen} ${bytes.len(before)} ${bytes.get(before, 12) ?? -1} ${bytes.get(buf, 12) ?? -1}")
 }
 "#;

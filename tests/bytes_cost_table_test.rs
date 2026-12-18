@@ -7,7 +7,7 @@ const CPU: &str = r#"import self.table
 
 fn peek(m: Span, a: Int, n: Int) -> Int = {
   let at = table.at(m, a)
-  if at < 0 then 0 else bytes.get_int(m, at, I64Le) ?? 0
+  if at < 0 then 0 else bytes.try_get_int(m, at, I64Le) ?? 0
 }
 
 fn put(mut regs: Buf, at: Int, v: Int) -> Unit = bytes.put_int(regs, at, v, I64Le)
@@ -24,7 +24,7 @@ fn single(mut m: Buf, t: Int, a: Int, w: Int) -> Unit = {
 }
 "#;
 
-const TABLE: &str = r#"fn word(m: Span, a: Int) -> Int = bytes.get_int(m, a, I64Le) ?? 0
+const TABLE: &str = r#"fn word(m: Span, a: Int) -> Int = bytes.try_get_int(m, a, I64Le) ?? 0
 
 fn at(m: Span, a: Int) -> Int = {
   let f = word(m, 64)
@@ -37,7 +37,7 @@ fn other_name(beside: bool) -> &'static str {
 }
 
 fn other_src(name: &str) -> String {
-    format!("var SEEN: Bytes = bytes.new()\n\nfn {name}(m: Bytes, a: Int) -> Int = {{\n  SEEN = m\n  bytes.get_int(m, a, I64Le) ?? 0\n}}\n")
+    format!("var SEEN: Bytes = bytes.new()\n\nfn {name}(m: Bytes, a: Int) -> Int = {{\n  SEEN = m\n  bytes.try_get_int(m, a, I64Le) ?? 0\n}}\n")
 }
 
 fn main_src(n: u32, name: &str) -> String {
@@ -55,7 +55,7 @@ fn run(mut m: Buf, n: Int) -> Unit = {{
 effect fn main() -> Unit = {{
   var m = bytes.buf({BLOCK})
   run(m, {n})
-  println("${{bytes.get_int(m, 8, I64Le) ?? 0}} ${{other.{name}(bytes.to_bytes(m), 0)}}")
+  println("${{bytes.try_get_int(m, 8, I64Le) ?? 0}} ${{other.{name}(bytes.to_bytes(m), 0)}}")
 }}
 "#
     )
@@ -115,7 +115,7 @@ fn a_span_read_of_a_buf_copies_nothing() {
         r#"fn sum(m: Span, n: Int) -> Int = {{
   var s = 0
   for i in 0..<n {{
-    s = s + (bytes.get_int(m, (i * 8) % 4096, U32Le) ?? 0)
+    s = s + (bytes.try_get_int(m, (i * 8) % 4096, U32Le) ?? 0)
   }}
   s
 }}
@@ -165,16 +165,16 @@ fn a_form_call_compiles_to_the_function_for_its_form() {
             walk_expr(self, e);
         }
     }
-    let src = "effect fn main() -> Unit = {\n  var b = bytes.buf(16)\n  bytes.put_int(b, 0, 7, U32Le)\n  bytes.put_float(b, 8, 1.5, F64Be)\n  println(\"${bytes.get_int(b, 0, U32Le) ?? 0} ${bytes.get_float(b, 8, F64Be) ?? 0.0}\")\n}\n";
+    let src = "effect fn main() -> Unit = {\n  var b = bytes.buf(16)\n  bytes.put_int(b, 0, 7, U32Le)\n  bytes.put_float(b, 8, 1.5, F64Be)\n  println(\"${bytes.try_get_int(b, 0, U32Le) ?? 0} ${bytes.try_get_float(b, 8, F64Be) ?? 0.0}\")\n}\n";
     let ir = almide::wasm_leg::lower_to_ir("main.almd", src).expect("lowers");
     let mut calls = Calls(Vec::new());
     for f in ir.functions.iter().chain(ir.modules.iter().flat_map(|m| &m.functions)) {
         calls.visit_expr(&f.body);
     }
-    for want in ["bytes.put_u32_le", "bytes.put_f64_be", "bytes.get_u32_le", "bytes.get_f64_be"] {
+    for want in ["bytes.put_u32_le", "bytes.put_f64_be", "bytes.try_get_u32_le", "bytes.try_get_f64_be"] {
         assert!(calls.0.iter().any(|c| c == want), "no call to {want}: {:?}", calls.0);
     }
-    for dispatch in ["bytes.get_int", "bytes.put_int", "bytes.get_float", "bytes.put_float"] {
+    for dispatch in ["bytes.get_int", "bytes.try_get_int", "bytes.put_int", "bytes.get_float", "bytes.try_get_float", "bytes.put_float"] {
         assert!(!calls.0.iter().any(|c| c == dispatch), "a call to {dispatch} is left: a form is chosen at run time: {:?}", calls.0);
     }
 }

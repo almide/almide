@@ -80,7 +80,7 @@ fn two_buffers_and_a_scalar_allocate_nothing() {
         format!(
             r#"fn step(mut regs: Buf, mut mem: Buf, pc: Int) -> Int = {{
   bytes.put_int(regs, 0, pc % 200, U8)
-  bytes.put_int(mem, pc % 64, (bytes.get_int(regs, 0, U8) ?? 0) + 1, U8)
+  bytes.put_int(mem, pc % 64, (bytes.try_get_int(regs, 0, U8) ?? 0) + 1, U8)
   if pc % 3 == 0 then pc + 2 else pc + 1
 }}
 
@@ -129,7 +129,7 @@ fn a_tail_call_answers_for_its_caller_in_constant_stack() {
     let src = |n: usize| {
         format!(
             r#"fn down(mut a: Buf, mut b: Buf, n: Int) -> Int =
-  if n == 0 then (bytes.get_int(a, 0, U8) ?? 0) + bytes.len(b)
+  if n == 0 then (bytes.try_get_int(a, 0, U8) ?? 0) + bytes.len(b)
   else {{
     bytes.put_int(a, 0, n % 200, U8)
     down(a, b, n - 1)
@@ -339,8 +339,8 @@ fn every_place_takes_the_buffers_back() {
         r#"var shared = bytes.buf(2)
 
 fn step(mut regs: Buf, mut mem: Buf, pc: Int) -> Int = {
-  bytes.put_int(regs, 0, (bytes.get_int(regs, 0, U8) ?? 0) + 1, U8)
-  bytes.put_int(mem, pc, bytes.get_int(regs, 0, U8) ?? 0, U8)
+  bytes.put_int(regs, 0, (bytes.try_get_int(regs, 0, U8) ?? 0) + 1, U8)
+  bytes.put_int(mem, pc, bytes.try_get_int(regs, 0, U8) ?? 0, U8)
   pc + 1
 }
 

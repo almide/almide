@@ -30,7 +30,7 @@ impl Cell {
         }
     }
 
-    /// The read of the same cell: `bytes.get_int(b, p, U32Le)`.
+    /// The read of the same cell: `bytes.try_get_int(b, p, U32Le)`.
     fn read(&self) -> String {
         match self.call.split_once(' ') {
             Some((f, form)) => format!("bytes.{}(b, p, {form})", f.replacen("put_", "get_", 1)),
@@ -146,7 +146,7 @@ effect fn main() -> Unit = {{
   var b = bytes.buf({LEN})
 {body}  put_mine(b, 1, 7)
   bytes.append_int(b, 9, U8)
-  println("${{bytes.to_list(b)}} ${{bytes.get_int(b, 1, U8) ?? -1}}")
+  println("${{bytes.to_list(b)}} ${{bytes.try_get_int(b, 1, U8) ?? -1}}")
 }}
 "#
     );

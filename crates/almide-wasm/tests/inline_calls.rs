@@ -104,7 +104,7 @@ effect fn main() -> Unit = {
   bytes.push(b, 7)
   println("${room(b, 1, 4)} ${bytes.len(b)}")
   bytes.put_int(b, 3, 513, U16Le)
-  println("${bytes.get_int(b, 3, U16Le) ?? -1} ${bytes.get_int(b, 4, U16Le) ?? -1}")
+  println("${bytes.try_get_int(b, 3, U16Le) ?? -1} ${bytes.try_get_int(b, 4, U16Le) ?? -1}")
 }
 "#,
         "true false false\ntrue 5\n513 -1\n",

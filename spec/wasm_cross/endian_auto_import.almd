@@ -45,23 +45,23 @@ fn flip(e: Endian) -> Endian = match e {
 }
 
 fn read_u16(b: Bytes, pos: Int, e: Endian) -> Int = match e {
-  LittleEndian => bytes.get_int(b, pos, U16Le) ?? 0,
-  BigEndian => bytes.get_int(b, pos, U16Be) ?? 0,
+  LittleEndian => bytes.try_get_int(b, pos, U16Le) ?? 0,
+  BigEndian => bytes.try_get_int(b, pos, U16Be) ?? 0,
 }
 
 fn read_u32(b: Bytes, pos: Int, e: Endian) -> Int = match e {
-  LittleEndian => bytes.get_int(b, pos, U32Le) ?? 0,
-  BigEndian => bytes.get_int(b, pos, U32Be) ?? 0,
+  LittleEndian => bytes.try_get_int(b, pos, U32Le) ?? 0,
+  BigEndian => bytes.try_get_int(b, pos, U32Be) ?? 0,
 }
 
 fn read_i32(b: Bytes, pos: Int, e: Endian) -> Int = match e {
-  LittleEndian => bytes.get_int(b, pos, I32Le) ?? 0,
-  BigEndian => bytes.get_int(b, pos, I32Be) ?? 0,
+  LittleEndian => bytes.try_get_int(b, pos, I32Le) ?? 0,
+  BigEndian => bytes.try_get_int(b, pos, I32Be) ?? 0,
 }
 
 fn read_f32(b: Bytes, pos: Int, e: Endian) -> Float = match e {
-  LittleEndian => bytes.get_float(b, pos, F32Le) ?? 0.0,
-  BigEndian => bytes.get_float(b, pos, F32Be) ?? 0.0,
+  LittleEndian => bytes.try_get_float(b, pos, F32Le) ?? 0.0,
+  BigEndian => bytes.try_get_float(b, pos, F32Be) ?? 0.0,
 }
 
 fn append_u16(mut b: Buf, x: Int, e: Endian) -> Unit = match e {

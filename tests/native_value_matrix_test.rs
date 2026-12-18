@@ -390,9 +390,9 @@ fn main() -> Unit = {
  bytes.put_int(b, 0, 0x11223344, U32Le)
  bytes.put_int(b, 4, 0x5566, U16Be)
  println(int.to_string(size(b)))
- println(int.to_string(bytes.get_int(b, 0, U32Le) ?? -1))
- println(int.to_string(bytes.get_int(b, 4, U16Be) ?? -1))
- println(int.to_string(bytes.get_int(b, 8, U32Le) ?? -1))
+ println(int.to_string(bytes.try_get_int(b, 0, U32Le) ?? -1))
+ println(int.to_string(bytes.try_get_int(b, 4, U16Be) ?? -1))
+ println(int.to_string(bytes.try_get_int(b, 8, U32Le) ?? -1))
 }
 "#,
         ),

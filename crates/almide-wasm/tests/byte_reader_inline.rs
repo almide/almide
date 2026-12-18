@@ -28,7 +28,7 @@ fn get_family() -> Vec<(String, &'static str)> {
 }
 
 /// The call a program writes for a reader the matrix names by the function it
-/// compiles to (#5509): `get_u32_le` is `bytes.get_int(b, p, U32Le)`.
+/// compiles to (#5509): `get_u32_le` is `bytes.try_get_int(b, p, U32Le)`.
 fn call(name: &str, p: &str) -> String {
     let Some(rest) = name.strip_prefix("get_").filter(|r| *r != "bool") else {
         return format!("bytes.{name}(b, {p})");
@@ -110,9 +110,9 @@ effect fn dflt() -> Int = {
 
 effect fn main() -> Unit = {
   let b = bytes.from_list([1, 0, 2, 0, 3, 0])
-  let x = bytes.get_int(b, at(2)!, U16Le) ?? dflt()!
-  let y = bytes.get_int(b, at(5)!, U16Le) ?? dflt()!
-  let z = match bytes.get_int(b, at(4)!, U16Le) {
+  let x = bytes.try_get_int(b, at(2)!, U16Le) ?? dflt()!
+  let y = bytes.try_get_int(b, at(5)!, U16Le) ?? dflt()!
+  let z = match bytes.try_get_int(b, at(4)!, U16Le) {
     some(v) => {
       println("some ${v}")
       v
@@ -122,7 +122,7 @@ effect fn main() -> Unit = {
       0
     },
   }
-  let w = match bytes.get_int(b, at(-3)!, U16Le) {
+  let w = match bytes.try_get_int(b, at(-3)!, U16Le) {
     none => {
       println("none")
       0
@@ -146,12 +146,12 @@ fn only_a_module_reader_at_a_taking_apart_site_is_rewritten() {
 
 effect fn main() -> Unit = {
   let b = bytes.from_list([1, 2, 3, 4, 5])
-  let kept = bytes.get_int(b, 1, U32Le)
-  let g = match bytes.get_int(b, 0, U32Le) {
+  let kept = bytes.try_get_int(b, 1, U32Le)
+  let g = match bytes.try_get_int(b, 0, U32Le) {
     some(v) if v > 100 => v,
     _ => 0,
   }
-  println("${get_mine(b, 0) ?? 0} ${kept ?? 0} ${g} ${bytes.get_int(b, 0, U32Le) ?? 0}")
+  println("${get_mine(b, 0) ?? 0} ${kept ?? 0} ${g} ${bytes.try_get_int(b, 0, U32Le) ?? 0}")
 }
 "#;
     let out = agree("rd_control", src);
@@ -165,7 +165,7 @@ fn a_read_whose_fallback_never_returns_reads_in_place() {
   var acc = 0
   var i = 0
   while i + 8 <= n {
-    acc = acc + (bytes.get_int(b, i, I64Le) ?? panic("out of range")) + (bytes.get_int(b, i + 2, U16Le) ?? panic("out of range"))
+    acc = acc + (bytes.try_get_int(b, i, I64Le) ?? panic("out of range")) + (bytes.try_get_int(b, i + 2, U16Le) ?? panic("out of range"))
     i = i + 8
   }
   acc
@@ -185,7 +185,7 @@ fn a_read_past_the_end_with_a_never_returning_fallback_still_stops() {
     let src = r#"fn main() -> Unit = {
   let b = bytes.from_list([1, 2, 3])
   println("before")
-  let v = bytes.get_int(b, 1, U32Le) ?? panic("past the end")
+  let v = bytes.try_get_int(b, 1, U32Le) ?? panic("past the end")
   println("${v}")
 }
 "#;
@@ -206,8 +206,8 @@ fn a_one_byte_read_allocates_nothing() {
             r#"fn sum(b: Span, n: Int) -> Int = {{
   var acc = 0
   for i in 0..<n {{
-    acc = acc + (bytes.get_int(b, i, U8) ?? -1)
-    acc = match bytes.get_int(b, i + 1, U8) {{
+    acc = acc + (bytes.try_get_int(b, i, U8) ?? -1)
+    acc = match bytes.try_get_int(b, i + 1, U8) {{
       some(v) => acc + v,
       none => acc - 1,
     }}
@@ -217,7 +217,7 @@ fn a_one_byte_read_allocates_nothing() {
 
 fn bump(mut b: Buf, n: Int) -> Unit = {{
   for i in 0..<n {{
-    bytes.put_int(b, i, (bytes.get_int(b, i, U8) ?? 0) + 1, U8)
+    bytes.put_int(b, i, (bytes.try_get_int(b, i, U8) ?? 0) + 1, U8)
   }}
 }}
 

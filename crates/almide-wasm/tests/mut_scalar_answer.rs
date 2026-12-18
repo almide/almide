@@ -33,7 +33,7 @@ fn writer_loop(calls: usize) -> String {
   for i in 0..<{calls} {{
     at = put(out, at, i)
   }}
-  println("${{at}} ${{bytes.get_int(out, 1998, U16Le) ?? 0}}")
+  println("${{at}} ${{bytes.try_get_int(out, 1998, U16Le) ?? 0}}")
 }}
 "#
     ))

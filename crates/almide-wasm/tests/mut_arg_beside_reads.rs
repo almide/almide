@@ -46,7 +46,7 @@ fn main() -> Unit = {
   for i in 0..<40 {
     s = s + prep(m, [bytes.from_string("ab")])
   }
-  println("${s} ${bytes.get_int(m, 1048512 - 5, U8) ?? 0}")
+  println("${s} ${bytes.try_get_int(m, 1048512 - 5, U8) ?? 0}")
 }
 "#;
 
@@ -69,7 +69,7 @@ fn main() -> Unit = {
   for i in 0..<20 {
     s = grow(m, bytes.len(m) - 1048576, bytes.len(m) % 7)
   }
-  println("${s} ${bytes.len(m)} ${bytes.get_int(m, 1048576, U8) ?? 0} ${bytes.get_int(m, bytes.len(m) - 1, U8) ?? 0}")
+  println("${s} ${bytes.len(m)} ${bytes.try_get_int(m, 1048576, U8) ?? 0} ${bytes.try_get_int(m, bytes.len(m) - 1, U8) ?? 0}")
 }
 "#;
     never_copies("len_after", src, 3);
@@ -79,7 +79,7 @@ fn main() -> Unit = {
 fn a_view_of_the_buffer_beside_it_still_holds_its_own_copy() {
     let src = r#"fn swap(mut m: Buf, old: Bytes) -> Int = {
   bytes.put_int(m, 0, 9, U8)
-  (bytes.get_int(old, 0, U8) ?? 0) * 10 + (bytes.get_int(m, 0, U8) ?? 0)
+  (bytes.try_get_int(old, 0, U8) ?? 0) * 10 + (bytes.try_get_int(m, 0, U8) ?? 0)
 }
 
 fn keep(m: Bytes) -> Bytes = m
@@ -87,7 +87,7 @@ fn keep(m: Bytes) -> Bytes = m
 fn main() -> Unit = {
   var m = bytes.buf(64)
   let r = swap(m, keep(bytes.to_bytes(m)))
-  println("${r} ${bytes.get_int(m, 0, U8) ?? 0}")
+  println("${r} ${bytes.try_get_int(m, 0, U8) ?? 0}")
 }
 "#;
     heap_bytes("view_beside", src);
@@ -117,7 +117,7 @@ effect fn main() -> Unit = {
   for i in 0..<40 {
     s = s + answer(m, 1)!
   }
-  println("${s} ${bytes.get_int(m, 64, U32Le) ?? 0}")
+  println("${s} ${bytes.try_get_int(m, 64, U32Le) ?? 0}")
 }
 "#;
     never_copies("bang_elsewhere", src, 1);

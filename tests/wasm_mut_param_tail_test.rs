@@ -23,7 +23,7 @@ fn stamp(mut b: Buf, o: Int, x: Int) -> Unit = {
   bytes.put_int(b, o + 1, x + 1, U8)
 }
 
-fn getf(b: Span, i: Int) -> Float = bytes.get_float(b, i * 4, F32Le) ?? 0.0
+fn getf(b: Span, i: Int) -> Float = bytes.try_get_float(b, i * 4, F32Le) ?? 0.0
 
 effect fn main() -> Unit = {
   var b = bytes.buf(16)
@@ -47,7 +47,7 @@ effect fn main() -> Unit = {
   let n = 200000
   var buf = bytes.buf(20 * 1024 * 1024)
   for i in 0..<n { setf(buf, i, float.from(i % 7)) }
-  println("${bytes.get_float(buf, (n - 1) * 4, F32Le) ?? 0.0} ${bytes.get_float(buf, 6 * 4, F32Le) ?? 0.0}")
+  println("${bytes.try_get_float(buf, (n - 1) * 4, F32Le) ?? 0.0} ${bytes.try_get_float(buf, 6 * 4, F32Le) ?? 0.0}")
 }
 "#;
 

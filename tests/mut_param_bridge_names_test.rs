@@ -13,7 +13,7 @@ fn a_mut_param_of_any_name_is_written_back() {
         write("src/buf.almd", format!("fn poke(mut {name}: Buf, at: Int) -> Unit = bytes.put_int({name}, at, 7, U8)\n"));
         write(
             "src/main.almd",
-            "import self.buf\n\nfn main() -> Unit = {\n  var b = bytes.buf(4)\n  buf.poke(b, 1)\n  println(\"${bytes.get_int(b, 1, U8) ?? 0}\")\n}\n".into(),
+            "import self.buf\n\nfn main() -> Unit = {\n  var b = bytes.buf(4)\n  buf.poke(b, 1)\n  println(\"${bytes.try_get_int(b, 1, U8) ?? 0}\")\n}\n".into(),
         );
         let out = Command::new(env!("CARGO_BIN_EXE_almide"))
             .args(["run", "--no-verified", "src/main.almd"])

@@ -1,6 +1,6 @@
 //! The forms of the numbers `bytes` reads and writes (#5509).
 //!
-//! Ten functions (`get_int`, `put_float`, …) take the form as their last
+//! Sixteen functions (`get_int`, `try_get_int`, `read_int`, `put_float`, …) take the form as their last
 //! argument, a constructor of `IntForm` or `FloatForm` written at the call.
 //! The checker refuses any other argument (E139), and lowering replaces the
 //! call with the function for that form (`get_u32_le`), so no form is chosen
@@ -36,6 +36,12 @@ pub fn form_fn(name: &str) -> Option<(&'static str, bool, bool)> {
         "append_float" => ("append", true, false),
         "get_int_array" => ("get", false, true),
         "get_float_array" => ("get", true, true),
+        "read_int" => ("read_next", false, false),
+        "read_float" => ("read_next", true, false),
+        "try_get_int" => ("try_get", false, false),
+        "try_get_float" => ("try_get", true, false),
+        "try_get_int_array" => ("try_get", false, true),
+        "try_get_float_array" => ("try_get", true, true),
         _ => return None,
     })
 }
@@ -78,6 +84,9 @@ pub fn folded(name: &str) -> Option<(String, &'static str)> {
         return None;
     }
     let kind = if float { "float" } else { "int" };
+    // A width getter answered an Option: its place is the read that still
+    // does, `try_get_int`; `get_int` stops outside the bytes instead.
+    let verb = if verb == "get" { "try_get" } else { verb };
     Some((if array { format!("{verb}_{kind}_array") } else { format!("{verb}_{kind}") }, ctor))
 }
 
@@ -117,10 +126,11 @@ mod tests {
                 let old = format!("{verb}_{suffix}");
                 let (new, form) = folded(&old).expect(&old);
                 assert_eq!(form, *ctor);
-                assert_eq!(specialized(&new, form).as_deref(), Some(old.as_str()));
+                let now = if verb == "get" { format!("try_{old}") } else { old.clone() };
+                assert_eq!(specialized(&new, form).as_deref(), Some(now.as_str()));
             }
         }
-        assert_eq!(folded("get_u32_le_array"), Some(("get_int_array".to_string(), "U32Le")));
+        assert_eq!(folded("get_u32_le_array"), Some(("try_get_int_array".to_string(), "U32Le")));
         assert_eq!(specialized("get_int_array", "U32Le").as_deref(), Some("get_u32_le_array"));
         assert_eq!(folded("get_u8_array"), None);
         assert_eq!(specialized("get_int_array", "U8"), None);

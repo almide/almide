@@ -10,7 +10,7 @@ var arena = bytes.from_list([1, 2, 3])
 
 var scratch = bytes.buf(4)
 
-fn cursor(b: Bytes, pos: Int) -> (Int?, Int) = match bytes.get_int(b, pos, U16Le) {
+fn cursor(b: Bytes, pos: Int) -> (Int?, Int) = match bytes.try_get_int(b, pos, U16Le) {
   some(v) => (some(v), pos + 2),
   none => (none, pos),
 }
@@ -32,7 +32,7 @@ test "a global read in a result leaf stays in its slot" {
 }
 
 test "a global reaches an Almide-bodied stdlib function and a mut parameter" {
-  assert_eq(bytes.get_int(arena, 2, I8), some(3))
+  assert_eq(bytes.try_get_int(arena, 2, I8), some(3))
   assert_eq(bytes.first(arena), some(1))
   grow(scratch, 9)
   stamp(0)

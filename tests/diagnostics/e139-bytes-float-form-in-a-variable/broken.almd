@@ -3,5 +3,5 @@ fn write(mut b: Buf, x: Float, form: bytes.FloatForm) -> Unit = bytes.put_float(
 fn main() -> Unit = {
   var b = bytes.buf(8)
   write(b, 1.5, F64Le)
-  println("${bytes.get_float(b, 0, F64Le) ?? 0.0}")
+  println("${bytes.try_get_float(b, 0, F64Le) ?? 0.0}")
 }

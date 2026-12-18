@@ -14,6 +14,9 @@ pub(super) struct CallArgs<'a> {
 
 pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<'_>, ty: Ty, span: Option<ast::Span>) -> IrExpr {
     let CallArgs { args, named_args, type_args } = call;
+    if let Some(read) = super::span_cut::lower_cut_read(ctx, callee, args, span) {
+        return read;
+    }
     if let Some(converted) = lower_call_json_convenience(ctx, callee, args, type_args, ty.clone(), span) {
         return converted;
     }

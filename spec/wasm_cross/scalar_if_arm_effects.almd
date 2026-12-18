@@ -32,7 +32,7 @@ fn reassign_in_arm(n: Int) -> Int = {
 effect fn main() -> Unit = {
   println(int.to_string(guarded_write(bytes.zeros(16))))
   println(int.to_string(guarded_write(bytes.zeros(4))))
-  println(int.to_string(bytes.get_int(g, 0, I32Le) ?? 0))
+  println(int.to_string(bytes.try_get_int(g, 0, I32Le) ?? 0))
   println(int.to_string(reassign_in_arm(9)))
   println(int.to_string(reassign_in_arm(1)))
 }

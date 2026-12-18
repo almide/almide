@@ -1,26 +1,26 @@
 import bytes
 
-fn read_val(b: Span, off: Int) -> Float = bytes.get_float(b, off, F32Le) ?? 0.0
+fn read_val(b: Span, off: Int) -> Float = bytes.try_get_float(b, off, F32Le) ?? 0.0
 
 // Simulate skin.apply_skinning: function with many params and vars
 fn blend(mut verts: Buf, vert_count: Int, stride: Int, jm: Span, data: Span, offset: Int) -> Unit = {
   var i = 0
   while i < vert_count {
     let dst = i * stride
-    let px = bytes.get_float(verts, dst, F32Le) ?? 0.0
-    let py = bytes.get_float(verts, dst + 4, F32Le) ?? 0.0
-    let pz = bytes.get_float(verts, dst + 8, F32Le) ?? 0.0
-    let nx = bytes.get_float(verts, dst + 12, F32Le) ?? 0.0
-    let ny = bytes.get_float(verts, dst + 16, F32Le) ?? 0.0
-    let nz = bytes.get_float(verts, dst + 20, F32Le) ?? 0.0
+    let px = bytes.try_get_float(verts, dst, F32Le) ?? 0.0
+    let py = bytes.try_get_float(verts, dst + 4, F32Le) ?? 0.0
+    let pz = bytes.try_get_float(verts, dst + 8, F32Le) ?? 0.0
+    let nx = bytes.try_get_float(verts, dst + 12, F32Le) ?? 0.0
+    let ny = bytes.try_get_float(verts, dst + 16, F32Le) ?? 0.0
+    let nz = bytes.try_get_float(verts, dst + 20, F32Le) ?? 0.0
     let jo = offset + i * 4
     let j0 = bytes.get(data, jo) ?? 0
     let j1 = bytes.get(data, jo + 1) ?? 0
     let wo = offset + 100 + i * 16
-    let w0 = bytes.get_float(data, wo, F32Le) ?? 0.0
-    let w1 = bytes.get_float(data, wo + 4, F32Le) ?? 0.0
-    let w2 = bytes.get_float(data, wo + 8, F32Le) ?? 0.0
-    let w3 = bytes.get_float(data, wo + 12, F32Le) ?? 0.0
+    let w0 = bytes.try_get_float(data, wo, F32Le) ?? 0.0
+    let w1 = bytes.try_get_float(data, wo + 4, F32Le) ?? 0.0
+    let w2 = bytes.try_get_float(data, wo + 8, F32Le) ?? 0.0
+    let w3 = bytes.try_get_float(data, wo + 12, F32Le) ?? 0.0
     var sx = 0.0
     var sy = 0.0
     var sz = 0.0
@@ -121,9 +121,9 @@ effect fn main() -> Unit = {
   bytes.put_float(data, 112, 0.0, F32Le)
   // w3
   blend(verts, 1, 44, jm, data, 0)
-  let rx = bytes.get_float(verts, 0, F32Le) ?? 0.0
-  let ry = bytes.get_float(verts, 4, F32Le) ?? 0.0
-  let rz = bytes.get_float(verts, 8, F32Le) ?? 0.0
+  let rx = bytes.try_get_float(verts, 0, F32Le) ?? 0.0
+  let ry = bytes.try_get_float(verts, 4, F32Le) ?? 0.0
+  let rz = bytes.try_get_float(verts, 8, F32Le) ?? 0.0
   // Expected: (0.6+0.4)*3=3, (0.6+0.4)*4=4, (0.6+0.4)*5=5
   println("x=" + float.to_string(rx) + " y=" + float.to_string(ry) + " z=" + float.to_string(rz))
   let pass = float.abs(rx - 3.0) < 0.01 and float.abs(ry - 4.0) < 0.01 and float.abs(rz - 5.0) < 0.01

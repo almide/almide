@@ -4,7 +4,7 @@ test "read_i32_le_array" {
   bytes.append_int(b, 1, I32Le)
   bytes.append_int(b, -2, I32Le)
   bytes.append_int(b, 3, I32Le)
-  let xs = bytes.get_int_array(b, 0, 3, I32Le) ?? []
+  let xs = bytes.try_get_int_array(b, 0, 3, I32Le) ?? []
   assert_eq(list.len(xs), 3)
   assert_eq(list.get(xs, 0) ?? 0, 1)
   assert_eq(list.get(xs, 1) ?? 0, -2)
@@ -14,7 +14,7 @@ test "read_i32_le_array" {
 test "read_u32_le_array zero-extends" {
   var b = bytes.new_buf()
   bytes.append_int(b, 0xFFFFFFFF, U32Le)
-  let xs = bytes.get_int_array(b, 0, 1, U32Le) ?? []
+  let xs = bytes.try_get_int_array(b, 0, 1, U32Le) ?? []
   assert_eq(list.get(xs, 0) ?? -1, 4294967295)
 }
 
@@ -22,7 +22,7 @@ test "read_i64_le_array" {
   var b = bytes.new_buf()
   bytes.append_int(b, 100, I64Le)
   bytes.append_int(b, -200, I64Le)
-  let xs = bytes.get_int_array(b, 0, 2, I64Le) ?? []
+  let xs = bytes.try_get_int_array(b, 0, 2, I64Le) ?? []
   assert_eq(list.len(xs), 2)
   assert_eq(list.get(xs, 0) ?? 0, 100)
   assert_eq(list.get(xs, 1) ?? 0, -200)
@@ -33,7 +33,7 @@ test "read_f64_le_array" {
   bytes.append_float(b, 1.5, F64Le)
   bytes.append_float(b, 2.25, F64Le)
   bytes.append_float(b, -0.125, F64Le)
-  let xs = bytes.get_float_array(b, 0, 3, F64Le) ?? []
+  let xs = bytes.try_get_float_array(b, 0, 3, F64Le) ?? []
   assert_eq(list.len(xs), 3)
   assert_eq(list.get(xs, 0) ?? 0.0, 1.5)
   assert_eq(list.get(xs, 1) ?? 0.0, 2.25)
@@ -44,7 +44,7 @@ test "read_f32_le_array" {
   var b = bytes.new_buf()
   bytes.append_float(b, 1.5, F32Le)
   bytes.append_float(b, -0.25, F32Le)
-  let xs = bytes.get_float_array(b, 0, 2, F32Le) ?? []
+  let xs = bytes.try_get_float_array(b, 0, 2, F32Le) ?? []
   assert_eq(list.get(xs, 0) ?? 0.0, 1.5)
   assert_eq(list.get(xs, 1) ?? 0.0, -0.25)
 }

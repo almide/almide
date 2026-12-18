@@ -8,26 +8,26 @@ fn b(xs: List[Int]) -> Bytes = bytes.from_list(xs)
 fn l(x: Bytes) -> List[Int] = bytes.to_list(x)
 
 test "get_u8, get_i8, next_i8" {
-  assert_eq(bytes.get_int(b([7, 255]), 1, U8), some(255))
-  assert_eq(bytes.get_int(b([7]), 1, U8), none)
-  assert_eq(bytes.get_int(b([7]), -1, U8), none)
-  assert_eq(bytes.get_int(b([127, 128, 255]), 1, I8), some(-128))
-  assert_eq(bytes.get_int(b([255]), 0, I8), some(-1))
+  assert_eq(bytes.try_get_int(b([7, 255]), 1, U8), some(255))
+  assert_eq(bytes.try_get_int(b([7]), 1, U8), none)
+  assert_eq(bytes.try_get_int(b([7]), -1, U8), none)
+  assert_eq(bytes.try_get_int(b([127, 128, 255]), 1, I8), some(-128))
+  assert_eq(bytes.try_get_int(b([255]), 0, I8), some(-1))
   assert_eq(bytes.next_int(b([1, 254]), 1, I8), (some(-2), 2))
   assert_eq(bytes.next_int(b([1]), 1, I8), (none, 1))
 }
 
 test "big-endian half floats" {
-  assert_eq(bytes.get_float(b([60, 0]), 0, F16Be), some(1.0))
-  assert_eq(bytes.get_float(b([192, 0, 1]), 0, F16Be), some(-2.0))
-  assert_eq(bytes.get_float(b([60]), 0, F16Be), none)
-  assert_eq(bytes.get_float(b([60, 0]), -1, F16Be), none)
+  assert_eq(bytes.try_get_float(b([60, 0]), 0, F16Be), some(1.0))
+  assert_eq(bytes.try_get_float(b([192, 0, 1]), 0, F16Be), some(-2.0))
+  assert_eq(bytes.try_get_float(b([60]), 0, F16Be), none)
+  assert_eq(bytes.try_get_float(b([60, 0]), -1, F16Be), none)
   assert_eq(bytes.next_float(b([0, 60, 0]), 1, F16Be), (some(1.0), 3))
   assert_eq(bytes.next_float(b([60]), 0, F16Be), (none, 0))
-  assert_eq(bytes.get_float_array(b([60, 0, 64, 0]), 0, 2, F16Be), some([1.0, 2.0]))
-  assert_eq(bytes.get_float_array(b([60, 0, 64]), 0, 2, F16Be), none)
-  assert_eq(bytes.get_float_array(b([60, 0]), 0, 0, F16Be), some([]))
-  assert_eq(bytes.get_float_array(b([60, 0]), 0, -1, F16Be), none)
+  assert_eq(bytes.try_get_float_array(b([60, 0, 64, 0]), 0, 2, F16Be), some([1.0, 2.0]))
+  assert_eq(bytes.try_get_float_array(b([60, 0, 64]), 0, 2, F16Be), none)
+  assert_eq(bytes.try_get_float_array(b([60, 0]), 0, 0, F16Be), some([]))
+  assert_eq(bytes.try_get_float_array(b([60, 0]), 0, -1, F16Be), none)
 }
 
 test "take, drop, take_end, drop_end, split_at clamp and abort" {

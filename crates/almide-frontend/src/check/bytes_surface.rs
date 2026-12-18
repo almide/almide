@@ -1,10 +1,13 @@
 //! The surface of `bytes` after Bytes 2.0 (#5509), see `crate::bytes_forms`.
 //!
 //! - E138: a call to a function `bytes` no longer has: one named for its width
-//!   (`bytes.get_u32_le(b, at)`, now `bytes.get_int(b, at, U32Le)`), or one of
+//!   (`bytes.get_u32_le(b, at)`, now `bytes.try_get_int(b, at, U32Le)`), or one of
 //!   the list-shaped functions (`bytes.filter(b, f)`, now
 //!   `bytes.from_list(list.filter(bytes.to_list(b), f))`). Each carries the
 //!   rewrite `almide fix` applies.
+//! - E138 too: `bytes.try_get_bool(..)` taken apart as an Option (`??`, a
+//!   `match` on `some` / `none`). It answered `Bool?`; it now stops outside
+//!   the bytes, and `try_get_bool` is the read that answers none.
 //! - E139: a form not written at the call. The form picks the function the
 //!   call compiles to, so it is a constant: a form chosen at run time would be
 //!   a dispatch on every read, which nothing in the source would show.
@@ -18,6 +21,7 @@ use std::collections::HashSet;
 /// the arguments written in the parentheses, the constructor-like name of the
 /// last one, and whether the call is the right of `|>`.
 struct BytesCall {
+    id: crate::ast::ExprId,
     callee: Option<Span>,
     field: String,
     args: Vec<Option<Span>>,
@@ -40,6 +44,7 @@ fn bytes_call(e: &Expr, piped: bool) -> Option<BytesCall> {
         _ => None,
     });
     Some(BytesCall {
+        id: e.id,
         callee: callee.span,
         field: field.as_str().to_string(),
         args: args.iter().map(|a| a.span).collect(),
@@ -60,7 +65,7 @@ fn calls_of(body: &Expr) -> Vec<BytesCall> {
             } else if let ExprKind::Member { object, field, .. } = &right.kind
                 && matches!(&object.kind, ExprKind::Ident { name } if name.as_str() == "bytes")
             {
-                out.push(BytesCall { callee: right.span, field: field.as_str().to_string(), args: Vec::new(), last_form: None, piped: true, bare: true });
+                out.push(BytesCall { id: right.id, callee: right.span, field: field.as_str().to_string(), args: Vec::new(), last_form: None, piped: true, bare: true });
             }
         }
     });
@@ -70,6 +75,23 @@ fn calls_of(body: &Expr) -> Vec<BytesCall> {
         {
             out.push(c);
         }
+    });
+    out
+}
+
+/// The expressions whose value is taken apart as an Option: the left of
+/// `??`, and the subject of a `match` with a `some` or `none` arm.
+fn read_as_option(body: &Expr) -> HashSet<crate::ast::ExprId> {
+    use crate::ast::Pattern;
+    let mut out = HashSet::new();
+    crate::ast::visit_expr(body, &mut |e| match &e.kind {
+        ExprKind::UnwrapOr { expr, .. } => {
+            out.insert(expr.id);
+        }
+        ExprKind::Match { subject, arms } if arms.iter().any(|a| matches!(a.pattern, Pattern::Some { .. } | Pattern::None)) => {
+            out.insert(subject.id);
+        }
+        _ => {}
     });
     out
 }
@@ -197,8 +219,24 @@ impl Checker {
                 Decl::TopLet { value, .. } => value,
                 _ => continue,
             };
+            let as_option = read_as_option(body);
             for call in calls_of(body) {
                 let at = call.callee;
+                // `bytes.get_bool` answered `Bool?` before #5509; it now stops
+                // outside the bytes, and the read that answers none is
+                // `try_get_bool`. A call taken apart as an Option is the old one.
+                if call.field == "get_bool" && as_option.contains(&call.id) {
+                    reported.extend(at.map(|s| s.line));
+                    let fix = callee_text(&text, call.callee, &call.field).map(|(l, _, f, end)| (Span { line: l, col: f, end_col: end }, "try_get_bool".to_string()));
+                    found.push((
+                        "E138",
+                        "`bytes.get_bool` stops outside the bytes now; the read that answers none is `bytes.try_get_bool`".to_string(),
+                        "`get_bool(b, pos)` answers a Bool and stops when pos is outside 0..len; `try_get_bool(b, pos)` answers `Bool?` as `get_bool` did".to_string(),
+                        at,
+                        fix,
+                    ));
+                    continue;
+                }
                 if let Some((new, form)) = folded(&call.field) {
                     reported.extend(at.map(|s| s.line));
                     let place = callee_text(&text, call.callee, &call.field);
@@ -288,7 +326,7 @@ impl Checker {
         if !reported.is_empty() {
             self.diagnostics.retain(|d| {
                 let same_line = d.line.is_some_and(|l| reported.contains(&l));
-                !(same_line && matches!(d.code, Some("E420") | Some("E002") | Some("E001") | Some("E005")))
+                !(same_line && matches!(d.code, Some("E420") | Some("E002") | Some("E001") | Some("E005") | Some("E034")))
             });
         }
         for (code, msg, hint, at, fix) in found {

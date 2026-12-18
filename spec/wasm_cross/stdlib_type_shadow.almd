@@ -62,7 +62,7 @@ effect fn main() -> Unit = {
   bytes.append_int(t, 258, U16Le)
   let e: Deque = pick(true)
   let q = deque.from_list([1, 2, 3])
-  println("${bytes.get_int(t, 0, U16Le) ?? 0} ${bytes.get_int(t, 0, U16Be) ?? 0} ${e.n} ${deque.len(q)} ${deque.to_list(q)}")
+  println("${bytes.try_get_int(t, 0, U16Le) ?? 0} ${bytes.try_get_int(t, 0, U16Be) ?? 0} ${e.n} ${deque.len(q)} ${deque.to_list(q)}")
   let path = value.key(value.root(), "a")
   let jp = Path { n: 5 }
   println("${jp.n} ${json.stringify(value.get_path(doc, path) ?? value.null())}")

@@ -11,7 +11,7 @@ import env
 
 let FLOATS = 8192
 
-fn getf(b: Span, i: Int) -> Float = bytes.get_float(b, i * 4, F32Le) ?? 0.0
+fn getf(b: Span, i: Int) -> Float = bytes.try_get_float(b, i * 4, F32Le) ?? 0.0
 
 fn setf(mut b: Buf, i: Int, v: Float) -> Unit = bytes.put_float(b, i * 4, v, F32Le)
 

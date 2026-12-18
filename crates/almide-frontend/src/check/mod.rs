@@ -3,6 +3,7 @@ mod fallible_user_hof;
 mod lent_region_escape;
 mod buf_owner;
 mod bytes_surface;
+mod span_cut;
 mod toplet_order;
 mod infer;
 pub(crate) mod calls;

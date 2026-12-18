@@ -27,18 +27,18 @@ fn fill_u8(mut b: Buf) -> Unit = {
 // not only after the copy-out.
 fn fill_and_read(mut b: Buf) -> Float = {
   bytes.put_float(b, 8, 5.5, F32Le)
-  (bytes.get_float(b, 8, F32Le) ?? 0.0)
+  (bytes.try_get_float(b, 8, F32Le) ?? 0.0)
 }
 
 fn main() -> Unit = {
   var b = bytes.buf(16)
   bytes.put_float(b, 4, 4.0, F32Le)
   fill_f32(b)
-  println("f32=" + float.to_string(bytes.get_float(b, 4, F32Le) ?? 0.0))
+  println("f32=" + float.to_string(bytes.try_get_float(b, 4, F32Le) ?? 0.0))
   fill_u8(b)
   println("u8=" + int.to_string(bytes.get(b, 0) ?? 0))
   let inside = fill_and_read(b)
-  println("inside=" + float.to_string(inside) + " outside=" + float.to_string(bytes.get_float(b, 8, F32Le) ?? 0.0))
+  println("inside=" + float.to_string(inside) + " outside=" + float.to_string(bytes.try_get_float(b, 8, F32Le) ?? 0.0))
   // A buffer the caller does not need afterwards still goes through a `var`:
   // a temporary argument to a `mut` parameter is E032.
   var scratch = bytes.buf(8)

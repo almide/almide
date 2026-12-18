@@ -50,17 +50,17 @@ fn reads(n: Int) -> Int = {
   let b = fresh(n)
   var h = 7
   for p in positions(n) {
-    h = mix(h, bytes.get_int(b, p, U16Le) ?? -3)
-    h = mix(h, bytes.get_int(b, p, U16Be) ?? -3)
-    h = mix(h, bytes.get_int(b, p, I16Le) ?? -3)
-    h = mix(h, bytes.get_int(b, p, I16Be) ?? -3)
-    h = mix(h, bytes.get_int(b, p, U32Le) ?? -3)
-    h = mix(h, bytes.get_int(b, p, U32Be) ?? -3)
-    h = mix(h, bytes.get_int(b, p, I32Le) ?? -3)
-    h = mix(h, bytes.get_int(b, p, I32Be) ?? -3)
-    h = mix(h, bytes.get_int(b, p, I64Le) ?? -3)
-    h = mix(h, bytes.get_int(b, p, I64Be) ?? -3)
-    h = mix(h, bytes.get_int(b, p, U8) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, U16Le) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, U16Be) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, I16Le) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, I16Be) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, U32Le) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, U32Be) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, I32Le) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, I32Be) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, I64Le) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, I64Be) ?? -3)
+    h = mix(h, bytes.try_get_int(b, p, U8) ?? -3)
   }
   h
 }
@@ -87,13 +87,13 @@ fn present(n: Int) -> Int = {
   let b = fresh(n)
   var count = 0
   for p in positions(n) {
-    if bytes.get_int(b, p, U16Le) != none then {
+    if bytes.try_get_int(b, p, U16Le) != none then {
       count = count + 1
     } else ()
-    if bytes.get_int(b, p, U32Le) != none then {
+    if bytes.try_get_int(b, p, U32Le) != none then {
       count = count + 100
     } else ()
-    if bytes.get_int(b, p, I64Le) != none then {
+    if bytes.try_get_int(b, p, I64Le) != none then {
       count = count + 10000
     } else ()
   }

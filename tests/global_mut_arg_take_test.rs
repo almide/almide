@@ -26,7 +26,7 @@ effect fn main() -> Unit = {
   write(0, 1.5)
   for i in 0..<3 { bytes.put_int(buf, 1, i + 1, U8) }
   list.push(xs, list.len(xs) + 1)
-  println("${bytes.get(buf, 0) ?? 0} ${bytes.get(buf, 1) ?? 0} ${bytes.get(snap, 0) ?? 0} ${bytes.get_float(buf, 4, F32Le) ?? 0.0} ${bytes.len(buf)} ${list.len(xs)}")
+  println("${bytes.get(buf, 0) ?? 0} ${bytes.get(buf, 1) ?? 0} ${bytes.get(snap, 0) ?? 0} ${bytes.try_get_float(buf, 4, F32Le) ?? 0.0} ${bytes.len(buf)} ${list.len(xs)}")
 }
 "#;
 

@@ -1,8 +1,10 @@
 fn lower_loop_body_stmts(ctx: &mut LowerCtx, body: &[ast::Stmt]) -> Vec<IrStmt> {
     let Some(i) = body.iter().position(leaves_by_guard_let) else {
-        return body.iter().map(|s| lower_stmt(ctx, s)).collect();
+        let out: Vec<IrStmt> = body.iter().map(|s| lower_stmt(ctx, s)).collect();
+        return super::span_cut::hoist_cut_preludes(ctx, out);
     };
-    let mut out: Vec<IrStmt> = body[..i].iter().map(|s| lower_stmt(ctx, s)).collect();
+    let out: Vec<IrStmt> = body[..i].iter().map(|s| lower_stmt(ctx, s)).collect();
+    let mut out = super::span_cut::hoist_cut_preludes(ctx, out);
     let rest = lower_block_body_in(ctx, &body[i..], None, &Ty::Unit, None, BlockPos::LoopBody, None);
     out.push(IrStmt { kind: IrStmtKind::Expr { expr: rest }, span: None });
     out
@@ -120,7 +122,8 @@ fn lower_block_body_in(
     let (inner_ty, inner_pos) = (ty, pos);
     let (ty, pos) = cont.map_or((ty, pos), |c| c.root());
     let Some(i) = stmts.iter().position(leaves_by_guard_let) else {
-        let mut ir_stmts: Vec<IrStmt> = stmts.iter().map(|s| lower_stmt(ctx, s)).collect();
+        let ir_stmts: Vec<IrStmt> = stmts.iter().map(|s| lower_stmt(ctx, s)).collect();
+        let mut ir_stmts = super::span_cut::hoist_cut_preludes(ctx, ir_stmts);
         let Some(c) = cont else {
             let ir_expr = tail.map(|e| Box::new(lower_branch(ctx, e, pos.tail_at())));
             return ctx.mk(IrExprKind::Block { stmts: ir_stmts, expr: ir_expr }, ty.clone(), span);
@@ -141,6 +144,7 @@ fn lower_block_body_in(
     };
     if let Some((name, sink, b_stmts, b_tail)) = opened_bind(&stmts[i]) {
         let pre: Vec<IrStmt> = stmts[..i].iter().map(|s| lower_stmt(ctx, s)).collect();
+        let pre = super::span_cut::hoist_cut_preludes(ctx, pre);
         let opened = Cont {
             name,
             sink,
@@ -160,6 +164,7 @@ fn lower_block_body_in(
     }
     {
         let pre: Vec<IrStmt> = stmts[..i].iter().map(|s| lower_stmt(ctx, s)).collect();
+        let pre = super::span_cut::hoist_cut_preludes(ctx, pre);
         let (name, scrutinee, else_, mutable, fail) = match &stmts[i] {
             ast::Stmt::GuardLet { name, scrutinee, else_, mutable, fail, .. } => (*name, scrutinee, else_, *mutable, fail),
             _ => unreachable!(),

@@ -98,14 +98,14 @@ test "bytes reads are +0.0 at an overflowing offset" {
     7,
     8
   ])
-  assert_eq(bytes.get_float(b, 9223372036854775807, F32Le) ?? 0.0, 0.0)
-  assert_eq(bytes.get_float(b, 9223372036854775807, F64Le) ?? 0.0, 0.0)
-  assert_eq(bytes.get_int(b, 9223372036854775807, U32Le) ?? 0, 0)
-  assert_eq(bytes.get_int(b, 9223372036854775807, U16Le) ?? 0, 0)
-  assert_eq(bytes.get_int(b, 9223372036854775807, I32Le) ?? 0, 0)
+  assert_eq(bytes.try_get_float(b, 9223372036854775807, F32Le) ?? 0.0, 0.0)
+  assert_eq(bytes.try_get_float(b, 9223372036854775807, F64Le) ?? 0.0, 0.0)
+  assert_eq(bytes.try_get_int(b, 9223372036854775807, U32Le) ?? 0, 0)
+  assert_eq(bytes.try_get_int(b, 9223372036854775807, U16Le) ?? 0, 0)
+  assert_eq(bytes.try_get_int(b, 9223372036854775807, I32Le) ?? 0, 0)
   // The ordinary out-of-range and in-range answers are unchanged.
-  assert_eq(bytes.get_float(b, 100, F32Le) ?? 0.0, 0.0)
-  assert_eq(bytes.get_int(b, 0, U16Le) ?? 0, 513)
+  assert_eq(bytes.try_get_float(b, 100, F32Le) ?? 0.0, 0.0)
+  assert_eq(bytes.try_get_int(b, 0, U16Le) ?? 0, 513)
 }
 
 // #4323: an assert over Bytes operands builds on both legs; a failure would

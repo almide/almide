@@ -129,7 +129,7 @@ fn borrowing_reads_between_stores_see_the_stores() {
   var acc = 0
   for i in 0..<4 {
     bytes.put_int(a, i * 2, 1000 + i, U16Le)
-    acc = acc + (bytes.get_int(a, i * 2, U16Le) ?? 0) + a[i * 2] + bytes.len(a)
+    acc = acc + (bytes.try_get_int(a, i * 2, U16Le) ?? 0) + a[i * 2] + bytes.len(a)
   }
   println("${acc}")
   println("${bytes.to_list(b)}")

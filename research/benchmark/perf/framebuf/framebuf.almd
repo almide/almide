@@ -61,7 +61,7 @@ fn frame_global(f: Int, c: Color) -> Float = {
     let (x, y) = quad(i, f)
     push(x, y, 8.0, 16.0, c, x / 2048.0, y / 2048.0, (x + 8.0) / 2048.0, (y + 16.0) / 2048.0)
   }
-  bytes.get_float(inst, (count - 1) * 80 + 4, F32Le) ?? 0.0
+  bytes.try_get_float(inst, (count - 1) * 80 + 4, F32Le) ?? 0.0
 }
 
 fn run_global(frames: Int, c: Color) -> Float = {
@@ -107,7 +107,7 @@ fn run_local(frames: Int, c: Color) -> Float = {
       bytes.put_float(b, o + 72, clip_x1, F32Le)
       bytes.put_float(b, o + 76, clip_y1, F32Le)
     }
-    sum = sum + (bytes.get_float(b, (QUADS - 1) * 80 + 4, F32Le) ?? 0.0)
+    sum = sum + (bytes.try_get_float(b, (QUADS - 1) * 80 + 4, F32Le) ?? 0.0)
   }
   sum
 }
@@ -143,7 +143,7 @@ fn run_param(frames: Int, c: Color) -> Float = {
       let (x, y) = quad(i, f)
       put_quad(b, i * 80, x, y, c, x / 2048.0, y / 2048.0, (x + 8.0) / 2048.0, (y + 16.0) / 2048.0)
     }
-    sum = sum + (bytes.get_float(b, (QUADS - 1) * 80 + 4, F32Le) ?? 0.0)
+    sum = sum + (bytes.try_get_float(b, (QUADS - 1) * 80 + 4, F32Le) ?? 0.0)
   }
   sum
 }

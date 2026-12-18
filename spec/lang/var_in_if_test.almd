@@ -1,6 +1,6 @@
 import bytes
 
-fn mg(m: Span, off: Int) -> Float = bytes.get_float(m, off, F32Le) ?? 0.0
+fn mg(m: Span, off: Int) -> Float = bytes.try_get_float(m, off, F32Le) ?? 0.0
 
 effect fn main() -> Unit = {
   var jm = bytes.buf(64)
@@ -24,12 +24,12 @@ effect fn main() -> Unit = {
   var i = 0
   while i < 1 {
     let dst = i * 44
-    let px = bytes.get_float(verts, dst, F32Le) ?? 0.0
-    let py = bytes.get_float(verts, dst + 4, F32Le) ?? 0.0
-    let pz = bytes.get_float(verts, dst + 8, F32Le) ?? 0.0
-    let nx = bytes.get_float(verts, dst + 12, F32Le) ?? 0.0
-    let ny = bytes.get_float(verts, dst + 16, F32Le) ?? 0.0
-    let nz = bytes.get_float(verts, dst + 20, F32Le) ?? 0.0
+    let px = bytes.try_get_float(verts, dst, F32Le) ?? 0.0
+    let py = bytes.try_get_float(verts, dst + 4, F32Le) ?? 0.0
+    let pz = bytes.try_get_float(verts, dst + 8, F32Le) ?? 0.0
+    let nx = bytes.try_get_float(verts, dst + 12, F32Le) ?? 0.0
+    let ny = bytes.try_get_float(verts, dst + 16, F32Le) ?? 0.0
+    let nz = bytes.try_get_float(verts, dst + 20, F32Le) ?? 0.0
     let w0 = 0.6
     let w1 = 0.4
     let j0 = 0
@@ -81,8 +81,8 @@ effect fn main() -> Unit = {
     bytes.put_float(verts, dst + 8, sz, F32Le)
     i = i + 1
   }
-  let rx = bytes.get_float(verts, 0, F32Le) ?? 0.0
-  let ry = bytes.get_float(verts, 4, F32Le) ?? 0.0
-  let rz = bytes.get_float(verts, 8, F32Le) ?? 0.0
+  let rx = bytes.try_get_float(verts, 0, F32Le) ?? 0.0
+  let ry = bytes.try_get_float(verts, 4, F32Le) ?? 0.0
+  let rz = bytes.try_get_float(verts, 8, F32Le) ?? 0.0
   println("x=" + float.to_string(rx) + " y=" + float.to_string(ry) + " z=" + float.to_string(rz))
 }

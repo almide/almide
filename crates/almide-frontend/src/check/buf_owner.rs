@@ -87,6 +87,7 @@ impl Checker {
             }
         }
         self.drop_mismatches_reported_as_buf();
+        self.check_span_cuts(program);
         // Expression ids are numbered per module: the modes noted while
         // checking this one must not be read for the next.
         self.arg_modes.clear();

@@ -1,5 +1,5 @@
 // @contract: C-171
-// A byte-offset bound check must not overflow. `(bytes.get_float(b, i64::MAX, F16Le) ?? 0.0)`
+// A byte-offset bound check must not overflow. `(bytes.try_get_float(b, i64::MAX, F16Le) ?? 0.0)`
 // returns the 0.0 out-of-range default on both targets.
 //
 // The guard was `pos + 2 > len`, and at `i64::MAX` that addition WRAPS to a
@@ -13,15 +13,15 @@ import json
 
 fn main() -> Unit = {
   // The case that diverged.
-  println(float.to_string(bytes.get_float(bytes.from_list([1, 124]), 9223372036854775807, F16Le) ?? 0.0))
+  println(float.to_string(bytes.try_get_float(bytes.from_list([1, 124]), 9223372036854775807, F16Le) ?? 0.0))
   // The negative end was already guarded; it stays guarded.
-  println(float.to_string(bytes.get_float(bytes.from_list([255, 123]), -9223372036854775808, F16Le) ?? 0.0))
+  println(float.to_string(bytes.try_get_float(bytes.from_list([255, 123]), -9223372036854775808, F16Le) ?? 0.0))
   // In-range reads are unaffected, including the last valid offset and the
   // first out-of-range one.
-  println(float.to_string(bytes.get_float(bytes.from_list([255, 123]), 0, F16Le) ?? 0.0))
-  println(float.to_string(bytes.get_float(bytes.from_list([255, 123]), 1, F16Le) ?? 0.0))
+  println(float.to_string(bytes.try_get_float(bytes.from_list([255, 123]), 0, F16Le) ?? 0.0))
+  println(float.to_string(bytes.try_get_float(bytes.from_list([255, 123]), 1, F16Le) ?? 0.0))
   // The array form takes the same guard per element.
-  println(int.to_string(list.len(bytes.get_float_array(bytes.from_list([255, 123, 0, 60]), 0, 2, F16Le) ?? [])))
+  println(int.to_string(list.len(bytes.try_get_float_array(bytes.from_list([255, 123, 0, 60]), 0, 2, F16Le) ?? [])))
   // The JSON parser's hex-quad bound had the same additive shape; a truncated
   // escape must stay an error rather than an out-of-range read.
   println(match json.parse('{"k":"\\u00e9"}') {

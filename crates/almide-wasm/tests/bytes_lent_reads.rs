@@ -3,7 +3,7 @@ mod harness;
 const PROGRAM: &str = r#"fn sum(src: Bytes, n: Int) -> Int = {
   var acc = bytes.len(src)
   for i in 0..<n {
-    acc = acc + (bytes.get_int(src, i, U16Le) ?? 0)
+    acc = acc + (bytes.try_get_int(src, i, U16Le) ?? 0)
   }
   acc
 }

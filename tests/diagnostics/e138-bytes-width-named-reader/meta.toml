@@ -1,2 +1,2 @@
 expects_code = "E138"
-expects_error = "is now `bytes.get_int` with the form `U32Le`"
+expects_error = "is now `bytes.try_get_int` with the form `U32Le`"

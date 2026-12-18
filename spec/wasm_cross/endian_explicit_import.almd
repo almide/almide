@@ -14,9 +14,9 @@ effect fn main() -> Unit = {
   bytes.append_float(b, 2.5, F32Be)
   bytes.put_int(b, 0, 0x0102, U16Be)
   println("${bytes.to_list(b)}")
-  let u = bytes.get_int(b, 0, U16Le) ?? 0
-  let w = bytes.get_int(b, 2, U32Be) ?? 0
-  let n = bytes.get_int(b, 6, I32Le) ?? 0
-  let f = bytes.get_float(b, 10, F32Be) ?? 0.0
+  let u = bytes.try_get_int(b, 0, U16Le) ?? 0
+  let w = bytes.try_get_int(b, 2, U32Be) ?? 0
+  let n = bytes.try_get_int(b, 6, I32Le) ?? 0
+  let f = bytes.try_get_float(b, 10, F32Be) ?? 0.0
   println("${u} ${w} ${n} ${f}")
 }

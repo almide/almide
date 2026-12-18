@@ -90,9 +90,9 @@ fn scan_loops(source: &str) -> InLoops {
     found.remove(0)
 }
 
-const READS: &str = "    h = h + (bytes.get_int(b, p, U16Le) ?? -3)\n\
-    h = h + (bytes.get_int(b, p, U32Be) ?? -3)\n\
-    h = h + (bytes.get_int(b, p, I64Le) ?? -3)\n\
+const READS: &str = "    h = h + (bytes.try_get_int(b, p, U16Le) ?? -3)\n\
+    h = h + (bytes.try_get_int(b, p, U32Be) ?? -3)\n\
+    h = h + (bytes.try_get_int(b, p, I64Le) ?? -3)\n\
     h = h + (bytes.get(b, p) ?? -3)\n";
 
 #[test]
@@ -135,9 +135,9 @@ fn a_loop_that_can_resize_the_buffer_reads_its_length_at_each_test() {
         eprintln!("skip: almide binary unavailable");
         return;
     }
-    let reads = "    h = h + (bytes.get_int(b, p, U16Le) ?? -3)\n\
-    h = h + (bytes.get_int(b, p, U32Be) ?? -3)\n\
-    h = h + (bytes.get_int(b, p, I64Le) ?? -3)\n";
+    let reads = "    h = h + (bytes.try_get_int(b, p, U16Le) ?? -3)\n\
+    h = h + (bytes.try_get_int(b, p, U32Be) ?? -3)\n\
+    h = h + (bytes.try_get_int(b, p, I64Le) ?? -3)\n";
     let resizes = [
         "    bytes.push(b, 1)\n",
         "    grow(b, 1)\n",
@@ -158,16 +158,16 @@ fn an_inner_loop_uses_the_limit_its_outer_loop_read() {
         return;
     }
     let body = "    for k in 0..<3 {\n\
-          h = h + (bytes.get_int(b, p + k, U32Le) ?? -3)\n\
+          h = h + (bytes.try_get_int(b, p + k, U32Le) ?? -3)\n\
         }\n\
-        h = h + (bytes.get_int(b, p, U32Le) ?? -3)\n";
+        h = h + (bytes.try_get_int(b, p, U32Le) ?? -3)\n";
     let seen = scan_loops(&program(body));
     assert!(seen.length_reads == 0 && seen.limit_tests >= 2 && seen.span_tests == 0, "{seen:?}");
     let inner_grows = "    for k in 0..<3 {\n\
-          h = h + (bytes.get_int(b, p + k, U32Le) ?? -3)\n\
+          h = h + (bytes.try_get_int(b, p + k, U32Le) ?? -3)\n\
           bytes.push(b, k)\n\
         }\n\
-        h = h + (bytes.get_int(b, p, U32Le) ?? -3)\n";
+        h = h + (bytes.try_get_int(b, p, U32Le) ?? -3)\n";
     let seen = scan_loops(&program(inner_grows));
     assert!(seen.span_tests >= 2 && seen.length_reads >= 2, "{seen:?}");
 }
@@ -241,9 +241,9 @@ fn a_store_whose_value_reads_the_window_it_writes_tests_that_window_once() {
         eprintln!("skip: almide binary unavailable");
         return;
     }
-    let same = scan_loops(&program("    bytes.put_int(b, p, (bytes.get_int(b, p, U32Le) ?? 0) + 1, U32Le)\n"));
-    let wider = scan_loops(&program("    bytes.put_int(b, p, (bytes.get_int(b, p, I64Le) ?? 0) + 1, U32Le)\n"));
-    let elsewhere = scan_loops(&program("    let q = p + 1\n    bytes.put_int(b, p, (bytes.get_int(b, q, U32Le) ?? 0) + 1, U32Le)\n"));
+    let same = scan_loops(&program("    bytes.put_int(b, p, (bytes.try_get_int(b, p, U32Le) ?? 0) + 1, U32Le)\n"));
+    let wider = scan_loops(&program("    bytes.put_int(b, p, (bytes.try_get_int(b, p, I64Le) ?? 0) + 1, U32Le)\n"));
+    let elsewhere = scan_loops(&program("    let q = p + 1\n    bytes.put_int(b, p, (bytes.try_get_int(b, q, U32Le) ?? 0) + 1, U32Le)\n"));
     assert_eq!(same.limit_tests, 1, "{same:?}");
     assert_eq!(wider.limit_tests, 2, "{wider:?}");
     assert_eq!(elsewhere.limit_tests, 2, "{elsewhere:?}");
@@ -255,11 +255,11 @@ fn floored(floor: i64, before: &str, body: &str) -> String {
     )
 }
 
-const MASKED: &str = "    h = h + (bytes.get_int(b, int.band(p, 28), U32Le) ?? -3)\n\
-    h = h + (bytes.get_int(b, int.bshl(int.band(p, 3), 3), I64Le) ?? -3)\n\
+const MASKED: &str = "    h = h + (bytes.try_get_int(b, int.band(p, 28), U32Le) ?? -3)\n\
+    h = h + (bytes.try_get_int(b, int.bshl(int.band(p, 3), 3), I64Le) ?? -3)\n\
     bytes.put_int(b, int.band(p, 30), h, U16Le)\n";
 
-const MASKED_READ: &str = "    h = h + (bytes.get_int(b, int.band(p, 28), U32Le) ?? -3)\n";
+const MASKED_READ: &str = "    h = h + (bytes.try_get_int(b, int.band(p, 28), U32Le) ?? -3)\n";
 
 #[test]
 fn a_masked_access_under_a_length_floor_asks_no_room_question() {
@@ -288,12 +288,12 @@ fn an_index_its_range_does_not_place_keeps_the_test() {
         return;
     }
     let reads = [
-        "    h = h + (bytes.get_int(b, p, U32Le) ?? -3)\n",
-        "    h = h + (bytes.get_int(b, int.band(p, 60), U32Le) ?? -3)\n",
-        "    h = h + (bytes.get_int(b, int.band(p, 28) - 1, U32Le) ?? -3)\n",
-        "    h = h + (bytes.get_int(b, int.bshl(int.band(p, 28), 61), U32Le) ?? -3)\n",
-        "    h = h + (bytes.get_int(b, int.bshr_logical(p, 0), U32Le) ?? -3)\n",
-        "    h = h + (bytes.get_int(b, int.band(p, -4), U32Le) ?? -3)\n",
+        "    h = h + (bytes.try_get_int(b, p, U32Le) ?? -3)\n",
+        "    h = h + (bytes.try_get_int(b, int.band(p, 60), U32Le) ?? -3)\n",
+        "    h = h + (bytes.try_get_int(b, int.band(p, 28) - 1, U32Le) ?? -3)\n",
+        "    h = h + (bytes.try_get_int(b, int.bshl(int.band(p, 28), 61), U32Le) ?? -3)\n",
+        "    h = h + (bytes.try_get_int(b, int.bshr_logical(p, 0), U32Le) ?? -3)\n",
+        "    h = h + (bytes.try_get_int(b, int.band(p, -4), U32Le) ?? -3)\n",
     ];
     for read in reads {
         let seen = scan_loops(&floored(40, "", read));
@@ -356,10 +356,10 @@ fn a_read_of_known_width_places_the_index_it_feeds() {
     let byte = chained("bytes.get(b, int.band(p, 31)) ?? 0");
     assert_eq!(scan_loops(&floored(256, "", &byte)), none);
     assert_eq!(scan_loops(&floored(255, "", &byte)).limit_tests, 1);
-    let wide = chained("bytes.get_int(b, int.band(p, 30), U16Le) ?? 0");
+    let wide = chained("bytes.try_get_int(b, int.band(p, 30), U16Le) ?? 0");
     assert_eq!(scan_loops(&floored(65536, "", &wide)), none);
     assert_eq!(scan_loops(&floored(65535, "", &wide)).limit_tests, 1);
-    let signed = chained("bytes.get_int(b, int.band(p, 30), I16Le) ?? 0");
+    let signed = chained("bytes.try_get_int(b, int.band(p, 30), I16Le) ?? 0");
     assert_eq!(scan_loops(&floored(65536, "", &signed)).limit_tests, 1);
     let fallback = chained("bytes.get(b, int.band(p, 31)) ?? 300");
     assert_eq!(scan_loops(&floored(300, "", &fallback)).limit_tests, 1);

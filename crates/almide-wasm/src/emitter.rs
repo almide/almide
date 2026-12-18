@@ -68,6 +68,10 @@ pub(crate) struct Emitter<'a> {
     pub(crate) payload_ptrs: HashMap<VarId, u32>,
     pub(crate) int_ranges: HashMap<VarId, crate::int_range::Range>,
     pub(crate) len_floors: HashMap<VarId, i64>,
+    /// A span cut by `bytes.__cut(base, at, n)` and bound to a variable
+    /// (#5509): the variable holds `at`, and n bytes of `base` from it were
+    /// there when it was bound. Kept while nothing may change base's length.
+    pub(crate) cut_facts: HashMap<VarId, (VarId, i64)>,
     pub(crate) loop_entry_ranges: Option<(usize, HashMap<VarId, crate::int_range::Range>)>,
     pub(crate) in_tail: bool,
     pub(crate) try_see_through: bool,

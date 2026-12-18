@@ -12,8 +12,8 @@ effect fn main() -> Unit = {
   var b = bytes.buf(0)
   bytes.append_float(b, nan_div, F64Le)
   bytes.append_float(b, nan_div, F32Le)
-  println(if (bytes.get_int(b, 0, I64Le) ?? 0) == canon then "f64write:canonical" else "f64write:RAW-LEAK")
-  println(if (bytes.get_int(b, 8, U32Le) ?? 0) == 0x7FC00000 then "f32write:canonical" else "f32write:RAW-LEAK")
+  println(if (bytes.try_get_int(b, 0, I64Le) ?? 0) == canon then "f64write:canonical" else "f64write:RAW-LEAK")
+  println(if (bytes.try_get_int(b, 8, U32Le) ?? 0) == 0x7FC00000 then "f32write:canonical" else "f32write:RAW-LEAK")
   // #3647: 0.0/0.0 is already the canonical pattern on aarch64, so it alone
   // could not see a raw write there. A from_bits payload NaN, a negated
   // (sign-set) NaN, and an arithmetic NaN (sign-set by x86's default, not by
