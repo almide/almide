@@ -103,6 +103,19 @@ fn every_fallible_cell_has_its_carrier_and_no_carrier_is_orphaned() {
 }
 
 #[test]
+fn every_fallible_cell_declares_where_its_callback_goes() {
+    for &(m, h) in FALLIBLE_HOFS {
+        assert!(
+            almide_frontend::bundled_sigs::callback_position(m, h).is_some_and(|at| at > 0),
+            "{m}.{h}: its declaration names no callback after the container, so a failing callback is never seen"
+        );
+    }
+    for (m, h) in [("fs", "fold_lines"), ("fs", "for_each_line")] {
+        assert!(almide_frontend::bundled_sigs::callback_position(m, h).is_some(), "{m}.{h}");
+    }
+}
+
+#[test]
 fn the_public_try_family_is_empty() {
     for &module in MODULES {
         for (name, _) in decls(module) {
@@ -257,7 +270,7 @@ fn every_fallible_cell_runs_in_the_cross_target_matrix() {
 #[test]
 fn the_e005_hint_names_the_cells_it_accepts() {
     let src = "fn p(x: Int) -> Bool! = ok(x > 1)\n\
-               fn keep(xs: List[Int], f: (Int) -> Bool) -> List[Int] = list.filter(xs, f)\n\
+               fn keep(xs: List[Int], f: (Int) -> Bool) -> List[Int] = { let g = f; list.filter(xs, g) }\n\
                fn probe() -> List[Int] = keep([1], (x) => p(x)!)\n\
                fn main() -> Unit = ()\n";
     let errs = errors_of(src);

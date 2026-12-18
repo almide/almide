@@ -319,8 +319,25 @@ fn current_col(out: &str) -> usize {
     out.rsplit('\n').next().map_or(0, |l| l.chars().count())
 }
 
+fn leading_expr(expr: &Expr) -> &Expr {
+    match &expr.kind {
+        ExprKind::Call { callee: head, .. }
+        | ExprKind::Member { object: head, .. }
+        | ExprKind::TupleIndex { object: head, .. }
+        | ExprKind::IndexAccess { object: head, .. }
+        | ExprKind::OptionalChain { expr: head, .. }
+        | ExprKind::Unwrap { expr: head }
+        | ExprKind::Try { expr: head }
+        | ExprKind::ToOption { expr: head }
+        | ExprKind::UnwrapOr { expr: head, .. }
+        | ExprKind::Binary { left: head, .. }
+        | ExprKind::Pipe { left: head, .. } => leading_expr(head),
+        _ => expr,
+    }
+}
+
 fn members_span_lines(opener: Option<Span>, members: &[(Option<&str>, &Expr)]) -> bool {
-    match (opener, members.first().and_then(|(_, e)| e.span)) {
+    match (opener, members.first().and_then(|(_, e)| leading_expr(e).span)) {
         (Some(open), Some(first)) => first.line > open.line,
         _ => false,
     }
@@ -529,10 +546,26 @@ fn fmt_expr_fan_settle(out: &mut String, expr: &Expr, depth: usize) {
     out.push_str(&ind(depth)); out.push('}');
 }
 
+fn fmt_tuple_slots<'a>(out: &mut String, names: &[Sym], body: &'a [Stmt]) -> &'a [Stmt] {
+    let (patterns, rest) = almide_lang::ast::tuple_slot_patterns(names, body);
+    let slots: Vec<_> = names.iter().zip(patterns).collect();
+    out.push('(');
+    comma_sep(out, &slots, |out, (name, pattern)| match pattern {
+        Some(pattern) => fmt_dpat(out, pattern),
+        None => out.push_str(&crate::fmt::name(name)),
+    });
+    out.push(')');
+    rest
+}
+
 fn fmt_expr_forin(out: &mut String, expr: &Expr, depth: usize) {
     let ExprKind::ForIn { var, var_tuple, iterable, body, .. } = &expr.kind else { unreachable!() };
     out.push_str("for ");
-    if let Some(n) = var_tuple { w!(out, "({})", join_syms(n, ", ")); } else { out.push_str(var); }
+    let mut body = body.as_slice();
+    match var_tuple {
+        Some(names) => body = fmt_tuple_slots(out, names, body),
+        None => out.push_str(var),
+    }
     out.push_str(" in "); fmt_expr(out, iterable, depth); out.push_str(" {\n");
     for s in body { fmt_stmt(out, s, depth + 1); }
     w!(out, "{}}}", ind(depth));
@@ -551,11 +584,20 @@ fn fmt_expr_lambda(out: &mut String, expr: &Expr, depth: usize) {
         out.push_str(ctor);
         return;
     }
+    let mut opened: &[Stmt] = &[];
+    let mut body: &Expr = body;
+    if let ExprKind::Block { stmts, expr: Some(value) } = &body.kind
+        && params.iter().flat_map(|p| p.tuple_names.iter().flatten()).any(|n| n.as_str().starts_with(almide_lang::ast::TUPLE_SLOT))
+    {
+        opened = stmts;
+        body = value;
+    }
     out.push('(');
-    comma_sep(out, params, |out, p| {
-        if let Some(n) = &p.tuple_names { w!(out, "({})", n.iter().map(|s| crate::fmt::name(s).into_owned()).collect::<Vec<_>>().join(", ")); } else { out.push_str(&crate::fmt::name(&p.name)); }
+    for (i, p) in params.iter().enumerate() {
+        if i > 0 { out.push_str(", "); }
+        if let Some(n) = &p.tuple_names { opened = fmt_tuple_slots(out, n, opened); } else { out.push_str(&crate::fmt::name(&p.name)); }
         if let Some(ref ty) = p.ty { out.push_str(": "); fmt_type(out, ty, depth); }
-    });
+    }
     out.push_str(") => "); fmt_expr(out, body, depth);
 }
 

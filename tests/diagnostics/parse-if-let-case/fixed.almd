@@ -1,0 +1,6 @@
+type Shape = | Circle(Int) | Dot
+
+fn main() -> Unit = {
+  let s = Circle(4)
+  match s { Circle(r) => println("${r}"), _ => println("-") }
+}

@@ -1,0 +1,2 @@
+expects_error = "a slice names both its ends"
+hint_substring = "`list.drop(xs, n)`"

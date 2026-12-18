@@ -635,6 +635,7 @@
 72	15	848	16	spec/wasm_cross/mut_param_effect_can_err.almd
 8	5	76	8	spec/wasm_cross/mut_param_effect_never_err.almd
 44	32	642	44	spec/wasm_cross/mut_param_effect_unpropagated.almd
+140	111	1744	140	spec/wasm_cross/mut_param_element_place.almd
 71	15	951	71	spec/wasm_cross/mut_param_err_write_visible.almd
 22	11	207	22	spec/wasm_cross/mut_param_fn_value_alternatives.almd
 22	9	532	22	spec/wasm_cross/mut_param_global_callee_sees_precall.almd
@@ -642,7 +643,7 @@
 24	7	284	24	spec/wasm_cross/mut_param_interpolated.almd
 23	11	19880	23	spec/wasm_cross/mut_param_loop_stays_in_place.almd
 80	33	868	80	spec/wasm_cross/mut_param_move_mode_gaps.almd
-179	94	1782	179	spec/wasm_cross/mut_param_nested_place_writeback.almd
+175	90	1750	175	spec/wasm_cross/mut_param_nested_place_writeback.almd
 69	25	744	69	spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
 366	291	3557	366	spec/wasm_cross/mut_param_reassign_from_hof.almd
 2	0	32	2	spec/wasm_cross/mut_param_spread_reassign.almd

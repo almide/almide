@@ -1,0 +1,8 @@
+fn main() -> Unit = {
+  var i = 0
+  while true {
+    i = i + 1
+    if not (i < 3) then break
+  }
+  println("${i}")
+}

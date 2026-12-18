@@ -263,10 +263,18 @@ fn collect_bound_vars(stmts: &[IrStmt]) -> HashSet<u32> {
                 collect_bound_vars_in_expr(cond, &mut locals);
                 collect_bound_vars_in_expr(else_, &mut locals);
             }
-            _ => {}
+            _ => crate::visit::walk_stmt(&mut BoundInside(&mut locals), s),
         }
     }
     locals
+}
+
+struct BoundInside<'a>(&'a mut HashSet<u32>);
+
+impl IrVisitor for BoundInside<'_> {
+    fn visit_expr(&mut self, expr: &IrExpr) {
+        collect_bound_vars_in_expr(expr, self.0);
+    }
 }
 
 fn collect_bound_vars_in_expr(expr: &IrExpr, vars: &mut HashSet<u32>) {
@@ -298,7 +306,8 @@ fn collect_bound_vars_in_expr(expr: &IrExpr, vars: &mut HashSet<u32>) {
             collect_bound_vars_in_expr(cond, vars);
             vars.extend(collect_bound_vars(body));
         }
-        _ => {}
+        IrExprKind::Lambda { .. } => {}
+        _ => walk_expr(&mut BoundInside(vars), expr),
     }
 }
 

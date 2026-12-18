@@ -7,6 +7,8 @@ const MACRO_KINDS: &[&str] = &["asm", "global_asm", "naked_asm"];
 
 const INCLUDES: &[&str] = &["include", "include_str", "include_bytes"];
 
+const EMBEDS: &[&str] = &["include_str", "include_bytes"];
+
 /// One site: the file (relative to the package root, `/`-separated), its
 /// 1-based line, and its kind (one of [`KINDS`]).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -16,11 +18,13 @@ pub struct Site {
     pub kind: &'static str,
 }
 
-/// The sites of one file, and what in it is refused (`file:line: why`).
+/// The sites of one file, what in it is refused (`file:line: why`), and the
+/// files it embeds byte for byte (`include_str!`, `include_bytes!`).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Scan {
     pub sites: Vec<Site>,
     pub refused: Vec<String>,
+    pub embedded: Vec<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -308,7 +312,11 @@ pub fn scan_within(file: &str, src: &str, bound: &dyn Fn(&str) -> bool, named: &
                         _ => None,
                     };
                     match literal.map(|p| (p, joined(file, p))) {
-                        Some((_, Some(reached))) if bound(&reached) => {}
+                        Some((_, Some(reached))) if bound(&reached) => {
+                            if EMBEDS.contains(&w.as_str()) {
+                                out.embedded.push(reached);
+                            }
+                        }
                         Some((p, _)) => out.refused.push(format!(
                             "{file}:{}: `{w}!(\"{p}\")` names a file outside {named}, which the review does not cover",
                             t.line
@@ -418,6 +426,12 @@ mod tests {
             let s = scan("native/sub/x.rs", src);
             assert_eq!(s.refused.is_empty(), ok, "{src}: {:?}", s.refused);
         }
+    }
+
+    #[test]
+    fn a_file_embedded_byte_for_byte_is_named_and_an_included_source_is_not() {
+        let s = scan("native/sub/x.rs", "include!(\"y.rs\");\ninclude_str!(\"../z.rs\");\ninclude_bytes!(\"w.bin\");\n");
+        assert_eq!(s.embedded, vec!["native/z.rs".to_string(), "native/sub/w.bin".to_string()]);
     }
 
     #[test]

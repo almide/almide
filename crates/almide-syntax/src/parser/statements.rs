@@ -8,6 +8,17 @@ impl Parser {
         if self.check(TokenType::Let) || self.respell_local_const() { return self.parse_let_stmt(); }
         if self.check(TokenType::Var) { return self.parse_var_stmt(); }
         if self.check(TokenType::Guard) { return self.parse_guard_stmt(); }
+        if let Some(found) = self.foreign_statement() {
+            let tok = self.current();
+            let said = format!("{} at line {}:{}\n  Hint: {}", found.message, tok.line, tok.col, found.hint);
+            if self.peek_at(1).is_none_or(|t| t.token_type != TokenType::Colon) {
+                return Err(said);
+            }
+            let diag = self.string_to_diagnostic(&said);
+            self.errors.push(diag);
+            self.advance();
+            self.advance();
+        }
 
         let assign_target = self.check(TokenType::Ident) || self.check(TokenType::TypeName);
         if assign_target
@@ -122,6 +133,7 @@ impl Parser {
             self.skip_newlines();
             let _orphan = self.parse_expr();
         }
+        self.open_second_binding(TokenType::Let);
         Ok(Stmt::Let { name, ty, value, span: Some(span) })
     }
 
@@ -145,6 +157,7 @@ impl Parser {
         self.expect(TokenType::Eq)?;
         self.skip_newlines();
         let value = self.parse_expr()?;
+        self.open_second_binding(TokenType::Var);
         Ok(Stmt::Var { name, ty, value, span: Some(span) })
     }
 

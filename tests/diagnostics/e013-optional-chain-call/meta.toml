@@ -1,0 +1,3 @@
+expects_code = "E013"
+expects_error = "cannot access field 'len'"
+hint_substring = ".map((v) => v.len())"

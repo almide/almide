@@ -321,7 +321,7 @@ impl IrVisitor for DerefCollector<'_> {
             && walker::ty_contains_any_recursive(&subject.ty, self.holders)
         {
             for arm in arms {
-                self.collect_wrapped(&arm.pattern);
+                self.collect(&arm.pattern);
             }
         }
         walk_expr(self, expr);
@@ -331,28 +331,34 @@ impl IrVisitor for DerefCollector<'_> {
         if let IrStmtKind::BindDestructure { pattern, value } = &stmt.kind
             && walker::ty_contains_any_recursive(&value.ty, self.holders)
         {
-            self.collect_wrapped(pattern);
+            self.collect(pattern);
         }
         walk_stmt(self, stmt);
     }
 }
 
 impl DerefCollector<'_> {
-    fn collect_wrapped(&mut self, pat: &IrPattern) {
-        match pat {
-            IrPattern::Constructor { name, .. } | IrPattern::RecordPattern { name, .. }
-                if find_td_for_ctor(self.type_decls, name.as_str())
-                    .or_else(|| find_record_td(self.type_decls, name.as_str()))
-                    .is_some_and(|td| self.recursive_enums.contains(td.name.as_str())) =>
-                collect_deref_from_pattern(pat, self.recursive_enums, self.type_decls, self.name_to_var, self.deref_vars),
-            IrPattern::Constructor { args, .. } => args.iter().for_each(|a| self.collect_wrapped(a)),
-            IrPattern::RecordPattern { fields, .. } => fields.iter()
-                .filter_map(|f| f.pattern.as_ref()).for_each(|p| self.collect_wrapped(p)),
-            IrPattern::Some { inner } | IrPattern::Ok { inner } | IrPattern::Err { inner }
-            | IrPattern::As { inner, .. } => self.collect_wrapped(inner),
-            IrPattern::Tuple { elements } => elements.iter().for_each(|e| self.collect_wrapped(e)),
-            _ => {}
-        }
+    fn collect(&mut self, pat: &IrPattern) {
+        collect_wrapped(pat, self.recursive_enums, self.type_decls, self.name_to_var, self.deref_vars);
+    }
+}
+
+fn collect_wrapped(pat: &IrPattern, recursive: &HashSet<String>, type_decls: &[IrTypeDecl], name_to_var: &HashMap<String, Vec<VarId>>, deref_vars: &mut HashSet<VarId>) {
+    let mut inside = |p: &IrPattern| collect_wrapped(p, recursive, type_decls, name_to_var, deref_vars);
+    match pat {
+        IrPattern::Constructor { name, .. } | IrPattern::RecordPattern { name, .. }
+            if find_td_for_ctor(type_decls, name.as_str())
+                .or_else(|| find_record_td(type_decls, name.as_str()))
+                .is_some_and(|td| recursive.contains(td.name.as_str())) =>
+            collect_deref_from_pattern(pat, recursive, type_decls, name_to_var, deref_vars),
+        IrPattern::Constructor { args, .. } => args.iter().for_each(inside),
+        IrPattern::RecordPattern { fields, .. } => fields.iter()
+            .filter_map(|f| f.pattern.as_ref()).for_each(inside),
+        IrPattern::Some { inner } | IrPattern::Ok { inner } | IrPattern::Err { inner }
+        | IrPattern::As { inner, .. } => inside(inner),
+        IrPattern::Tuple { elements } => elements.iter().for_each(inside),
+        IrPattern::List { elements, rest } => elements.iter().chain(rest.as_deref()).for_each(inside),
+        _ => {}
     }
 }
 
@@ -381,9 +387,13 @@ fn collect_deref_from_pattern(pattern: &IrPattern, recursive: &HashSet<String>, 
         IrPattern::Constructor { name, args } => {
             let td = find_td_for_ctor(type_decls, name.as_str());
             let Some(IrVariantKind::Tuple { fields }) = find_variant_case(td, name) else { return };
-            args.iter().enumerate()
-                .filter(|(i, _)| fields.get(*i).map_or(false, |ft| walker::ty_contains_any_recursive(ft, recursive)))
-                .for_each(|(_, arg)| mark_boxed_field_pattern(arg, recursive, type_decls, name_to_var, deref_vars));
+            for (i, arg) in args.iter().enumerate() {
+                if fields.get(i).is_some_and(|ft| walker::ty_contains_any_recursive(ft, recursive)) {
+                    mark_boxed_field_pattern(arg, recursive, type_decls, name_to_var, deref_vars);
+                } else {
+                    collect_wrapped(arg, recursive, type_decls, name_to_var, deref_vars);
+                }
+            }
         }
         IrPattern::RecordPattern { name, fields, .. } => {
             let td = find_td_for_ctor(type_decls, name.as_str());
@@ -398,7 +408,12 @@ fn collect_deref_from_pattern(pattern: &IrPattern, recursive: &HashSet<String>, 
                 let is_recursive = case_fields.iter()
                     .find(|f| f.name == field_pat.name)
                     .map_or(false, |f| walker::ty_contains_any_recursive(&f.ty, recursive));
-                if !is_recursive { continue; }
+                if !is_recursive {
+                    if let Some(p) = &field_pat.pattern {
+                        collect_wrapped(p, recursive, type_decls, name_to_var, deref_vars);
+                    }
+                    continue;
+                }
 
                 if let Some(ref p) = field_pat.pattern {
                     mark_boxed_field_pattern(p, recursive, type_decls, name_to_var, deref_vars);
@@ -418,7 +433,7 @@ fn mark_boxed_field_pattern(pat: &IrPattern, recursive: &HashSet<String>, type_d
         IrPattern::Bind { var, .. } => { deref_vars.insert(*var); }
         IrPattern::Constructor { .. } | IrPattern::RecordPattern { .. } =>
             collect_deref_from_pattern(pat, recursive, type_decls, name_to_var, deref_vars),
-        _ => {}
+        _ => collect_wrapped(pat, recursive, type_decls, name_to_var, deref_vars),
     }
 }
 

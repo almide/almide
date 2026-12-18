@@ -1,0 +1,6 @@
+type Color = | Red | Blue
+
+fn main() -> Unit = {
+  let c = Red
+  println("${c}")
+}

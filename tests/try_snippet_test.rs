@@ -95,8 +95,9 @@ fn sum_digits(n: Int) -> Int =
         "let-in detection didn't fire across newline:\n{}", out);
     assert!(out.contains("try: delete the highlighted text (machine-applicable"),
         "missing machine-applicable deletion fix-it:\n{}", out);
-    assert!(out.contains("let abs_n = ...") || out.contains("let abs_n ="),
-        "specialized E001 snippet didn't pick up `abs_n`:\n{}", out);
+    assert!(!out.contains("error[E001]"),
+        "the E049 fix-it already repairs the body; an E001 on it is a cascade:\n{}", out);
+    assert!(out.contains("1 error(s) found"), "{}", out);
 }
 
 #[test]

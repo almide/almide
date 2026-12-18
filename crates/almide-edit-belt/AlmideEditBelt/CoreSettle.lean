@@ -7,6 +7,7 @@ def solve : Ty → Ty → Nat → Option Ty
   | .opt a, .opt b, j | .res a, .res b, j | .list a, .list b, j => solve a b j
   | .pair a b, .pair c d, j | .fn a b, .fn c d, j | .dict a b, .dict c d, j => (solve a c j).or (solve b d j)
   | .data _ a b, .data _ c d, j => (solve a c j).or (solve b d j)
+  | .fn2 a b c, .fn2 d e f, j => ((solve a d j).or (solve b e j)).or (solve c f j)
   | _, _, _ => none
 
 def retyped (s : Ty) : Expr → Expr
@@ -108,6 +109,15 @@ partial def Expr.settle (W : World) (S : Scope) (Γ : Ctx) (e : Expr) : Expr :=
     let b := if b.bangs then Expr.scope true b else b
     .lam a (b.settle W { S with ret := none } (⟨.fixed, a⟩ :: captured Γ))
   | .app f e => .app (go f) (go e)
+  | .lam2 a c b =>
+    let b := match b with
+      | .scope _ d => if d.bangs then b else d
+      | _ => if b.bangs then Expr.scope true b else b
+    .lam2 a c (b.settle W { S with ret := none } (⟨.fixed, c⟩ :: ⟨.fixed, a⟩ :: captured Γ))
+  | .app2 f x y => .app2 (go f) (go x) (go y)
+  | .fold xs z f | .tryFold xs z f =>
+    let f := go f
+    if f.isTry then .tryFold (go xs) (go z) f else .fold (go xs) (go z) f
   | e => e
 partial def Arms.settle (W : World) (S : Scope) (Γ : Ctx) (s : Ty) : Arms → Arms
   | .nil => .nil
@@ -125,26 +135,39 @@ def World.least (W : World) : World :=
     if ok next then next else fns
   if ok W.fns then { W with fns := drops.foldl (fun fns (f, i, equality) => drop fns f i equality) W.fns } else W
 
-def World.copied (W : World) : World :=
-  { W with fns := W.fns.map fun g =>
-      match g.firstErrorOf with
-      | some k => ((W.fns[k]?.bind (·.firstError k))).getD g
-      | none => g }
+def flagSets (n : Nat) : List (List Bool) :=
+  (List.range n).foldl (fun sets _ => sets.map (false :: ·) ++ sets.map (true :: ·)) [[]]
+
+def World.boundsOf (W : World) (k : Nat) : World :=
+  match W.fns[k]? with
+  | some g =>
+    if g.firstErrorOf.isSome || fnOk W g then W
+    else
+      let has (flags old : List Bool) : Bool := (flags.zip old).all fun (f, o) => f || !o
+      let wider := (flagSets (2 * g.vars)).filterMap fun flags =>
+        let (eq, key) := (flags.take g.vars, flags.drop g.vars)
+        if has eq g.eq && has key g.key then some { g with eq := eq, key := key } else none
+      let sorted := wider.mergeSort fun g h => (g.eq ++ g.key).count true ≤ (h.eq ++ h.key).count true
+      (sorted.findSome? fun g =>
+        let next := ({ W with fns := W.fns.set k g } : World).copied
+        if fnOk next g then some next else none).getD W
+  | none => W
 
 def World.bounded (W : World) : World :=
-  let open' (g : Fn) : Fn := { g with eq := List.replicate g.vars true, key := List.replicate g.vars true }
-  let all : World := { W with fns := W.fns.map open' }
-  if W.fns.all (fnOk W) || !all.fns.all (fnOk all) then W
+  if W.fns.all (fnOk W) then W
   else
-    let without (W : World) (i : Nat) : World :=
-      let next : World := { W with fns := W.fns.map fun g => { g with eq := g.eq.set i false, key := g.key.set i false } }
-      if next.fns.all (fnOk next) then next else W
-    ((List.range 2).foldl without all).least
+    let bare : World := { W with fns := W.fns.map fun g =>
+      { g with eq := List.replicate g.vars false, key := List.replicate g.vars false } }
+    let n := bare.fns.length
+    let next := (List.range (4 * n)).foldl (fun W _ => (List.range n).foldl World.boundsOf W) bare.copied
+    if next.fns.all (fnOk next) then next else W
+
+def World.settleBodies (W : World) : World :=
+  ({ W with fns := W.fns.map fun g =>
+      if g.firstErrorOf.isSome then g else { g with body := g.body.settle W ⟨some g.ret, g.eq, g.key⟩ (fixed g.params) } } : World).withFirstErrors
 
 def World.settle (W : World) : World :=
-  let fns := W.fns.map fun g =>
-    if g.firstErrorOf.isSome then g else { g with body := g.body.settle W ⟨some g.ret, g.eq, g.key⟩ (fixed g.params) }
-  ({ W with fns := fns } : World).copied.bounded.copied
+  W.withFirstErrors.settleBodies.settleBodies.bounded.copied
 
 def Prog.settle (p : Prog) : Prog :=
   let W := p.world.settle

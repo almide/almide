@@ -1,0 +1,8 @@
+fn main() -> Unit = {
+  for a in [1, 2] {
+    for b in [1, 2] {
+      if b == 2 then break
+      println("${a}${b}")
+    }
+  }
+}

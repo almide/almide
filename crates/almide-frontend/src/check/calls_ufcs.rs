@@ -8,6 +8,7 @@ impl Checker {
         callee_span_snapshot: Option<ast::Span>,
     ) -> Ty {
         self.arg_spans = args.iter().map(|a| a.span).collect();
+        let known_receiver = self.known_receiver.take();
         let type_args = self.member_call_type_args.take();
         let shadowed_by_local = self.object_shadowed_by_local(object);
         self.shadowed_receiver = None;
@@ -51,15 +52,18 @@ impl Checker {
             self.callee_span_hint = prev;
             return ty;
         }
-        let obj_ty = self.infer_expr(object);
+        let obj_ty = match known_receiver {
+            Some(ty) => ty,
+            None => self.infer_expr(object),
+        };
         let obj_concrete = resolve_ty(&obj_ty, &self.uf);
         if let Some(ty) = self.check_call_target_record_field(&obj_concrete, field, arg_tys) {
             return ty;
         }
         let builtin_module = builtin_module_for_type(&obj_concrete);
         if !self.env.in_test_block
-            && builtin_module.is_some_and(|m| almide_lang::fallible_hofs::is_fallible_hof(m, field.as_str()))
-            && self.passes_failing_callback(args)
+            && let Some(module) = builtin_module.filter(|m| almide_lang::fallible_hofs::is_fallible_hof(m, field.as_str()))
+            && self.passes_failing_callback(args, module, field.as_str(), 1)
         {
             *field = sym(&format!("__fallible_{}", field.as_str()));
         }
@@ -364,9 +368,15 @@ impl Checker {
         } else if let Some(key) = self.env.opaque_alias_key(name, self.current_module_prefix.as_deref()) {
             self.check_type_name_opaque_alias(name, key, arg_tys)
         } else {
+            let hint = match name {
+                "Float" => "A type is not a conversion: `float.from(n)` from an Int, `float.parse(s)!` from a String".to_string(),
+                "Int" => "A type is not a conversion: `int.from(x)` from a Float, `int.parse(s)!` from a String".to_string(),
+                "String" => "A type is not a conversion: write the value in a string, `\"${x}\"`".to_string(),
+                _ => format!("No type, variant constructor, or opaque alias named '{}' is in scope. Check the spelling or add the missing import.", name),
+            };
             self.emit(super::err(
                 format!("unknown type or constructor '{}' in call position", name),
-                format!("No type, variant constructor, or opaque alias named '{}' is in scope. Check the spelling or add the missing import.", name),
+                hint,
                 format!("call to {}()", name),
             ).with_code("E003"));
             Ty::Named(sym(name), Default::default())

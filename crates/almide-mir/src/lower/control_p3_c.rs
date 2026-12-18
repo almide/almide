@@ -5,6 +5,20 @@ impl LowerCtx {
         right: &IrExpr,
         ty: &Ty,
     ) -> Option<ValueId> {
+        let reads_global = [left, right].iter().any(|e| {
+            matches!(&e.kind, IrExprKind::Var { id } if self.is_unmaterialized_global_var(*id))
+        });
+        let bindings = reads_global.then(|| self.value_of.clone());
+        let eq = self.lower_heap_eq_operands(left, right, ty);
+        if eq.is_none() {
+            if let Some(bindings) = bindings {
+                self.value_of = bindings;
+            }
+        }
+        eq
+    }
+
+    fn lower_heap_eq_operands(&mut self, left: &IrExpr, right: &IrExpr, ty: &Ty) -> Option<ValueId> {
         let lb = self.materialize_eq_operand(left, ty)?;
         let rb = self.materialize_eq_operand(right, ty)?;
         let lh = self.handle_of(lb);

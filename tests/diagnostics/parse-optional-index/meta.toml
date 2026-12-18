@@ -1,0 +1,2 @@
+expects_error = "`?.` reads a field; there is no `?[...]`"
+hint_substring = "`list.get(o ?? [], i)`"

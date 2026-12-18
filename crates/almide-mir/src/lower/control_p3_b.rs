@@ -48,6 +48,7 @@ impl LowerCtx {
             return Ok(());
         }
         let container = self.lower_for_in_iterable(iterable)?;
+        self.precopy_frame_mutated_params(body);
         let mark = self.live_heap_handles.len();
         let vars: Vec<VarId> = match var_tuple {
             Some(vs) => vs.clone(),
@@ -98,7 +99,17 @@ impl LowerCtx {
     }
 
     pub(crate) fn precopy_branch_mutated_params(&mut self, body: &IrExpr) {
-        for var in branch_place_targets(body) {
+        self.precopy_mutated_params(branch_place_targets(body));
+    }
+
+    pub(crate) fn precopy_frame_mutated_params(&mut self, body: &[IrStmt]) {
+        if !crate::lower::owned_tco_slots() {
+            self.precopy_mutated_params(frame_place_targets(body));
+        }
+    }
+
+    fn precopy_mutated_params(&mut self, targets: Vec<VarId>) {
+        for var in targets {
             let Some(&val) = self.value_of.get(&var) else { continue };
             let Some(ty) = self.var_decl_tys.get(&var).cloned() else { continue };
             if self.param_values.contains(&val) && is_heap_ty(&ty) {
@@ -126,6 +137,7 @@ impl LowerCtx {
         let mut vars: Vec<VarId> = Vec::new();
         collect_heap_reassign_vars(body, &mut vars);
         self.precopy_borrowed_vars(vars);
+        self.precopy_frame_mutated_params(body);
     }
 
     pub(crate) fn precopy_borrowed_vars(&mut self, vars: Vec<VarId>) {
@@ -511,33 +523,43 @@ fn collect_field_mutator_roots(stmts: &[IrStmt]) -> Vec<(VarId, Ty)> {
     s.0
 }
 
-fn branch_place_targets(body: &IrExpr) -> Vec<VarId> {
-    use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
-    struct Scan {
-        depth: u32,
-        out: Vec<VarId>,
-    }
-    impl IrVisitor for Scan {
-        fn visit_stmt(&mut self, stmt: &IrStmt) {
-            if let IrStmtKind::IndexAssign { target, .. }
-            | IrStmtKind::FieldAssign { target, .. }
-            | IrStmtKind::MapInsert { target, .. }
-            | IrStmtKind::Assign { var: target, .. } = &stmt.kind
-            {
-                if self.depth > 0 && !self.out.contains(target) {
-                    self.out.push(*target);
-                }
+struct PlaceTargets {
+    depth: u32,
+    out: Vec<VarId>,
+}
+
+impl almide_ir::visit::IrVisitor for PlaceTargets {
+    fn visit_stmt(&mut self, stmt: &IrStmt) {
+        if let IrStmtKind::IndexAssign { target, .. }
+        | IrStmtKind::FieldAssign { target, .. }
+        | IrStmtKind::MapInsert { target, .. }
+        | IrStmtKind::Assign { var: target, .. } = &stmt.kind
+        {
+            if self.depth > 0 && !self.out.contains(target) {
+                self.out.push(*target);
             }
-            walk_stmt(self, stmt);
         }
-        fn visit_expr(&mut self, e: &IrExpr) {
-            let arm = matches!(e.kind, IrExprKind::If { .. } | IrExprKind::Match { .. });
-            self.depth += u32::from(arm);
-            walk_expr(self, e);
-            self.depth -= u32::from(arm);
-        }
+        almide_ir::visit::walk_stmt(self, stmt);
     }
-    let mut s = Scan { depth: 0, out: Vec::new() };
-    s.visit_expr(body);
-    s.out
+
+    fn visit_expr(&mut self, e: &IrExpr) {
+        let arm = matches!(e.kind, IrExprKind::If { .. } | IrExprKind::Match { .. });
+        self.depth += u32::from(arm);
+        almide_ir::visit::walk_expr(self, e);
+        self.depth -= u32::from(arm);
+    }
+}
+
+fn branch_place_targets(body: &IrExpr) -> Vec<VarId> {
+    use almide_ir::visit::IrVisitor;
+    let mut found = PlaceTargets { depth: 0, out: Vec::new() };
+    found.visit_expr(body);
+    found.out
+}
+
+fn frame_place_targets(body: &[IrStmt]) -> Vec<VarId> {
+    use almide_ir::visit::IrVisitor;
+    let mut found = PlaceTargets { depth: 1, out: Vec::new() };
+    body.iter().for_each(|stmt| found.visit_stmt(stmt));
+    found.out
 }

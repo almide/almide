@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  defer println("z")
+  println("a")
+}

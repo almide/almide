@@ -171,7 +171,10 @@ impl Checker {
             let spelled = format!("{}[{}]", name, letters.join(", "));
             (
                 format!("type '{}' is written without its {}", spelled, if letters.len() == 1 { "type argument".to_string() } else { format!("{} type arguments", letters.len()) }),
-                format!("Write one type per parameter, e.g. `{}`; a bare `{}` names no concrete type", spelled, name),
+                match ctx.contains("'self'") {
+                    true => format!("`self` cannot name the type's parameters. Name the parameter instead: `fn {name}.get[{}](b: {spelled}) -> {}`", letters.join(", "), letters[0]),
+                    false => format!("Write one type per parameter, e.g. `{}`; a bare `{}` names no concrete type", spelled, name),
+                },
             )
         } else {
             let spelled = format!("{}[{}]", name, letters.join(", "));

@@ -381,7 +381,8 @@ while_expr: WHILE _nl expr _nl block
 for_expr: FOR _for_binder IN expr block
 _for_binder: UNDERSCORE
            | _ident
-           | "(" _for_name (COMMA _for_name)* ")"
+           | "(" _head_elem (COMMA _head_elem)* ")"
+_head_elem: _for_name | destructure_tuple
 _for_name: _ident | UNDERSCORE
 
 // `fan { … }`, `fan.<head> { … }`, `fan.<head>(arg) { … }`. The head NAME is
@@ -429,7 +430,7 @@ paren_expr: "(" ")"                                          -> unit
 
 lambda_params: lambda_param (COMMA lambda_param)*
              |
-?lambda_param: "(" (_for_name _comma)* ")"          -> lambda_tuple_param
+?lambda_param: "(" (_head_elem _comma)* ")"          -> lambda_tuple_param
              | _for_name _o_ty_ann
 
 typename_expr: _tname "[" type_args "]" "(" call_args ")"   -> ctor_type_args_call

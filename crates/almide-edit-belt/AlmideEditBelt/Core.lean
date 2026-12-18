@@ -8,6 +8,7 @@ inductive Ty where
   | list (t : Ty)
   | data (k : Nat) (a b : Ty)
   | fn (a b : Ty)
+  | fn2 (a b c : Ty)
   | dict (k v : Ty)
   | tv (i : Nat)
 deriving DecidableEq, Repr, Inhabited
@@ -23,6 +24,7 @@ deriving DecidableEq, Repr, Inhabited
   | .list t => .list (t.sub σ)
   | .data k a b => .data k (a.sub σ) (b.sub σ)
   | .fn a b => .fn (a.sub σ) (b.sub σ)
+  | .fn2 a b c => .fn2 (a.sub σ) (b.sub σ) (c.sub σ)
   | .dict k v => .dict (k.sub σ) (v.sub σ)
   | .tv i => σ i
 
@@ -51,7 +53,7 @@ structure Scope where
   key : List Bool := []
 
 def Ty.eqOk (S : Scope) : Ty → Bool
-  | .fn _ _ => false
+  | .fn _ _ | .fn2 _ _ _ => false
   | .opt t | .res t | .list t => t.eqOk S
   | .pair a b | .data _ a b | .dict a b => a.eqOk S && b.eqOk S
   | .tv i => S.eq.getD i false
@@ -65,7 +67,7 @@ structure Decl where
 deriving Inhabited
 
 def Ty.keyOk (ds : List Decl) (S : Scope) : Ty → Bool
-  | .fn _ _ | .dict _ _ => false
+  | .fn _ _ | .fn2 _ _ _ | .dict _ _ => false
   | .opt t | .res t | .list t => t.keyOk ds S
   | .pair a b => a.keyOk ds S && b.keyOk ds S
   | .data k a b => ((ds[k]?.map (·.key)).getD false) && a.keyOk ds S && b.keyOk ds S
@@ -140,6 +142,10 @@ inductive Expr where
   | app (f e : Expr)
   | scope (lift : Bool) (body : Expr)
   | tryHof (o : Hof) (e f : Expr)
+  | lam2 (a b : Ty) (body : Expr)
+  | app2 (f x y : Expr)
+  | fold (xs z f : Expr)
+  | tryFold (xs z f : Expr)
 deriving DecidableEq
 inductive Arms where
   | nil
@@ -155,7 +161,7 @@ def Expr.bangs : Expr → Bool
   | .op _ a b | .and a b | .or a b | .pair a b | .orElse a b | .cons a b | .get a b | .map a b
   | .filter a b | .mapVals a b | .sift a b | .app a b | .tryHof _ a b
   | .letE _ _ a b | .assign _ a b | .update a _ _ b => a.bangs || b.bangs
-  | .ite a b c | .each a _ b c => a.bangs || b.bangs || c.bangs
+  | .ite a b c | .each a _ b c | .app2 a b c | .fold a b c | .tryFold a b c => a.bangs || b.bangs || c.bangs
   | .un _ e | .some e | .ok e | .err _ e | .fst e | .snd e | .call _ _ e | .len e | .data _ _ _ _ e
   | .field e _ _ => e.bangs
   | .matchE e arms => e.bangs || arms.bangs
@@ -166,7 +172,7 @@ def Arms.bangs : Arms → Bool
 end
 
 def Expr.isTry : Expr → Bool
-  | .lam _ (.scope _ _) => true
+  | .lam _ (.scope _ _) | .lam2 _ _ (.scope _ _) => true
   | _ => false
 
 def Ty.isRes : Ty → Bool
@@ -185,65 +191,145 @@ def Expr.split : Nat → Expr → List Expr
   | n + 2, .pair a b => a :: b.split (n + 1)
   | _ + 2, e => [e]
 
+def Expr.isVar (i : Nat) : Expr → Bool
+  | .var j => i = j
+  | _ => false
+
+structure Taker where
+  at' : Nat
+  arity : Nat
+  copy : Nat
+
+def Expr.fills (i : Nat) (s : Option Taker) (e : Expr) : Bool :=
+  (s.bind fun s => (e.split s.arity)[s.at']?.map (·.isVar i)).getD false
+
 mutual
-def Expr.direct (here : Bool) (i : Nat) : Expr → Bool
-  | .var j => i ≠ j
-  | .app (.var j) e => (i ≠ j || here) && e.direct here i
+def Expr.uses (i : Nat) : Expr → Nat
+  | .var j => if i = j then 1 else 0
   | .op _ a b | .and a b | .or a b | .pair a b | .orElse a b | .cons a b | .get a b | .map a b
   | .filter a b | .mapVals a b | .sift a b | .app a b | .tryHof _ a b
-  | .assign _ a b | .update a _ _ b => a.direct here i && b.direct here i
-  | .letE _ _ a b => a.direct here i && b.direct here (i + 1)
-  | .ite a b c => a.direct here i && b.direct here i && c.direct here i
-  | .each a _ b c => a.direct false i && b.direct false (i + 1) && c.direct here i
+  | .assign _ a b | .update a _ _ b => a.uses i + b.uses i
+  | .letE _ _ a b => a.uses i + b.uses (i + 1)
+  | .ite a b c | .app2 a b c | .fold a b c | .tryFold a b c => a.uses i + b.uses i + c.uses i
+  | .each a _ b c => a.uses i + b.uses (i + 1) + c.uses i
   | .un _ e | .some e | .ok e | .err _ e | .fst e | .snd e | .call _ _ e | .len e | .data _ _ _ _ e
-  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e => e.direct here i
-  | .lam _ e => e.direct false (i + 1)
-  | .matchE e arms => e.direct here i && arms.direct here i
-  | _ => true
-def Arms.direct (here : Bool) (i : Nat) : Arms → Bool
-  | .nil => true
-  | .cons p e rest => e.direct here (i + p.binders) && rest.direct here i
+  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e => e.uses i
+  | .lam _ e => e.uses (i + 1)
+  | .lam2 _ _ e => e.uses (i + 2)
+  | .matchE e arms => e.uses i + arms.uses i
+  | _ => 0
+def Arms.uses (i : Nat) : Arms → Nat
+  | .nil => 0
+  | .cons p e rest => e.uses (i + p.binders) + rest.uses i
 end
 
 mutual
-def Expr.passing (i : Nat) : Expr → Expr
-  | .app (.var j) e => if i = j then .prop (.app (.var j) (e.passing i)) else .app (.var j) (e.passing i)
-  | .op o a b => .op o (a.passing i) (b.passing i)
-  | .un o e => .un o (e.passing i)
-  | .and a b => .and (a.passing i) (b.passing i)
-  | .or a b => .or (a.passing i) (b.passing i)
-  | .ite c a b => .ite (c.passing i) (a.passing i) (b.passing i)
-  | .letE mu ann e b => .letE mu ann (e.passing i) (b.passing (i + 1))
-  | .assign j e b => .assign j (e.passing i) (b.passing i)
-  | .each xs j e b => .each xs j e (b.passing i)
-  | .some e => .some (e.passing i)
-  | .ok e => .ok (e.passing i)
-  | .err t e => .err t (e.passing i)
-  | .pair a b => .pair (a.passing i) (b.passing i)
-  | .fst e => .fst (e.passing i)
-  | .snd e => .snd (e.passing i)
-  | .matchE e arms => .matchE (e.passing i) (arms.passing i)
-  | .orElse e d => .orElse (e.passing i) (d.passing i)
-  | .prop e => .prop (e.passing i)
-  | .propOpt toRes e => .propOpt toRes (e.passing i)
-  | .call f ts e => .call f ts (e.passing i)
-  | .cons a b => .cons (a.passing i) (b.passing i)
-  | .len e => .len (e.passing i)
-  | .get e j => .get (e.passing i) (j.passing i)
-  | .map e f => .map (e.passing i) (f.passing i)
-  | .filter e f => .filter (e.passing i) (f.passing i)
-  | .mapVals e f => .mapVals (e.passing i) (f.passing i)
-  | .sift e f => .sift (e.passing i) (f.passing i)
-  | .data k c a b e => .data k c a b (e.passing i)
-  | .field e j n => .field (e.passing i) j n
-  | .update e j n v => .update (e.passing i) j n (v.passing i)
-  | .app f e => .app (f.passing i) (e.passing i)
-  | .scope lift e => .scope lift (e.passing i)
-  | .tryHof o e f => .tryHof o (e.passing i) (f.passing i)
+def Expr.handled (slots : Nat → Option Taker) (i : Nat) : Expr → Nat
+  | .app f e => (if f.isVar i then 1 else 0) + f.handled slots i + e.handled slots i
+  | .call f _ e => (if e.fills i (slots f) then 1 else 0) + e.handled slots i
+  | .map a b | .filter a b | .mapVals a b | .sift a b =>
+    (if b.isVar i then 1 else 0) + a.handled slots i + b.handled slots i
+  | .op _ a b | .and a b | .or a b | .pair a b | .orElse a b | .cons a b | .get a b | .tryHof _ a b
+  | .assign _ a b | .update a _ _ b => a.handled slots i + b.handled slots i
+  | .letE _ _ a b => a.handled slots i + b.handled slots (i + 1)
+  | .app2 f a b => (if f.isVar i then 1 else 0) + f.handled slots i + a.handled slots i + b.handled slots i
+  | .fold a b f => (if f.isVar i then 1 else 0) + a.handled slots i + b.handled slots i + f.handled slots i
+  | .ite a b c | .tryFold a b c => a.handled slots i + b.handled slots i + c.handled slots i
+  | .each _ _ _ c => c.handled slots i
+  | .un _ e | .some e | .ok e | .err _ e | .fst e | .snd e | .len e | .data _ _ _ _ e
+  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e => e.handled slots i
+  | .matchE e arms => e.handled slots i + arms.handled slots i
+  | _ => 0
+def Arms.handled (slots : Nat → Option Taker) (i : Nat) : Arms → Nat
+  | .nil => 0
+  | .cons p e rest => e.handled slots (i + p.binders) + rest.handled slots i
+end
+
+mutual
+def Expr.calls : Expr → List (Nat × List Ty)
+  | .call f ts e => (f, ts) :: e.calls
+  | .op _ a b | .and a b | .or a b | .pair a b | .orElse a b | .cons a b | .get a b | .map a b
+  | .filter a b | .mapVals a b | .sift a b | .app a b | .tryHof _ a b
+  | .assign _ a b | .update a _ _ b | .letE _ _ a b => a.calls ++ b.calls
+  | .ite a b c | .each a _ b c | .app2 a b c | .fold a b c | .tryFold a b c => a.calls ++ b.calls ++ c.calls
+  | .un _ e | .some e | .ok e | .err _ e | .fst e | .snd e | .len e | .data _ _ _ _ e
+  | .field e _ _ | .prop e | .propOpt _ e | .scope _ e | .lam _ e | .lam2 _ _ e => e.calls
+  | .matchE e arms => e.calls ++ arms.calls
+  | _ => []
+def Arms.calls : Arms → List (Nat × List Ty)
+  | .nil => []
+  | .cons _ e rest => e.calls ++ rest.calls
+end
+
+def Ty.mentions (i : Nat) : Ty → Bool
+  | .tv j => i = j
+  | .opt a | .res a | .list a => a.mentions i
+  | .pair a b | .fn a b | .dict a b | .data _ a b => a.mentions i || b.mentions i
+  | .fn2 a b c => a.mentions i || b.mentions i || c.mentions i
+  | _ => false
+
+def forwarded (a : Ty) (i : Nat) : Expr :=
+  .lam a (.scope true (.prop (.app (.var (i + 1)) (.var 0))))
+
+def forwarded2 (z a : Ty) (i : Nat) : Expr :=
+  .lam2 z a (.scope true (.prop (.app2 (.var (i + 2)) (.var 1) (.var 0))))
+
+mutual
+def Expr.passing (slots : Nat → Option Taker) (a' : Ty × Ty) (i : Nat) : Expr → Expr
+  | .app (.var j) e => if i = j then .prop (.app (.var j) (e.passing slots a' i)) else .app (.var j) (e.passing slots a' i)
+  | .op o a b => .op o (a.passing slots a' i) (b.passing slots a' i)
+  | .un o e => .un o (e.passing slots a' i)
+  | .and a b => .and (a.passing slots a' i) (b.passing slots a' i)
+  | .or a b => .or (a.passing slots a' i) (b.passing slots a' i)
+  | .ite c a b => .ite (c.passing slots a' i) (a.passing slots a' i) (b.passing slots a' i)
+  | .letE mu ann e b => .letE mu ann (e.passing slots a' i) (b.passing slots a' (i + 1))
+  | .assign j e b => .assign j (e.passing slots a' i) (b.passing slots a' i)
+  | .each xs j e b => .each xs j e (b.passing slots a' i)
+  | .some e => .some (e.passing slots a' i)
+  | .ok e => .ok (e.passing slots a' i)
+  | .err t e => .err t (e.passing slots a' i)
+  | .pair a b => .pair (a.passing slots a' i) (b.passing slots a' i)
+  | .fst e => .fst (e.passing slots a' i)
+  | .snd e => .snd (e.passing slots a' i)
+  | .matchE e arms => .matchE (e.passing slots a' i) (arms.passing slots a' i)
+  | .orElse e d => .orElse (e.passing slots a' i) (d.passing slots a' i)
+  | .prop e => .prop (e.passing slots a' i)
+  | .propOpt toRes e => .propOpt toRes (e.passing slots a' i)
+  | .call f ts e =>
+    if e.fills i (slots f) then .prop (.call (((slots f).map (·.copy)).getD f) ts (e.passing slots a' i))
+    else .call f ts (e.passing slots a' i)
+  | .cons a b => .cons (a.passing slots a' i) (b.passing slots a' i)
+  | .len e => .len (e.passing slots a' i)
+  | .get e j => .get (e.passing slots a' i) (j.passing slots a' i)
+  | .map e f =>
+    if f.isVar i then .prop (.tryHof .map (e.passing slots a' i) (forwarded a'.1 i))
+    else .map (e.passing slots a' i) (f.passing slots a' i)
+  | .filter e f =>
+    if f.isVar i then .prop (.tryHof .filter (e.passing slots a' i) (forwarded a'.1 i))
+    else .filter (e.passing slots a' i) (f.passing slots a' i)
+  | .mapVals e f =>
+    if f.isVar i then .prop (.tryHof .vals (e.passing slots a' i) (forwarded a'.1 i))
+    else .mapVals (e.passing slots a' i) (f.passing slots a' i)
+  | .sift e f =>
+    if f.isVar i then .prop (.tryHof .sift (e.passing slots a' i) (forwarded a'.1 i))
+    else .sift (e.passing slots a' i) (f.passing slots a' i)
+  | .data k c a b e => .data k c a b (e.passing slots a' i)
+  | .field e j n => .field (e.passing slots a' i) j n
+  | .update e j n v => .update (e.passing slots a' i) j n (v.passing slots a' i)
+  | .app f e => .app (f.passing slots a' i) (e.passing slots a' i)
+  | .scope lift e => .scope lift (e.passing slots a' i)
+  | .tryHof o e f => .tryHof o (e.passing slots a' i) (f.passing slots a' i)
+  | .app2 f x y =>
+    if f.isVar i then .prop (.app2 f (x.passing slots a' i) (y.passing slots a' i))
+    else .app2 (f.passing slots a' i) (x.passing slots a' i) (y.passing slots a' i)
+  | .fold xs z f =>
+    if f.isVar i then .prop (.tryFold (xs.passing slots a' i) (z.passing slots a' i) (forwarded2 a'.1 a'.2 i))
+    else .fold (xs.passing slots a' i) (z.passing slots a' i) (f.passing slots a' i)
+  | .tryFold xs z f => .tryFold (xs.passing slots a' i) (z.passing slots a' i) (f.passing slots a' i)
   | e => e
-def Arms.passing (i : Nat) : Arms → Arms
+def Arms.passing (slots : Nat → Option Taker) (a' : Ty × Ty) (i : Nat) : Arms → Arms
   | .nil => .nil
-  | .cons p e rest => .cons p (e.passing (i + p.binders)) (rest.passing i)
+  | .cons p e rest => .cons p (e.passing slots a' (i + p.binders)) (rest.passing slots a' i)
 end
 
 structure Fn where
@@ -254,32 +340,23 @@ structure Fn where
   ret : Ty
   body : Expr
   firstErrorOf : Option Nat := none
+  slot : Option Nat := none
 deriving DecidableEq, Inhabited
 
 def Ty.isFn : Ty → Bool
-  | .fn _ _ => true
+  | .fn _ _ | .fn2 _ _ _ => true
   | _ => false
 
-def Fn.callback (g : Fn) : Option Nat :=
+def Fn.slotByType (g : Fn) : Option Nat :=
   match (List.range g.params.length).filter fun i => (g.params.getD i .unit).isFn with
   | [i] =>
     match g.params.getD i .unit with
-    | .fn _ b =>
-      if g.firstErrorOf = none ∧ !b.isRes ∧ !g.ret.isRes ∧ !g.body.bangs ∧ g.body.direct true i then some i else none
+    | .fn _ b | .fn2 _ _ b => if g.firstErrorOf = none ∧ !b.isRes ∧ !g.ret.isRes ∧ !g.body.bangs then some i else none
     | _ => none
   | _ => none
 
-def Fn.firstError (g : Fn) (k : Nat) : Option Fn :=
-  g.callback.map fun i =>
-    let body := g.body.passing i
-    { g with
-      params := g.params.modify i fun | .fn a b => .fn a (.res b) | t => t
-      ret := .res g.ret
-      body := if body.bangs then .scope true body else .ok body
-      firstErrorOf := some k }
-
 def Fn.takes (g : Fn) (e : Expr) : Bool :=
-  match g.callback with
+  match g.slot with
   | some i => ((e.split g.params.length)[i]?.map (·.isTry)).getD false = false
   | none => true
 
@@ -287,11 +364,65 @@ structure World where
   decls : List Decl
   fns : List Fn
 
+def World.slotTable (W : World) (slots : List (Option Nat)) (f : Nat) : Option Taker :=
+  (slots.getD f none).map fun i =>
+    ⟨i, ((W.fns[f]?).map (·.params.length)).getD 0,
+      ((List.range W.fns.length).find? fun j => (W.fns[j]?.bind (·.firstErrorOf)) = some f).getD f⟩
+
+def World.slots (W : World) : List (Option Nat) :=
+  (List.range W.fns.length).foldl (fun slots _ =>
+    (W.fns.zip slots).map fun (g, s) =>
+      s.filter fun i => g.body.uses i = g.body.handled (W.slotTable slots) i) (W.fns.map (·.slotByType))
+
+def World.firstError (W : World) (k : Nat) : Option Fn :=
+  W.fns[k]?.bind fun g => g.slot.map fun i =>
+    let a := match g.params.getD i .unit with | .fn a _ => (a, .unit) | .fn2 a b _ => (a, b) | _ => (.unit, .unit)
+    let body := g.body.passing (W.slotTable (W.fns.map (·.slot))) a i
+    { g with
+      params := g.params.modify i fun | .fn a b => .fn a (.res b) | .fn2 a b c => .fn2 a b (.res c) | t => t
+      ret := .res g.ret
+      body := if body.bangs then .scope true body else .ok body
+      firstErrorOf := some k
+      slot := none }
+
+structure Flow where
+  source : Nat × Nat
+  target : Nat × Nat
+  grows : Bool
+
+def World.flows (W : World) : List Flow :=
+  W.fns.zipIdx.flatMap fun (g, k) => g.body.calls.flatMap fun (f, ts) =>
+    let vars := ((W.fns[f]?).map (·.vars)).getD 0
+    (ts.take vars).zipIdx.flatMap fun (t, j) =>
+      ((List.range g.vars).filter (t.mentions ·)).map fun i => ⟨(k, i), (f, j), decide (t ≠ .tv i)⟩
+
+def reaches (flows : List Flow) (a b : Nat × Nat) : Bool :=
+  (flows.foldl (fun seen _ =>
+    flows.foldl (fun seen f => if f.source ∈ seen ∧ f.target ∉ seen then f.target :: seen else seen) seen) [a]).contains b
+
+def World.growsForever (W : World) : Bool :=
+  W.flows.any fun f => f.grows && reaches W.flows f.target f.source
+
 def World.firstErrorsOk (W : World) : Bool :=
-  W.fns.all fun g =>
+  !W.growsForever && decide (W.fns.map (·.slot) = W.slots) && W.fns.all fun g =>
     match g.firstErrorOf with
-    | some k => decide ((W.fns[k]?.bind (·.firstError k)) = some g)
+    | some k => decide (W.firstError k = some g)
     | none => true
+
+def World.slotted (W : World) : World :=
+  { W with fns := (W.fns.zip W.slots).map fun (g, s) => { g with slot := s } }
+
+def World.copied (W : World) : World :=
+  { W with fns := W.fns.map fun g =>
+      match g.firstErrorOf with
+      | some k => (W.firstError k).getD g
+      | none => g }
+
+def World.withFirstErrors (W : World) : World :=
+  let W := W.slotted
+  let missing := (List.range W.fns.length).filter fun k =>
+    ((W.fns[k]?.bind (·.slot)).isSome) && !(W.fns.any fun g => g.firstErrorOf = some k)
+  ({ W with fns := W.fns ++ missing.map fun k => { W.fns.getD k default with firstErrorOf := some k, slot := none } } : World).copied
 
 def World.caseTy (W : World) (k c : Nat) (a b : Ty) : Option Ty :=
   W.decls[k]?.bind fun d => d.cases[c]?.map fun ts => (payload ts).sub (args a b)
@@ -783,6 +914,21 @@ def check (W : World) (S : Scope) (Γ : Ctx) : Expr → Option Ty
     match check W S Γ e, check W S Γ f with
     | some s, some t => if f.isTry then hofTy o s t else none
     | _, _ => none
+  | .lam2 a b body => (check W { S with ret := none } (⟨.fixed, b⟩ :: ⟨.fixed, a⟩ :: captured Γ) body).map (.fn2 a b)
+  | .app2 f x y =>
+    match check W S Γ f, check W S Γ x, check W S Γ y with
+    | some (.fn2 a b c), some s, some t => if a = s ∧ b = t then some c else none
+    | _, _, _ => none
+  | .fold xs z f =>
+    match check W S Γ xs, check W S Γ z, check W S Γ f with
+    | some (.list t), some s, some (.fn2 a b c) =>
+      if f.isTry = false ∧ a = s ∧ b = t ∧ c = s then some s else none
+    | _, _, _ => none
+  | .tryFold xs z f =>
+    match check W S Γ xs, check W S Γ z, check W S Γ f with
+    | some (.list t), some s, some (.fn2 a b c) =>
+      if f.isTry = true ∧ a = s ∧ b = t ∧ c = .res s then some (.res s) else none
+    | _, _, _ => none
 def checkArms (W : World) (S : Scope) (Γ : Ctx) (s : Ty) : Arms → Option (Option Ty)
   | .nil => some none
   | .cons p e rest =>
@@ -1035,6 +1181,40 @@ def eval (W : World) : Nat → Heap → Val → Expr → Out
         | .ok r => .val h (.ok (.dict r))
         | r => .val h r
       | _, _ => .stuck
+    | .lam2 _ _ body => .val h (.clo env body)
+    | .app2 f x y =>
+      (eval W n h env f).bind fun h g =>
+      (eval W n h env x).bind fun h u =>
+      (eval W n h env y).bind fun h v =>
+      match g with
+      | .clo env body => eval W n h (.cons v (.cons u env)) body
+      | _ => .stuck
+    | .fold xs z f =>
+      (eval W n h env xs).bind fun h v => (eval W n h env z).bind fun h u =>
+      (eval W n h env f).bind fun h g => foldV W n h g u v
+    | .tryFold xs z f =>
+      (eval W n h env xs).bind fun h v => (eval W n h env z).bind fun h u =>
+      (eval W n h env f).bind fun h g => tryFoldV W n h g u v
+def foldV (W : World) : Nat → Heap → Val → Val → Val → Out
+  | 0, _, _, _, _ => .timeout
+  | n + 1, h, g, u, xs =>
+    match xs, g with
+    | .nil, _ => .val h u
+    | .cons v w, .clo env body =>
+      (eval W n h (.cons v (.cons u env)) body).bind fun h x => foldV W n h g x w
+    | _, _ => .stuck
+def tryFoldV (W : World) : Nat → Heap → Val → Val → Val → Out
+  | 0, _, _, _, _ => .timeout
+  | n + 1, h, g, u, xs =>
+    match xs, g with
+    | .nil, _ => .val h (.ok u)
+    | .cons v w, .clo env body =>
+      (eval W n h (.cons v (.cons u env)) body).bind fun h x =>
+      match x with
+      | .err s => .val h (.err s)
+      | .ok x => tryFoldV W n h g x w
+      | _ => .stuck
+    | _, _ => .stuck
 def tryMapV (W : World) : Nat → Heap → Val → Val → Out
   | 0, _, _, _ => .timeout
   | n + 1, h, g, xs =>
@@ -1123,6 +1303,9 @@ abbrev Store := List Ty
   | .clo env body, .ty (.fn a b) =>
     ∃ (Γ : Ctx) (S : Scope) (σ : Nat → Ty) (a' b' : Ty), S.ret = none ∧ a'.sub σ = a ∧ b'.sub σ = b ∧
       fits W Ψ env (.env (Ctx.inst σ Γ)) ∧ check W S (⟨.fixed, a'⟩ :: Γ) body = some b'
+  | .clo env body, .ty (.fn2 a b c) =>
+    ∃ (Γ : Ctx) (S : Scope) (σ : Nat → Ty) (a' b' c' : Ty), S.ret = none ∧ a'.sub σ = a ∧ b'.sub σ = b ∧ c'.sub σ = c ∧
+      fits W Ψ env (.env (Ctx.inst σ Γ)) ∧ check W S (⟨.fixed, b'⟩ :: ⟨.fixed, a'⟩ :: Γ) body = some c'
   | .nil, .env [] => True
   | .cons v w, .env (s :: Γ) =>
     ((s.mode = .fixed ∧ fits W Ψ v (.ty s.ty)) ∨
@@ -1174,8 +1357,10 @@ theorem fits_grows {W : World} {Ψ Ψ' : Store} (g : Grows Ψ Ψ') :
   | clo env body ih => intro s h; cases s with
     | ty t =>
       cases t <;> simp at h ⊢
-      obtain ⟨Γ, S, σ, a, b, hs, ha, hb, he, hc⟩ := h
-      exact ⟨Γ, S, σ, a, b, hs, ha, hb, ih _ he, hc⟩
+      · obtain ⟨Γ, S, σ, a, b, hs, ha, hb, he, hc⟩ := h
+        exact ⟨Γ, S, σ, a, b, hs, ha, hb, ih _ he, hc⟩
+      · obtain ⟨Γ, S, hs, σ, a, ha, b, hb, c, hc, he, hd⟩ := h
+        exact ⟨Γ, S, hs, σ, a, ha, b, hb, c, hc, ih _ he, hd⟩
     | env Γ => simp at h
   | dict d ih => intro s h; cases s with
     | ty t => cases t <;> simp at h ⊢; exact ih _ h
@@ -1944,6 +2129,12 @@ structure Sound (W : World) (n : Nat) : Prop where
     check W S (⟨.fixed, a⟩ :: Γ) e = some s → HeapOk W Ψ h → fits W Ψ env (.env (Ctx.inst σ Γ)) →
     Ψ[l]? = some (s.sub σ) → fits W Ψ v (.ty (.list (a.sub σ))) →
     Good W Ψ (S.ret.map (·.sub σ)) .unit (eachV W n h env l e v)
+  fold : ∀ (ρ : Option Ty) (Ψ : Store) (h : Heap) (g u v : Val) (a b : Ty),
+    HeapOk W Ψ h → fits W Ψ g (.ty (.fn2 b a b)) → fits W Ψ u (.ty b) → fits W Ψ v (.ty (.list a)) →
+    Good W Ψ ρ b (foldV W n h g u v)
+  tryFold : ∀ (ρ : Option Ty) (Ψ : Store) (h : Heap) (g u v : Val) (a b : Ty),
+    HeapOk W Ψ h → fits W Ψ g (.ty (.fn2 b a (.res b))) → fits W Ψ u (.ty b) → fits W Ψ v (.ty (.list a)) →
+    Good W Ψ ρ (.res b) (tryFoldV W n h g u v)
 
 theorem env_cell {W : World} {Ψ : Store} {Γ : Ctx} {env : Val} {i : Nat} {s : Ty}
     {σ : Nat → Ty} (he : fits W Ψ env (.env (Ctx.inst σ Γ)))
@@ -1966,12 +2157,21 @@ theorem run_closure {W : World} {n : Nat} (ih : Sound W n) {ρ : Option Ty} {Ψ 
   rw [hs] at this
   exact this.sealed
 
+theorem run_closure2 {W : World} {n : Nat} (ih : Sound W n) {ρ : Option Ty} {Ψ : Store} {h : Heap}
+    {env u v : Val} {body : Expr} {a b c : Ty} (hh : HeapOk W Ψ h)
+    (hg : fits W Ψ (.clo env body) (.ty (.fn2 a b c))) (hu : fits W Ψ u (.ty a)) (hv : fits W Ψ v (.ty b)) :
+    Good W Ψ ρ c (eval W n h (.cons v (.cons u env)) body) := by
+  obtain ⟨Γ, S, σ, a, b, c, hs, rfl, rfl, rfl, he, hb⟩ := hg
+  have := ih.eval _ σ _ _ _ _ _ _ hb hh (fits_bound hv (fits_bound hu he))
+  rw [hs] at this
+  exact this.sealed
+
 theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n, Sound W n := by
   intro n
   induction n with
-  | zero => exact ⟨by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial⟩
+  | zero => exact ⟨by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial⟩
   | succ n ih =>
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     rotate_left
     · intro ρ Ψ h g v a b hh hg hv
       cases v <;> simp only [fits] at hv <;> try exact hv.elim
@@ -2036,6 +2236,24 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         refine (ih.eval _ _ _ _ _ _ _ _ hc hh (fits_bound hv.1 he)).bind fun Ψ1 h x g1 hh hx => ?_
         exact ih.each _ _ _ _ _ _ _ _ _ _ _ hc (hh.write (g1.at hl) hx) (fits_grows g1 _ _ he) (g1.at hl)
           (fits_grows g1 _ _ hv.2)
+    · intro ρ Ψ h g u v a b hh hg hu hv
+      cases v <;> simp only [fits] at hv <;> try exact hv.elim
+      · simp only [foldV]; exact .done hh hu
+      · have keep := hg
+        cases g <;> simp only [fits] at hg <;> try exact hg.elim
+        simp only [foldV]
+        refine (run_closure2 ih hh keep hu hv.1).bind fun Ψ1 h x g1 hh hx => ?_
+        exact ih.fold _ _ _ _ _ _ _ _ hh (fits_grows g1 _ _ keep) hx (fits_grows g1 _ _ hv.2)
+    · intro ρ Ψ h g u v a b hh hg hu hv
+      cases v <;> simp only [fits] at hv <;> try exact hv.elim
+      · simp only [tryFoldV]; exact .done hh hu
+      · have keep := hg
+        cases g <;> simp only [fits] at hg <;> try exact hg.elim
+        simp only [tryFoldV]
+        refine (run_closure2 ih hh keep hu hv.1).bind fun Ψ1 h x g1 hh hx => ?_
+        cases x <;> simp at hx
+        · exact ih.tryFold _ _ _ _ _ _ _ _ hh (fits_grows g1 _ _ keep) hx (fits_grows g1 _ _ hv.2)
+        · exact .done hh trivial
     intro S σ Γ Ψ h env e t hc hh he
     cases e with
     | unit => simp [check] at hc; subst hc; exact .done hh trivial
@@ -2505,6 +2723,58 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
             cases r <;> simp at hr
             · exact .done hh hr
             · exact .done hh trivial
+        · simp at hc
+      · simp at hc
+    | lam2 a b body =>
+      simp only [check, Option.map_eq_some_iff] at hc
+      obtain ⟨c, hb, rfl⟩ := hc
+      exact .done hh ⟨_, _, σ, a, b, c, rfl, rfl, rfl, rfl, by rw [inst_captured]; exact env_captured he, hb⟩
+    | app2 f x y =>
+      simp only [check] at hc
+      split at hc
+      · rename_i a b c s u hg hx hy
+        split at hc
+        · rename_i hab
+          obtain ⟨rfl, rfl⟩ := hab
+          simp at hc; subst hc
+          simp only [AlmideCore.eval]
+          refine (ih.eval _ _ _ _ _ _ _ _ hg hh he).bind fun Ψ1 h g g1 hh hg => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hx hh (fits_grows g1 _ _ he)).bind fun Ψ2 h u g2 hh hu => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hy hh (fits_grows g2 _ _ (fits_grows g1 _ _ he))).bind fun Ψ3 h v g3 hh hv => ?_
+          replace hg := fits_grows g3 _ _ (fits_grows g2 _ _ hg)
+          have keep := hg
+          cases g <;> simp only [Ty.sub, fits] at hg <;> try exact hg.elim
+          exact run_closure2 ih hh keep (fits_grows g3 _ _ hu) hv
+        · simp at hc
+      · simp at hc
+    | fold xs z f =>
+      simp only [check] at hc
+      split at hc
+      · rename_i t s a b c hx hz hg
+        split at hc
+        · rename_i hab
+          obtain ⟨_, rfl, rfl, rfl⟩ := hab
+          simp at hc; subst hc
+          simp only [AlmideCore.eval]
+          refine (ih.eval _ _ _ _ _ _ _ _ hx hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hz hh (fits_grows g1 _ _ he)).bind fun Ψ2 h u g2 hh hu => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hg hh (fits_grows g2 _ _ (fits_grows g1 _ _ he))).bind fun Ψ3 h j g3 hh hj => ?_
+          exact ih.fold _ _ _ _ _ _ _ _ hh hj (fits_grows g3 _ _ hu) (fits_grows g3 _ _ (fits_grows g2 _ _ hv))
+        · simp at hc
+      · simp at hc
+    | tryFold xs z f =>
+      simp only [check] at hc
+      split at hc
+      · rename_i t s a b c hx hz hg
+        split at hc
+        · rename_i hab
+          obtain ⟨_, rfl, rfl, rfl⟩ := hab
+          simp at hc; subst hc
+          simp only [AlmideCore.eval]
+          refine (ih.eval _ _ _ _ _ _ _ _ hx hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hz hh (fits_grows g1 _ _ he)).bind fun Ψ2 h u g2 hh hu => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hg hh (fits_grows g2 _ _ (fits_grows g1 _ _ he))).bind fun Ψ3 h j g3 hh hj => ?_
+          exact ih.tryFold _ _ _ _ _ _ _ _ hh hj (fits_grows g3 _ _ hu) (fits_grows g3 _ _ (fits_grows g2 _ _ hv))
         · simp at hc
       · simp at hc
 

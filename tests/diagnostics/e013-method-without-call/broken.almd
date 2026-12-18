@@ -1,0 +1,7 @@
+type P = { x: Int, y: Int }
+fn P.area(self) -> Int = self.x * self.y
+
+fn main() -> Unit = {
+  let p = P { x: 1, y: 2 }
+  println("${p.area}")
+}

@@ -1,0 +1,3 @@
+expects_code = "E125"
+expects_error = "the two indexes may be the same"
+hint_substring = "`var other = xs[...]`"

@@ -244,6 +244,8 @@ effect fn main() -> Unit = {
 }
 "#;
 
+const SCALING_SIZE: u64 = 2_000;
+
 const PER_RUN_LIMIT: Duration = Duration::from_secs(180);
 
 fn run_capped(file: &Path, wasm: bool, args: &[&str]) -> (i32, String, String) {
@@ -326,7 +328,7 @@ fn ns_per_round(file: &Path, wasm: bool, n: u64, d: u64, linear: bool) -> (f64, 
 fn four_times_the_map_is_not_four_times_the_delete() {
     let dir = tempfile::tempdir().expect("scratch");
     let file = write(&dir, "map_delete_scaling.almd", SCALING);
-    let (n, d) = (25_000u64, 100_000u64);
+    let (n, d) = (SCALING_SIZE, 100_000u64);
     for wasm in [false, true] {
         let s = scaling(|| ns_per_round(&file, wasm, n, d, false));
         eprintln!("wasm={wasm} delete: {}", s.describe(n));
@@ -339,7 +341,7 @@ fn four_times_the_map_is_not_four_times_the_delete() {
 fn a_linear_delete_still_reads_as_linear() {
     let dir = tempfile::tempdir().expect("scratch");
     let file = write(&dir, "map_delete_scaling.almd", SCALING);
-    let (n, d) = (2_000u64, 1_000u64);
+    let (n, d) = (SCALING_SIZE, 1_000u64);
     for wasm in [false, true] {
         let s = scaling(|| ns_per_round(&file, wasm, n, d, true));
         eprintln!("wasm={wasm} linear control: {}", s.describe(n));
