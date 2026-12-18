@@ -340,8 +340,7 @@ impl Facts {
     fn read(pkg: &Package) -> Facts {
         let mut sources = Vec::new();
         let native = native_files(&pkg.root);
-        let native_tree = native.as_ref().map_err(String::clone).and_then(|files| tree_sum(files));
-        let (mut sites, mut refused) = (Vec::new(), Vec::new());
+        let (mut sites, mut refused, mut embedded) = (Vec::new(), Vec::new(), Vec::new());
         for (rel, path) in native.as_deref().unwrap_or_default() {
             if !rel.ends_with(".rs") {
                 continue;
@@ -351,11 +350,13 @@ impl Facts {
                     let scan = crate::review_unsafe::scan(rel, &text);
                     sites.extend(scan.sites);
                     refused.extend(scan.refused);
+                    embedded.extend(scan.embedded);
                 }
                 Err(e) => refused.push(format!("{rel} cannot be read as text ({e}), so its sites cannot be read")),
             }
         }
         sites.sort();
+        let native_tree = native.as_ref().map_err(String::clone).and_then(|files| tree_sum(files, &embedded));
         let mut fns = Vec::new();
         match almd_files(&pkg.root) {
             Ok(files) => {
@@ -496,11 +497,17 @@ fn native_files(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(out)
 }
 
-fn tree_sum(files: &[(String, PathBuf)]) -> Result<String, String> {
+fn lf_line_endings(bytes: &[u8]) -> Vec<u8> {
+    let crlf = |i: usize| bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n');
+    (0..bytes.len()).filter(|&i| !crlf(i)).map(|i| bytes[i]).collect()
+}
+
+fn tree_sum(files: &[(String, PathBuf)], embedded: &[String]) -> Result<String, String> {
     let mut lines = Vec::new();
     for (rel, path) in files {
         let bytes = std::fs::read(path).map_err(|e| format!("{rel} cannot be read: {e}"))?;
-        lines.push((rel.as_str(), sha256(&bytes)));
+        let read_as_source = rel.ends_with(".rs") && !embedded.contains(rel);
+        lines.push((rel.as_str(), if read_as_source { sha256(&lf_line_endings(&bytes)) } else { sha256(&bytes) }));
     }
     Ok(TreeSum::of(lines.into_iter()).to_string())
 }
