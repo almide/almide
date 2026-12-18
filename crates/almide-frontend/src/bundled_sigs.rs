@@ -251,6 +251,7 @@ fn build_fn_sig(
         protocol_bound_args: HashMap::new(),
         mut_params,
         own_params,
+        native_body: attrs.iter().any(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic")),
     }
 }
 

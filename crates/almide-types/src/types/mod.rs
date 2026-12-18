@@ -188,12 +188,13 @@ pub struct FnSig {
     /// Which parameters are `own` (the caller hands the value over, #5509
     /// stage 1). Indices into `params`.
     pub own_params: Vec<usize>,
+    pub native_body: bool,
 }
 
 #[macro_export]
 macro_rules! fn_sig {
     (params: $params:expr, ret: $ret:expr, is_effect: $eff:expr) => {
-        FnSig { params: $params, ret: $ret, is_effect: $eff, generics: vec![], structural_bounds: std::collections::HashMap::new(), protocol_bounds: std::collections::HashMap::new(), protocol_bound_args: std::collections::HashMap::new(), mut_params: vec![], own_params: vec![] }
+        FnSig { params: $params, ret: $ret, is_effect: $eff, generics: vec![], structural_bounds: std::collections::HashMap::new(), protocol_bounds: std::collections::HashMap::new(), protocol_bound_args: std::collections::HashMap::new(), mut_params: vec![], own_params: vec![], native_body: false }
     };
 }
 

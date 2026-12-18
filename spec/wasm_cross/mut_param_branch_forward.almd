@@ -43,9 +43,9 @@ effect fn main() -> Unit = {
   maybe(s, 69)
   maybe(s, 0)
   maybe(s, 70)
-  io.write(io.stdout()!, a)!
-  io.write(io.stdout()!, m)!
-  io.write(io.stdout()!, s)!
+  io.write(io.stdout()!, bytes.to_bytes(a))!
+  io.write(io.stdout()!, bytes.to_bytes(m))!
+  io.write(io.stdout()!, bytes.to_bytes(s))!
   println("")
   println("${bytes.len(a)},${bytes.len(m)},${bytes.len(s)}")
 }

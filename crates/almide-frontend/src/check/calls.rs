@@ -1301,6 +1301,8 @@ impl Checker {
             && (matches!(lent, Ty::Buf) || (matches!(lent, Ty::Span) && !writes))
             && !sig.own_params.contains(&i)
             && !holds_bytes(&sig.ret)
-            && (name.split_once('.').is_some_and(|(m, _)| Some(m) == Ty::Buf.stdlib_module()) || self.is_extern_fn(name))
+            && (name.split_once('.').is_some_and(|(m, _)| Some(m) == Ty::Buf.stdlib_module())
+                || self.is_extern_fn(name)
+                || sig.native_body)
     }
 }
