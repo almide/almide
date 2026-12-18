@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 54 stdlib modules, 1246 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 54 stdlib modules, 1258 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -12,7 +12,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [base64](#base64) | 4 | 0 |
 | [bigint](#bigint) | 24 | 1 |
 | [bool](#bool) | 3 | 0 |
-| [bytes](#bytes) | 73 | 2 |
+| [bytes](#bytes) | 85 | 3 |
 | [compute](#compute) | 7 | 0 |
 | [datetime](#datetime) | 18 | 0 |
 | [deque](#deque) | 60 | 0 |
@@ -156,8 +156,8 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `bytes.to_string_lossy(b: Bytes) -> String` — UTF-8 decode; invalid sequences become U+FFFD.
 - `bytes.append_bool(mut b: Buf, x: Bool) -> Unit` — Appends 1 for true, 0 for false.
 - `bytes.xor(a: Bytes, b: Bytes) -> Bytes` — Bytewise XOR, as long as the shorter input.
-- `bytes.get_bool(b: Bytes, pos: Int) -> Option[Bool]` — The byte at pos != 0; none outside 0..len.
-- `bytes.next_bool(b: Bytes, pos: Int) -> (Option[Bool], Int)` — (get_bool(b, pos), pos + 1); the position stays at pos when nothing is read.
+- `bytes.try_get_bool(b: Bytes, pos: Int) -> Option[Bool]` — The byte at pos != 0; none outside 0..len.
+- `bytes.next_bool(b: Bytes, pos: Int) -> (Option[Bool], Int)` — (try_get_bool(b, pos), pos + 1); the position stays at pos when nothing is read.
 - `bytes.put_bool(mut b: Buf, pos: Int, x: Bool) -> Unit` — Writes 1 for true, 0 for false at pos in place; pos outside 0..len aborts.
 - `bytes.next_bytes(b: Bytes, pos: Int, n: Int) -> (Option[Bytes], Int)` — (the n bytes at pos, pos + n); (none, pos) unless they fit or if n < 0.
 - `bytes.append_bytes(mut b: Buf, src: Bytes) -> Unit` — Appends src's bytes to b in place.
@@ -184,16 +184,28 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `bytes.strip_prefix(b: Bytes, prefix: Bytes) -> Option[Bytes]` — b without prefix, or none when b does not start with it.
 - `bytes.strip_suffix(b: Bytes, suffix: Bytes) -> Option[Bytes]` — b without suffix, or none when b does not end with it.
 - `bytes.count_matches(b: Bytes, needle: Bytes) -> Int` — Non-overlapping occurrences of needle; len + 1 for an empty needle.
-- `bytes.get_int(b: Span, pos: Int, form: IntForm) -> Option[Int]` — The integer in form at pos; none unless it fits.
-- `bytes.get_float(b: Span, pos: Int, form: FloatForm) -> Option[Float]` — The float in form at pos; none unless it fits.
-- `bytes.next_int(b: Span, pos: Int, form: IntForm) -> (Option[Int], Int)` — (get_int(b, pos, form), the position past it); the position stays at pos when nothing is read.
-- `bytes.next_float(b: Span, pos: Int, form: FloatForm) -> (Option[Float], Int)` — (get_float(b, pos, form), the position past it); the position stays at pos when nothing is read.
-- `bytes.get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> Option[List[Int]]` — count integers in form from pos; none unless every one fits.
-- `bytes.get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> Option[List[Float]]` — count floats in form from pos; none unless every one fits.
+- `bytes.get_bool(b: Span, pos: Int) -> Bool` — The byte at pos != 0; pos outside 0..len stops.
+- `bytes.try_get_int(b: Span, pos: Int, form: IntForm) -> Option[Int]` — The integer in form at pos; none unless it fits.
+- `bytes.try_get_float(b: Span, pos: Int, form: FloatForm) -> Option[Float]` — The float in form at pos; none unless it fits.
+- `bytes.next_int(b: Span, pos: Int, form: IntForm) -> (Option[Int], Int)` — (try_get_int(b, pos, form), the position past it); the position stays at pos when nothing is read.
+- `bytes.next_float(b: Span, pos: Int, form: FloatForm) -> (Option[Float], Int)` — (try_get_float(b, pos, form), the position past it); the position stays at pos when nothing is read.
+- `bytes.try_get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> Option[List[Int]]` — count integers in form from pos; none unless every one fits.
+- `bytes.try_get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> Option[List[Float]]` — count floats in form from pos; none unless every one fits.
+- `bytes.get_int(b: Span, pos: Int, form: IntForm) -> Int` — The integer in form at pos; a window outside 0..len stops.
+- `bytes.get_float(b: Span, pos: Int, form: FloatForm) -> Float` — The float in form at pos; a window outside 0..len stops.
+- `bytes.get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> List[Int]` — count integers in form from pos; stops unless every one fits.
+- `bytes.get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> List[Float]` — count floats in form from pos; stops unless every one fits.
 - `bytes.put_int(mut b: Buf, pos: Int, x: Int, form: IntForm) -> Unit` — Writes x in form at pos in place; a window outside 0..len aborts.
 - `bytes.put_float(mut b: Buf, pos: Int, x: Float, form: FloatForm) -> Unit` — Writes x in form at pos in place; a window outside 0..len aborts.
 - `bytes.append_int(mut b: Buf, x: Int, form: IntForm) -> Unit` — Appends x in form.
 - `bytes.append_float(mut b: Buf, x: Float, form: FloatForm) -> Unit` — Appends x in form.
+- `bytes.reader(b: Bytes) -> Reader` — A Reader at the start of b.
+- `bytes.remaining(r: Reader) -> Int` — How many bytes are left to read.
+- `bytes.read_bytes(mut r: Reader, n: Int) -> Option[Bytes]` — The next n bytes, copied, and the position moved past them; none, and the position kept, unless n bytes are left.
+- `bytes.span(b: Span, at: Int, n: Int) -> Span` — The n bytes of b at at, checked once, as a Span read at constant positions; outside 0..len stops.
+- `bytes.need(mut r: Reader, n: Int) -> Span` — The next n bytes of r as a Span, checked once, and r moved past them; fewer than n left stops.
+- `bytes.read_int(mut r: Reader, form: IntForm) -> Option[Int]` — The integer in form at the position, and the position moved past it; none, and the position kept, unless it fits.
+- `bytes.read_float(mut r: Reader, form: FloatForm) -> Option[Float]` — The float in form at the position, and the position moved past it; none, and the position kept, unless it fits.
 
 ## compute
 

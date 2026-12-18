@@ -202,12 +202,12 @@ let add10 = (x) => add(x, 10)   // ✓ name the missing value with a lambda
 ```almide check
 fn incr(mut x: Int) -> Unit = { x = x + 1 }
 
-fn stamp(mut b: Bytes, v: Int) -> Unit = bytes.put_int(b, 0, v, U8)  // a helper that fills its caller's buffer
+fn stamp(mut b: Buf, v: Int) -> Unit = bytes.put_int(b, 0, v, U8)  // a helper that fills its caller's buffer
 
 fn main() -> Unit = {
   var n = 5
   incr(n)          // n is now 6 -- mutated in place, not returned
-  var buf = bytes.zeros(4)   // `var`, not `let`: the writers take `mut b`
+  var buf = bytes.buf(4)   // a `Buf` in a `var`: the writers take `mut b: Buf`
   bytes.append_int(buf, 7, U8)
   stamp(buf, 9)
   println("${n} ${bytes.to_list(buf)}")
@@ -219,7 +219,7 @@ in-place stdlib op works (`list.push`, `list.pop`, `list.clear`, `map.clear`,
 `string.push`, `string.clear`, and the whole `bytes` writer family — `push`, `append_*`,
 `put_*`, `fill`, `clear`, `copy_from`): the receiver is a `mut`
 parameter, so a local buffer is a `var` and a helper that writes its caller's
-buffer declares `mut b: Bytes`. Value semantics otherwise: `let c = a` copies,
+buffer declares `mut b: Buf` (`Bytes` is a value and is never written in place, E136). Value semantics otherwise: `let c = a` copies,
 and a callee cannot reach its caller's binding through a plain parameter.
 `f(x, x)` with two `mut` parameters, or `f(r, r.xs)`, is E125: each is copied
 in and written back, so one write would be lost. Pass a separate `var`.

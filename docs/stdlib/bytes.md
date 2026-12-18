@@ -15,7 +15,8 @@ A function that only reads takes `Span`: it accepts `Bytes`, a `Buf` or a
 `Span` without a copy. The writers take `mut b: Buf`. `bytes.buf(n)` and
 `bytes.new_buf()` make a buffer, `bytes.thaw(x)` copies `Bytes` into one,
 `bytes.freeze(b)` turns a buffer into `Bytes` without a copy, and
-`bytes.to_bytes(b)` copies it. The rules a `Buf` follows are E132–E137 in the
+`bytes.to_bytes(b)` copies it. The rules a `Buf` follows are E132–E137, and a
+span cut from bytes E140, in the
 [diagnostics](../diagnostics/README.md).
 
 For source scanners, convert once with `bytes.from_string(source)` and use
@@ -31,12 +32,25 @@ form, written at the call:
   `I32Le`, `I32Be`, `I64Le`, `I64Be`.
 - `FloatForm`: `F16Le`, `F16Be`, `F32Le`, `F32Be`, `F64Le`, `F64Be`.
 
+There are three ways to read, by what the program knows about the position:
+
+| Function | Shape | Out of range | Checks |
+|---|---|---|---|
+| `bytes.get_int(b, i, form)` / `get_float` / `get_bool` | `Int` / `Float` / `Bool` | stops the program | one per read, no Option |
+| `bytes.try_get_int(b, i, form)` / `try_get_float` / `try_get_bool` | `Int?` / `Float?` / `Bool?` | `none` | one per read |
+| a span: `let s = bytes.span(b, at, 16)`, then `bytes.get_int(s, 4, U32Le)` | `Int` / `Float` / `Bool` | the cut stops the program | one for the cut, none per read |
+
+`get_int` is for bytes the program knows are there; `try_get_int` is for bytes
+from outside. A span is checked once when it is cut, and each read of it names
+a constant position the compiler checks against the span's length (E140): a
+header or a fixed record is read with no check per field.
+
 | Function | Shape | Out of range |
 |---|---|---|
-| `bytes.get_int(b, i, form)` / `get_float` | `Int?` / `Float?` | `none` |
-| `bytes.get_int_array(b, i, count, form)` / `get_float_array` | `List[..]?` | `none` |
+| `bytes.get_int_array(b, i, count, form)` / `get_float_array` | `List[..]` | stops the program |
+| `bytes.try_get_int_array(b, i, count, form)` / `try_get_float_array` | `List[..]?` | `none` |
 | `bytes.next_int(b, i, form)` / `next_float` | `(T?, Int)`: the value and the offset past it | `(none, i)` |
-| `bytes.put_int(b, i, x, form)` / `put_float` | `Unit`, in place | aborts |
+| `bytes.put_int(b, i, x, form)` / `put_float` | `Unit`, in place | stops the program |
 | `bytes.append_int(b, x, form)` / `append_float` | `Unit`, grows | — |
 
 Almide `Int` is i64 and `Float` is f64; smaller widths are sign- or
@@ -54,9 +68,37 @@ fn main() -> Unit = {
   var buf = bytes.buf(4)
   bytes.append_int(buf, 7, U32Le)
   stamp(buf, 9)
-  println("${bytes.get_int(buf, 4, U32Le) ?? 0}")
+  println("${bytes.get_int(buf, 4, U32Le)} ${bytes.try_get_int(buf, 6, U32Le) ?? -1}")
 }
 ```
+
+### Reading through bytes
+
+A `Reader` keeps the position beside the bytes, never in them, so two readers
+of one `Bytes` do not move each other. `bytes.reader(b)` starts one;
+`read_int` / `read_float` answer the next number and move past it, or answer
+`none` and stay; `read_bytes(r, n)` copies the next `n` bytes; `remaining(r)`
+is how many are left. `bytes.need(r, n)` cuts the next `n` bytes as a span and
+moves past them, stopping the program when fewer are left: test
+`bytes.remaining(r) >= n` first for bytes from outside.
+
+```almd check
+fn sum_records(b: Bytes) -> Int = {
+  var r = bytes.reader(b)
+  var total = 0
+  while bytes.remaining(r) >= 4 {
+    let rec = bytes.need(r, 4)
+    total = total + bytes.get_int(rec, 0, U16Le) * bytes.get_int(rec, 2, U8)
+  }
+  total
+}
+
+fn main() -> Unit = println("${sum_records(bytes.from_list([2, 0, 3, 0, 10, 0, 4, 0]))}")
+```
+
+A span lives in its function: it is read where it was cut, at constant
+positions, and not passed on, kept or captured (E140); for a position known
+only while the program runs, read the bytes it was cut from.
 
 The writers — `put_*`, `append_*`, `push`, `pop`, `fill`, `clear`,
 `copy_from`, `copy_within` — change their receiver in place, and the receiver
@@ -114,7 +156,7 @@ or `ffi.write` may fill.
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (73 functions)
+## Signature index (85 functions)
 
 ```
 // Truncates b to length 0 in place.
@@ -263,9 +305,9 @@ bytes.xor(a: Bytes, b: Bytes) -> Bytes
 
 // The byte at pos != 0; none outside 0..len.
 // @since unreleased
-bytes.get_bool(b: Bytes, pos: Int) -> Option[Bool]
+bytes.try_get_bool(b: Bytes, pos: Int) -> Option[Bool]
 
-// (get_bool(b, pos), pos + 1); the position stays at pos when nothing is read.
+// (try_get_bool(b, pos), pos + 1); the position stays at pos when nothing is read.
 // @since unreleased
 bytes.next_bool(b: Bytes, pos: Int) -> (Option[Bool], Int)
 
@@ -375,29 +417,49 @@ bytes.strip_suffix(b: Bytes, suffix: Bytes) -> Option[Bytes]
 // @since unreleased
 bytes.count_matches(b: Bytes, needle: Bytes) -> Int
 
-// The integer in form at pos; none unless it fits.
+// The byte at pos != 0; pos outside 0..len stops.
 // @since unreleased
-bytes.get_int(b: Span, pos: Int, form: IntForm) -> Option[Int]
+bytes.get_bool(b: Span, pos: Int) -> Bool
 
-// The float in form at pos; none unless it fits.
+// The integer in form at pos; none unless it fits. To stop outside the bytes instead, get_int.
 // @since unreleased
-bytes.get_float(b: Span, pos: Int, form: FloatForm) -> Option[Float]
+bytes.try_get_int(b: Span, pos: Int, form: IntForm) -> Option[Int]
 
-// (get_int(b, pos, form), the position past it); the position stays at pos when nothing is read.
+// The float in form at pos; none unless it fits. To stop outside the bytes instead, get_float.
+// @since unreleased
+bytes.try_get_float(b: Span, pos: Int, form: FloatForm) -> Option[Float]
+
+// (try_get_int(b, pos, form), the position past it); the position stays at pos when nothing is read.
 // @since unreleased
 bytes.next_int(b: Span, pos: Int, form: IntForm) -> (Option[Int], Int)
 
-// (get_float(b, pos, form), the position past it); the position stays at pos when nothing is read.
+// (try_get_float(b, pos, form), the position past it); the position stays at pos when nothing is read.
 // @since unreleased
 bytes.next_float(b: Span, pos: Int, form: FloatForm) -> (Option[Float], Int)
 
 // count integers in form from pos; none unless every one fits. Not for U8 or I8 (E139): use bytes.slice.
 // @since unreleased
-bytes.get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> Option[List[Int]]
+bytes.try_get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> Option[List[Int]]
 
 // count floats in form from pos; none unless every one fits.
 // @since unreleased
-bytes.get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> Option[List[Float]]
+bytes.try_get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> Option[List[Float]]
+
+// The integer in form at pos; a window outside 0..len stops. For bytes from outside, try_get_int.
+// @since unreleased
+bytes.get_int(b: Span, pos: Int, form: IntForm) -> Int
+
+// The float in form at pos; a window outside 0..len stops. For bytes from outside, try_get_float.
+// @since unreleased
+bytes.get_float(b: Span, pos: Int, form: FloatForm) -> Float
+
+// count integers in form from pos; stops unless every one fits. Not for U8 or I8 (E139): use bytes.slice.
+// @since unreleased
+bytes.get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> List[Int]
+
+// count floats in form from pos; stops unless every one fits.
+// @since unreleased
+bytes.get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> List[Float]
 
 // Writes x in form at pos in place; a window outside 0..len aborts.
 // @since unreleased
@@ -414,9 +476,39 @@ bytes.append_int(mut b: Buf, x: Int, form: IntForm) -> Unit
 // Appends x in form.
 // @since unreleased
 bytes.append_float(mut b: Buf, x: Float, form: FloatForm) -> Unit
+
+// A Reader at the start of b.
+// @since unreleased
+bytes.reader(b: Bytes) -> Reader
+
+// How many bytes are left to read.
+// @since unreleased
+bytes.remaining(r: Reader) -> Int
+
+// The next n bytes, copied, and the position moved past them; none, and the position kept, unless n bytes are left.
+// @since unreleased
+bytes.read_bytes(mut r: Reader, n: Int) -> Option[Bytes]
+
+// The n bytes of b at at, checked once, as a Span read at constant positions; outside 0..len stops.
+// Written only as `let s = bytes.span(b, at, 16)`, with n a number (E140): each `bytes.get_int(s, 4, U32Le)` is checked against n when it is compiled.
+// @since unreleased
+bytes.span(b: Span, at: Int, n: Int) -> Span
+
+// The next n bytes of r as a Span, checked once, and r moved past them; fewer than n left stops.
+// Written only as `let s = bytes.need(r, 16)`, with n a number (E140). To read bytes from outside, test `bytes.remaining(r) >= n` first.
+// @since unreleased
+bytes.need(mut r: Reader, n: Int) -> Span
+
+// The integer in form at the position, and the position moved past it; none, and the position kept, unless it fits.
+// @since unreleased
+bytes.read_int(mut r: Reader, form: IntForm) -> Option[Int]
+
+// The float in form at the position, and the position moved past it; none, and the position kept, unless it fits.
+// @since unreleased
+bytes.read_float(mut r: Reader, form: FloatForm) -> Option[Float]
 ```
 
-## Type index (2 types)
+## Type index (3 types)
 
 ```
 // How an integer is laid out in bytes: width, sign, and byte order.
@@ -426,6 +518,10 @@ type bytes.IntForm = U8 | I8 | U16Le | U16Be | I16Le | I16Be | U32Le | U32Be | I
 // How a float is laid out in bytes: width and byte order.
 // @since unreleased
 type bytes.FloatForm = F16Le | F16Be | F32Le | F32Be | F64Le | F64Be
+
+// Bytes being read from the front, and the position reached.
+// @since unreleased
+type bytes.Reader = { data: Bytes, pos: Int }
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->
