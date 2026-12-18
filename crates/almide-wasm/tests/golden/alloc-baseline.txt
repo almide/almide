@@ -622,7 +622,7 @@
 66272	spec/wasm_cross/mut_map_param.almd
 135344	spec/wasm_cross/mut_param_alias_cow.almd
 67664	spec/wasm_cross/mut_param_alias_in_place_mutators.almd
-65968	spec/wasm_cross/mut_param_branch_forward.almd
+65984	spec/wasm_cross/mut_param_branch_forward.almd
 68112	spec/wasm_cross/mut_param_call_chain.almd
 67440	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
 66496	spec/wasm_cross/mut_param_cell_tail_capture_write.almd

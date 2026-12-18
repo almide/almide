@@ -72,7 +72,7 @@
 6378	spec/wasm_cross/bytes_param_writeback.almd
 2967	spec/wasm_cross/bytes_push_growth.almd
 2196	spec/wasm_cross/bytes_push_inplace.almd
-15236	spec/wasm_cross/bytes_rawptr.almd
+15269	spec/wasm_cross/bytes_rawptr.almd
 3206	spec/wasm_cross/bytes_repeat_product_wrap_oom.almd
 3409	spec/wasm_cross/bytes_repeat_size_ceiling.almd
 9203	spec/wasm_cross/bytes_room_boundary_matrix.almd
@@ -622,7 +622,7 @@
 9641	spec/wasm_cross/mut_map_param.almd
 16517	spec/wasm_cross/mut_param_alias_cow.almd
 12116	spec/wasm_cross/mut_param_alias_in_place_mutators.almd
-3513	spec/wasm_cross/mut_param_branch_forward.almd
+3697	spec/wasm_cross/mut_param_branch_forward.almd
 5088	spec/wasm_cross/mut_param_call_chain.almd
 10496	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
 5907	spec/wasm_cross/mut_param_cell_tail_capture_write.almd
