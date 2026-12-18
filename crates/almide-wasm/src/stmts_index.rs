@@ -25,7 +25,7 @@ impl Emitter<'_> {
     /// traps when its block is shared: the run checks the checker's claim.
     /// Off, nothing is emitted.
     pub(crate) fn emit_assert_unique(&mut self, block: u32) {
-        if std::env::var_os("ALMIDE_BUF_ASSERT").is_none() {
+        if !almide_base::env::flag("ALMIDE_BUF_ASSERT") {
             return;
         }
         self.emit_is_shared(block);
@@ -33,7 +33,7 @@ impl Emitter<'_> {
     }
 
     pub(crate) fn emit_assert_unique_on_stack(&mut self) {
-        if std::env::var_os("ALMIDE_BUF_ASSERT").is_none() {
+        if !almide_base::env::flag("ALMIDE_BUF_ASSERT") {
             return;
         }
         let scr = self.scr_i32_local;

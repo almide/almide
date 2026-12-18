@@ -134,6 +134,9 @@ fn surface_modules() -> Vec<&'static str> {
 }
 
 #[test]
+// The ceiling is 0 now: clippy reads `len() <= 0` as a test that can only be
+// equal, which is the point while it stays shrink-only.
+#[allow(clippy::absurd_extreme_comparisons)]
 fn every_alias_class_has_one_live_spelling() {
     let allowed: BTreeSet<(&str, &str)> = ALLOWED.iter().map(|(m, f, _)| (*m, *f)).collect();
     let mut violations = Vec::new();
