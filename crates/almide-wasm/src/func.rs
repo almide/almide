@@ -271,6 +271,12 @@ pub(crate) fn lower_fn(
             raw_map_read: false,
             tomb_tail: Default::default(),
             moves: Default::default(),
+            nulled_by_call: Vec::new(),
+            known_empty: std::collections::HashSet::new(),
+            once_bound: std::collections::HashSet::new(),
+            bind_into_null: None,
+            owed_empty: Vec::new(),
+            null_temps: std::collections::HashSet::new(),
             region_repair: region_saved_var.and_then(|v| {
                 let saved = locals.get(&v)?.0;
                 Some((saved, region_depth_entry.expect("allocated with the var")))
@@ -279,6 +285,7 @@ pub(crate) fn lower_fn(
         };
         em.owned_call_marks.register_frame(body, top_lets.iter().map(|t| &t.tl.value));
         em.note_dying_rebinds(body);
+        em.once_bound = crate::writeback_move::once_bound(body);
         record_signature(&em, params, self_index, &param_owned);
         em.work.meter_reads_pending.set(0);
         if let Some(name) = &witness_name

@@ -57,6 +57,24 @@ pub(crate) struct Emitter<'a> {
     pub(crate) raw_map_read: bool,
     pub(crate) tomb_tail: std::collections::HashSet<usize>,
     pub(crate) moves: crate::writeback_move::BlockMoves,
+    /// The locals the call emitted last moved its arguments out of, left
+    /// NULL (`empty_moved_in`).
+    pub(crate) nulled_by_call: Vec<u32>,
+    /// Locals known to hold NULL as the statement being lowered starts: the
+    /// previous statement was a call that moved them in. An assignment to one
+    /// has no old occupant to release.
+    pub(crate) known_empty: std::collections::HashSet<u32>,
+    /// Vars the function binds in exactly one place and never assigns.
+    pub(crate) once_bound: std::collections::HashSet<VarId>,
+    /// The temp the statement being lowered binds without releasing an old
+    /// occupant: bound once, and moved out and emptied by the next statement
+    /// every time, so its slot is NULL whenever the bind runs.
+    pub(crate) bind_into_null: Option<VarId>,
+    /// Temps bound that way whose next statement has not emptied them yet.
+    pub(crate) owed_empty: Vec<VarId>,
+    /// The locals of temps bound that way: NULL at every exit, since the
+    /// statement after the bind empties them before anything can leave.
+    pub(crate) null_temps: std::collections::HashSet<u32>,
     pub(crate) region_repair: Option<(u32, u32)>,
     pub(crate) loop_ctl: Option<(u32, u32)>,
     pub(crate) hoisted_counts: HashMap<VarId, u32>,

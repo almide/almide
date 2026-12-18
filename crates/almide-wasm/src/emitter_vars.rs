@@ -10,6 +10,7 @@ impl Emitter<'_> {
         idx: u32,
         ty: SliceTy,
     ) -> Result<(), EmitError> {
+        self.known_empty.remove(&idx);
         if self.cells.contains(&id) {
             let hv = self.hold_val(ty)?;
             self.f.instructions().local_set(hv);
