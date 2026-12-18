@@ -133,4 +133,12 @@
 # ceiling (9.6) sits far below the old anchor 14.4; the floor is 4.0.
 check 8.0
 wasm 25.7
-jsonround_ir 1030300000
+# jsonround_ir raised 1030300000 -> 1091200000 (2026-12-19, #5531, owner ruling
+# 2026-12-19): Bytes 2.0 grows stdlib/bytes.almd (the Reader, the folded
+# get_int-style functions, try_get_<t>, Buf and Span) and adds the form types,
+# and json reaches bytes, so every build of jsonround lexes, parses and checks
+# 17.5% more source (14,189 -> 16,674 lines); the emitted module is 43,814 vs
+# 44,137 bytes. Same-box A/B on GCE pd-arm, cachegrind: main 210c510b0
+# 1,023,583,924 / 1,023,612,255, this branch 1,071,659,106 / 1,071,784,222
+# (+4.7%). CI's x86 runner read 1,091,243,908; the anchor is that reading.
+jsonround_ir 1091200000
