@@ -1167,7 +1167,18 @@ impl Checker {
             self.diagnostics.push(diag);
         }
         self.check_reimpl_lint(program);
-        std::mem::take(&mut self.diagnostics)
+        let mut diagnostics = std::mem::take(&mut self.diagnostics);
+        if !program.damaged_lines.is_empty() {
+            let root = self.source_file.clone();
+            diagnostics.retain(|d| {
+                let same_file = d.file.is_none() || d.file == root;
+                let inside = d.line.is_some_and(|l| {
+                    program.damaged_lines.iter().any(|&(first, last)| first <= l && l <= last)
+                });
+                !(same_file && inside)
+            });
+        }
+        diagnostics
     }
 
     pub(crate) fn check_reimpl_lint(&mut self, program: &ast::Program) {

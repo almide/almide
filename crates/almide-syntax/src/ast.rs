@@ -756,6 +756,8 @@ pub struct Program {
     /// keep the old reading.
     #[serde(skip)]
     pub regrouped: Vec<Span>,
+    #[serde(skip)]
+    pub damaged_lines: Vec<(usize, usize)>,
 }
 
 impl Program {
@@ -766,7 +768,7 @@ impl Program {
     pub fn clone_retaining(&self, keep: impl Fn(&Decl) -> bool) -> Program {
         let Program {
             dialect, module, imports, decls, comment_map, doc_map, blank_lines_map, failed_fn_names,
-            parse_recovered, expr_comments, regrouped,
+            parse_recovered, expr_comments, regrouped, damaged_lines,
         } = self;
         Program {
             dialect: *dialect,
@@ -780,6 +782,7 @@ impl Program {
             parse_recovered: *parse_recovered,
             expr_comments: expr_comments.clone(),
             regrouped: regrouped.clone(),
+            damaged_lines: damaged_lines.clone(),
         }
     }
 }
