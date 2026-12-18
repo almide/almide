@@ -1,4 +1,3 @@
-/// The integer forms: (constructor, the suffix of the function for it).
 pub(crate) const INT_FORMS: [(&str, &str); 12] = [
     ("U8", "u8"), ("I8", "i8"),
     ("U16Le", "u16_le"), ("U16Be", "u16_be"), ("I16Le", "i16_le"), ("I16Be", "i16_be"),
@@ -6,14 +5,11 @@ pub(crate) const INT_FORMS: [(&str, &str); 12] = [
     ("I64Le", "i64_le"), ("I64Be", "i64_be"),
 ];
 
-/// The float forms: (constructor, the suffix of the function for it).
 pub(crate) const FLOAT_FORMS: [(&str, &str); 6] = [
     ("F16Le", "f16_le"), ("F16Be", "f16_be"), ("F32Le", "f32_le"), ("F32Be", "f32_be"),
     ("F64Le", "f64_le"), ("F64Be", "f64_be"),
 ];
 
-/// A function that takes a form: its verb, whether it takes a float form,
-/// and whether it reads an array.
 pub(crate) fn form_fn(name: &str) -> Option<(&'static str, bool, bool)> {
     Some(match name {
         "get_int" => ("get", false, false),
@@ -36,8 +32,6 @@ pub(crate) fn form_fn(name: &str) -> Option<(&'static str, bool, bool)> {
     })
 }
 
-/// The suffix of a form written as `ctor` (or `bytes.ctor`), when it is a
-/// form of the kind `float` says. An array read has no one-byte form.
 pub(crate) fn form_suffix(ctor: &str, float: bool, array: bool) -> Option<&'static str> {
     let ctor = ctor.rsplit('.').next().unwrap_or(ctor);
     let forms: &[(&str, &str)] = if float { &FLOAT_FORMS } else { &INT_FORMS };
@@ -48,16 +42,12 @@ pub(crate) fn form_suffix(ctor: &str, float: bool, array: bool) -> Option<&'stat
     Some(suffix)
 }
 
-/// The function a call with a constant form becomes: `get_int` with `U32Le`
-/// is `get_u32_le`.
 pub(crate) fn specialized(name: &str, ctor: &str) -> Option<String> {
     let (verb, float, array) = form_fn(name)?;
     let suffix = form_suffix(ctor, float, array)?;
     Some(if array { format!("{verb}_{suffix}_array") } else { format!("{verb}_{suffix}") })
 }
 
-/// A function named for its width (`get_u32_le`, `put_f64_be_array`): the
-/// function that replaces it and the form to pass.
 pub(crate) fn folded(name: &str) -> Option<(String, &'static str)> {
     let (verb, rest) = name.split_once('_')?;
     if !matches!(verb, "get" | "next" | "put" | "append") {
@@ -78,9 +68,6 @@ pub(crate) fn folded(name: &str) -> Option<(String, &'static str)> {
     Some((if array { format!("{verb}_{kind}_array") } else { format!("{verb}_{kind}") }, ctor))
 }
 
-/// The list-shaped functions `bytes` no longer has, and whether each answered
-/// `Bytes`: `bytes.f(b, ..)` is `list.f(bytes.to_list(b), ..)`, wrapped in
-/// `bytes.from_list(..)` when it did.
 pub(crate) const LIST_SHAPED: [(&str, bool); 33] = [
     ("all", false), ("any", false), ("count", false), ("dedup", true), ("drop_while", true),
     ("enumerate", false), ("filter", true), ("filter_map", false), ("find", false),
@@ -92,9 +79,6 @@ pub(crate) const LIST_SHAPED: [(&str, bool); 33] = [
     ("zip_with", false),
 ];
 
-/// `bytes.max_by` and `bytes.max_with` kept the last of equal largest bytes,
-/// where `list.max_by` and `list.max_with` keep the first: their rewrite
-/// reads the list from the back.
 pub(crate) fn reads_from_back(name: &str) -> bool {
     matches!(name, "max_by" | "max_with")
 }

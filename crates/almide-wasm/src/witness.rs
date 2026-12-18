@@ -226,11 +226,6 @@ impl WitnessRecorder {
         self.log(Ev::DecOld(local));
     }
 
-    /// Bind of a certainly-fresh rhs (heap literal, block copy): a new
-    /// object, one ownership. The Bind route released the local's previous
-    /// occupant first (dec-old): a real release only when that block was
-    /// bound earlier in the same iteration (#2757, witness_paths.rs).
-    /// The bind that follows stores into a slot known to hold NULL.
     pub(crate) fn next_bind_into_null(&mut self, on: bool) {
         self.bind_into_null = on;
     }
