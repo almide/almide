@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   sweep:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -28,7 +29,6 @@ jobs:
             python3 probe/sweep.py bin/almide
           fi
   mac:
-    if: false
     runs-on: macos-15
     timeout-minutes: 90
     steps:
