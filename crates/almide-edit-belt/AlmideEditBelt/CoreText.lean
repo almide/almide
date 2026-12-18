@@ -27,7 +27,7 @@ def bracketed (xs : List String) : String := if xs.isEmpty then "" else s!"[{com
 
 def Ty.open : Ty → Bool
   | .tv _ => true
-  | .opt t | .res t | .list t => t.open
+  | .opt t | .res t | .list t | .set t => t.open
   | .pair a b | .data _ a b | .fn a b | .dict a b => a.open || b.open
   | .fn2 a b c => a.open || b.open || c.open
   | _ => false
@@ -45,6 +45,7 @@ def Ty.text (N : Names) : Ty → String
   | .fn a b => s!"({a.text N}) -> {b.text N}"
   | .fn2 a b c => s!"({a.text N}, {b.text N}) -> {c.text N}"
   | .dict k v => s!"Map[{k.text N}, {v.text N}]"
+  | .set k => s!"Set[{k.text N}]"
   | .tv i => varName i
 
 def intText (n : Int) : String := if n < 0 then s!"({n})" else s!"{n}"
@@ -100,10 +101,12 @@ def Op.text : Op → String
   | .add => "+" | .sub => "-" | .mul => "*" | .div => "/"
   | .cat => "+" | .eq => "==" | .ne => "!=" | .lt => "<"
   | .look => "map.get" | .has => "map.contains" | .drop => "map.remove" | .put => "map.set"
+  | .member => "set.contains" | .insert => "set.insert" | .remove => "set.remove" | .union => "set.union"
 
 def Un.text : Un → String
   | .build => "map.from_list" | .keys => "map.keys" | .vals => "map.values"
   | .entries => "map.to_list" | .size => "map.len"
+  | .mkSet => "set.from_list" | .members => "set.to_list" | .count => "set.len"
 
 def Expr.simple : Expr → Bool
   | .var _ | .int _ | .bool _ | .str _ => true
@@ -137,6 +140,10 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
   | .op .look a b => s!"map.get({a.text N Γ none}, {b.text N Γ none})"
   | .op .has a b => s!"map.contains({a.text N Γ none}, {b.text N Γ none})"
   | .op .drop a b => s!"map.remove({a.text N Γ none}, {b.text N Γ none})"
+  | .op .member a b => s!"{Op.member.text}({a.text N Γ none}, {b.text N Γ none})"
+  | .op .insert a b => s!"{Op.insert.text}({a.text N Γ none}, {b.text N Γ none})"
+  | .op .remove a b => s!"{Op.remove.text}({a.text N Γ none}, {b.text N Γ none})"
+  | .op .union a b => s!"{Op.union.text}({a.text N Γ none}, {b.text N Γ none})"
   | .op o a b => s!"({a.text N Γ none} {o.text} {b.text N Γ none})"
   | .un .build e =>
     match pairsOf e, e with
@@ -147,6 +154,11 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
         | _ => (none, none)
       s!"[{commas (ps.map fun (k, v) => s!"{k.text N Γ wk}: {v.text N Γ wv}")}]"
     | none, _ => s!"map.from_list({e.text N Γ none})"
+  | .un .mkSet e =>
+    let w := match want with
+      | some (.set k) => some (.list k)
+      | _ => none
+    s!"set.from_list({e.text N Γ w})"
   | .un o e => s!"{o.text}({e.text N Γ none})"
   | .and a b => s!"({a.text N Γ none} and {b.text N Γ none})"
   | .or a b => s!"({a.text N Γ none} or {b.text N Γ none})"
@@ -283,6 +295,8 @@ partial def showText (N : Names) (t : Ty) (k : Nat) (e : String) : String :=
   | .dict a b =>
     let one := s!"{showText N a (k + 1) s!"v{k}.0"} + \": \" + {showText N b (k + 1) s!"v{k}.1"}"
     s!"(\"<\" + list.join(list.map(map.to_list({e}), (v{k}: ({a.text N}, {b.text N})) => {one}), \", \") + \">\")"
+  | .set a =>
+    s!"(\"#\{\" + list.join(list.map(set.to_list({e}), (v{k}: {a.text N}) => {showText N a (k + 1) s!"v{k}"}), \", \") + \"}\")"
   | .tv i => s!"s{i}({e})"
 
 def showData (N : Names) (k : Nat) (d : Decl) : String :=
@@ -328,6 +342,11 @@ partial def Val.text (N : Names) (v : Val) : String :=
       | .cons (.pair k v) w => (k, v) :: entries w
       | _ => []
     s!"<{commas ((entries d).map fun (k, v) => s!"{k.text N}: {v.text N}")}>"
+  | .set d =>
+    let rec members : Val → List Val
+      | .cons v w => v :: members w
+      | _ => []
+    "#{" ++ commas ((members d).map (·.text N)) ++ "}"
   | .loc _ => "loc"
   | .clo _ _ => "fn"
 

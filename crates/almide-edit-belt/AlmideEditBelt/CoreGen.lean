@@ -30,6 +30,7 @@ partial def Ty.formed (ds : List Decl) (S : Scope) : Ty → Bool
   | .pair a b | .fn a b => a.formed ds S && b.formed ds S
   | .fn2 a b c => a.formed ds S && b.formed ds S && c.formed ds S
   | .dict k v => k.keyOk ds S && k.formed ds S && v.formed ds S
+  | .set k => k.keyOk ds S && k.formed ds S
   | .data k a b =>
     a.formed ds S && b.formed ds S && ((ds[k]?.map (·.cases)).getD []).all (·.all fun t => match t with
       | .data j _ _ | .list (.data j _ _) | .opt (.data j _ _) => j = k || (t.sub (args a b)).formed ds S
@@ -67,6 +68,9 @@ partial def genTy (E : Env) (n : Nat) : G Ty := do
   | 8 | 9 =>
     let k ← genTy E (n - 1)
     return .dict (if k.keyOk ds E.scope then k else .int) (← genTy E (n - 1))
+  | 10 =>
+    let k ← genTy E (n - 1)
+    return .set (if k.keyOk ds E.scope then k else .int)
   | _ => genTy E 0
 
 partial def genAnyTy (E : Env) (n : Nat) : G Ty := do
@@ -149,6 +153,9 @@ partial def genLeaf (W : World) (Γ : Ctx) (t : Ty) : G Expr := do
   | .dict a b =>
     let items ← (List.range (← below 4)).mapM fun _ => do return .pair (← genLeaf W Γ a) (← genLeaf W Γ b)
     return .un .build (items.foldr .cons (.nil (.pair a b)))
+  | .set a =>
+    let items ← (List.range (← below 4)).mapM fun _ => genLeaf W Γ a
+    return .un .mkSet (items.foldr .cons (.nil a))
   | .tv _ => if vars = [] then return .unit else return .var (← pick vars)
 
 def packedPat : List Pat → Pat
@@ -373,6 +380,7 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
           let bad ← pick [.fn .int .int, .dict .int .int, .pair .int (.dict .int .int), dataOf ds E.scope 0 (.dict .int .int) .int]
           let bad := if bad.keyOk ds E.scope then .dict .int .int else bad
           return .un .size (.un .build (.cons (.pair (← genLeaf W Γ bad) (.int 1)) (.nil (.pair bad .int))))
+        if (← below 2) = 0 then return .un .count (← sub Γ (.set (← pick [.int, .str, .bool])))
         return .un .size (← sub Γ (.dict (← pick [.int, .str, .bool]) (← genAnyTy E 1)))
       return .op (← pick [.add, .sub, .mul, .add, .sub, .div]) (← sub Γ .int) (← sub Γ .int)
     | .str => return .op .cat (← sub Γ .str) (← sub Γ .str)
@@ -381,6 +389,7 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
       | 5 =>
         let k ← genTy E 1
         let k := if k.keyOk ds E.scope then k else .str
+        if (← below 2) = 0 then return .op .member (← sub Γ (.set k)) (← sub Γ k)
         return .op .has (← sub Γ (.dict k (← genTy E 0))) (← sub Γ k)
       | 0 => return .and (← sub Γ .bool) (← sub Γ .bool)
       | 1 => return .or (← sub Γ .bool) (← sub Γ .bool)
@@ -423,6 +432,7 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
         | .pair a b => if a.keyOk ds E.scope then return .un .entries (← sub Γ (.dict a b)) else return .un .vals (← sub Γ (.dict .int s))
         | _ => return .un .vals (← sub Γ (.dict (← pick [.int, .str]) s))
       | 7 =>
+        if s.keyOk ds E.scope ∧ (← below 2) = 0 then return .un .members (← sub Γ (.set s))
         if s.keyOk ds E.scope then return .un .keys (← sub Γ (.dict s (← genTy E 0)))
         else return .un .vals (← sub Γ (.dict .int s))
       | 0 | 1 =>
@@ -448,6 +458,16 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
       | _ =>
         let items ← (List.range (← below 4)).mapM fun _ => do return .pair (← sub Γ a) (← sub Γ b)
         return .un .build (items.foldr .cons (.nil (.pair a b)))
+    | .set a =>
+      if !a.keyOk ds E.scope then return ← genLeaf W Γ t
+      match ← below 6 with
+      | 0 | 1 => return .op .insert (← sub Γ t) (← sub Γ a)
+      | 2 => return .op .remove (← sub Γ t) (← sub Γ a)
+      | 3 => return .op .union (← sub Γ t) (← sub Γ t)
+      | 4 => return .un .mkSet (← sub Γ (.list a))
+      | _ =>
+        let items ← (List.range (← below 4)).mapM fun _ => sub Γ a
+        return .un .mkSet (items.foldr .cons (.nil a))
     | .data k a b =>
       match W.recordTys k a b with
       | some ts =>
