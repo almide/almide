@@ -339,7 +339,7 @@
 {
 "mod": "bytes",
 "name": "get_bool",
-"sig": "fn bytes.get_bool(b: Bytes, pos: Int) -> Bool?",
+"sig": "fn bytes.get_bool(b: Span, pos: Int) -> Bool",
 "kind": "改名"
 },
 {
@@ -585,13 +585,13 @@
 {
 "mod": "bytes",
 "name": "get_int",
-"sig": "fn bytes.get_int(b: Span, pos: Int, form: IntForm) -> Option[Int]",
+"sig": "fn bytes.get_int(b: Span, pos: Int, form: IntForm) -> Int",
 "kind": "追加"
 },
 {
 "mod": "bytes",
 "name": "get_float",
-"sig": "fn bytes.get_float(b: Span, pos: Int, form: FloatForm) -> Option[Float]",
+"sig": "fn bytes.get_float(b: Span, pos: Int, form: FloatForm) -> Float",
 "kind": "追加"
 },
 {
@@ -609,13 +609,13 @@
 {
 "mod": "bytes",
 "name": "get_int_array",
-"sig": "fn bytes.get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> Option[List[Int]]",
+"sig": "fn bytes.get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> List[Int]",
 "kind": "追加"
 },
 {
 "mod": "bytes",
 "name": "get_float_array",
-"sig": "fn bytes.get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> Option[List[Float]]",
+"sig": "fn bytes.get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> List[Float]",
 "kind": "追加"
 },
 {
