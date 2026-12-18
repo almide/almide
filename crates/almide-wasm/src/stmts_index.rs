@@ -41,12 +41,16 @@ impl Emitter<'_> {
         self.emit_assert_unique(scr);
     }
 
-    pub(crate) fn emit_local_cow(&mut self, target: VarId, cow: u32, hb: u32) {
+    /// Takes the block of `target` for a write into `hb`. False when no
+    /// copy-on-write call was made (a Buf, which nothing else holds): the
+    /// variable keeps its block, and there is no rebind to record.
+    pub(crate) fn emit_local_cow(&mut self, target: VarId, cow: u32, hb: u32) -> bool {
         let idx = self.locals[&target].0;
         let flag = self.cow_flag_of(target);
         if cow == F_COW && self.is_unique(target) {
             self.emit_assert_unique(idx);
             self.f.instructions().local_get(idx).local_set(hb);
+            return false;
         } else if self.cow_prejudged.contains(&target) {
             self.f.instructions().local_get(idx).local_set(hb);
             self.witness_judged_earlier(idx);
@@ -70,6 +74,17 @@ impl Emitter<'_> {
             self.f.instructions().local_get(idx).call(cow);
             crate::witness::bounds::judge(self.f);
             self.f.instructions().local_set(hb).local_get(hb).local_set(idx);
+        }
+        true
+    }
+
+    /// The witness side of [`Self::emit_local_cow`]: a rebind when the block
+    /// was taken by a call, a read of the variable when it was written as it is.
+    pub(crate) fn witness_local_cow(&mut self, target: VarId, rebound: bool) {
+        if rebound {
+            self.witness_mut_rebind(target, false);
+        } else {
+            self.witness_mut_read(target, false);
         }
     }
 
@@ -178,8 +193,8 @@ impl Emitter<'_> {
                     self.emit_read_mut_var_cow(target, idx, declared, false)?;
                     self.f.instructions().local_set(hb);
                 } else if is_local {
-                    self.emit_local_cow(*target, cow, hb);
-                    self.witness_mut_rebind(*target, false);
+                    let rebound = self.emit_local_cow(*target, cow, hb);
+                    self.witness_local_cow(*target, rebound);
                 } else {
                     get_target(self.f, self.locals, self.globals);
                     crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
@@ -237,8 +252,12 @@ impl Emitter<'_> {
         self.emit_error_frame_abort();
         self.witness_abort_site();
         self.f.instructions().end();
+        let mut rebound = true;
+        let global_in_place = slot.is_some() && self.is_unique(*target);
         match slot {
-            None => self.emit_local_cow(*target, F_COW, hb),
+            None => {
+                rebound = self.emit_local_cow(*target, F_COW, hb);
+            }
             Some(g) if self.is_unique(*target) => {
                 self.f.instructions().global_get(g).local_set(hb);
                 self.emit_assert_unique(hb);
@@ -253,7 +272,13 @@ impl Emitter<'_> {
                 self.f.instructions().global_get(g).local_set(hb);
             }
         }
-        self.witness_mut_rebind(*target, slot.is_some());
+        if global_in_place {
+            self.witness_global_in_place(*target);
+        } else if slot.is_some() {
+            self.witness_mut_rebind(*target, true);
+        } else {
+            self.witness_local_cow(*target, rebound);
+        }
         let mut i = self.f.instructions();
         i.local_get(hb).local_get(hi).i32_wrap_i64().i32_add().local_get(hv);
         i.i64_store8(crate::bytes::byte_k(0));

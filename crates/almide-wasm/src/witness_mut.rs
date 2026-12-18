@@ -19,6 +19,27 @@ impl Emitter<'_> {
         }
     }
 
+    /// A module-level Buf written as it is (#5509): no copy-on-write call
+    /// takes its block, so the holder is recorded as judged, with no release
+    /// of the block it keeps.
+    pub(crate) fn witness_global_in_place(&mut self, id: almide_ir::VarId) {
+        if self.witness.is_none() {
+            return;
+        }
+        let local = self.witness_holder(id, true);
+        let Some(w) = self.witness.as_mut() else { return };
+        w.note_arg(var_key(id));
+        match local {
+            Some(l) => {
+                w.judged(l);
+                if !w.assign(l, true, None) {
+                    w.poison();
+                }
+            }
+            None => w.poison(),
+        }
+    }
+
     pub(crate) fn witness_judged_earlier(&mut self, local: u32) {
         if let Some(w) = self.witness.as_mut() {
             w.judged(local);

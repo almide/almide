@@ -11,6 +11,9 @@ mod paths;
 
 pub struct WitnessRecorder {
     next_obj: u32,
+    /// The next bind stores into a slot that holds NULL and releases nothing
+    /// there (#5509): it logs no release of the old occupant.
+    bind_into_null: bool,
     /// Every local some hook bound, with the loop depth it was bound at
     /// (#2757: a rebind from a deeper loop is a loop-carried assign).
     bound: HashMap<u32, u32>,
@@ -66,6 +69,7 @@ impl WitnessRecorder {
     pub fn new() -> Self {
         Self {
             next_obj: 0,
+            bind_into_null: false,
             bound: HashMap::new(),
             log: Vec::new(),
             branches: Branches::default(),
@@ -226,8 +230,19 @@ impl WitnessRecorder {
     /// object, one ownership. The Bind route released the local's previous
     /// occupant first (dec-old): a real release only when that block was
     /// bound earlier in the same iteration (#2757, witness_paths.rs).
+    /// The bind that follows stores into a slot known to hold NULL.
+    pub fn next_bind_into_null(&mut self, on: bool) {
+        self.bind_into_null = on;
+    }
+
+    fn dec_old_unless_null(&mut self, local: u32) {
+        if !std::mem::take(&mut self.bind_into_null) {
+            self.log(Ev::DecOld(local));
+        }
+    }
+
     pub fn bind_fresh(&mut self, local: u32) {
-        self.log(Ev::DecOld(local));
+        self.dec_old_unless_null(local);
         let o = self.new_obj();
         self.ops(o, "i");
         self.log(Ev::Bind { local, obj: o, owner: true });
@@ -259,7 +274,7 @@ impl WitnessRecorder {
         if !self.bound.contains_key(&src) {
             return false;
         }
-        self.log(Ev::DecOld(local));
+        self.dec_old_unless_null(local);
         self.log(Ev::Alias { local, src, owner: true });
         let d = self.loop_depth;
         self.bound.insert(local, d);
@@ -280,7 +295,7 @@ impl WitnessRecorder {
         if !self.held_ops(src_local, "a") {
             return false;
         }
-        self.log(Ev::DecOld(local));
+        self.dec_old_unless_null(local);
         self.log(Ev::Alias { local, src: src_local, owner: true });
         let d = self.loop_depth;
         self.bound.insert(local, d);
@@ -515,7 +530,7 @@ impl WitnessRecorder {
     /// A Bind of a view: the Bind route's `rc_inc_top` is the share, and
     /// the local is its owner from here on (its release is the local's).
     pub fn bind_view(&mut self, local: u32) {
-        self.log(Ev::DecOld(local));
+        self.dec_old_unless_null(local);
         let o = self.view_obj();
         self.ops(o, "a");
         self.log(Ev::Bind { local, obj: o, owner: true });

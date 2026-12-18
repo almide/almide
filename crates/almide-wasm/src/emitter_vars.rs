@@ -61,7 +61,7 @@ impl Emitter<'_> {
                 // As a store through an index into a module-level Buf: the
                 // variable is recorded as holding its block afresh, so the
                 // module arm that writes it is audited.
-                self.witness_mut_rebind(*id, true);
+                self.witness_global_in_place(*id);
             } else {
                 self.settle_tomb_read(id, ty);
                 self.witness_mut_read(*id, false);
