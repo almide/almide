@@ -398,7 +398,7 @@ impl Emitter<'_> {
                 // The conversions that copy (#5509) copy inside the bytes
                 // module, so the copy is listed here, at the call that asks
                 // for it, not in the module's body.
-                if module.as_str() == "bytes" && matches!(func.as_str(), "thaw" | "copy" | "to_bytes") {
+                if module.as_str() == "bytes" && copies_block(func.as_str()) {
                     crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::BlockCopy);
                 }
                 self.lower_linked_call(module.as_str(), func.as_str(), args, tail)
@@ -412,6 +412,12 @@ impl Emitter<'_> {
     pub(crate) fn mark_owned_call(&mut self, target: &CallTarget) {
         self.owned_call_marks.mark_target(target);
     }
+}
+
+/// The bytes conversions (#5509) that hand back a new block: the copy the
+/// explain-copies report lists at the call.
+fn copies_block(func: &str) -> bool {
+    matches!(func, "thaw" | "copy" | "to_bytes")
 }
 
 static NOVEL_CALLBACK_ARM: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
