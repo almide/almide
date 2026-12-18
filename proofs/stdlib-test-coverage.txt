@@ -18,3 +18,4 @@
 # Empty since the merge of sec-post-rc1b (#4379), which serves uuid.v7 (#4307),
 # UDP and name resolution (#4306) and the process.start family (#4308) on the
 # embedded leg: every public fn is tested on both legs.
+bytes.append_float :: both :: no test calls it on this leg yet

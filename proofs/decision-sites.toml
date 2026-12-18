@@ -761,7 +761,9 @@ items = [
   "crates/almide-frontend/src/check/pure_attr.rs::Checker::impure_callee",
   "crates/almide-frontend/src/check/pure_attr.rs::Checker::report_impure_argument",
 ]
-keys = ["crates/almide-frontend/src/check/pure_attr.rs::Checker::report_impure_argument::S1::E092"]
+keys = [
+  "crates/almide-frontend/src/check/pure_attr.rs::Checker::report_impure_argument::S1::E092",
+]
 decides = "a @pure fn is refused when anything it reaches (BFS over checker-resolved calls and fn values, cross-module) is an output/abort builtin, a stdlib fn with a category, or an @extern"
 from = "mixed:reach+name"
 unknown = "refuse"
@@ -4815,3 +4817,17 @@ control_patch = "proofs/decision-controls/store.e124-kept-read-overwrite.patch"
 control_test = "tests/kv_store_rules_test.rs::novel_an_overwrite_of_a_key_whose_read_was_kept_is_refused"
 control_seen = "5ada4b4879 2026-12-02 adr0020-1: base green, patched red (scripts/run-decision-controls.sh); probe observed refusing on all 14 columns inside and outside the project"
 stamp = "5ada4b4879 2026-12-02"
+
+[[site]]
+id = "unclassified.s1.e420"
+items = [
+  "crates/almide-frontend/src/check/bytes_surface.rs::Checker::check_bytes_surface",
+]
+keys = [
+  "crates/almide-frontend/src/check/bytes_surface.rs::Checker::check_bytes_surface::S1::E420",
+]
+decides = "a call to a bytes function Bytes 2.0 folded or removed is said once, as E138 with its rewrite: the E001 / E002 / E005 / E034 / E420 the same line also raises (a missing name, a type the old function had) are dropped"
+from = "code:diagnostic-code"
+unknown = "keep"
+status = "UNCLASSIFIED"
+reasons = ["detector: found by the first run, not yet read"]

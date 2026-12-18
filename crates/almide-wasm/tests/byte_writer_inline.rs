@@ -33,8 +33,8 @@ impl Cell {
     /// The read of the same cell: `bytes.try_get_int(b, p, U32Le)`.
     fn read(&self) -> String {
         match self.call.split_once(' ') {
-            Some((f, form)) => format!("bytes.{}(b, p, {form})", f.replacen("put_", "get_", 1)),
-            None => format!("bytes.{}(b, p)", self.call.replacen("put_", "get_", 1)),
+            Some((f, form)) => format!("bytes.{}(b, p, {form})", f.replacen("put_", "try_get_", 1)),
+            None => format!("bytes.{}(b, p)", self.call.replacen("put_", "try_get_", 1)),
         }
     }
 }

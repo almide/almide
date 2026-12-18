@@ -1537,10 +1537,10 @@ local fn fits(b: Bytes, pos: Int, w: Int) -> Bool = pos >= 0 and pos <= bytes.le
 local fn array_fits(b: Bytes, pos: Int, count: Int, w: Int) -> Bool = count >= 0 and pos >= 0 and pos <= bytes.len(b) and count <= (bytes.len(b) - pos) / w
 
 /// The byte at pos as 0..255; none outside 0..len. The same value as get.
-mod fn get_u8(b: Bytes, pos: Int) -> Int? = bytes.get(b, pos)
+mod fn try_get_u8(b: Bytes, pos: Int) -> Int? = bytes.get(b, pos)
 
-/// (get_u8(b, pos), pos + 1); the position stays at pos when nothing is read.
-mod fn next_u8(b: Bytes, pos: Int) -> (Int?, Int) = match get_u8(b, pos) {
+/// (try_get_u8(b, pos), pos + 1); the position stays at pos when nothing is read.
+mod fn next_u8(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_u8(b, pos) {
   some(v) => (some(v), pos + 1),
   none => (none, pos),
 }
@@ -1548,16 +1548,16 @@ mod fn next_u8(b: Bytes, pos: Int) -> (Int?, Int) = match get_u8(b, pos) {
 /// Writes x's low 8 bits at pos in place; pos outside 0..len aborts.
 mod fn put_u8(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 1) then bytes.__set_u8(b, pos, x)
-  else put_out_of_range("put_u8", b, pos, 1)
+  else put_out_of_range("put_int(.., U8)", b, pos, 1)
 
 /// The byte at pos as a signed -128..127; none outside 0..len.
-mod fn get_i8(b: Bytes, pos: Int) -> Int? = match bytes.get(b, pos) {
+mod fn try_get_i8(b: Bytes, pos: Int) -> Int? = match bytes.get(b, pos) {
   some(v) => some(if v >= 128 then v - 256 else v),
   none => none,
 }
 
-/// (get_i8(b, pos), pos + 1); the position stays at pos when nothing is read.
-mod fn next_i8(b: Bytes, pos: Int) -> (Int?, Int) = match get_i8(b, pos) {
+/// (try_get_i8(b, pos), pos + 1); the position stays at pos when nothing is read.
+mod fn next_i8(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_i8(b, pos) {
   some(v) => (some(v), pos + 1),
   none => (none, pos),
 }
@@ -1565,17 +1565,17 @@ mod fn next_i8(b: Bytes, pos: Int) -> (Int?, Int) = match get_i8(b, pos) {
 /// Writes x's low 8 bits at pos in place; pos outside 0..len aborts.
 mod fn put_i8(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 1) then bytes.__set_u8(b, pos, x)
-  else put_out_of_range("put_i8", b, pos, 1)
+  else put_out_of_range("put_int(.., I8)", b, pos, 1)
 
 /// Appends x's low 8 bits in place; -1 becomes 255.
 mod fn append_i8(mut b: Buf, x: Int) -> Unit = bytes.push(b, x)
 
 /// The byte at pos != 0; none outside 0..len.
-fn get_bool(b: Bytes, pos: Int) -> Bool? = if fits(b, pos, 1) then some(bytes.__read_bool(b, pos))
+fn try_get_bool(b: Bytes, pos: Int) -> Bool? = if fits(b, pos, 1) then some(bytes.__read_bool(b, pos))
 else none
 
-/// (get_bool(b, pos), pos + 1); the position stays at pos when nothing is read.
-fn next_bool(b: Bytes, pos: Int) -> (Bool?, Int) = match get_bool(b, pos) {
+/// (try_get_bool(b, pos), pos + 1); the position stays at pos when nothing is read.
+fn next_bool(b: Bytes, pos: Int) -> (Bool?, Int) = match try_get_bool(b, pos) {
   some(v) => (some(v), pos + 1),
   none => (none, pos),
 }
@@ -1586,312 +1586,312 @@ fn put_bool(mut b: Buf, pos: Int, x: Bool) -> Unit =
   else put_out_of_range("put_bool", b, pos, 1)
 
 /// The u16 LE at pos; none unless 2 bytes fit.
-mod fn get_u16_le(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_u16_le(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 2) then some(bytes.__read_u16_le(b, pos))
   else none
 
-/// (get_u16_le(b, pos), pos + 2); the position stays at pos when nothing is read.
-mod fn next_u16_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_u16_le(b, pos) {
+/// (try_get_u16_le(b, pos), pos + 2); the position stays at pos when nothing is read.
+mod fn next_u16_le(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_u16_le(b, pos) {
   some(v) => (some(v), pos + 2),
   none => (none, pos),
 }
 
 /// count u16 LE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_u16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_u16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_u16_le_array(b, pos, count))
   else none
 
 /// Writes x as u16 LE at pos in place; a window outside 0..len aborts.
 mod fn put_u16_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_le(b, pos, x)
-  else put_out_of_range("put_u16_le", b, pos, 2)
+  else put_out_of_range("put_int(.., U16Le)", b, pos, 2)
 
 /// The u16 BE at pos; none unless 2 bytes fit.
-mod fn get_u16_be(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_u16_be(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 2) then some(bytes.__read_u16_be(b, pos))
   else none
 
-/// (get_u16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
-mod fn next_u16_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_u16_be(b, pos) {
+/// (try_get_u16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
+mod fn next_u16_be(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_u16_be(b, pos) {
   some(v) => (some(v), pos + 2),
   none => (none, pos),
 }
 
 /// count u16 BE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_u16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_u16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_u16_be_array(b, pos, count))
   else none
 
 /// Writes x as u16 BE at pos in place; a window outside 0..len aborts.
 mod fn put_u16_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_be(b, pos, x)
-  else put_out_of_range("put_u16_be", b, pos, 2)
+  else put_out_of_range("put_int(.., U16Be)", b, pos, 2)
 
 /// The i16 LE at pos; none unless 2 bytes fit.
-mod fn get_i16_le(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_i16_le(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 2) then some(bytes.__read_i16_le(b, pos))
   else none
 
-/// (get_i16_le(b, pos), pos + 2); the position stays at pos when nothing is read.
-mod fn next_i16_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_i16_le(b, pos) {
+/// (try_get_i16_le(b, pos), pos + 2); the position stays at pos when nothing is read.
+mod fn next_i16_le(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_i16_le(b, pos) {
   some(v) => (some(v), pos + 2),
   none => (none, pos),
 }
 
 /// count i16 LE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_i16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_i16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_i16_le_array(b, pos, count))
   else none
 
 /// Writes x as i16 LE at pos in place; a window outside 0..len aborts.
 mod fn put_i16_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_i16_le(b, pos, x)
-  else put_out_of_range("put_i16_le", b, pos, 2)
+  else put_out_of_range("put_int(.., I16Le)", b, pos, 2)
 
 /// The i16 BE at pos; none unless 2 bytes fit.
-mod fn get_i16_be(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_i16_be(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 2) then some(bytes.__read_i16_be(b, pos))
   else none
 
-/// (get_i16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
-mod fn next_i16_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_i16_be(b, pos) {
+/// (try_get_i16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
+mod fn next_i16_be(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_i16_be(b, pos) {
   some(v) => (some(v), pos + 2),
   none => (none, pos),
 }
 
 /// count i16 BE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_i16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_i16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_i16_be_array(b, pos, count))
   else none
 
 /// Writes x as i16 BE at pos in place; a window outside 0..len aborts.
 mod fn put_i16_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 2) then bytes.__set_i16_be(b, pos, x)
-  else put_out_of_range("put_i16_be", b, pos, 2)
+  else put_out_of_range("put_int(.., I16Be)", b, pos, 2)
 
 /// The u32 LE at pos; none unless 4 bytes fit.
-mod fn get_u32_le(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_u32_le(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 4) then some(bytes.__read_u32_le(b, pos))
   else none
 
-/// (get_u32_le(b, pos), pos + 4); the position stays at pos when nothing is read.
-mod fn next_u32_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_u32_le(b, pos) {
+/// (try_get_u32_le(b, pos), pos + 4); the position stays at pos when nothing is read.
+mod fn next_u32_le(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_u32_le(b, pos) {
   some(v) => (some(v), pos + 4),
   none => (none, pos),
 }
 
 /// count u32 LE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_u32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_u32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_u32_le_array(b, pos, count))
   else none
 
 /// Writes x as u32 LE at pos in place; a window outside 0..len aborts.
 mod fn put_u32_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_u32_le(b, pos, x)
-  else put_out_of_range("put_u32_le", b, pos, 4)
+  else put_out_of_range("put_int(.., U32Le)", b, pos, 4)
 
 /// The u32 BE at pos; none unless 4 bytes fit.
-mod fn get_u32_be(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_u32_be(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 4) then some(bytes.__read_u32_be(b, pos))
   else none
 
-/// (get_u32_be(b, pos), pos + 4); the position stays at pos when nothing is read.
-mod fn next_u32_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_u32_be(b, pos) {
+/// (try_get_u32_be(b, pos), pos + 4); the position stays at pos when nothing is read.
+mod fn next_u32_be(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_u32_be(b, pos) {
   some(v) => (some(v), pos + 4),
   none => (none, pos),
 }
 
 /// count u32 BE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_u32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_u32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_u32_be_array(b, pos, count))
   else none
 
 /// Writes x as u32 BE at pos in place; a window outside 0..len aborts.
 mod fn put_u32_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_u32_be(b, pos, x)
-  else put_out_of_range("put_u32_be", b, pos, 4)
+  else put_out_of_range("put_int(.., U32Be)", b, pos, 4)
 
 /// The i32 LE at pos; none unless 4 bytes fit.
-mod fn get_i32_le(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_i32_le(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 4) then some(bytes.__read_i32_le(b, pos))
   else none
 
-/// (get_i32_le(b, pos), pos + 4); the position stays at pos when nothing is read.
-mod fn next_i32_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_i32_le(b, pos) {
+/// (try_get_i32_le(b, pos), pos + 4); the position stays at pos when nothing is read.
+mod fn next_i32_le(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_i32_le(b, pos) {
   some(v) => (some(v), pos + 4),
   none => (none, pos),
 }
 
 /// count i32 LE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_i32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_i32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_i32_le_array(b, pos, count))
   else none
 
 /// Writes x as i32 LE at pos in place; a window outside 0..len aborts.
 mod fn put_i32_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_i32_le(b, pos, x)
-  else put_out_of_range("put_i32_le", b, pos, 4)
+  else put_out_of_range("put_int(.., I32Le)", b, pos, 4)
 
 /// The i32 BE at pos; none unless 4 bytes fit.
-mod fn get_i32_be(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_i32_be(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 4) then some(bytes.__read_i32_be(b, pos))
   else none
 
-/// (get_i32_be(b, pos), pos + 4); the position stays at pos when nothing is read.
-mod fn next_i32_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_i32_be(b, pos) {
+/// (try_get_i32_be(b, pos), pos + 4); the position stays at pos when nothing is read.
+mod fn next_i32_be(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_i32_be(b, pos) {
   some(v) => (some(v), pos + 4),
   none => (none, pos),
 }
 
 /// count i32 BE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_i32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_i32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_i32_be_array(b, pos, count))
   else none
 
 /// Writes x as i32 BE at pos in place; a window outside 0..len aborts.
 mod fn put_i32_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 4) then bytes.__set_i32_be(b, pos, x)
-  else put_out_of_range("put_i32_be", b, pos, 4)
+  else put_out_of_range("put_int(.., I32Be)", b, pos, 4)
 
 /// The i64 LE at pos; none unless 8 bytes fit.
-mod fn get_i64_le(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_i64_le(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 8) then some(bytes.__read_i64_le(b, pos))
   else none
 
-/// (get_i64_le(b, pos), pos + 8); the position stays at pos when nothing is read.
-mod fn next_i64_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_i64_le(b, pos) {
+/// (try_get_i64_le(b, pos), pos + 8); the position stays at pos when nothing is read.
+mod fn next_i64_le(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_i64_le(b, pos) {
   some(v) => (some(v), pos + 8),
   none => (none, pos),
 }
 
 /// count i64 LE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_i64_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_i64_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 8) then some(bytes.__read_i64_le_array(b, pos, count))
   else none
 
 /// Writes x as i64 LE at pos in place; a window outside 0..len aborts.
 mod fn put_i64_le(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 8) then bytes.__set_i64_le(b, pos, x)
-  else put_out_of_range("put_i64_le", b, pos, 8)
+  else put_out_of_range("put_int(.., I64Le)", b, pos, 8)
 
 /// The i64 BE at pos; none unless 8 bytes fit.
-mod fn get_i64_be(b: Bytes, pos: Int) -> Int? =
+mod fn try_get_i64_be(b: Bytes, pos: Int) -> Int? =
   if fits(b, pos, 8) then some(bytes.__read_i64_be(b, pos))
   else none
 
-/// (get_i64_be(b, pos), pos + 8); the position stays at pos when nothing is read.
-mod fn next_i64_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_i64_be(b, pos) {
+/// (try_get_i64_be(b, pos), pos + 8); the position stays at pos when nothing is read.
+mod fn next_i64_be(b: Bytes, pos: Int) -> (Int?, Int) = match try_get_i64_be(b, pos) {
   some(v) => (some(v), pos + 8),
   none => (none, pos),
 }
 
 /// count i64 BE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_i64_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
+mod fn try_get_i64_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 8) then some(bytes.__read_i64_be_array(b, pos, count))
   else none
 
 /// Writes x as i64 BE at pos in place; a window outside 0..len aborts.
 mod fn put_i64_be(mut b: Buf, pos: Int, x: Int) -> Unit =
   if fits(b, pos, 8) then bytes.__set_i64_be(b, pos, x)
-  else put_out_of_range("put_i64_be", b, pos, 8)
+  else put_out_of_range("put_int(.., I64Be)", b, pos, 8)
 
 /// The f32 LE at pos; none unless 4 bytes fit.
-mod fn get_f32_le(b: Bytes, pos: Int) -> Float? =
+mod fn try_get_f32_le(b: Bytes, pos: Int) -> Float? =
   if fits(b, pos, 4) then some(bytes.__read_f32_le(b, pos))
   else none
 
-/// (get_f32_le(b, pos), pos + 4); the position stays at pos when nothing is read.
-mod fn next_f32_le(b: Bytes, pos: Int) -> (Float?, Int) = match get_f32_le(b, pos) {
+/// (try_get_f32_le(b, pos), pos + 4); the position stays at pos when nothing is read.
+mod fn next_f32_le(b: Bytes, pos: Int) -> (Float?, Int) = match try_get_f32_le(b, pos) {
   some(v) => (some(v), pos + 4),
   none => (none, pos),
 }
 
 /// count f32 LE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_f32_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
+mod fn try_get_f32_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_f32_le_array(b, pos, count))
   else none
 
 /// Writes x as f32 LE at pos in place; a window outside 0..len aborts.
 mod fn put_f32_le(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 4) then bytes.__set_f32_le(b, pos, x)
-  else put_out_of_range("put_f32_le", b, pos, 4)
+  else put_out_of_range("put_float(.., F32Le)", b, pos, 4)
 
 /// The f32 BE at pos; none unless 4 bytes fit.
-mod fn get_f32_be(b: Bytes, pos: Int) -> Float? =
+mod fn try_get_f32_be(b: Bytes, pos: Int) -> Float? =
   if fits(b, pos, 4) then some(bytes.__read_f32_be(b, pos))
   else none
 
-/// (get_f32_be(b, pos), pos + 4); the position stays at pos when nothing is read.
-mod fn next_f32_be(b: Bytes, pos: Int) -> (Float?, Int) = match get_f32_be(b, pos) {
+/// (try_get_f32_be(b, pos), pos + 4); the position stays at pos when nothing is read.
+mod fn next_f32_be(b: Bytes, pos: Int) -> (Float?, Int) = match try_get_f32_be(b, pos) {
   some(v) => (some(v), pos + 4),
   none => (none, pos),
 }
 
 /// count f32 BE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_f32_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
+mod fn try_get_f32_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_f32_be_array(b, pos, count))
   else none
 
 /// Writes x as f32 BE at pos in place; a window outside 0..len aborts.
 mod fn put_f32_be(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 4) then bytes.__set_f32_be(b, pos, x)
-  else put_out_of_range("put_f32_be", b, pos, 4)
+  else put_out_of_range("put_float(.., F32Be)", b, pos, 4)
 
 /// The f64 LE at pos; none unless 8 bytes fit.
-mod fn get_f64_le(b: Bytes, pos: Int) -> Float? =
+mod fn try_get_f64_le(b: Bytes, pos: Int) -> Float? =
   if fits(b, pos, 8) then some(bytes.__read_f64_le(b, pos))
   else none
 
-/// (get_f64_le(b, pos), pos + 8); the position stays at pos when nothing is read.
-mod fn next_f64_le(b: Bytes, pos: Int) -> (Float?, Int) = match get_f64_le(b, pos) {
+/// (try_get_f64_le(b, pos), pos + 8); the position stays at pos when nothing is read.
+mod fn next_f64_le(b: Bytes, pos: Int) -> (Float?, Int) = match try_get_f64_le(b, pos) {
   some(v) => (some(v), pos + 8),
   none => (none, pos),
 }
 
 /// count f64 LE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_f64_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
+mod fn try_get_f64_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 8) then some(bytes.__read_f64_le_array(b, pos, count))
   else none
 
 /// Writes x as f64 LE at pos in place; a window outside 0..len aborts.
 mod fn put_f64_le(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 8) then bytes.__set_f64_le(b, pos, x)
-  else put_out_of_range("put_f64_le", b, pos, 8)
+  else put_out_of_range("put_float(.., F64Le)", b, pos, 8)
 
 /// The f64 BE at pos; none unless 8 bytes fit.
-mod fn get_f64_be(b: Bytes, pos: Int) -> Float? =
+mod fn try_get_f64_be(b: Bytes, pos: Int) -> Float? =
   if fits(b, pos, 8) then some(bytes.__read_f64_be(b, pos))
   else none
 
-/// (get_f64_be(b, pos), pos + 8); the position stays at pos when nothing is read.
-mod fn next_f64_be(b: Bytes, pos: Int) -> (Float?, Int) = match get_f64_be(b, pos) {
+/// (try_get_f64_be(b, pos), pos + 8); the position stays at pos when nothing is read.
+mod fn next_f64_be(b: Bytes, pos: Int) -> (Float?, Int) = match try_get_f64_be(b, pos) {
   some(v) => (some(v), pos + 8),
   none => (none, pos),
 }
 
 /// count f64 BE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_f64_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
+mod fn try_get_f64_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 8) then some(bytes.__read_f64_be_array(b, pos, count))
   else none
 
 /// Writes x as f64 BE at pos in place; a window outside 0..len aborts.
 mod fn put_f64_be(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 8) then bytes.__set_f64_be(b, pos, x)
-  else put_out_of_range("put_f64_be", b, pos, 8)
+  else put_out_of_range("put_float(.., F64Be)", b, pos, 8)
 
 
 
@@ -1930,47 +1930,47 @@ local fn f16_be_at(b: Bytes, pos: Int) -> Float = bytes.__read_f16_le(
 )
 
 /// The f16 LE at pos as a Float; none unless 2 bytes fit.
-mod fn get_f16_le(b: Bytes, pos: Int) -> Float? =
+mod fn try_get_f16_le(b: Bytes, pos: Int) -> Float? =
   if fits(b, pos, 2) then some(bytes.__read_f16_le(b, pos))
   else none
 
-/// (get_f16_le(b, pos), pos + 2); the position stays at pos when nothing is read.
-mod fn next_f16_le(b: Bytes, pos: Int) -> (Float?, Int) = match get_f16_le(b, pos) {
+/// (try_get_f16_le(b, pos), pos + 2); the position stays at pos when nothing is read.
+mod fn next_f16_le(b: Bytes, pos: Int) -> (Float?, Int) = match try_get_f16_le(b, pos) {
   some(v) => (some(v), pos + 2),
   none => (none, pos),
 }
 
 /// count f16 LE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_f16_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
+mod fn try_get_f16_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_f16_le_array(b, pos, count))
   else none
 
 /// The f16 BE at pos as a Float; none unless 2 bytes fit.
-mod fn get_f16_be(b: Bytes, pos: Int) -> Float? = if fits(b, pos, 2) then some(f16_be_at(b, pos))
+mod fn try_get_f16_be(b: Bytes, pos: Int) -> Float? = if fits(b, pos, 2) then some(f16_be_at(b, pos))
 else none
 
-/// (get_f16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
-mod fn next_f16_be(b: Bytes, pos: Int) -> (Float?, Int) = match get_f16_be(b, pos) {
+/// (try_get_f16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
+mod fn next_f16_be(b: Bytes, pos: Int) -> (Float?, Int) = match try_get_f16_be(b, pos) {
   some(v) => (some(v), pos + 2),
   none => (none, pos),
 }
 
 /// count f16 BE from pos; none unless all fit or if count < 0.
 @sized_by(b)
-mod fn get_f16_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
+mod fn try_get_f16_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 2) then some(list.range(0, count) |> list.map((i) => f16_be_at(b, pos + 2 * i)))
   else none
 
 /// Writes x rounded to f16 LE at pos in place; a window outside 0..len aborts.
 mod fn put_f16_le(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_le(b, pos, __f16_bits(x))
-  else put_out_of_range("put_f16_le", b, pos, 2)
+  else put_out_of_range("put_float(.., F16Le)", b, pos, 2)
 
 /// Writes x rounded to f16 BE at pos in place; a window outside 0..len aborts.
 mod fn put_f16_be(mut b: Buf, pos: Int, x: Float) -> Unit =
   if fits(b, pos, 2) then bytes.__set_u16_be(b, pos, __f16_bits(x))
-  else put_out_of_range("put_f16_be", b, pos, 2)
+  else put_out_of_range("put_float(.., F16Be)", b, pos, 2)
 
 /// Appends x rounded to f16 (nearest even; overflow is inf), LE.
 mod fn append_f16_le(mut b: Buf, x: Float) -> Unit = bytes.append_u16_le(b, __f16_bits(x))
@@ -2206,6 +2206,209 @@ fn __bytes_to_bytes(b: Bytes) -> Bytes = b
 
 
 
+local fn read_out_of_range(name: String, b: Bytes, pos: Int, w: Int) -> Never = panic("bytes.${name}: ${w}-byte read at ${pos} is out of range for length ${bytes.len(b)}")
+
+/// The u8 at pos; a window outside 0..len stops.
+mod fn get_u8(b: Bytes, pos: Int) -> Int =
+  match try_get_u8(b, pos) {
+  some(v) => v,
+  none => read_out_of_range("get_int(.., U8)", b, pos, 1),
+}
+
+/// The i8 at pos; a window outside 0..len stops.
+mod fn get_i8(b: Bytes, pos: Int) -> Int =
+  match try_get_i8(b, pos) {
+  some(v) => v,
+  none => read_out_of_range("get_int(.., I8)", b, pos, 1),
+}
+
+/// The u16 LE at pos; a window outside 0..len stops.
+mod fn get_u16_le(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 2) then bytes.__read_u16_le(b, pos)
+  else read_out_of_range("get_int(.., U16Le)", b, pos, 2)
+
+/// count u16 LE from pos; stops unless every one fits.
+mod fn get_u16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u16_le_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., U16Le)", b, pos, 2 * count),
+}
+
+/// The u16 BE at pos; a window outside 0..len stops.
+mod fn get_u16_be(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 2) then bytes.__read_u16_be(b, pos)
+  else read_out_of_range("get_int(.., U16Be)", b, pos, 2)
+
+/// count u16 BE from pos; stops unless every one fits.
+mod fn get_u16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u16_be_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., U16Be)", b, pos, 2 * count),
+}
+
+/// The i16 LE at pos; a window outside 0..len stops.
+mod fn get_i16_le(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 2) then bytes.__read_i16_le(b, pos)
+  else read_out_of_range("get_int(.., I16Le)", b, pos, 2)
+
+/// count i16 LE from pos; stops unless every one fits.
+mod fn get_i16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i16_le_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., I16Le)", b, pos, 2 * count),
+}
+
+/// The i16 BE at pos; a window outside 0..len stops.
+mod fn get_i16_be(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 2) then bytes.__read_i16_be(b, pos)
+  else read_out_of_range("get_int(.., I16Be)", b, pos, 2)
+
+/// count i16 BE from pos; stops unless every one fits.
+mod fn get_i16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i16_be_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., I16Be)", b, pos, 2 * count),
+}
+
+/// The u32 LE at pos; a window outside 0..len stops.
+mod fn get_u32_le(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 4) then bytes.__read_u32_le(b, pos)
+  else read_out_of_range("get_int(.., U32Le)", b, pos, 4)
+
+/// count u32 LE from pos; stops unless every one fits.
+mod fn get_u32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u32_le_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., U32Le)", b, pos, 4 * count),
+}
+
+/// The u32 BE at pos; a window outside 0..len stops.
+mod fn get_u32_be(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 4) then bytes.__read_u32_be(b, pos)
+  else read_out_of_range("get_int(.., U32Be)", b, pos, 4)
+
+/// count u32 BE from pos; stops unless every one fits.
+mod fn get_u32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u32_be_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., U32Be)", b, pos, 4 * count),
+}
+
+/// The i32 LE at pos; a window outside 0..len stops.
+mod fn get_i32_le(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 4) then bytes.__read_i32_le(b, pos)
+  else read_out_of_range("get_int(.., I32Le)", b, pos, 4)
+
+/// count i32 LE from pos; stops unless every one fits.
+mod fn get_i32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i32_le_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., I32Le)", b, pos, 4 * count),
+}
+
+/// The i32 BE at pos; a window outside 0..len stops.
+mod fn get_i32_be(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 4) then bytes.__read_i32_be(b, pos)
+  else read_out_of_range("get_int(.., I32Be)", b, pos, 4)
+
+/// count i32 BE from pos; stops unless every one fits.
+mod fn get_i32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i32_be_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., I32Be)", b, pos, 4 * count),
+}
+
+/// The i64 LE at pos; a window outside 0..len stops.
+mod fn get_i64_le(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 8) then bytes.__read_i64_le(b, pos)
+  else read_out_of_range("get_int(.., I64Le)", b, pos, 8)
+
+/// count i64 LE from pos; stops unless every one fits.
+mod fn get_i64_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i64_le_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., I64Le)", b, pos, 8 * count),
+}
+
+/// The i64 BE at pos; a window outside 0..len stops.
+mod fn get_i64_be(b: Bytes, pos: Int) -> Int =
+  if fits(b, pos, 8) then bytes.__read_i64_be(b, pos)
+  else read_out_of_range("get_int(.., I64Be)", b, pos, 8)
+
+/// count i64 BE from pos; stops unless every one fits.
+mod fn get_i64_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i64_be_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_int_array(.., I64Be)", b, pos, 8 * count),
+}
+
+/// The f16 LE at pos; a window outside 0..len stops.
+mod fn get_f16_le(b: Bytes, pos: Int) -> Float =
+  if fits(b, pos, 2) then bytes.__read_f16_le(b, pos)
+  else read_out_of_range("get_float(.., F16Le)", b, pos, 2)
+
+/// count f16 LE from pos; stops unless every one fits.
+mod fn get_f16_le_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f16_le_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_float_array(.., F16Le)", b, pos, 2 * count),
+}
+
+/// The f16 BE at pos; a window outside 0..len stops.
+mod fn get_f16_be(b: Bytes, pos: Int) -> Float =
+  if fits(b, pos, 2) then f16_be_at(b, pos)
+  else read_out_of_range("get_float(.., F16Be)", b, pos, 2)
+
+/// count f16 BE from pos; stops unless every one fits.
+mod fn get_f16_be_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f16_be_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_float_array(.., F16Be)", b, pos, 2 * count),
+}
+
+/// The f32 LE at pos; a window outside 0..len stops.
+mod fn get_f32_le(b: Bytes, pos: Int) -> Float =
+  if fits(b, pos, 4) then bytes.__read_f32_le(b, pos)
+  else read_out_of_range("get_float(.., F32Le)", b, pos, 4)
+
+/// count f32 LE from pos; stops unless every one fits.
+mod fn get_f32_le_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f32_le_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_float_array(.., F32Le)", b, pos, 4 * count),
+}
+
+/// The f32 BE at pos; a window outside 0..len stops.
+mod fn get_f32_be(b: Bytes, pos: Int) -> Float =
+  if fits(b, pos, 4) then bytes.__read_f32_be(b, pos)
+  else read_out_of_range("get_float(.., F32Be)", b, pos, 4)
+
+/// count f32 BE from pos; stops unless every one fits.
+mod fn get_f32_be_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f32_be_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_float_array(.., F32Be)", b, pos, 4 * count),
+}
+
+/// The f64 LE at pos; a window outside 0..len stops.
+mod fn get_f64_le(b: Bytes, pos: Int) -> Float =
+  if fits(b, pos, 8) then bytes.__read_f64_le(b, pos)
+  else read_out_of_range("get_float(.., F64Le)", b, pos, 8)
+
+/// count f64 LE from pos; stops unless every one fits.
+mod fn get_f64_le_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f64_le_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_float_array(.., F64Le)", b, pos, 8 * count),
+}
+
+/// The f64 BE at pos; a window outside 0..len stops.
+mod fn get_f64_be(b: Bytes, pos: Int) -> Float =
+  if fits(b, pos, 8) then bytes.__read_f64_be(b, pos)
+  else read_out_of_range("get_float(.., F64Be)", b, pos, 8)
+
+/// count f64 BE from pos; stops unless every one fits.
+mod fn get_f64_be_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f64_be_array(b, pos, count) {
+  some(v) => v,
+  none => read_out_of_range("get_float_array(.., F64Be)", b, pos, 8 * count),
+}
+
+/// The byte at pos != 0; pos outside 0..len stops.
+fn get_bool(b: Span, pos: Int) -> Bool =
+  if fits(b, pos, 1) then bytes.__read_bool(b, pos)
+  else read_out_of_range("get_bool", b, pos, 1)
+
+
+
+
+
+
+
 
 /// How an integer is laid out in bytes: width, sign, and byte order.
 type IntForm = | U8 | I8 | U16Le | U16Be | I16Le | I16Be | U32Le | U32Be | I32Le | I32Be | I64Le | I64Be
@@ -2213,33 +2416,33 @@ type IntForm = | U8 | I8 | U16Le | U16Be | I16Le | I16Be | U32Le | U32Be | I32Le
 /// How a float is laid out in bytes: width and byte order.
 type FloatForm = | F16Le | F16Be | F32Le | F32Be | F64Le | F64Be
 
-/// The integer in form at pos; none unless it fits.
-fn get_int(b: Span, pos: Int, form: IntForm) -> Int? = match form {
-  U8 => get_u8(b, pos),
-  I8 => get_i8(b, pos),
-  U16Le => get_u16_le(b, pos),
-  U16Be => get_u16_be(b, pos),
-  I16Le => get_i16_le(b, pos),
-  I16Be => get_i16_be(b, pos),
-  U32Le => get_u32_le(b, pos),
-  U32Be => get_u32_be(b, pos),
-  I32Le => get_i32_le(b, pos),
-  I32Be => get_i32_be(b, pos),
-  I64Le => get_i64_le(b, pos),
-  I64Be => get_i64_be(b, pos),
+/// The integer in form at pos; none unless it fits. To stop outside the bytes instead, get_int.
+fn try_get_int(b: Span, pos: Int, form: IntForm) -> Int? = match form {
+  U8 => try_get_u8(b, pos),
+  I8 => try_get_i8(b, pos),
+  U16Le => try_get_u16_le(b, pos),
+  U16Be => try_get_u16_be(b, pos),
+  I16Le => try_get_i16_le(b, pos),
+  I16Be => try_get_i16_be(b, pos),
+  U32Le => try_get_u32_le(b, pos),
+  U32Be => try_get_u32_be(b, pos),
+  I32Le => try_get_i32_le(b, pos),
+  I32Be => try_get_i32_be(b, pos),
+  I64Le => try_get_i64_le(b, pos),
+  I64Be => try_get_i64_be(b, pos),
 }
 
-/// The float in form at pos; none unless it fits.
-fn get_float(b: Span, pos: Int, form: FloatForm) -> Float? = match form {
-  F16Le => get_f16_le(b, pos),
-  F16Be => get_f16_be(b, pos),
-  F32Le => get_f32_le(b, pos),
-  F32Be => get_f32_be(b, pos),
-  F64Le => get_f64_le(b, pos),
-  F64Be => get_f64_be(b, pos),
+/// The float in form at pos; none unless it fits. To stop outside the bytes instead, get_float.
+fn try_get_float(b: Span, pos: Int, form: FloatForm) -> Float? = match form {
+  F16Le => try_get_f16_le(b, pos),
+  F16Be => try_get_f16_be(b, pos),
+  F32Le => try_get_f32_le(b, pos),
+  F32Be => try_get_f32_be(b, pos),
+  F64Le => try_get_f64_le(b, pos),
+  F64Be => try_get_f64_be(b, pos),
 }
 
-/// (get_int(b, pos, form), the position past it); the position stays at pos when nothing is read.
+/// (try_get_int(b, pos, form), the position past it); the position stays at pos when nothing is read.
 fn next_int(b: Span, pos: Int, form: IntForm) -> (Int?, Int) = match form {
   U8 => next_u8(b, pos),
   I8 => next_i8(b, pos),
@@ -2255,7 +2458,7 @@ fn next_int(b: Span, pos: Int, form: IntForm) -> (Int?, Int) = match form {
   I64Be => next_i64_be(b, pos),
 }
 
-/// (get_float(b, pos, form), the position past it); the position stays at pos when nothing is read.
+/// (try_get_float(b, pos, form), the position past it); the position stays at pos when nothing is read.
 fn next_float(b: Span, pos: Int, form: FloatForm) -> (Float?, Int) = match form {
   F16Le => next_f16_le(b, pos),
   F16Be => next_f16_be(b, pos),
@@ -2266,7 +2469,58 @@ fn next_float(b: Span, pos: Int, form: FloatForm) -> (Float?, Int) = match form 
 }
 
 /// count integers in form from pos; none unless every one fits. Not for U8 or I8 (E139): use bytes.slice.
-fn get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> List[Int]? = match form {
+fn try_get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> List[Int]? = match form {
+  U16Le => try_get_u16_le_array(b, pos, count),
+  U16Be => try_get_u16_be_array(b, pos, count),
+  I16Le => try_get_i16_le_array(b, pos, count),
+  I16Be => try_get_i16_be_array(b, pos, count),
+  U32Le => try_get_u32_le_array(b, pos, count),
+  U32Be => try_get_u32_be_array(b, pos, count),
+  I32Le => try_get_i32_le_array(b, pos, count),
+  I32Be => try_get_i32_be_array(b, pos, count),
+  I64Le => try_get_i64_le_array(b, pos, count),
+  I64Be => try_get_i64_be_array(b, pos, count),
+  _ => none,
+}
+
+/// count floats in form from pos; none unless every one fits.
+fn try_get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> List[Float]? = match form {
+  F16Le => try_get_f16_le_array(b, pos, count),
+  F16Be => try_get_f16_be_array(b, pos, count),
+  F32Le => try_get_f32_le_array(b, pos, count),
+  F32Be => try_get_f32_be_array(b, pos, count),
+  F64Le => try_get_f64_le_array(b, pos, count),
+  F64Be => try_get_f64_be_array(b, pos, count),
+}
+
+/// The integer in form at pos; a window outside 0..len stops. For bytes from outside, try_get_int.
+fn get_int(b: Span, pos: Int, form: IntForm) -> Int = match form {
+  U8 => get_u8(b, pos),
+  I8 => get_i8(b, pos),
+  U16Le => get_u16_le(b, pos),
+  U16Be => get_u16_be(b, pos),
+  I16Le => get_i16_le(b, pos),
+  I16Be => get_i16_be(b, pos),
+  U32Le => get_u32_le(b, pos),
+  U32Be => get_u32_be(b, pos),
+  I32Le => get_i32_le(b, pos),
+  I32Be => get_i32_be(b, pos),
+  I64Le => get_i64_le(b, pos),
+  I64Be => get_i64_be(b, pos),
+}
+
+/// The float in form at pos; a window outside 0..len stops. For bytes from outside, try_get_float.
+fn get_float(b: Span, pos: Int, form: FloatForm) -> Float = match form {
+  F16Le => get_f16_le(b, pos),
+  F16Be => get_f16_be(b, pos),
+  F32Le => get_f32_le(b, pos),
+  F32Be => get_f32_be(b, pos),
+  F64Le => get_f64_le(b, pos),
+  F64Be => get_f64_be(b, pos),
+}
+
+/// count integers in form from pos; stops unless every one fits. Not for U8 or I8 (E139): use bytes.slice.
+fn get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> List[Int] = match form {
   U16Le => get_u16_le_array(b, pos, count),
   U16Be => get_u16_be_array(b, pos, count),
   I16Le => get_i16_le_array(b, pos, count),
@@ -2277,11 +2531,11 @@ fn get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> List[Int]? = m
   I32Be => get_i32_be_array(b, pos, count),
   I64Le => get_i64_le_array(b, pos, count),
   I64Be => get_i64_be_array(b, pos, count),
-  _ => none,
+  _ => panic("bytes.get_int_array: U8 and I8 have no array read; use bytes.slice"),
 }
 
-/// count floats in form from pos; none unless every one fits.
-fn get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> List[Float]? = match form {
+/// count floats in form from pos; stops unless every one fits.
+fn get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> List[Float] = match form {
   F16Le => get_f16_le_array(b, pos, count),
   F16Be => get_f16_be_array(b, pos, count),
   F32Le => get_f32_le_array(b, pos, count),
@@ -2340,6 +2594,227 @@ fn append_float(mut b: Buf, x: Float, form: FloatForm) -> Unit = match form {
   F32Be => append_f32_be(b, x),
   F64Le => append_f64_le(b, x),
   F64Be => append_f64_be(b, x),
+}
+
+
+
+
+
+
+
+
+/// Bytes being read from the front, and the position reached.
+type Reader = { data: Bytes, pos: Int }
+
+/// A Reader at the start of b.
+fn reader(b: Bytes) -> Reader = Reader { data: b, pos: 0 }
+
+/// How many bytes are left to read.
+fn remaining(r: Reader) -> Int = bytes.len(r.data) - r.pos
+
+/// The next n bytes, copied, and the position moved past them; none, and the position kept, unless n bytes are left.
+fn read_bytes(mut r: Reader, n: Int) -> Bytes? =
+  if n >= 0 and r.pos <= bytes.len(r.data) - n then {
+    let at = r.pos
+    r.pos = at + n
+    some(bytes.slice(r.data, at, at + n))
+  } else none
+
+
+mod fn __cut(b: Bytes, at: Int, n: Int) -> Int =
+  if n >= 0 and fits(b, at, n) then at
+  else panic("bytes.span: ${n} bytes at ${at} are out of range for length ${bytes.len(b)}")
+
+
+mod fn __take_need(mut r: Reader, n: Int) -> Int =
+  if n >= 0 and r.pos <= bytes.len(r.data) - n then {
+    let at = r.pos
+    r.pos = at + n
+    at
+  } else panic("bytes.need: ${n} bytes wanted, ${bytes.len(r.data) - r.pos} left")
+
+/// The n bytes of b at at, checked once, as a Span read at constant positions; outside 0..len stops.
+/// Written only as `let s = bytes.span(b, at, 16)`, with n a number (E140): each `bytes.get_int(s, 4, U32Le)` is checked against n when it is compiled.
+fn span(b: Span, at: Int, n: Int) -> Span = {
+  let _ = __cut(b, at, n)
+  b
+}
+
+/// The next n bytes of r as a Span, checked once, and r moved past them; fewer than n left stops.
+/// Written only as `let s = bytes.need(r, 16)`, with n a number (E140). To read bytes from outside, test `bytes.remaining(r) >= n` first.
+fn need(mut r: Reader, n: Int) -> Span = {
+  let _ = __take_need(r, n)
+  r.data
+}
+
+mod fn read_next_u8(mut r: Reader) -> Int? = match try_get_u8(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 1
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_i8(mut r: Reader) -> Int? = match try_get_i8(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 1
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_u16_le(mut r: Reader) -> Int? = match try_get_u16_le(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 2
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_u16_be(mut r: Reader) -> Int? = match try_get_u16_be(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 2
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_i16_le(mut r: Reader) -> Int? = match try_get_i16_le(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 2
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_i16_be(mut r: Reader) -> Int? = match try_get_i16_be(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 2
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_u32_le(mut r: Reader) -> Int? = match try_get_u32_le(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 4
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_u32_be(mut r: Reader) -> Int? = match try_get_u32_be(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 4
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_i32_le(mut r: Reader) -> Int? = match try_get_i32_le(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 4
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_i32_be(mut r: Reader) -> Int? = match try_get_i32_be(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 4
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_i64_le(mut r: Reader) -> Int? = match try_get_i64_le(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 8
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_i64_be(mut r: Reader) -> Int? = match try_get_i64_be(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 8
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_f16_le(mut r: Reader) -> Float? = match try_get_f16_le(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 2
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_f16_be(mut r: Reader) -> Float? = match try_get_f16_be(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 2
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_f32_le(mut r: Reader) -> Float? = match try_get_f32_le(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 4
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_f32_be(mut r: Reader) -> Float? = match try_get_f32_be(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 4
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_f64_le(mut r: Reader) -> Float? = match try_get_f64_le(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 8
+    some(v)
+  },
+  none => none,
+}
+
+mod fn read_next_f64_be(mut r: Reader) -> Float? = match try_get_f64_be(r.data, r.pos) {
+  some(v) => {
+    r.pos = r.pos + 8
+    some(v)
+  },
+  none => none,
+}
+
+/// The integer in form at the position, and the position moved past it; none, and the position kept, unless it fits.
+fn read_int(mut r: Reader, form: IntForm) -> Int? = match form {
+  U8 => read_next_u8(r),
+  I8 => read_next_i8(r),
+  U16Le => read_next_u16_le(r),
+  U16Be => read_next_u16_be(r),
+  I16Le => read_next_i16_le(r),
+  I16Be => read_next_i16_be(r),
+  U32Le => read_next_u32_le(r),
+  U32Be => read_next_u32_be(r),
+  I32Le => read_next_i32_le(r),
+  I32Be => read_next_i32_be(r),
+  I64Le => read_next_i64_le(r),
+  I64Be => read_next_i64_be(r),
+}
+
+/// The float in form at the position, and the position moved past it; none, and the position kept, unless it fits.
+fn read_float(mut r: Reader, form: FloatForm) -> Float? = match form {
+  F16Le => read_next_f16_le(r),
+  F16Be => read_next_f16_be(r),
+  F32Le => read_next_f32_le(r),
+  F32Be => read_next_f32_be(r),
+  F64Le => read_next_f64_le(r),
+  F64Be => read_next_f64_be(r),
 }
 "#;
 pub const SRC_BYTES_APPEND_MULTI: &str = r#"
@@ -14599,7 +15074,7 @@ pub const SRC_IO_READ_ALL: &str = r#"
 
 
 effect fn io_read_all() -> String = {
-  var buf = bytes.zeros(0)
+  var buf = bytes.buf(0)
   var n = 1
   while n > 0 {
     let chunk = prim.read_n_bytes(4096)
@@ -14619,7 +15094,7 @@ pub const SRC_IO_READ_LINE_OPT: &str = r#"
 
 
 effect fn io_read_line_opt() -> String? = {
-  var buf = bytes.zeros(0)
+  var buf = bytes.buf(0)
   var got = 0
   var open = true
   while open {
@@ -31416,7 +31891,7 @@ fn bytes_join(xs: List[Bytes], sep: Bytes) -> Bytes = match xs {
 
     let k = bytes.len(sep)
     let total = list.fold(xs, 0 - k, (t, b) => t + k + bytes.len(b))
-    var out = bytes.zeros(total)
+    var out = bytes.buf(total)
     var at = 0
     var first = true
     for b in xs {
@@ -31429,7 +31904,7 @@ fn bytes_join(xs: List[Bytes], sep: Bytes) -> Bytes = match xs {
       bytes.copy_from(out, b, at, 0, bytes.len(b))
       at = at + bytes.len(b)
     }
-    out
+    bytes.freeze(out)
   },
 }
 "#;
@@ -33436,7 +33911,7 @@ fn __process_child_pid_impl(h: Int) -> Int = match __proc_child_pid(int.to_strin
 
 
 fn __proc_bytes_cell(b: Bytes) -> Bytes = {
-  var out = bytes.new()
+  var out = bytes.new_buf()
   bytes.append_int(out, bytes.len(b), I64Le)
   out + b
 }
@@ -33444,9 +33919,9 @@ fn __proc_bytes_cell(b: Bytes) -> Bytes = {
 fn __proc_text_cell(s: String) -> Bytes = __proc_bytes_cell(bytes.from_string(s))
 
 fn __proc_int_cell(n: Int) -> Bytes = {
-  var out = bytes.new()
+  var out = bytes.new_buf()
   bytes.append_int(out, n, I64Le)
-  __proc_bytes_cell(out)
+  __proc_bytes_cell(bytes.freeze(out))
 }
 
 fn __proc_text_cells(xs: List[String]) -> Bytes = list.fold(
@@ -33467,17 +33942,17 @@ local effect fn __proc_spawn_detached(frame: Bytes) -> Result[Bytes, String] = _
 @implements("process.__os_output_bytes")
 effect fn __process_output_bytes_impl(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = {
   let f = __proc_output_bytes(__proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_bytes_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_int_cell(max) + __proc_text_cells(args))!
-  let n = bytes.get_int(f, 16, I64Le) ?? 0
-  ok((bytes.get_int(f, 0, I64Le) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(
+  let n = bytes.try_get_int(f, 16, I64Le) ?? 0
+  ok((bytes.try_get_int(f, 0, I64Le) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.try_get_int(
     f,
-    8,
+    8, I64Le,
   ) ?? 0) != 0))
 }
 
 @implements("process.__os_spawn_detached")
 effect fn __process_spawn_detached_impl(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = {
   let f = __proc_spawn_detached(__proc_text_cell(log) + __proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_text_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_text_cells(args))!
-  ok(bytes.get_int(f, 0, I64Le) ?? -1)
+  ok(bytes.try_get_int(f, 0, I64Le) ?? -1)
 }
 "#;
 pub const SRC_RANDOM: &str = r#"
@@ -48293,7 +48768,7 @@ else if sym == 17 then 3 else 4
 
 
 
-fn zli_codes(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, base: Int, limit: Int, lencode: List[Int], distcode: List[Int]) -> (Int, Int, Int, Int) = {
+fn zli_codes(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Buf, base: Int, limit: Int, lencode: List[Int], distcode: List[Int]) -> (Int, Int, Int, Int) = {
   let lbase = zli_lbase()
   let lext = zli_lext()
   let dbase = zli_dbase()
@@ -48433,7 +48908,7 @@ fn zli_cl_order() -> List[Int] = [
 ]
 
 
-fn zli_dynamic(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, base: Int, limit: Int) -> (Int, Int, Int, Int) = {
+fn zli_dynamic(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Buf, base: Int, limit: Int) -> (Int, Int, Int, Int) = {
   let (nlit, p1, b1, c1) = zli_bits(pos, buf, cnt, inp, 5)
   let (ndist, p2, b2, c2) = zli_bits(p1, b1, c1, inp, 5)
   let (ncode, p3, b3, c3) = zli_bits(p2, b2, c2, inp, 4)
@@ -48448,7 +48923,7 @@ fn zli_dynamic(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, base: I
 
 
 
-fn zli_dynamic_tables(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, base: Int, limit: Int, nlen: Int, ndis: Int, ncode: Int) -> (Int, Int, Int, Int) = {
+fn zli_dynamic_tables(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Buf, base: Int, limit: Int, nlen: Int, ndis: Int, ncode: Int) -> (Int, Int, Int, Int) = {
   let order = zli_cl_order()
   var p = pos
   var b = buf
@@ -48494,7 +48969,7 @@ fn zli_dynamic_tables(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, 
 }
 
 
-fn zli_stored(pos: Int, inp: Bytes, mut out: Bytes, limit: Int) -> (Int, Int, Int, Int) = {
+fn zli_stored(pos: Int, inp: Bytes, mut out: Buf, limit: Int) -> (Int, Int, Int, Int) = {
   let len = int.bor(bytes.get(inp, pos) ?? 0, int.bshl(bytes.get(inp, pos + 1) ?? 0, 8))
   let nlen = int.bor(bytes.get(inp, pos + 2) ?? 0, int.bshl(bytes.get(inp, pos + 3) ?? 0, 8))
   let start = pos + 4
@@ -48519,7 +48994,7 @@ fn zli_stored(pos: Int, inp: Bytes, mut out: Bytes, limit: Int) -> (Int, Int, In
 
 
 
-fn zli_inflate_stream(pos: Int, inp: Bytes, mut out: Bytes, limit: Int) -> (Int, Int) = {
+fn zli_inflate_stream(pos: Int, inp: Bytes, mut out: Buf, limit: Int) -> (Int, Int) = {
   let flit = zli_fixed_lit()
 
 
@@ -48569,7 +49044,7 @@ fn zli_crc_table() -> List[Int] = {
   t
 }
 
-fn zli_crc32_from(t: List[Int], b: Bytes, start: Int) -> Int = {
+fn zli_crc32_from(t: List[Int], b: Span, start: Int) -> Int = {
   var cc = 4294967295
   var i = start
   let n = bytes.len(b)
@@ -48581,7 +49056,7 @@ fn zli_crc32_from(t: List[Int], b: Bytes, start: Int) -> Int = {
 }
 
 
-fn zli_adler32_from(b: Bytes, start: Int) -> Int = {
+fn zli_adler32_from(b: Span, start: Int) -> Int = {
   var s1 = 1
   var s2 = 0
   var i = start
@@ -48656,7 +49131,7 @@ fn zli_header_end(t: List[Int], inp: Bytes, pos: Int) -> Int = {
 
 
 
-fn zli_gunzip_members(inp: Bytes, mut out: Bytes, limit: Int) -> Int = {
+fn zli_gunzip_members(inp: Bytes, mut out: Buf, limit: Int) -> Int = {
   let t = zli_crc_table()
   var pos = 0
   var code = if bytes.len(inp) == 0 then 5 else 0
@@ -48707,15 +49182,15 @@ fn zli_check_limit(func: String, max_len: Int) -> Unit =
   else ()
 
 fn zli_gunzip(data: Bytes, limit: Int) -> Result[Bytes, String] = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   let code = zli_gunzip_members(data, out, limit)
-  if code == 0 then ok(out)
+  if code == 0 then ok(bytes.freeze(out))
   else if code == 8 then err(zli_exceeds(limit))
   else err("zlib.gunzip: ${zli_gunzip_error(code)}")
 }
 
 fn zli_inflate(data: Bytes, limit: Int) -> Result[Bytes, String] = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   let (status, after) = zli_inflate_stream(0, data, out, limit)
 
 
@@ -48723,7 +49198,7 @@ fn zli_inflate(data: Bytes, limit: Int) -> Result[Bytes, String] = {
   else if status == 0 - 2 then err("zlib.inflate: incomplete deflate stream")
   else if status != 0 then err("zlib.inflate: corrupt deflate stream")
   else if after < bytes.len(data) then err("zlib.inflate: trailing data after stream")
-  else ok(out)
+  else ok(bytes.freeze(out))
 }
 
 
@@ -48737,7 +49212,7 @@ fn zli_decompress(data: Bytes, limit: Int) -> Result[Bytes, String] = {
   else if int.band(cmf, 15) != 8 or int.bshr(cmf, 4) > 7 or (cmf * 256 + flg) % 31 != 0 then err("zlib.decompress: invalid zlib header")
   else if int.band(flg, 32) != 0 then err("zlib.decompress: preset dictionary unsupported")
   else {
-    var out = bytes.zeros(0)
+    var out = bytes.buf(0)
     let (status, after) = zli_inflate_stream(2, data, out, limit)
     let stored = int.bor(
       int.bshl(bytes.get(data, after) ?? 0, 24),
@@ -48752,7 +49227,7 @@ fn zli_decompress(data: Bytes, limit: Int) -> Result[Bytes, String] = {
     else if after + 4 > bytes.len(data) then err("zlib.decompress: unexpected end of file")
     else if zli_adler32_from(out, 0) != stored then err("zlib.decompress: adler32 mismatch")
     else if after + 4 < bytes.len(data) then err("zlib.decompress: trailing data after stream")
-    else ok(out)
+    else ok(bytes.freeze(out))
   }
 }
 

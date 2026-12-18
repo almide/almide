@@ -557,7 +557,7 @@ mod tests {
         let mut missing: Vec<String> = Vec::new();
         for line in almide_lang::embedded::SRC_BYTES.lines() {
             let t = line.trim_start();
-            let Some(rest) = t.strip_prefix("fn ").or_else(|| t.strip_prefix("pub fn ")) else {
+            let Some(rest) = t.strip_prefix("fn ").or_else(|| t.strip_prefix("pub fn ")).or_else(|| t.strip_prefix("mod fn ")) else {
                 continue;
             };
             let name = rest.split('(').next().unwrap_or("").trim();

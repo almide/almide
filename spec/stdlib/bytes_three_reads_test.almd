@@ -11,6 +11,12 @@ fn header(b: Span) -> (Int, Int, Float) = {
   (bytes.get_int(h, 0, U16Be), bytes.get_int(h, 2, I32Le), bytes.get_float(h, 6, F64Le))
 }
 
+fn f32_bytes(x: Float) -> Bytes = {
+  var b = bytes.new_buf()
+  bytes.append_float(b, x, F32Le)
+  bytes.freeze(b)
+}
+
 fn sum_records(b: Bytes) -> Int = {
   var r = bytes.reader(b)
   var total = 0
@@ -97,4 +103,31 @@ test "two readers of one Bytes keep their own positions" {
   let _ = bytes.read_int(r1, U16Le)
   assert_eq(bytes.read_int(r2, U8), some(1))
   assert_eq(bytes.read_int(r1, U8), some(3))
+}
+
+test "the array reads stop where try_get answers none" {
+  var b = bytes.new_buf()
+  bytes.append_float(b, 1.5, F64Le)
+  bytes.append_float(b, -2.25, F64Le)
+  bytes.append_int(b, 7, U16Be)
+  assert_eq(bytes.get_float_array(b, 0, 2, F64Le), [1.5, -2.25])
+  assert_eq(bytes.get_int_array(b, 16, 1, U16Be), [7])
+  assert_eq(bytes.try_get_int_array(b, 16, 2, U16Be), none)
+  testing.assert_aborts("out of range", () => bytes.get_int_array(bytes.zeros(2), 0, 2, U16Le))
+}
+
+test "read_float and read_bytes move only when they read" {
+  var b = bytes.new_buf()
+  bytes.append_float(b, 0.5, F32Le)
+  bytes.append_int(b, 9, U8)
+  var r = bytes.reader(bytes.freeze(b))
+  assert_eq(bytes.read_float(r, F32Le), some(0.5))
+  assert_eq(bytes.read_bytes(r, 2), none)
+  assert_eq(r.pos, 4)
+  assert_eq(bytes.read_bytes(r, 1) |> option.map((x) => bytes.to_list(x)), some([9]))
+  assert_eq(bytes.remaining(r), 0)
+}
+
+test "append_float writes the form's bytes" {
+  assert_eq(bytes.to_list(f32_bytes(1.5)), [0, 0, 192, 63])
 }

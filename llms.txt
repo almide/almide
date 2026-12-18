@@ -707,6 +707,15 @@ context-specific rules in [E022](docs/diagnostics/E022.md) and
 | [E129](docs/diagnostics/E129.md) | a native fn's `@category` kind outside the closed set, or a place mark naming no String parameter |
 | [E130](docs/diagnostics/E130.md) | warning: a native fn's declaration is not in effect yet |
 | [E131](docs/diagnostics/E131.md) | an index its value does not take, or an assignment through a slot that may be absent |
+| [E132](docs/diagnostics/E132.md) | a `Buf` given a second name: in a literal, a string, a closure, a generic argument, or a lent parameter handed over |
+| [E133](docs/diagnostics/E133.md) | a `Buf` used after it was handed over (`let c = b`, an `own` parameter, the result) |
+| [E134](docs/diagnostics/E134.md) | a `Buf` or `Span` inside another type, or a `Span` returned or held by a module-level var |
+| [E135](docs/diagnostics/E135.md) | one `Buf` passed to a `mut` or `own` parameter and to another parameter of the same call |
+| [E136](docs/diagnostics/E136.md) | a write in place to `Bytes`: only a `Buf` is written in place |
+| [E137](docs/diagnostics/E137.md) | a `Buf` or `Span` lent where `Bytes` is kept |
+| [E138](docs/diagnostics/E138.md) | a `bytes` function Bytes 2.0 folded or removed (`get_u32_le`, `bytes.filter`, `get_bool` taken apart as an Option) |
+| [E139](docs/diagnostics/E139.md) | the form of a bytes number not written at the call |
+| [E140](docs/diagnostics/E140.md) | a span cut with `bytes.span` / `bytes.need` used other than read at constant positions inside its length |
 | [E420](docs/diagnostics/E420.md) | Function visibility violation |
 
 Retired codes: **E039** (`result.collect` / `collect_map`) and **E040**
