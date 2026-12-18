@@ -1571,8 +1571,9 @@ mod fn put_i8(mut b: Buf, pos: Int, x: Int) -> Unit =
 mod fn append_i8(mut b: Buf, x: Int) -> Unit = bytes.push(b, x)
 
 /// The byte at pos != 0; none outside 0..len.
-fn try_get_bool(b: Bytes, pos: Int) -> Bool? = if fits(b, pos, 1) then some(bytes.__read_bool(b, pos))
-else none
+fn try_get_bool(b: Bytes, pos: Int) -> Bool? =
+  if fits(b, pos, 1) then some(bytes.__read_bool(b, pos))
+  else none
 
 /// (try_get_bool(b, pos), pos + 1); the position stays at pos when nothing is read.
 fn next_bool(b: Bytes, pos: Int) -> (Bool?, Int) = match try_get_bool(b, pos) {
@@ -1947,8 +1948,9 @@ mod fn try_get_f16_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   else none
 
 /// The f16 BE at pos as a Float; none unless 2 bytes fit.
-mod fn try_get_f16_be(b: Bytes, pos: Int) -> Float? = if fits(b, pos, 2) then some(f16_be_at(b, pos))
-else none
+mod fn try_get_f16_be(b: Bytes, pos: Int) -> Float? =
+  if fits(b, pos, 2) then some(f16_be_at(b, pos))
+  else none
 
 /// (try_get_f16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
 mod fn next_f16_be(b: Bytes, pos: Int) -> (Float?, Int) = match try_get_f16_be(b, pos) {
@@ -2204,20 +2206,16 @@ fn __bytes_to_bytes(b: Bytes) -> Bytes = b
 
 
 
-
-
 local fn read_out_of_range(name: String, b: Bytes, pos: Int, w: Int) -> Never = panic("bytes.${name}: ${w}-byte read at ${pos} is out of range for length ${bytes.len(b)}")
 
 /// The u8 at pos; a window outside 0..len stops.
-mod fn get_u8(b: Bytes, pos: Int) -> Int =
-  match try_get_u8(b, pos) {
+mod fn get_u8(b: Bytes, pos: Int) -> Int = match try_get_u8(b, pos) {
   some(v) => v,
   none => read_out_of_range("get_int(.., U8)", b, pos, 1),
 }
 
 /// The i8 at pos; a window outside 0..len stops.
-mod fn get_i8(b: Bytes, pos: Int) -> Int =
-  match try_get_i8(b, pos) {
+mod fn get_i8(b: Bytes, pos: Int) -> Int = match try_get_i8(b, pos) {
   some(v) => v,
   none => read_out_of_range("get_int(.., I8)", b, pos, 1),
 }
@@ -2228,7 +2226,11 @@ mod fn get_u16_le(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., U16Le)", b, pos, 2)
 
 /// count u16 LE from pos; stops unless every one fits.
-mod fn get_u16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u16_le_array(b, pos, count) {
+mod fn get_u16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u16_le_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., U16Le)", b, pos, 2 * count),
 }
@@ -2239,7 +2241,11 @@ mod fn get_u16_be(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., U16Be)", b, pos, 2)
 
 /// count u16 BE from pos; stops unless every one fits.
-mod fn get_u16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u16_be_array(b, pos, count) {
+mod fn get_u16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u16_be_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., U16Be)", b, pos, 2 * count),
 }
@@ -2250,7 +2256,11 @@ mod fn get_i16_le(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., I16Le)", b, pos, 2)
 
 /// count i16 LE from pos; stops unless every one fits.
-mod fn get_i16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i16_le_array(b, pos, count) {
+mod fn get_i16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i16_le_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., I16Le)", b, pos, 2 * count),
 }
@@ -2261,7 +2271,11 @@ mod fn get_i16_be(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., I16Be)", b, pos, 2)
 
 /// count i16 BE from pos; stops unless every one fits.
-mod fn get_i16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i16_be_array(b, pos, count) {
+mod fn get_i16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i16_be_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., I16Be)", b, pos, 2 * count),
 }
@@ -2272,7 +2286,11 @@ mod fn get_u32_le(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., U32Le)", b, pos, 4)
 
 /// count u32 LE from pos; stops unless every one fits.
-mod fn get_u32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u32_le_array(b, pos, count) {
+mod fn get_u32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u32_le_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., U32Le)", b, pos, 4 * count),
 }
@@ -2283,7 +2301,11 @@ mod fn get_u32_be(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., U32Be)", b, pos, 4)
 
 /// count u32 BE from pos; stops unless every one fits.
-mod fn get_u32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u32_be_array(b, pos, count) {
+mod fn get_u32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_u32_be_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., U32Be)", b, pos, 4 * count),
 }
@@ -2294,7 +2316,11 @@ mod fn get_i32_le(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., I32Le)", b, pos, 4)
 
 /// count i32 LE from pos; stops unless every one fits.
-mod fn get_i32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i32_le_array(b, pos, count) {
+mod fn get_i32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i32_le_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., I32Le)", b, pos, 4 * count),
 }
@@ -2305,7 +2331,11 @@ mod fn get_i32_be(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., I32Be)", b, pos, 4)
 
 /// count i32 BE from pos; stops unless every one fits.
-mod fn get_i32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i32_be_array(b, pos, count) {
+mod fn get_i32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i32_be_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., I32Be)", b, pos, 4 * count),
 }
@@ -2316,7 +2346,11 @@ mod fn get_i64_le(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., I64Le)", b, pos, 8)
 
 /// count i64 LE from pos; stops unless every one fits.
-mod fn get_i64_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i64_le_array(b, pos, count) {
+mod fn get_i64_le_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i64_le_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., I64Le)", b, pos, 8 * count),
 }
@@ -2327,7 +2361,11 @@ mod fn get_i64_be(b: Bytes, pos: Int) -> Int =
   else read_out_of_range("get_int(.., I64Be)", b, pos, 8)
 
 /// count i64 BE from pos; stops unless every one fits.
-mod fn get_i64_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i64_be_array(b, pos, count) {
+mod fn get_i64_be_array(b: Bytes, pos: Int, count: Int) -> List[Int] = match try_get_i64_be_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_int_array(.., I64Be)", b, pos, 8 * count),
 }
@@ -2338,7 +2376,11 @@ mod fn get_f16_le(b: Bytes, pos: Int) -> Float =
   else read_out_of_range("get_float(.., F16Le)", b, pos, 2)
 
 /// count f16 LE from pos; stops unless every one fits.
-mod fn get_f16_le_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f16_le_array(b, pos, count) {
+mod fn get_f16_le_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f16_le_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_float_array(.., F16Le)", b, pos, 2 * count),
 }
@@ -2349,7 +2391,11 @@ mod fn get_f16_be(b: Bytes, pos: Int) -> Float =
   else read_out_of_range("get_float(.., F16Be)", b, pos, 2)
 
 /// count f16 BE from pos; stops unless every one fits.
-mod fn get_f16_be_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f16_be_array(b, pos, count) {
+mod fn get_f16_be_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f16_be_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_float_array(.., F16Be)", b, pos, 2 * count),
 }
@@ -2360,7 +2406,11 @@ mod fn get_f32_le(b: Bytes, pos: Int) -> Float =
   else read_out_of_range("get_float(.., F32Le)", b, pos, 4)
 
 /// count f32 LE from pos; stops unless every one fits.
-mod fn get_f32_le_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f32_le_array(b, pos, count) {
+mod fn get_f32_le_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f32_le_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_float_array(.., F32Le)", b, pos, 4 * count),
 }
@@ -2371,7 +2421,11 @@ mod fn get_f32_be(b: Bytes, pos: Int) -> Float =
   else read_out_of_range("get_float(.., F32Be)", b, pos, 4)
 
 /// count f32 BE from pos; stops unless every one fits.
-mod fn get_f32_be_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f32_be_array(b, pos, count) {
+mod fn get_f32_be_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f32_be_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_float_array(.., F32Be)", b, pos, 4 * count),
 }
@@ -2382,7 +2436,11 @@ mod fn get_f64_le(b: Bytes, pos: Int) -> Float =
   else read_out_of_range("get_float(.., F64Le)", b, pos, 8)
 
 /// count f64 LE from pos; stops unless every one fits.
-mod fn get_f64_le_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f64_le_array(b, pos, count) {
+mod fn get_f64_le_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f64_le_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_float_array(.., F64Le)", b, pos, 8 * count),
 }
@@ -2393,7 +2451,11 @@ mod fn get_f64_be(b: Bytes, pos: Int) -> Float =
   else read_out_of_range("get_float(.., F64Be)", b, pos, 8)
 
 /// count f64 BE from pos; stops unless every one fits.
-mod fn get_f64_be_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f64_be_array(b, pos, count) {
+mod fn get_f64_be_array(b: Bytes, pos: Int, count: Int) -> List[Float] = match try_get_f64_be_array(
+  b,
+  pos,
+  count,
+) {
   some(v) => v,
   none => read_out_of_range("get_float_array(.., F64Be)", b, pos, 8 * count),
 }
@@ -2409,9 +2471,20 @@ fn get_bool(b: Span, pos: Int) -> Bool =
 
 
 
-
 /// How an integer is laid out in bytes: width, sign, and byte order.
-type IntForm = | U8 | I8 | U16Le | U16Be | I16Le | I16Be | U32Le | U32Be | I32Le | I32Be | I64Le | I64Be
+type IntForm =
+  | U8
+  | I8
+  | U16Le
+  | U16Be
+  | I16Le
+  | I16Be
+  | U32Le
+  | U32Be
+  | I32Le
+  | I32Be
+  | I64Le
+  | I64Be
 
 /// How a float is laid out in bytes: width and byte order.
 type FloatForm = | F16Le | F16Be | F32Le | F32Be | F64Le | F64Be
@@ -2595,7 +2668,6 @@ fn append_float(mut b: Buf, x: Float, form: FloatForm) -> Unit = match form {
   F64Le => append_f64_le(b, x),
   F64Be => append_f64_be(b, x),
 }
-
 
 
 
@@ -33943,9 +34015,14 @@ local effect fn __proc_spawn_detached(frame: Bytes) -> Result[Bytes, String] = _
 effect fn __process_output_bytes_impl(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = {
   let f = __proc_output_bytes(__proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_bytes_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_int_cell(max) + __proc_text_cells(args))!
   let n = bytes.try_get_int(f, 16, I64Le) ?? 0
-  ok((bytes.try_get_int(f, 0, I64Le) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.try_get_int(
+  ok((bytes.try_get_int(f, 0, I64Le) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(
     f,
-    8, I64Le,
+    24 + n,
+    bytes.len(f),
+  ), (bytes.try_get_int(
+    f,
+    8,
+    I64Le,
   ) ?? 0) != 0))
 }
 
