@@ -141,7 +141,7 @@ fn applied_builtin_of(
         }
         (TypeConstructorId::Set, [a]) => {
             let e = slice_ty_of(a, types)?;
-            if !crate::equality::has_structural_eq(e) {
+            if !crate::equality::has_structural_eq(e) && !matches!(e, SliceTy::Fn(_)) {
                 return None;
             }
             Some(SliceTy::Set(types.intern(e)))

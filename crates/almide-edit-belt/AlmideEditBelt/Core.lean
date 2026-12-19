@@ -10,6 +10,7 @@ inductive Ty where
   | fn (a b : Ty)
   | fn2 (a b c : Ty)
   | dict (k v : Ty)
+  | set (k : Ty)
   | tv (i : Nat)
 deriving DecidableEq, Repr, Inhabited
 
@@ -26,6 +27,7 @@ deriving DecidableEq, Repr, Inhabited
   | .fn a b => .fn (a.sub σ) (b.sub σ)
   | .fn2 a b c => .fn2 (a.sub σ) (b.sub σ) (c.sub σ)
   | .dict k v => .dict (k.sub σ) (v.sub σ)
+  | .set k => .set (k.sub σ)
   | .tv i => σ i
 
 theorem sub_sub (σ τ : Nat → Ty) (t : Ty) : (t.sub σ).sub τ = t.sub fun i => (σ i).sub τ := by
@@ -54,7 +56,7 @@ structure Scope where
 
 def Ty.eqOk (S : Scope) : Ty → Bool
   | .fn _ _ | .fn2 _ _ _ => false
-  | .opt t | .res t | .list t => t.eqOk S
+  | .opt t | .res t | .list t | .set t => t.eqOk S
   | .pair a b | .data _ a b | .dict a b => a.eqOk S && b.eqOk S
   | .tv i => S.eq.getD i false
   | _ => true
@@ -67,7 +69,7 @@ structure Decl where
 deriving Inhabited
 
 def Ty.keyOk (ds : List Decl) (S : Scope) : Ty → Bool
-  | .fn _ _ | .fn2 _ _ _ | .dict _ _ => false
+  | .fn _ _ | .fn2 _ _ _ | .dict _ _ | .set _ => false
   | .opt t | .res t | .list t => t.keyOk ds S
   | .pair a b => a.keyOk ds S && b.keyOk ds S
   | .data k a b => ((ds[k]?.map (·.key)).getD false) && a.keyOk ds S && b.keyOk ds S
@@ -100,10 +102,12 @@ deriving DecidableEq, Repr, Inhabited
 inductive Op where
   | add | sub | mul | div | cat | eq | ne | lt
   | look | has | drop | put
+  | member | insert | remove | union
 deriving DecidableEq, Repr, Inhabited
 
 inductive Un where
   | build | keys | vals | entries | size
+  | mkSet | members | count
 deriving DecidableEq, Repr, Inhabited
 
 inductive Hof where
@@ -263,7 +267,7 @@ end
 
 def Ty.mentions (i : Nat) : Ty → Bool
   | .tv j => i = j
-  | .opt a | .res a | .list a => a.mentions i
+  | .opt a | .res a | .list a | .set a => a.mentions i
   | .pair a b | .fn a b | .dict a b | .data _ a b => a.mentions i || b.mentions i
   | .fn2 a b c => a.mentions i || b.mentions i || c.mentions i
   | _ => false
@@ -474,6 +478,7 @@ inductive Val where
   | nil | cons (v w : Val)
   | data (k c : Nat) (v : Val)
   | dict (v : Val)
+  | set (v : Val)
   | loc (l : Nat)
   | clo (env : Val) (body : Expr)
 
@@ -502,6 +507,7 @@ def same : Val → Val → Bool
   | .cons a b, .cons c d => same a c && same b d
   | .data k c v, .data j d w => decide (k = j) && decide (c = d) && same v w
   | .dict a, .dict b => decide (a.count = b.count) && within a b
+  | .set a, .set b => decide (a.count = b.count) && within a b
   | _, _ => false
 def within : Val → Val → Bool
   | .cons v w, d => anyOf (fun u => same v u) d && within w d
@@ -519,6 +525,18 @@ def dropIn (k : Val) : Val → Val
 def putIn (k v : Val) : Val → Val
   | .cons (.pair a u) w => if same k a then .cons (.pair a v) w else .cons (.pair a u) (putIn k v w)
   | _ => .cons (.pair k v) .nil
+
+def addIn (k : Val) : Val → Val
+  | .cons a w => if same k a then .cons a w else .cons a (addIn k w)
+  | _ => .cons k .nil
+
+def delIn (k : Val) : Val → Val
+  | .cons a w => if same k a then w else .cons a (delIn k w)
+  | w => w
+
+def addAll : Val → Val → Val
+  | .cons k w, s => addAll w (addIn k s)
+  | _, s => s
 
 def buildFrom : Val → Val → Val
   | .cons (.pair k v) w, d => buildFrom w (putIn k v d)
@@ -692,6 +710,9 @@ def unTy (W : World) (S : Scope) : Un → Ty → Option Ty
   | .vals, .dict _ v => some (.list v)
   | .entries, .dict k v => some (.list (.pair k v))
   | .size, .dict _ _ => some .int
+  | .mkSet, .list k => if k.keyOk W.decls S then some (.set k) else none
+  | .members, .set k => some (.list k)
+  | .count, .set _ => some .int
   | _, _ => none
 
 def opTy (W : World) (S : Scope) : Op → Ty → Ty → Option Ty
@@ -708,6 +729,10 @@ def opTy (W : World) (S : Scope) : Op → Ty → Ty → Option Ty
   | .has, .dict k _, t => if k = t ∧ k.keyOk W.decls S then some .bool else none
   | .drop, .dict k v, t => if k = t ∧ k.keyOk W.decls S then some (.dict k v) else none
   | .put, .dict k v, .pair t u => if (k = t ∧ v = u) ∧ k.keyOk W.decls S then some (.dict k v) else none
+  | .member, .set k, t => if k = t ∧ k.keyOk W.decls S then some .bool else none
+  | .insert, .set k, t => if k = t ∧ k.keyOk W.decls S then some (.set k) else none
+  | .remove, .set k, t => if k = t ∧ k.keyOk W.decls S then some (.set k) else none
+  | .union, .set k, .set t => if k = t ∧ k.keyOk W.decls S then some (.set k) else none
   | _, _, _ => none
 
 def Arms.pats : Arms → List Pat
@@ -987,6 +1012,10 @@ def opEval : Op → Val → Val → Option (Option Val)
   | .has, .dict d, k => some (some (.bool (lookIn k d).isSome))
   | .drop, .dict d, k => some (some (.dict (dropIn k d)))
   | .put, .dict d, .pair k v => some (some (.dict (putIn k v d)))
+  | .member, .set d, k => some (some (.bool (anyOf (same k) d)))
+  | .insert, .set d, k => some (some (.set (addIn k d)))
+  | .remove, .set d, k => some (some (.set (delIn k d)))
+  | .union, .set a, .set b => some (some (.set (addAll b a)))
   | _, _, _ => none
 
 def unEval : Un → Val → Option Val
@@ -995,6 +1024,9 @@ def unEval : Un → Val → Option Val
   | .vals, .dict d => some (valsOf d)
   | .entries, .dict d => some d
   | .size, .dict d => some (.int (wrap d.count))
+  | .mkSet, v => some (.set (addAll v .nil))
+  | .members, .set d => some d
+  | .count, .set d => some (.int (wrap d.count))
   | _, _ => none
 
 mutual
@@ -1300,6 +1332,7 @@ abbrev Store := List Ty
   | .cons v w, .ty (.list t) => fits W Ψ v (.ty t) ∧ fits W Ψ w (.ty (.list t))
   | .data k c v, .ty (.data j a b) => k = j ∧ ∃ t, W.caseTy k c a b = some t ∧ fits W Ψ v (.ty t)
   | .dict d, .ty (.dict k v) => fits W Ψ d (.ty (.list (.pair k v)))
+  | .set d, .ty (.set k) => fits W Ψ d (.ty (.list k))
   | .clo env body, .ty (.fn a b) =>
     ∃ (Γ : Ctx) (S : Scope) (σ : Nat → Ty) (a' b' : Ty), S.ret = none ∧ a'.sub σ = a ∧ b'.sub σ = b ∧
       fits W Ψ env (.env (Ctx.inst σ Γ)) ∧ check W S (⟨.fixed, a'⟩ :: Γ) body = some b'
@@ -1363,6 +1396,9 @@ theorem fits_grows {W : World} {Ψ Ψ' : Store} (g : Grows Ψ Ψ') :
         exact ⟨Γ, S, hs, σ, a, ha, b, hb, c, hc, ih _ he, hd⟩
     | env Γ => simp at h
   | dict d ih => intro s h; cases s with
+    | ty t => cases t <;> simp at h ⊢; exact ih _ h
+    | env Γ => simp at h
+  | set d ih => intro s h; cases s with
     | ty t => cases t <;> simp at h ⊢; exact ih _ h
     | env Γ => simp at h
   | nil => intro s h; cases s with
@@ -1688,6 +1724,7 @@ theorem refine_total {W : World} {Ψ : Store} {σ : Nat → Ty} : ∀ (s : Pat) 
       exact List.mem_range.mpr (List.getElem?_eq_some_iff.mp hts).1
     | fn a b => exact ⟨.wild, by simp [refine], m⟩
     | dict a b => exact ⟨.wild, by simp [refine], m⟩
+    | set a => exact ⟨.wild, by simp [refine], m⟩
     | tv i => exact ⟨.wild, by simp [refine], m⟩
     | _ => cases v <;> simp [refine, patMatch, joined] at hv ⊢
   | some p ih =>
@@ -2025,6 +2062,42 @@ theorem rezip_ok {W : World} {Ψ : Store} {a b c : Ty} : ∀ {d r : Val},
     · exact ⟨⟨h.1.1, hr.1⟩, ih h.2 hr.2⟩
   | _ => intro r _ _; trivial
 
+theorem add_ok {W : World} {Ψ : Store} {a : Ty} {k : Val} (hk : fits W Ψ k (.ty a)) :
+    ∀ {d : Val}, fits W Ψ d (.ty (.list a)) → fits W Ψ (addIn k d) (.ty (.list a)) := by
+  intro d
+  induction d with
+  | cons v w _ ih =>
+    intro h
+    simp at h
+    simp only [addIn]
+    split
+    · exact ⟨h.1, h.2⟩
+    · exact ⟨h.1, ih h.2⟩
+  | _ => intro _; exact ⟨hk, trivial⟩
+
+theorem del_ok {W : World} {Ψ : Store} {a : Ty} {k : Val} :
+    ∀ {d : Val}, fits W Ψ d (.ty (.list a)) → fits W Ψ (delIn k d) (.ty (.list a)) := by
+  intro d
+  induction d with
+  | cons v w _ ih =>
+    intro h
+    simp at h
+    simp only [delIn]
+    split
+    · exact h.2
+    · exact ⟨h.1, ih h.2⟩
+  | _ => intro h; exact h
+
+theorem addAll_ok {W : World} {Ψ : Store} {a : Ty} : ∀ {w d : Val},
+    fits W Ψ w (.ty (.list a)) → fits W Ψ d (.ty (.list a)) → fits W Ψ (addAll w d) (.ty (.list a)) := by
+  intro w
+  induction w with
+  | cons v w _ ih =>
+    intro d h hd
+    simp at h
+    exact ih h.2 (add_ok h.1 hd)
+  | _ => intro d _ hd; exact hd
+
 theorem unEval_ok {W : World} {S : Scope} {Ψ : Store} {σ : Nat → Ty} {o : Un} {s u : Ty} {x : Val}
     (h : unTy W S o s = some u) (hx : fits W Ψ x (.ty (s.sub σ))) :
     ∃ v, unEval o x = some v ∧ fits W Ψ v (.ty (u.sub σ)) := by
@@ -2035,6 +2108,10 @@ theorem unEval_ok {W : World} {S : Scope} {Ψ : Store} {σ : Nat → Ty} {o : Un
     cases s <;> simp at h
     obtain ⟨_, rfl⟩ := h
     exact ⟨_, rfl, build_ok hx trivial⟩
+  case mkSet =>
+    cases s <;> simp [unTy] at h
+    obtain ⟨_, rfl⟩ := h
+    exact ⟨_, rfl, addAll_ok hx trivial⟩
   all_goals
     cases s <;> simp [unTy] at h
     subst h
@@ -2043,6 +2120,8 @@ theorem unEval_ok {W : World} {S : Scope} {Ψ : Store} {σ : Nat → Ty} {o : Un
   case vals => exact ⟨_, rfl, vals_ok hx⟩
   case entries => exact ⟨_, rfl, hx⟩
   case size => exact ⟨_, rfl, wrap_in_range _⟩
+  case members => exact ⟨_, rfl, hx⟩
+  case count => exact ⟨_, rfl, wrap_in_range _⟩
 
 theorem opEval_ok {W : World} {S : Scope} {Ψ : Store} {σ : Nat → Ty} {o : Op} {s t u : Ty} {x y : Val}
     (h : opTy W S o s t = some u) (hx : fits W Ψ x (.ty (s.sub σ))) (hy : fits W Ψ y (.ty (t.sub σ))) :
@@ -2084,6 +2163,27 @@ theorem opEval_ok {W : World} {S : Scope} {Ψ : Store} {σ : Nat → Ty} {o : Op
     cases x <;> simp at hx
     cases y <;> simp at hy
     exact .inr ⟨_, rfl, put_ok hy.1 hy.2 hx⟩
+  case member =>
+    cases s <;> simp [opTy] at h
+    obtain ⟨_, rfl⟩ := h
+    cases x <;> simp at hx
+    exact .inr ⟨_, rfl, trivial⟩
+  case insert =>
+    cases s <;> simp [opTy] at h
+    obtain ⟨⟨rfl, _⟩, rfl⟩ := h
+    cases x <;> simp at hx
+    exact .inr ⟨_, rfl, add_ok hy hx⟩
+  case remove =>
+    cases s <;> simp [opTy] at h
+    obtain ⟨_, rfl⟩ := h
+    cases x <;> simp at hx
+    exact .inr ⟨_, rfl, del_ok hx⟩
+  case union =>
+    cases s <;> cases t <;> simp [opTy] at h
+    obtain ⟨⟨rfl, _⟩, rfl⟩ := h
+    cases x <;> simp at hx
+    cases y <;> simp at hy
+    exact .inr ⟨_, rfl, addAll_ok hy hx⟩
   all_goals
     cases s <;> cases t <;> simp [opTy] at h
     subst h

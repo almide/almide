@@ -4,7 +4,7 @@ namespace AlmideCore
 
 def solve : Ty → Ty → Nat → Option Ty
   | .tv i, t, j => if i = j then some t else none
-  | .opt a, .opt b, j | .res a, .res b, j | .list a, .list b, j => solve a b j
+  | .opt a, .opt b, j | .res a, .res b, j | .list a, .list b, j | .set a, .set b, j => solve a b j
   | .pair a b, .pair c d, j | .fn a b, .fn c d, j | .dict a b, .dict c d, j => (solve a c j).or (solve b d j)
   | .data _ a b, .data _ c d, j => (solve a c j).or (solve b d j)
   | .fn2 a b c, .fn2 d e f, j => ((solve a d j).or (solve b e j)).or (solve c f j)

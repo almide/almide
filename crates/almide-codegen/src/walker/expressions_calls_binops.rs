@@ -317,7 +317,7 @@ fn render_generic_call_named(ctx: &RenderContext, name: almide_base::intern::Sym
         name.as_str()
     );
     if let Some(enum_name) = super::ctor_enum_for(ctx, name.as_str(), Some(result_ty)) {
-        return render_enum_constructor(ctx, &name, &enum_name, args);
+        return render_enum_constructor(ctx, &name, &enum_name, args, result_ty);
     }
     let callee = if name.contains('.') {
         name.replace('.', "_")
@@ -475,7 +475,17 @@ fn result_turbofish_args(ctx: &RenderContext, ty: &Ty) -> Option<(String, String
     }
 }
 
-fn render_enum_constructor(ctx: &RenderContext, ctor_name: &str, enum_name: &str, args: &[IrExpr]) -> String {
+fn unit_ctor_owner(ctx: &RenderContext, enum_name: &str, ty: &Ty) -> Option<String> {
+    let Ty::Named(_, targs) = ty else { return None };
+    if targs.is_empty() || targs.iter().any(|t| t.has_unresolved_deep() || t.contains_typevar()) {
+        return None;
+    }
+    let rendered = render_type(ctx, ty);
+    let rest = rendered.strip_prefix(enum_name)?.strip_prefix('<')?;
+    Some(format!("{}::<{}", enum_name, rest))
+}
+
+fn render_enum_constructor(ctx: &RenderContext, ctor_name: &str, enum_name: &str, args: &[IrExpr], result_ty: &Ty) -> String {
     let boxed_args: Vec<String> = args.iter().enumerate().map(|(i, a)| {
         let rendered = render_expr(ctx, a);
         let needs_box = ctx.ann.recursive_enums.contains(enum_name)
@@ -496,6 +506,8 @@ fn render_enum_constructor(ctx: &RenderContext, ctor_name: &str, enum_name: &str
     }).collect();
     let args_str = boxed_args.join(", ");
     if args.is_empty() {
+        let pinned = unit_ctor_owner(ctx, enum_name, result_ty);
+        let enum_name = pinned.as_deref().unwrap_or(enum_name);
         ctx.templates.render_with("ctor_unit", None, &[], &[("enum_name", enum_name), ("ctor_name", ctor_name), ("args", args_str.as_str())])
             .unwrap_or_else(|| format!("{}::{}", enum_name, ctor_name))
     } else {
