@@ -1,0 +1,2 @@
+expects_code = "E138"
+expects_error = "`bytes` has no `sort`"

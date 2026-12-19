@@ -35,7 +35,7 @@ fn addc(mut s: String, n: Int) -> Int = {
   string.len(s)
 }
 
-fn addb(mut b: Bytes, n: Int) -> Unit = {
+fn addb(mut b: Buf, n: Int) -> Unit = {
   var k = 0
   while k < n {
     bytes.push(b, 65)
@@ -81,7 +81,7 @@ fn main() -> Unit = {
   var s = "ab"
   let sl = addc(s, 30)
   println("sl=" + int.to_string(sl) + " s_len=" + int.to_string(string.len(s)))
-  var by = bytes.zeros(0)
+  var by = bytes.buf(0)
   addb(by, 20)
   println("by=" + int.to_string(bytes.len(by)))
 }

@@ -16,7 +16,7 @@ type Table = HashMap<String, Buffers>;
 
 fn buffer_param(params: &[Param], name: &str, is_mut: bool) -> Option<usize> {
     params.iter().position(|p| {
-        p.name.as_str() == name && p.is_mut == is_mut && matches!(&p.ty, TypeExpr::Simple { name: ty } if ty.as_str() == "Bytes")
+        p.name.as_str() == name && p.is_mut == is_mut && matches!(&p.ty, TypeExpr::Simple { name: ty } if matches!(ty.as_str(), "Bytes" | "Buf" | "Span"))
     })
 }
 
@@ -143,7 +143,7 @@ fn no_param(mut b: Bytes) -> Unit = _
                 assert_eq!(
                     (listed(WRITES_WITHIN), listed(READS_ONLY)),
                     (usize::from(got.writes_within.is_some()), got.reads_only.len()),
-                    "{module}.{name}: a `@{WRITES_WITHIN}` / `@{READS_ONLY}` line names something that is not a `Bytes` parameter of an `@intrinsic` fn"
+                    "{module}.{name}: a `@{WRITES_WITHIN}` / `@{READS_ONLY}` line names something that is not a `Bytes`, `Buf` or `Span` parameter of an `@intrinsic` fn"
                 );
             }
         }

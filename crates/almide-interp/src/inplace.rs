@@ -122,7 +122,22 @@ pub(crate) fn put_out_of_range(module: &str, func: &str, slot: &Value, rest: &[V
     let Some(Value::Int(pos)) = rest.first() else { return None };
     let len = xs.len() as i64;
     (*pos < 0 || *pos > len - width)
-        .then(|| format!("bytes.{func}: {width}-byte write at {pos} is out of range for length {len}"))
+        .then(|| format!("bytes.{}: {width}-byte write at {pos} is out of range for length {len}", written_name(func)))
+}
+
+fn written_name(func: &str) -> String {
+    let Some(rest) = func.strip_prefix("put_") else { return func.to_string() };
+    let (kind, form) = match rest {
+        "u8" => ("int", "U8".to_string()),
+        "i8" => ("int", "I8".to_string()),
+        _ => {
+            let Some((w, order)) = rest.split_once('_') else { return func.to_string() };
+            let kind = if w.starts_with('f') { "float" } else { "int" };
+            let order = match order { "le" => "Le", "be" => "Be", _ => return func.to_string() };
+            (kind, format!("{}{order}", w.to_uppercase()))
+        }
+    };
+    format!("put_{kind}(.., {form})")
 }
 
 fn f16_bits(x: f64) -> u16 {
@@ -540,7 +555,7 @@ mod tests {
         let mut missing: Vec<String> = Vec::new();
         for line in almide_lang::embedded::SRC_BYTES.lines() {
             let t = line.trim_start();
-            let Some(rest) = t.strip_prefix("fn ").or_else(|| t.strip_prefix("pub fn ")) else {
+            let Some(rest) = t.strip_prefix("fn ").or_else(|| t.strip_prefix("pub fn ")).or_else(|| t.strip_prefix("mod fn ")) else {
                 continue;
             };
             let name = rest.split('(').next().unwrap_or("").trim();
@@ -646,7 +661,7 @@ mod tests {
         assert_eq!(as_ints(&slot), [4]);
         let at = |pos: i64, len: usize| put_out_of_range("bytes", "put_u32_le", &ints(&vec![0; len]), &[Value::Int(pos)]);
         assert!(at(0, 4).is_none());
-        assert_eq!(at(1, 4).as_deref(), Some("bytes.put_u32_le: 4-byte write at 1 is out of range for length 4"));
+        assert_eq!(at(1, 4).as_deref(), Some("bytes.put_int(.., U32Le): 4-byte write at 1 is out of range for length 4"));
         assert!(at(-1, 8).is_some());
         assert!(put_out_of_range("bytes", "set_u32_le", &ints(&[0]), &[Value::Int(5)]).is_none());
     }

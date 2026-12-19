@@ -8,8 +8,8 @@ fn get_family() -> Vec<(String, &'static str)> {
         .iter()
         .enumerate()
         .filter_map(|(k, l)| {
-            let rest = l.strip_prefix("fn get_")?;
-            let name = format!("get_{}", &rest[..rest.find('(')?]);
+            let rest = l.strip_prefix("mod fn try_get_").or_else(|| l.strip_prefix("fn try_get_"))?;
+            let name = format!("try_get_{}", &rest[..rest.find('(')?]);
             let body = format!("{} {}", l, lines.get(k + 1).unwrap_or(&""));
             let checked = body.contains("then some(bytes.__read_") || l.ends_with(" = bytes.get(b, pos)");
             if name.ends_with("_array") || !checked {
@@ -25,6 +25,22 @@ fn get_family() -> Vec<(String, &'static str)> {
             Some((name, kind))
         })
         .collect()
+}
+
+fn call(name: &str, p: &str) -> String {
+    let Some(rest) = name.strip_prefix("try_get_").filter(|r| *r != "bool") else {
+        return format!("bytes.{name}(b, {p})");
+    };
+    let (kind, form) = match rest {
+        "u8" => ("int", "U8".to_string()),
+        "i8" => ("int", "I8".to_string()),
+        _ => {
+            let (w, order) = rest.split_once('_').expect("a width and an order");
+            let kind = if w.starts_with('f') { "float" } else { "int" };
+            (kind, format!("{}{}", w.to_uppercase(), if order == "le" { "Le" } else { "Be" }))
+        }
+    };
+    format!("bytes.try_get_{kind}(b, {p}, {form})")
 }
 
 fn sites(name: &str, src: &str) -> Vec<String> {
@@ -57,14 +73,15 @@ fn fallback(kind: &str) -> &'static str {
 fn every_reader_reads_its_window_in_place_at_every_edge() {
     let fam = get_family();
     assert!(fam.len() >= 17, "the matrix lost cells: {fam:?}");
-    assert!(fam.iter().any(|(n, _)| n == "get_u8"), "the one-byte read left the matrix: {fam:?}");
+    assert!(fam.iter().any(|(n, _)| n == "try_get_u8"), "the one-byte read left the matrix: {fam:?}");
     for (name, kind) in fam {
         let d = fallback(kind);
         let mut body = String::new();
         let positions = ["0", "1", "8", "12", "14", "15", "16", "-1", "21", "9223372036854775807"];
         for p in positions {
             body.push_str(&format!(
-                "  println(\"{p}: ${{bytes.{name}(b, {p}) ?? {d}}} ${{match bytes.{name}(b, {p}) {{ some(v) => \"${{v}}\", none => \"none\" }}}}\")\n"
+                "  println(\"{p}: ${{{c} ?? {d}}} ${{match {c} {{ some(v) => \"${{v}}\", none => \"none\" }}}}\")\n",
+                c = call(&name, p)
             ));
         }
         let src = format!(
@@ -91,9 +108,9 @@ effect fn dflt() -> Int = {
 
 effect fn main() -> Unit = {
   let b = bytes.from_list([1, 0, 2, 0, 3, 0])
-  let x = bytes.get_u16_le(b, at(2)!) ?? dflt()!
-  let y = bytes.get_u16_le(b, at(5)!) ?? dflt()!
-  let z = match bytes.get_u16_le(b, at(4)!) {
+  let x = bytes.try_get_int(b, at(2)!, U16Le) ?? dflt()!
+  let y = bytes.try_get_int(b, at(5)!, U16Le) ?? dflt()!
+  let z = match bytes.try_get_int(b, at(4)!, U16Le) {
     some(v) => {
       println("some ${v}")
       v
@@ -103,7 +120,7 @@ effect fn main() -> Unit = {
       0
     },
   }
-  let w = match bytes.get_u16_le(b, at(-3)!) {
+  let w = match bytes.try_get_int(b, at(-3)!, U16Le) {
     none => {
       println("none")
       0
@@ -127,17 +144,17 @@ fn only_a_module_reader_at_a_taking_apart_site_is_rewritten() {
 
 effect fn main() -> Unit = {
   let b = bytes.from_list([1, 2, 3, 4, 5])
-  let kept = bytes.get_u32_le(b, 1)
-  let g = match bytes.get_u32_le(b, 0) {
+  let kept = bytes.try_get_int(b, 1, U32Le)
+  let g = match bytes.try_get_int(b, 0, U32Le) {
     some(v) if v > 100 => v,
     _ => 0,
   }
-  println("${get_mine(b, 0) ?? 0} ${kept ?? 0} ${g} ${bytes.get_u32_le(b, 0) ?? 0}")
+  println("${get_mine(b, 0) ?? 0} ${kept ?? 0} ${g} ${bytes.try_get_int(b, 0, U32Le) ?? 0}")
 }
 "#;
     let out = agree("rd_control", src);
     assert_eq!(out, "0 84148994 67305985 67305985\n");
-    assert_eq!(sites("rd_control", src), vec!["bytes.get_u32_le".to_string()]);
+    assert_eq!(sites("rd_control", src), vec!["bytes.try_get_u32_le".to_string()]);
 }
 
 #[test]
@@ -146,7 +163,7 @@ fn a_read_whose_fallback_never_returns_reads_in_place() {
   var acc = 0
   var i = 0
   while i + 8 <= n {
-    acc = acc + (bytes.get_i64_le(b, i) ?? panic("out of range")) + (bytes.get_u16_le(b, i + 2) ?? panic("out of range"))
+    acc = acc + (bytes.try_get_int(b, i, I64Le) ?? panic("out of range")) + (bytes.try_get_int(b, i + 2, U16Le) ?? panic("out of range"))
     i = i + 8
   }
   acc
@@ -157,7 +174,7 @@ fn main() -> Unit = {
   println("${sum(b, 16)}")
 }
 "#;
-    assert_eq!(sites("reader_panic_fallback", src), vec!["bytes.get_i64_le", "bytes.get_u16_le"]);
+    assert_eq!(sites("reader_panic_fallback", src), vec!["bytes.try_get_i64_le", "bytes.try_get_u16_le"]);
     assert_eq!(agree("reader_panic_fallback", src), "1735596774209231896\n");
 }
 
@@ -166,7 +183,7 @@ fn a_read_past_the_end_with_a_never_returning_fallback_still_stops() {
     let src = r#"fn main() -> Unit = {
   let b = bytes.from_list([1, 2, 3])
   println("before")
-  let v = bytes.get_u32_le(b, 1) ?? panic("past the end")
+  let v = bytes.try_get_int(b, 1, U32Le) ?? panic("past the end")
   println("${v}")
 }
 "#;
@@ -184,11 +201,11 @@ fn a_read_past_the_end_with_a_never_returning_fallback_still_stops() {
 fn a_one_byte_read_allocates_nothing() {
     let program = |n: usize| {
         format!(
-            r#"fn sum(b: Bytes, n: Int) -> Int = {{
+            r#"fn sum(b: Span, n: Int) -> Int = {{
   var acc = 0
   for i in 0..<n {{
-    acc = acc + (bytes.get_u8(b, i) ?? -1)
-    acc = match bytes.get_u8(b, i + 1) {{
+    acc = acc + (bytes.try_get_int(b, i, U8) ?? -1)
+    acc = match bytes.try_get_int(b, i + 1, U8) {{
       some(v) => acc + v,
       none => acc - 1,
     }}
@@ -196,14 +213,14 @@ fn a_one_byte_read_allocates_nothing() {
   acc
 }}
 
-fn bump(mut b: Bytes, n: Int) -> Unit = {{
+fn bump(mut b: Buf, n: Int) -> Unit = {{
   for i in 0..<n {{
-    bytes.put_u8(b, i, (bytes.get_u8(b, i) ?? 0) + 1)
+    bytes.put_int(b, i, (bytes.try_get_int(b, i, U8) ?? 0) + 1, U8)
   }}
 }}
 
 fn main() -> Unit = {{
-  var b = bytes.repeat(bytes.from_list([255]), {n})
+  var b = bytes.thaw(bytes.repeat(bytes.from_list([255]), {n}))
   let before = sum(b, {n})
   bump(b, {n})
   println("${{before}} ${{sum(b, {n})}}")

@@ -51,8 +51,8 @@ fn main() -> Unit = {
   m = map.set(m, "y", 8)
   println("C.m=" + render(m) + " held_len=" + int.to_string(map.len(held)))
   // D. bytes.clear: length 0, the alias keeps its bytes, growth resumes.
-  var b = bytes.from_list([1, 2, 3, 4])
-  let bb = b
+  var b = bytes.thaw(bytes.from_list([1, 2, 3, 4]))
+  let bb = bytes.copy(b)
   bytes.clear(b)
   println("D.len=" + int.to_string(bytes.len(b)) + " alias=" + int.to_string(bytes.len(bb)) + " alias0=" + int.to_string(bytes.get(bb, 0) ?? (0 - 1)))
   bytes.push(b, 9)

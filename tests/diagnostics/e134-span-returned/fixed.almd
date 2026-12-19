@@ -1,0 +1,3 @@
+fn head(s: Span) -> Bytes = bytes.to_bytes(s)
+
+fn main() -> Unit = println("${bytes.len(head(bytes.from_list([1])))}")

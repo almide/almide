@@ -3,26 +3,44 @@ use harness::run_wasm;
 
 const LEN: i64 = 16;
 
-fn put_family() -> Vec<(String, i64, &'static str)> {
-    let src = include_str!("../../../stdlib/bytes.almd");
-    src.lines()
-        .filter_map(|l| l.strip_prefix("fn put_"))
-        .map(|rest| {
-            let name = format!("put_{}", &rest[..rest.find('(').expect("a param list")]);
-            let w = match name.as_str() {
-                n if n.contains("64") => 8,
-                n if n.contains("32") => 4,
-                n if n.contains("16") => 2,
-                _ => 1,
-            };
-            let kind = match name.as_str() {
-                "put_bool" => "bool",
-                n if n.starts_with("put_f") => "float",
-                _ => "int",
-            };
-            (name, w, kind)
-        })
-        .collect()
+#[derive(Debug)]
+struct Cell {
+    site: String,
+    call: String,
+    w: i64,
+    kind: &'static str,
+}
+
+impl Cell {
+    fn write(&self, at: impl std::fmt::Display, v: &str) -> String {
+        match self.call.split_once(' ') {
+            Some((f, form)) => format!("bytes.{f}(b, {at}, {v}, {form})"),
+            None => format!("bytes.{}(b, {at}, {v})", self.call),
+        }
+    }
+
+    fn written(&self) -> String {
+        match self.call.split_once(' ') {
+            Some((f, form)) => format!("{f}(.., {form})"),
+            None => self.call.clone(),
+        }
+    }
+
+    fn read(&self) -> String {
+        match self.call.split_once(' ') {
+            Some((f, form)) => format!("bytes.{}(b, p, {form})", f.replacen("put_", "try_get_", 1)),
+            None => format!("bytes.{}(b, p)", self.call.replacen("put_", "try_get_", 1)),
+        }
+    }
+}
+
+fn put_family() -> Vec<Cell> {
+    let ints = [("U8", "u8", 1), ("I8", "i8", 1), ("U16Le", "u16_le", 2), ("U16Be", "u16_be", 2), ("I16Le", "i16_le", 2), ("I16Be", "i16_be", 2), ("U32Le", "u32_le", 4), ("U32Be", "u32_be", 4), ("I32Le", "i32_le", 4), ("I32Be", "i32_be", 4), ("I64Le", "i64_le", 8), ("I64Be", "i64_be", 8)];
+    let floats = [("F16Le", "f16_le", 2), ("F16Be", "f16_be", 2), ("F32Le", "f32_le", 4), ("F32Be", "f32_be", 4), ("F64Le", "f64_le", 8), ("F64Be", "f64_be", 8)];
+    let mut cells: Vec<Cell> = ints.iter().map(|(c, s, w)| Cell { site: format!("put_{s}"), call: format!("put_int {c}"), w: *w, kind: "int" }).collect();
+    cells.extend(floats.iter().map(|(c, s, w)| Cell { site: format!("put_{s}"), call: format!("put_float {c}"), w: *w, kind: "float" }));
+    cells.push(Cell { site: "put_bool".into(), call: "put_bool".into(), w: 1, kind: "bool" });
+    cells
 }
 
 fn ir_of(name: &str, src: &str) -> almide_ir::IrProgram {
@@ -61,25 +79,23 @@ fn values(kind: &str) -> Vec<&'static str> {
     }
 }
 
-fn reader(name: &str) -> String {
-    let get = name.replacen("put_", "get_", 1);
-    format!("fn rd(b: Bytes, p: Int) -> String = match bytes.{get}(b, p) {{\n  some(v) => \"${{v}}\",\n  none => \"none\",\n}}\n")
+fn reader(cell: &Cell) -> String {
+    format!("fn rd(b: Span, p: Int) -> String = match {} {{\n  some(v) => \"${{v}}\",\n  none => \"none\",\n}}\n", cell.read())
 }
 
 #[test]
 fn every_writer_writes_its_window_at_both_edges() {
-    for (name, w, kind) in put_family() {
-        let last = LEN - w;
+    for cell in put_family() {
+        let (name, kind) = (&cell.site, cell.kind);
+        let last = LEN - cell.w;
         let mut body = String::new();
         for v in values(kind) {
-            body.push_str(&format!(
-                "  bytes.{name}(b, 0, {v})\n  bytes.{name}(b, {last}, {v})\n  println(\"${{bytes.to_list(b)}}\")\n"
-            ));
+            body.push_str(&format!("  {}\n  {}\n  println(\"${{bytes.to_list(b)}}\")\n", cell.write(0, v), cell.write(last, v)));
         }
         for p in [0, last, last + 1, -1, LEN + 5] {
             body.push_str(&format!("  println(\"{p}: ${{rd(b, {p})}}\")\n"));
         }
-        let src = format!("{}\neffect fn main() -> Unit = {{\n  var b = bytes.zeros({LEN})\n{body}}}\n", reader(&name));
+        let src = format!("{}\neffect fn main() -> Unit = {{\n  var b = bytes.buf({LEN})\n{body}}}\n", reader(&cell));
         let out = agree(&format!("wr_{name}"), &src);
         assert!(out.contains(&format!("{}: none", last + 1)), "{name}: the read past the window answered:\n{out}");
         assert_eq!(almide_wasm::writer_sites(&ir_of(&format!("wr_{name}"), &src)).len(), 2 * values(kind).len(), "{name}");
@@ -88,15 +104,17 @@ fn every_writer_writes_its_window_at_both_edges() {
 
 #[test]
 fn every_writer_aborts_outside_its_window() {
-    for (name, w, kind) in put_family() {
-        let v = values(kind)[0];
+    for cell in put_family() {
+        let (name, w) = (&cell.site, cell.w);
+        let v = values(cell.kind)[0];
         for p in [LEN - w + 1, -1, LEN + 3, i64::MAX] {
             let src = format!(
-                "effect fn main() -> Unit = {{\n  var b = bytes.zeros({LEN})\n  bytes.{name}(b, {p}, {v})\n  println(\"unreachable\")\n}}\n"
+                "effect fn main() -> Unit = {{\n  var b = bytes.buf({LEN})\n  {}\n  println(\"unreachable\")\n}}\n",
+                cell.write(p, v)
             );
             let case = format!("wr_abort_{name}");
             let ((exit, out, err), (iexit, _, ierr)) = both(&case, &src);
-            let msg = format!("bytes.{name}: {w}-byte write at {p} is out of range for length {LEN}");
+            let msg = format!("bytes.{}: {w}-byte write at {p} is out of range for length {LEN}", cell.written());
             assert_ne!(exit, 0, "{case} at {p}: wasm did not abort");
             assert_eq!(exit, iexit, "{case} at {p}: exit codes differ ({err} / {ierr})");
             assert!(out.is_empty(), "{case} at {p}: wasm ran past the abort: {out}");
@@ -112,45 +130,45 @@ fn the_whole_family_and_nothing_else_inlines() {
     let fam = put_family();
     assert!(fam.len() >= 19, "the matrix lost cells: {fam:?}");
     let mut body = String::new();
-    for (name, _, kind) in &fam {
-        body.push_str(&format!("  bytes.{name}(b, 8, {})\n", values(kind)[0]));
+    for cell in &fam {
+        body.push_str(&format!("  {}\n", cell.write(8, values(cell.kind)[0])));
     }
     let src = format!(
-        r#"fn put_mine(mut b: Bytes, pos: Int, x: Int) -> Unit = if pos >= 0 then bytes.put_u8(b, pos, x) else ()
+        r#"fn put_mine(mut b: Buf, pos: Int, x: Int) -> Unit = if pos >= 0 then bytes.put_int(b, pos, x, U8) else ()
 
 effect fn main() -> Unit = {{
-  var b = bytes.zeros({LEN})
+  var b = bytes.buf({LEN})
 {body}  put_mine(b, 1, 7)
-  bytes.append_u8(b, 9)
-  println("${{bytes.to_list(b)}} ${{bytes.get_u8(b, 1) ?? -1}}")
+  bytes.append_int(b, 9, U8)
+  println("${{bytes.to_list(b)}} ${{bytes.try_get_int(b, 1, U8) ?? -1}}")
 }}
 "#
     );
     agree("wr_family", &src);
     let mut sites = almide_wasm::writer_sites(&ir_of("wr_family", &src));
     sites.sort();
-    let mut want: Vec<String> = fam.iter().map(|(n, _, _)| format!("bytes.{n}")).chain(["bytes.put_u8".to_string()]).collect();
+    let mut want: Vec<String> = fam.iter().map(|c| format!("bytes.{}", c.site)).chain(["bytes.put_u8".to_string()]).collect();
     want.sort();
     assert_eq!(sites, want);
 }
 
 #[test]
 fn inlined_writes_keep_value_semantics() {
-    let src = r#"var g = bytes.zeros(4)
+    let src = r#"var g = bytes.buf(4)
 
-fn fill(mut b: Bytes, x: Int) -> Unit = {
-  bytes.put_u16_le(b, 0, x)
-  bytes.put_u16_be(b, 2, x)
+fn fill(mut b: Buf, x: Int) -> Unit = {
+  bytes.put_int(b, 0, x, U16Le)
+  bytes.put_int(b, 2, x, U16Be)
 }
 
 effect fn main() -> Unit = {
-  var b = bytes.zeros(4)
-  let snap = b
-  bytes.put_u32_le(b, 0, 0x01020304)
+  var b = bytes.buf(4)
+  let snap = bytes.copy(b)
+  bytes.put_int(b, 0, 0x01020304, U32Le)
   fill(b, 0x0506)
-  bytes.put_i8(g, 3, -2)
-  let gs = g
-  bytes.put_u8(g, 0, 1)
+  bytes.put_int(g, 3, -2, I8)
+  let gs = bytes.copy(g)
+  bytes.put_int(g, 0, 1, U8)
   println("${bytes.to_list(snap)} ${bytes.to_list(b)} ${bytes.to_list(gs)} ${bytes.to_list(g)}")
 }
 "#;
@@ -161,10 +179,10 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_narrower_guard_keeps_the_sets_own_room_test() {
-    let src = r#"fn w4(mut b: Bytes, p: Int) -> Unit = if p >= 0 and p <= bytes.len(b) - 2 then bytes.__set_u32_le(b, p, 0x01020304) else ()
+    let src = r#"fn w4(mut b: Buf, p: Int) -> Unit = if p >= 0 and p <= bytes.len(b) - 2 then bytes.__set_u32_le(b, p, 0x01020304) else ()
 
 effect fn main() -> Unit = {
-  var b = bytes.zeros(6)
+  var b = bytes.buf(6)
   w4(b, 3)
   w4(b, 2)
   println("${bytes.to_list(b)}")

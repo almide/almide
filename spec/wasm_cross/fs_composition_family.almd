@@ -13,10 +13,10 @@ effect fn main() -> Unit = {
   let d = fs.create_temp_dir("b2")!
   fs.write_bytes(d + "/wb.bin", bytes.from_list([72, 105, 33, 300]))!
   println("wb=${fs.read_text(d + "/wb.bin")!}")
-  var raw = bytes.zeros(3)
-  bytes.put_u8(raw, 0, 65)
-  bytes.put_u8(raw, 1, 66)
-  bytes.put_u8(raw, 2, 67)
+  var raw = bytes.buf(3)
+  bytes.put_int(raw, 0, 65, U8)
+  bytes.put_int(raw, 1, 66, U8)
+  bytes.put_int(raw, 2, 67, U8)
   fs.write_bytes(d + "/wr.bin", raw)!
   println("wr=${fs.read_text(d + "/wr.bin")!}")
   fs.mkdir_p(d + "/sub/inner")!

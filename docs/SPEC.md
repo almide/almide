@@ -459,6 +459,41 @@ Int  Float  Bool  String  Path  Unit
 
 `Bytes` is a distinct type, not interchangeable with `List[Int]`; use the
 [bytes API](stdlib/bytes.md) for conversions. `Path` is an alias for `String`.
+
+### Bytes, Buf and Span
+
+Byte data has three types (#5509). Each says what may happen to the bytes, so
+what a function costs follows from its declaration alone.
+
+| Type | What it is | Shared | Written |
+|---|---|---|---|
+| `Bytes` | a value | yes | never |
+| `Buf` | a buffer with one owner | never | in place, with no check and no copy |
+| `Span` | a lent, read-only view | lent only | never |
+
+- A `Buf` is made by `bytes.buf(n)`, `bytes.new_buf()`, `bytes.thaw(x)` (a copy
+  of x) or `bytes.copy(b)`; it becomes `Bytes` by `bytes.freeze(b)` (no copy)
+  or `bytes.to_bytes(b)` (a copy). The writers (`put_*`, `append_*`, `push`,
+  `fill`, `copy_from`, `b[i] = v`, …) take `mut b: Buf`; a `Bytes` written in
+  place is E136.
+- A `Buf` is held by a variable, a parameter or a module-level `var`, or is a
+  function's result; nothing else holds one (E134). It is lent to a call,
+  handed over (to an `own` parameter, a new name, an assignment, or as the
+  result), or it is an error (E132). A name handed over is not used again
+  (E133). A parameter lent to a function is never handed over (E132).
+- A `Span` parameter takes `Bytes`, a `Buf` or a `Span` without a copy; a
+  `Span` is never returned or stored (E134). A stdlib function, or a function
+  bound to host code (`@extern`), whose result holds no bytes takes a `Buf` or
+  a `Span` where it declares `Bytes`; any other `Bytes` parameter does not
+  (E137). `+` on bytes reads both operands and makes new `Bytes`.
+- A closure that names a `Buf` or a `Span` from outside is E132, unless it is
+  passed straight to an eager collection function (`list.map`, `list.filter`,
+  `option.map`, …) and only reads the bytes there: the closure runs only while
+  that call runs, so the bytes are lent to the call.
+- `almide fix` rewrites a program written for in-place `Bytes`, across every
+  module of the project: a written variable becomes a `Buf`, a read-only
+  parameter a `Span`, a `Buf` put into the value a function returns is frozen,
+  and a `Buf` kept elsewhere is copied, as a write used to copy shared `Bytes`.
 Sized integer and floating-point types are described in the
 [type-system reference](specs/type-system.md).
 
@@ -613,7 +648,14 @@ fn main() -> Unit = {
 The call site must pass a `var` binding or a field of one — a `let` binding or
 a temporary expression is rejected (E032), since there is nothing to write the
 mutation back into. One call may not pass the same place, or a place and a part
-of it, to two `mut` parameters (E125): one write-back would discard the other. `mut` may appear on any parameter, not only the first. This is how
+of it, to two `mut` parameters (E125): one write-back would discard the other. `mut` may appear on any parameter, not only the first.
+
+The arguments of a call are evaluated left to right and finished before the
+call: `f(mut b, g(b))` evaluates `g(b)` and lets go of every reference it took
+before `b` is lent to `f`, so the read does not overlap the write (#5509 4.3).
+A `Buf` passed directly to a `mut` or `own` parameter and also to another
+parameter of the same call is E135. `own` marks a parameter that takes the
+caller's `Buf`: the caller's name is not used again (E133). This is how
 in-place stdlib operations are written (`list.push`, `list.pop`,
 `list.clear`, …) — not via a hidden receiver convention, just an ordinary
 parameter marked `mut`.

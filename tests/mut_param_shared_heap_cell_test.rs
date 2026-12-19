@@ -187,11 +187,6 @@ fn other_heap_values() {
   f() * 100 + string.len(s)
 }
 
-fn ab(mut b: Bytes, f: () -> Int) -> Int = {
-  bytes.push(b, 5)
-  f() * 100 + bytes.len(b)
-}
-
 effect fn part0() -> Unit = {
   var s = "q"
   var m: Map[String, Int] = [:]
@@ -199,20 +194,12 @@ effect fn part0() -> Unit = {
   println("${aps(s, m, f)} ${s} ${m} ${aps(s, m, f)} ${s} ${m}")
 }
 
-effect fn part1() -> Unit = {
-  var b = bytes.new()
-  let f = () => bytes.len(b)
-  println("${ab(b, f)} ${bytes.len(b)} ${ab(b, f)} ${bytes.len(b)}")
-}
-
 effect fn main() -> Unit = {
   part0()!
-  part1()!
 }
 "#,
         "",
         r#"102 qa ["k": 1] 303 qaa ["k": 3]
-1 1 102 2
 "#,
     );
 }

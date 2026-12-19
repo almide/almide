@@ -231,16 +231,16 @@ fn inplace_writer_on_a_var_receiver_writes_back_and_cows_an_alias() {
          \x20 v\n\
          }\n\
          fn main() -> Unit = {\n\
-         \x20 var t = bytes.from_list([traced(1)])\n\
-         \x20 bytes.append_i16_be(t, traced(2))\n\
+         \x20 var t = bytes.thaw(bytes.from_list([traced(1)]))\n\
+         \x20 bytes.append_int(t, traced(2), I16Be)\n\
          \x20 let x = bytes.from_list([1, 2])\n\
-         \x20 var borrowed = same(x)\n\
-         \x20 bytes.append_u8(borrowed, 7)\n\
-         \x20 var borrowed2 = same(x)\n\
+         \x20 var borrowed = bytes.thaw(same(x))\n\
+         \x20 bytes.append_int(borrowed, 7, U8)\n\
+         \x20 var borrowed2 = bytes.thaw(same(x))\n\
          \x20 bytes.fill(borrowed2, 9)\n\
          \x20 println(\"${bytes.to_list(x)}\")\n\
-         \x20 var v = bytes.zeros(0)\n\
-         \x20 bytes.append_u8(v, 511)\n\
+         \x20 var v = bytes.buf(0)\n\
+         \x20 bytes.append_int(v, 511, U8)\n\
          \x20 println(\"${bytes.to_list(v)}\")\n\
          }\n",
     );

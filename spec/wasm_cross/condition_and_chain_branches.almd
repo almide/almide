@@ -151,11 +151,11 @@ fn with_else(a: Int, b: Int) -> Int = {
   trail * 100 + h
 }
 
-fn window_sum(b: Bytes, from: Int) -> Int = {
+fn window_sum(b: Span, from: Int) -> Int = {
   var p = from
   var sum = 0
   while p >= 0 and p + 4 <= bytes.len(b) and sum < 100000 {
-    sum = sum + (bytes.get_u32_le(b, p) ?? -1)
+    sum = sum + (bytes.try_get_int(b, p, U32Le) ?? -1)
     p = p + 3
   }
   sum * 100 + p
@@ -231,7 +231,7 @@ effect fn main() -> Unit = {
     3,
   )}")
   println("with_else: ${with_else(1, 2)} ${with_else(0, 2)} ${with_else(1, 0)}")
-  var b = bytes.zeros(0)
+  var b = bytes.buf(0)
   var k = 0
   while k < 14 {
     bytes.push(b, k * 17 % 256)

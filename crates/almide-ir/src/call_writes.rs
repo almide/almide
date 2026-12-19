@@ -359,7 +359,8 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
             }
             let handed = match &e.kind {
                 IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
-                    if writes_no_variable(module.as_str(), func.as_str(), args) =>
+                    if writes_no_variable(module.as_str(), func.as_str(), args)
+                        && !may_hold_bytes(&e.ty) =>
                 {
                     false
                 }
@@ -376,6 +377,14 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
     let mut s = Scan { roots, found: false };
     s.visit_expr(e);
     s.found
+}
+
+fn may_hold_bytes(t: &almide_lang::types::Ty) -> bool {
+    use almide_lang::types::Ty;
+    match t {
+        Ty::Bytes | Ty::Buf | Ty::Span | Ty::TypeVar(_) | Ty::Named(..) | Ty::Fn { .. } => true,
+        _ => t.children().into_iter().any(may_hold_bytes),
+    }
 }
 
 fn mentions(e: &IrExpr, roots: &HashSet<u32>) -> bool {

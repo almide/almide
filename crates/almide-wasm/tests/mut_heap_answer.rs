@@ -51,11 +51,11 @@ fn free_per_call(name: &str, at: impl Fn(usize) -> String) {
 fn two_buffers_passed_along_allocate_nothing() {
     free_per_call("two_mut", |calls| {
         format!(
-            r#"fn leaf(mut b: Bytes, at: Int, v: Int) -> Unit = bytes.put_i64_le(b, at, v)
+            r#"fn leaf(mut b: Buf, at: Int, v: Int) -> Unit = bytes.put_int(b, at, v, I64Le)
 
-fn mid(mut m: Bytes, mut b: Bytes, n: Int) -> Unit = leaf(b, int.band(n, 63) * 8, n)
+fn mid(mut m: Buf, mut b: Buf, n: Int) -> Unit = leaf(b, int.band(n, 63) * 8, n)
 
-fn outer(mut m: Bytes, mut b: Bytes, n: Int) -> Unit = {{
+fn outer(mut m: Buf, mut b: Buf, n: Int) -> Unit = {{
   var k = n
   while k > 0 {{
     mid(m, b, k)
@@ -64,8 +64,8 @@ fn outer(mut m: Bytes, mut b: Bytes, n: Int) -> Unit = {{
 }}
 
 fn main() -> Unit = {{
-  var b = bytes.zeros(1024)
-  var m = bytes.zeros(4096)
+  var b = bytes.buf(1024)
+  var m = bytes.buf(4096)
   outer(m, b, {calls})
   println("${{bytes.len(b) + bytes.len(m)}}")
 }}
@@ -78,15 +78,15 @@ fn main() -> Unit = {{
 fn two_buffers_and_a_scalar_allocate_nothing() {
     free_per_call("two_mut_scalar", |calls| {
         format!(
-            r#"fn step(mut regs: Bytes, mut mem: Bytes, pc: Int) -> Int = {{
-  bytes.put_u8(regs, 0, pc % 200)
-  bytes.put_u8(mem, pc % 64, (bytes.get_u8(regs, 0) ?? 0) + 1)
+            r#"fn step(mut regs: Buf, mut mem: Buf, pc: Int) -> Int = {{
+  bytes.put_int(regs, 0, pc % 200, U8)
+  bytes.put_int(mem, pc % 64, (bytes.try_get_int(regs, 0, U8) ?? 0) + 1, U8)
   if pc % 3 == 0 then pc + 2 else pc + 1
 }}
 
 fn main() -> Unit = {{
-  var regs = bytes.zeros(8)
-  var mem = bytes.zeros(64)
+  var regs = bytes.buf(8)
+  var mem = bytes.buf(64)
   var sum = 0
   for i in 0..<{calls} {{
     sum = sum + step(regs, mem, i)
@@ -102,13 +102,13 @@ fn main() -> Unit = {{
 fn a_heap_result_beside_a_buffer_costs_only_itself() {
     let at = |calls: usize| {
         format!(
-            r#"fn cut(mut b: Bytes, i: Int) -> Bytes = {{
-  bytes.put_u8(b, 0, i % 200)
+            r#"fn cut(mut b: Buf, i: Int) -> Bytes = {{
+  bytes.put_int(b, 0, i % 200, U8)
   bytes.slice(b, 0, 2)
 }}
 
 fn main() -> Unit = {{
-  var b = bytes.zeros(8)
+  var b = bytes.buf(8)
   var n = 0
   for i in 0..<{calls} {{
     let c = cut(b, i)
@@ -128,30 +128,30 @@ fn main() -> Unit = {{
 fn a_tail_call_answers_for_its_caller_in_constant_stack() {
     let src = |n: usize| {
         format!(
-            r#"fn down(mut a: Bytes, mut b: Bytes, n: Int) -> Int =
-  if n == 0 then (bytes.get_u8(a, 0) ?? 0) + bytes.len(b)
+            r#"fn down(mut a: Buf, mut b: Buf, n: Int) -> Int =
+  if n == 0 then (bytes.try_get_int(a, 0, U8) ?? 0) + bytes.len(b)
   else {{
-    bytes.put_u8(a, 0, n % 200)
+    bytes.put_int(a, 0, n % 200, U8)
     down(a, b, n - 1)
   }}
 
-fn ping(mut a: Bytes, mut b: Bytes, n: Int) -> Int =
+fn ping(mut a: Buf, mut b: Buf, n: Int) -> Int =
   if n <= 0 then 100
   else {{
-    bytes.put_u8(b, 0, n % 200)
+    bytes.put_int(b, 0, n % 200, U8)
     pong(a, b, n - 1)
   }}
 
-fn pong(mut a: Bytes, mut b: Bytes, n: Int) -> Int =
+fn pong(mut a: Buf, mut b: Buf, n: Int) -> Int =
   if n <= 0 then 200
   else {{
-    bytes.put_u8(a, 1, n % 200)
+    bytes.put_int(a, 1, n % 200, U8)
     ping(a, b, n - 1)
   }}
 
 fn main() -> Unit = {{
-  var a = bytes.zeros(2)
-  var b = bytes.zeros(3)
+  var a = bytes.buf(2)
+  var b = bytes.buf(3)
   let x = down(a, b, {n})
   let y = ping(a, b, {n})
   println("${{x}} ${{y}} ${{bytes.to_list(a)}} ${{bytes.to_list(b)}}")
@@ -169,31 +169,31 @@ fn main() -> Unit = {{
 fn no_holder_sees_another_holders_write() {
     check(
         "aliases",
-        r#"fn both(mut a: Bytes, mut b: Bytes, v: Int) -> Unit = {
-  bytes.put_u8(a, 0, v)
-  bytes.put_u8(b, 1, v + 1)
+        r#"fn both(mut a: Buf, mut b: Buf, v: Int) -> Unit = {
+  bytes.put_int(a, 0, v, U8)
+  bytes.put_int(b, 1, v + 1, U8)
 }
 
-fn snapshot(mut a: Bytes, mut b: Bytes) -> Bytes = {
+fn snapshot(mut a: Buf, mut b: Buf) -> Bytes = {
   both(a, b, 20)
-  let snap = a
-  bytes.put_u8(a, 1, 99)
-  snap
+  let snap = bytes.copy(a)
+  bytes.put_int(a, 1, 99, U8)
+  bytes.freeze(snap)
 }
 
-fn itself(mut a: Bytes) -> Bytes = a
+fn itself(mut a: Buf) -> Bytes = bytes.to_bytes(a)
 
 fn main() -> Unit = {
-  var m = bytes.zeros(2)
-  var q = bytes.zeros(2)
-  let km = m
-  let kq = q
+  var m = bytes.buf(2)
+  var q = bytes.buf(2)
+  let km = bytes.copy(m)
+  let kq = bytes.copy(q)
   both(m, q, 5)
   let s = snapshot(m, q)
-  bytes.put_u8(m, 0, 7)
+  bytes.put_int(m, 0, 7, U8)
   println("${bytes.to_list(s)} ${bytes.to_list(m)} ${bytes.to_list(q)} ${bytes.to_list(km)} ${bytes.to_list(kq)}")
   let same = itself(m)
-  bytes.put_u8(m, 0, 8)
+  bytes.put_int(m, 0, 8, U8)
   println("${bytes.to_list(same)} ${bytes.to_list(m)}")
 }
 "#,
@@ -207,41 +207,41 @@ fn main() -> Unit = {
 fn buffers_that_cross_or_meet_keep_their_own_credit() {
     check(
         "crossing",
-        r#"fn swap(mut a: Bytes, mut b: Bytes) -> Unit = {
-  let t = a
-  a = b
+        r#"fn swap(mut a: Buf, mut b: Buf) -> Unit = {
+  let t = bytes.copy(a)
+  a = bytes.copy(b)
   b = t
 }
 
-fn meet(mut a: Bytes, mut b: Bytes) -> Unit = {
-  b = a
-  bytes.put_u8(a, 0, 200)
+fn meet(mut a: Buf, mut b: Buf) -> Unit = {
+  b = bytes.copy(a)
+  bytes.put_int(a, 0, 200, U8)
 }
 
-fn both(mut a: Bytes, mut b: Bytes, v: Int) -> Unit = {
-  bytes.put_u8(a, 0, v)
-  bytes.put_u8(b, 1, v + 1)
+fn both(mut a: Buf, mut b: Buf, v: Int) -> Unit = {
+  bytes.put_int(a, 0, v, U8)
+  bytes.put_int(b, 1, v + 1, U8)
 }
 
-fn turn(mut a: Bytes, mut b: Bytes, n: Int) -> Int =
+fn turn(mut a: Buf, mut b: Buf, n: Int) -> Int =
   if n <= 0 then n
   else {
-    bytes.put_u8(a, 1, bytes.len(b) * 10 + n)
+    bytes.put_int(a, 1, bytes.len(b) * 10 + n, U8)
     let r = turn(b, a, n - 1)
     r + 1
   }
 
 fn main() -> Unit = {
-  var m = bytes.from_list([1, 2])
-  var q = bytes.from_list([3, 4, 5])
+  var m = bytes.thaw(bytes.from_list([1, 2]))
+  var q = bytes.thaw(bytes.from_list([3, 4, 5]))
   swap(m, q)
   println("${bytes.to_list(m)} ${bytes.to_list(q)}")
   println("${turn(m, q, 3)} ${bytes.to_list(m)} ${bytes.to_list(q)}")
   meet(m, q)
   println("${bytes.to_list(m)} ${bytes.to_list(q)}")
-  var z = bytes.zeros(2)
-  let kz = z
-  var w = z
+  var z = bytes.buf(2)
+  let kz = bytes.copy(z)
+  var w = bytes.thaw(bytes.to_bytes(z))
   both(z, w, 7)
   swap(z, w)
   println("${bytes.to_list(z)} ${bytes.to_list(w)} ${bytes.to_list(kz)}")
@@ -257,25 +257,25 @@ fn main() -> Unit = {
 fn guards_and_nested_sites_read_their_own_answer() {
     check(
         "guards",
-        r#"fn step(mut a: Bytes, mut b: Bytes, n: Int) -> String = {
-  bytes.put_u8(a, 0, n)
+        r#"fn step(mut a: Buf, mut b: Buf, n: Int) -> String = {
+  bytes.put_int(a, 0, n, U8)
   guard n > 3 else "small"
-  bytes.put_u8(b, 0, n)
+  bytes.put_int(b, 0, n, U8)
   for i in 0..<9 {
     guard i < n else "stop ${i}"
-    bytes.put_u8(a, 1, i)
+    bytes.put_int(a, 1, i, U8)
   }
   "big " + int.to_string(n)
 }
 
-fn add(mut a: Bytes, mut b: Bytes, n: Int) -> Int = {
-  bytes.put_u8(a, 1, n)
+fn add(mut a: Buf, mut b: Buf, n: Int) -> Int = {
+  bytes.put_int(a, 1, n, U8)
   n + string.len(step(b, a, n))
 }
 
 fn main() -> Unit = {
-  var m = bytes.zeros(2)
-  var q = bytes.zeros(2)
+  var m = bytes.buf(2)
+  var q = bytes.buf(2)
   println("${step(m, q, 1)}|${step(q, m, 5)}|${step(m, q, 9)}")
   println("${bytes.to_list(m)} ${bytes.to_list(q)}")
   println("${add(m, q, add(q, m, 1)) + add(q, m, 2) * 100} ${bytes.to_list(m)} ${bytes.to_list(q)}")
@@ -331,33 +331,33 @@ fn main() -> Unit = {
 }
 
 #[test]
-fn every_place_and_a_closure_take_the_buffers_back() {
+fn every_place_takes_the_buffers_back() {
     check(
         "places",
-        r#"type Cpu = { regs: Bytes, mem: Bytes, pc: Int }
+        r#"var shared = bytes.buf(2)
 
-var shared = bytes.zeros(2)
-
-fn step(mut regs: Bytes, mut mem: Bytes, pc: Int) -> Int = {
-  bytes.put_u8(regs, 0, (bytes.get_u8(regs, 0) ?? 0) + 1)
-  bytes.put_u8(mem, pc, bytes.get_u8(regs, 0) ?? 0)
+fn step(mut regs: Buf, mut mem: Buf, pc: Int) -> Int = {
+  bytes.put_int(regs, 0, (bytes.try_get_int(regs, 0, U8) ?? 0) + 1, U8)
+  bytes.put_int(mem, pc, bytes.try_get_int(regs, 0, U8) ?? 0, U8)
   pc + 1
 }
 
 effect fn main() -> Unit = {
-  var c = Cpu { regs: bytes.zeros(1), mem: bytes.zeros(3), pc: 0 }
-  let c0 = c
+  var regs = bytes.buf(1)
+  var mem = bytes.buf(3)
+  let mem0 = bytes.copy(mem)
+  var pc = 0
   for _ in 0..<3 {
-    let pc = step(c.regs, c.mem, c.pc)
-    c.pc = pc
+    pc = step(regs, mem, pc)
   }
-  println("${c.pc} ${bytes.to_list(c.regs)} ${bytes.to_list(c.mem)} ${bytes.to_list(c0.mem)}")
-  let k = shared
-  var a = bytes.zeros(2)
+  println("${pc} ${bytes.to_list(regs)} ${bytes.to_list(mem)} ${bytes.to_list(mem0)}")
+  let k = bytes.copy(shared)
+  var a = bytes.buf(2)
   let r = step(shared, a, 1)
   println("${r} ${bytes.to_list(shared)} ${bytes.to_list(a)} ${bytes.to_list(k)}")
-  let go = (at: Int) => step(a, shared, at)
-  println("${go(0)} ${go(1)} ${bytes.to_list(a)} ${bytes.to_list(shared)}")
+  let r0 = step(a, shared, 0)
+  let r1 = step(a, shared, 1)
+  println("${r0} ${r1} ${bytes.to_list(a)} ${bytes.to_list(shared)}")
 }
 "#,
         "3 [3] [1, 2, 3] [0, 0, 0]\n2 [1, 0] [0, 1] [0, 0]\n1 2 [2, 1] [1, 2]\n",
@@ -368,15 +368,15 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_trap_inside_the_callee_stops_where_it_stands() {
-    let src = r#"fn both(mut a: Bytes, mut b: Bytes, at: Int) -> Int = {
-  bytes.put_u8(a, 0, 1)
-  bytes.put_u8(b, at, 2)
+    let src = r#"fn both(mut a: Buf, mut b: Buf, at: Int) -> Int = {
+  bytes.put_int(a, 0, 1, U8)
+  bytes.put_int(b, at, 2, U8)
   at
 }
 
 fn main() -> Unit = {
-  var a = bytes.zeros(1)
-  var b = bytes.zeros(1)
+  var a = bytes.buf(1)
+  var b = bytes.buf(1)
   println("${both(a, b, 0)} ${bytes.to_list(b)}")
   println("${both(a, b, 1)}")
 }
@@ -392,21 +392,21 @@ fn main() -> Unit = {
 fn an_answer_with_no_register_keeps_the_tuple() {
     check(
         "kept",
-        r#"fn maybe(mut a: Bytes, k: Int) -> Int? = {
-  bytes.put_u8(a, 0, k)
+        r#"fn maybe(mut a: Buf, k: Int) -> Int? = {
+  bytes.put_int(a, 0, k, U8)
   if k > 1 then some(k) else none
 }
 
-effect fn risky(mut a: Bytes, mut b: Bytes, text: String) -> Int = {
-  bytes.put_u8(a, 0, 11)
+effect fn risky(mut a: Buf, mut b: Buf, text: String) -> Int = {
+  bytes.put_int(a, 0, 11, U8)
   let v = int.parse(text)!
-  bytes.put_u8(b, 0, v)
+  bytes.put_int(b, 0, v, U8)
   v
 }
 
 effect fn main() -> Unit = {
-  var a = bytes.zeros(1)
-  var b = bytes.zeros(1)
+  var a = bytes.buf(1)
+  var b = bytes.buf(1)
   println("${maybe(a, 1) ?? -1} ${maybe(a, 2) ?? -1} ${bytes.to_list(a)}")
   println("${risky(a, b, "x") ?? -1} ${risky(b, a, "5") ?? -1} ${bytes.to_list(a)} ${bytes.to_list(b)}")
 }
@@ -419,16 +419,16 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_fn_left_in_the_tuple_form_keeps_its_tail_callee_there() {
-    let idle = "fn idle(mut a: Bytes, mut b: Bytes, v: Int) -> Int = if v > 5 then both(a, b, v) else 0\n\n";
-    let rest = r#"fn both(mut a: Bytes, mut b: Bytes, v: Int) -> Int = {
-  bytes.put_u8(a, 0, v)
-  bytes.put_u8(b, 0, v + 1)
+    let idle = "fn idle(mut a: Buf, mut b: Buf, v: Int) -> Int = if v > 5 then both(a, b, v) else 0\n\n";
+    let rest = r#"fn both(mut a: Buf, mut b: Buf, v: Int) -> Int = {
+  bytes.put_int(a, 0, v, U8)
+  bytes.put_int(b, 0, v + 1, U8)
   v
 }
 
 fn main() -> Unit = {
-  var a = bytes.zeros(1)
-  var b = bytes.zeros(1)
+  var a = bytes.buf(1)
+  var b = bytes.buf(1)
   println("${both(a, b, 2)} ${bytes.to_list(a)} ${bytes.to_list(b)}")
 }
 "#;
@@ -441,13 +441,13 @@ fn the_export_still_hands_the_host_a_tuple() {
     use wasmtime::Val;
     let src = r#"fn fresh(n: Int) -> Bytes = bytes.zeros(n)
 
-fn both(mut a: Bytes, mut b: Bytes, v: Int) -> Unit = {
-  bytes.put_u8(a, 0, v)
-  bytes.put_u8(b, 1, v + 1)
+fn both(mut a: Buf, mut b: Buf, v: Int) -> Unit = {
+  bytes.put_int(a, 0, v, U8)
+  bytes.put_int(b, 1, v + 1, U8)
 }
 
-fn cut(mut b: Bytes, n: Int) -> Bytes = {
-  bytes.put_u8(b, 0, n)
+fn cut(mut b: Buf, n: Int) -> Bytes = {
+  bytes.put_int(b, 0, n, U8)
   bytes.slice(b, 0, 1)
 }
 
@@ -457,8 +457,8 @@ fn unpack(p: (Bytes, Bytes)) -> Int = {
 }
 
 fn drive(n: Int) -> Int = {
-  var a = bytes.zeros(2)
-  var b = bytes.zeros(2)
+  var a = bytes.buf(2)
+  var b = bytes.buf(2)
   both(a, b, n)
   let c = cut(b, n)
   a[0] * 100 + b[1] + c[0]
@@ -491,26 +491,26 @@ fn main() -> Unit = ()
 
 #[test]
 fn every_frame_is_certified() {
-    let src = r#"fn both(mut a: Bytes, mut b: Bytes, v: Int) -> Unit = {
-  bytes.put_u8(a, 0, v)
-  bytes.put_u8(b, 1, v + 1)
+    let src = r#"fn both(mut a: Buf, mut b: Buf, v: Int) -> Unit = {
+  bytes.put_int(a, 0, v, U8)
+  bytes.put_int(b, 1, v + 1, U8)
 }
 
-fn down(mut a: Bytes, mut b: Bytes, n: Int) -> Int =
+fn down(mut a: Buf, mut b: Buf, n: Int) -> Int =
   if n == 0 then bytes.len(a)
   else {
     both(b, a, n)
     down(a, b, n - 1)
   }
 
-fn cut(mut b: Bytes, n: Int) -> Bytes = {
+fn cut(mut b: Buf, n: Int) -> Bytes = {
   guard n > 0 else bytes.zeros(1)
   bytes.slice(b, 0, n)
 }
 
 fn main() -> Unit = {
-  var a = bytes.zeros(2)
-  var b = bytes.zeros(2)
+  var a = bytes.buf(2)
+  var b = bytes.buf(2)
   let n = down(a, b, 3)
   let c = cut(a, n)
   println("${bytes.len(c)} ${bytes.len(cut(b, 0))}")

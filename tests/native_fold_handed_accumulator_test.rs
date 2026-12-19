@@ -3,11 +3,12 @@ fn shipped_v1(src: &str) -> String {
 }
 
 const PROGRAM: &str = r#"fn a0() -> Bytes = bytes.zeros(1)
+fn fold_bytes[B](b: Bytes, init: B, f: (B, Int) -> B) -> B = list.fold(bytes.to_list(b), init, f)
 effect fn main() -> Unit = {
   var x: String = string.repeat("ab", 8)
   var i = 0
   while i < 3 {
-    x = bytes.fold(a0(), x, (p0, p1) => if p1 >= 0 then p0 else "c")
+    x = fold_bytes(a0(), x, (p0, p1) => if p1 >= 0 then p0 else "c")
     i = i + 1
   }
   println("${string.len(x)}")
@@ -39,7 +40,7 @@ fn a_table_dispatched_fold_hands_its_accumulator_over() {
 
 #[test]
 fn a_lambda_that_only_reads_a_handed_value_is_lent_it() {
-    let src = PROGRAM.replace("bytes.fold(a0(), x, (p0, p1) => if p1 >= 0 then p0 else \"c\")", "string.fold(\"a\", x, (p0, p1) => if p1 >= \"\" then p0 else \"c\")");
+    let src = PROGRAM.replace("fold_bytes(a0(), x, (p0, p1) => if p1 >= 0 then p0 else \"c\")", "string.fold(\"a\", x, (p0, p1) => if p1 >= \"\" then p0 else \"c\")");
     let rust = shipped_v1(&src);
     let calls = fold_calls(&rust);
     assert!(!calls.is_empty(), "no table-dispatched fold in the render:\n{rust}");

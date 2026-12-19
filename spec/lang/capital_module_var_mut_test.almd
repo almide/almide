@@ -5,7 +5,7 @@
 // tests/capital_module_var_mut_test.rs holds what stays refused.
 type Rec = { n: Int, xs: List[Int] }
 
-var OUT: Bytes = bytes.new()
+var OUT: Buf = bytes.new_buf()
 
 local var XS: List[Int] = [1]
 
@@ -21,7 +21,7 @@ var NAME = "a"
 
 var TABLE: Map[String, Int] = [:]
 
-fn pour(mut b: Bytes, v: Int) -> Unit = bytes.push(b, v)
+fn pour(mut b: Buf, v: Int) -> Unit = bytes.push(b, v)
 
 fn add(mut xs: List[Int], v: Int) -> Int = {
   list.push(xs, v)
@@ -54,7 +54,7 @@ test "passed to a mut parameter, from a test and from a fn" {
 }
 
 test "in-place calls, the module and the method spelling" {
-  OUT = bytes.new()
+  OUT = bytes.new_buf()
   OUT.push(9)
   bytes.push(OUT, 8)
   assert_eq(bytes.to_list(OUT), [9, 8])

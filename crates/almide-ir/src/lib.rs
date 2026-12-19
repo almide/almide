@@ -206,6 +206,11 @@ pub struct VarInfo {
     /// [`VarTable::alloc_source`] and [`VarTable::alloc_like`] clear it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub synthetic: bool,
+    /// The source gave this variable the type `Buf` (#5509): the checker has
+    /// proved that no other name holds its block, so a write through it may
+    /// skip the shared-block test. Set only where `Buf` is erased to `Bytes`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unique: bool,
 }
 
 fn is_false(b: &bool) -> bool { !*b }
@@ -221,7 +226,7 @@ impl VarTable {
     pub fn alloc(&mut self, name: Sym, ty: Ty, mutability: Mutability, span: Option<Span>) -> VarId {
         debug_assert!(self.entries.len() < u32::MAX as usize, "too many variables");
         let id = VarId(self.entries.len() as u32);
-        self.entries.push(VarInfo { name, ty, mutability, span, use_count: 0, module_origin: None, synthetic: true });
+        self.entries.push(VarInfo { name, ty, mutability, span, use_count: 0, module_origin: None, synthetic: true, unique: false });
         id
     }
 

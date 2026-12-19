@@ -1,0 +1,2 @@
+expects_code = "E139"
+expects_error = "an array read has no `U8` or `I8`"

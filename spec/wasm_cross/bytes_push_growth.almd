@@ -11,7 +11,7 @@
 // old page boundary; the alias block pins the value-semantics snapshot
 // (an in-place fast-path push must never leak into a prior bind).
 fn main() -> Unit = {
-  var b = bytes.zeros(0)
+  var b = bytes.buf(0)
   var i = 0
   while i < 70000 {
     bytes.push(b, int.band(i, 255))
@@ -21,9 +21,9 @@ fn main() -> Unit = {
     b,
     69999,
   ) ?? -1}")
-  var a = bytes.zeros(0)
+  var a = bytes.buf(0)
   bytes.push(a, 1)
-  var alias = a
+  var alias = bytes.copy(a)
   bytes.push(a, 2)
   println("${bytes.len(a)},${bytes.len(alias)},${bytes.get(alias, 0) ?? -1}")
 }

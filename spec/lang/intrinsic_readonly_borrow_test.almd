@@ -34,7 +34,7 @@ test "read-only Unit intrinsic over List[Int] leaves the list readable" {
 }
 
 test "mutating Unit intrinsic still takes its buffer by &mut" {
-  var buf: Bytes = bytes.from_list([1, 2])
+  var buf: Buf = bytes.thaw(bytes.from_list([1, 2]))
   bytes.push(buf, 3)
   assert_eq(bytes.len(buf), 3)
   assert_eq(buf[2], 3)

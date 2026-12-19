@@ -27,17 +27,17 @@ fn every_cell_is_declared_specialized_and_on_the_native_floor() {
 }
 
 const PROGRAM: &str = r#"fn main() -> Unit = {
-  var b = bytes.from_list([1, 2])
+  var b = bytes.thaw(bytes.from_list([1, 2]))
   bytes.push(b, 300)
   bytes.push(b, -1)
   println("${bytes.to_list(b)} ${b[0]} ${b[3]}")
-  let c = bytes.__append(b, 7)
+  let c = bytes.__append(bytes.to_bytes(b), 7)
   println("${bytes.to_list(c)} ${bytes.__index(c, 4)} ${bytes.len(b)}")
   b[1] = 300
   bytes.__set_u8(b, 0, 9)
   bytes.__set_u8(b, 9, 9)
   println("${bytes.to_list(b)}")
-  bytes.append_u16_le(b, 258)
+  bytes.append_int(b, 258, U16Le)
   println("${bytes.to_list(b)}")
   println("${b[6]}")
 }

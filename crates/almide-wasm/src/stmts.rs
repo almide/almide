@@ -246,16 +246,34 @@ impl Emitter<'_> {
             self.release_val(declared);
         } else {
             if self.rc_droppable(declared) {
-                let dec = self.dec_fn_of(declared);
-                self.f.instructions().local_get(idx).call(dec);
+                if self.bind_into_null != Some(*var) {
+                    let dec = self.dec_fn_of(declared);
+                    self.f.instructions().local_get(idx).call(dec);
+                } else {
+                    self.null_temps.insert(idx);
+                }
                 self.rc_own(idx, declared);
                 if self.witness.is_some() && moved.is_none() {
+                    let into_null = self.bind_into_null == Some(*var);
+                    if let Some(w) = self.witness.as_mut() {
+                        w.next_bind_into_null(into_null);
+                    }
                     self.witness_bind(idx, declared, value);
+                    if let Some(w) = self.witness.as_mut() {
+                        w.next_bind_into_null(false);
+                    }
                 }
             }
             self.f.instructions().local_set(idx);
             if let Some((_, src)) = moved {
+                let into_null = self.rc_droppable(declared) && self.bind_into_null == Some(*var);
+                if let Some(w) = self.witness.as_mut() {
+                    w.next_bind_into_null(into_null);
+                }
                 self.empty_rebound(idx, src);
+                if let Some(w) = self.witness.as_mut() {
+                    w.next_bind_into_null(false);
+                }
             }
         }
         Ok(())

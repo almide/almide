@@ -795,3 +795,48 @@ fn fix_keeps_every_comment_when_a_rewrite_would_reprint_the_file() {
     }
     assert!(after.contains("(a ?? 0) - (b ?? 0)"), "the dialect-16 regrouping was not applied:\n{after}");
 }
+
+fn own_module_project(name: &str, module_src: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("almide-fix-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
+    std::fs::write(root.join("src").join("m.almd"), module_src).unwrap();
+    std::fs::write(
+        root.join("src").join("main.almd"),
+        "import self.m\n\neffect fn main() -> Unit = println(\"${m.size()}\")\n",
+    )
+    .unwrap();
+    root
+}
+
+const MODULE_WRITING_BYTES: &str = "fn size() -> Int = {\n  var b = bytes.zeros(4)\n  bytes.put_u8(b, 0, 7)\n  bytes.len(b)\n}\n";
+
+#[test]
+fn fix_on_the_entry_rewrites_the_projects_own_module_in_its_own_file() {
+    let root = own_module_project("own-module", MODULE_WRITING_BYTES);
+    let main_before = std::fs::read_to_string(root.join("src/main.almd")).unwrap();
+    let out = Command::new(almide()).current_dir(&root).args(["fix", "src/main.almd"]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let module = std::fs::read_to_string(root.join("src/m.almd")).unwrap();
+    assert!(module.contains("bytes.buf(4)"), "module not migrated:\n{module}\nstderr:\n{stderr}");
+    assert_eq!(std::fs::read_to_string(root.join("src/main.almd")).unwrap(), main_before, "the entry was rewritten with the module's fix");
+    let check = Command::new(almide()).current_dir(&root).args(["check", "src/main.almd"]).output().unwrap();
+    assert!(check.status.success(), "still broken:\n{}", String::from_utf8_lossy(&check.stderr));
+}
+
+#[test]
+fn fix_dry_run_leaves_the_projects_modules_alone() {
+    let root = own_module_project("own-module-dry", MODULE_WRITING_BYTES);
+    let out = Command::new(almide()).current_dir(&root).args(["fix", "src/main.almd", "--dry-run"]).output().unwrap();
+    let _ = out;
+    assert_eq!(std::fs::read_to_string(root.join("src/m.almd")).unwrap(), MODULE_WRITING_BYTES);
+}
+
+#[test]
+fn fix_never_writes_into_a_dependency() {
+    let app = dep_project("dep-untouched", MODULE_WRITING_BYTES, "import deplib.common\n\neffect fn main() -> Unit = println(\"${common.size()}\")\n");
+    let dep_file = app.parent().unwrap().join("dep/src/common.almd");
+    let _ = Command::new(almide()).current_dir(&app).args(["fix", "main.almd"]).output().unwrap();
+    assert_eq!(std::fs::read_to_string(&dep_file).unwrap(), MODULE_WRITING_BYTES);
+}

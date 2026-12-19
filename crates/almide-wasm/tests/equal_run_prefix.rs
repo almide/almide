@@ -53,7 +53,7 @@ fn check(name: &str, src: &str, expected: &str, fns: &[(&str, usize)]) {
 fn the_run_ends_at_the_first_difference_wherever_it_is() {
     check(
         "run_first_difference",
-        r#"fn run(src: Bytes, a: Int, b: Int, cap: Int) -> Int = {
+        r#"fn run(src: Span, a: Int, b: Int, cap: Int) -> Int = {
   let n = bytes.len(src)
   var m = 0
   while m < cap and b + m < n and src[a + m] == src[b + m] {
@@ -66,7 +66,7 @@ fn main() -> Unit = {
   var total = 0
   var checked = 0
   for same in 0..<41 {
-    var buf = bytes.zeros(128)
+    var buf = bytes.buf(128)
     for k in 0..<128 {
       buf[k] = (k * 7 + 3) % 251
     }
@@ -165,7 +165,7 @@ fn main() -> Unit = {{
 fn two_buffers_and_the_other_spellings_of_a_limit() {
     check(
         "run_two_buffers",
-        r#"fn common(a: Bytes, b: Bytes, from: Int, on: Int) -> Int = {
+        r#"fn common(a: Span, b: Span, from: Int, on: Int) -> Int = {
   let last = bytes.len(a) - 1
   let nb = bytes.len(b)
   var i = from
@@ -177,7 +177,7 @@ fn two_buffers_and_the_other_spellings_of_a_limit() {
 
 fn main() -> Unit = {
   let a = bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
-  var b = bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 99, 19, 20, 21, 22])
+  var b = bytes.thaw(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 99, 19, 20, 21, 22]))
   println("${common(a, b, 0, 1)} ${common(a, b, 3, 1)} ${common(a, b, 17, 1)} ${common(a, b, 18, 1)} ${common(a, b, 0, 0)}")
   b[17] = 18
   println("${common(a, b, 0, 1)} ${common(b, a, 0, 1)} ${common(a, a, 5, 1)}")
@@ -192,7 +192,7 @@ fn main() -> Unit = {
 fn a_limit_at_either_end_of_int_is_not_stepped_over() {
     check(
         "run_int_ends",
-        r#"fn bounded(a: Bytes, b: Bytes, n: Int) -> Int = {
+        r#"fn bounded(a: Bytes, b: Span, n: Int) -> Int = {
   var i = 0
   while i < n and a[i] == b[i] {
     i = i + 1
@@ -200,7 +200,7 @@ fn a_limit_at_either_end_of_int_is_not_stepped_over() {
   i
 }
 
-fn shifted(a: Bytes, b: Bytes, x: Int, n: Int) -> Int = {
+fn shifted(a: Bytes, b: Span, x: Int, n: Int) -> Int = {
   var i = 0
   while x + i <= n and a[i] == b[i] {
     i = i + 1
@@ -210,7 +210,7 @@ fn shifted(a: Bytes, b: Bytes, x: Int, n: Int) -> Int = {
 
 fn main() -> Unit = {
   let a = bytes.zeros(40)
-  var b = bytes.zeros(40)
+  var b = bytes.buf(40)
   b[29] = 1
   let least = 0 - 9223372036854775807 - 1
   println("${bounded(a, b, least)} ${bounded(a, b, least + 3)} ${bounded(a, b, least + 7)} ${bounded(a, b, least + 8)} ${bounded(a, b, 9223372036854775807)}")
@@ -229,7 +229,7 @@ fn overlapping_windows_and_a_subtracting_index() {
         "run_overlap",
         r#"var steps = 0
 
-fn period(buf: Bytes, d: Int, n: Int) -> Int = {
+fn period(buf: Span, d: Int, n: Int) -> Int = {
   steps = 0
   while steps + d < n and buf[steps] == buf[d + steps] {
     steps = steps + 1
@@ -237,7 +237,7 @@ fn period(buf: Bytes, d: Int, n: Int) -> Int = {
   steps
 }
 
-fn back(buf: Bytes, hi: Int, n: Int) -> Int = {
+fn back(buf: Span, hi: Int, n: Int) -> Int = {
   var k = 1
   while k <= n and buf[k - 1] == buf[hi + k - 1] {
     k = k + 1
@@ -246,7 +246,7 @@ fn back(buf: Bytes, hi: Int, n: Int) -> Int = {
 }
 
 fn main() -> Unit = {
-  var buf = bytes.zeros(64)
+  var buf = bytes.buf(64)
   for k in 0..<64 {
     buf[k] = k % 3
   }
