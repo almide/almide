@@ -370,6 +370,12 @@ def Fn.takes (g : Fn) (e : Expr) : Bool :=
 
 structure Proto where
   meths : List (List Ty × Ty)
+  of : Option (Nat × List Ty) := none
+deriving Inhabited
+
+structure Generic where
+  vars : Nat
+  meths : List (List Ty × Ty)
 deriving Inhabited
 
 structure Impl where
@@ -383,6 +389,7 @@ structure World where
   fns : List Fn
   protos : List Proto := []
   impls : List Impl := []
+  generics : List Generic := []
 
 def World.impl (W : World) (k p : Nat) : Option Impl :=
   W.impls.find? fun i => i.decl == k && i.proto == p
@@ -2288,6 +2295,25 @@ def World.implOk (W : World) (i : Impl) : Bool :=
       | none => false
   | _, _ => false
 
+def Ty.within (n : Nat) : Ty → Bool
+  | .tv i => decide (i < n)
+  | .opt a | .res a | .list a | .set a => a.within n
+  | .pair a b | .fn a b | .dict a b | .data _ a b => a.within n && b.within n
+  | .fn2 a b c => a.within n && b.within n && c.within n
+  | _ => true
+
+def World.genericsOk (W : World) : Bool :=
+  W.generics.all (fun G => decide (0 < G.vars) && G.meths.all fun (as, r) => as.all (·.within G.vars) && r.within G.vars) &&
+  W.protos.all (fun P => match P.of with
+    | some (g, ts) => match W.generics[g]? with
+      | some G => decide (ts.length = G.vars) && ts.all Ty.closed &&
+          decide (P.meths = G.meths.map fun (as, r) => (as.map (·.sub (inst ts)), r.sub (inst ts)))
+      | none => false
+    | none => true) &&
+  decide ((W.protos.filterMap (·.of)).Nodup) &&
+  W.decls.zipIdx.all fun (_, k) =>
+    decide (((W.impls.filter (·.decl = k)).filterMap fun i => (W.protos[i.proto]?.bind (·.of)).map (·.1)).Nodup)
+
 def ImplsOk (W : World) : Prop := W.protosOk = true ∧ ∀ i ∈ W.impls, W.implOk i = true
 
 def DeclsOk (W : World) : Prop :=
@@ -3080,7 +3106,7 @@ structure Prog where
 def Prog.accepts (p : Prog) : Bool :=
   p.world.decls.zipIdx.all (fun (d, k) => p.world.declOk k d) && p.world.fns.all (fnOk p.world) &&
     p.world.firstErrorsOk && p.world.protosOk && p.world.impls.all p.world.implOk &&
-    decide (check p.world ⟨some p.ret, [], [], []⟩ [] p.main = some p.ret)
+    p.world.genericsOk && decide (check p.world ⟨some p.ret, [], [], []⟩ [] p.main = some p.ret)
 
 def Prog.run (p : Prog) (fuel : Nat) : Out := (eval p.world fuel [] .nil p.main).returned
 
@@ -3088,15 +3114,15 @@ theorem accepted_program_runs (p : Prog) (h : p.accepts = true) (fuel : Nat) :
     (∃ heap v Ψ, p.run fuel = .val heap v ∧ fits p.world Ψ v (.ty p.ret)) ∨
       p.run fuel = .abort ∨ p.run fuel = .timeout := by
   simp only [Prog.accepts, Bool.and_eq_true, decide_eq_true_eq] at h
-  have hf : FnsOk p.world := fun _ f hk => List.all_eq_true.mp h.1.1.1.1.2 f (List.mem_of_getElem? hk)
+  have hf : FnsOk p.world := fun _ f hk => List.all_eq_true.mp h.1.1.1.1.1.2 f (List.mem_of_getElem? hk)
   have hd : DeclsOk p.world := by
     intro k d hk hr
-    have := List.all_eq_true.mp h.1.1.1.1.1 (d, k) (List.mem_zipIdx_iff_getElem?.mpr (by simpa using hk))
+    have := List.all_eq_true.mp h.1.1.1.1.1.1 (d, k) (List.mem_zipIdx_iff_getElem?.mpr (by simpa using hk))
     simp only [World.declOk, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
     rcases this.1.1 with h' | h'
     · simp [hr] at h'
     · exact h'
-  have hi : ImplsOk p.world := ⟨h.1.1.2, fun i hi => List.all_eq_true.mp h.1.2 i hi⟩
+  have hi : ImplsOk p.world := ⟨h.1.1.1.2, fun i hi => List.all_eq_true.mp h.1.1.2 i hi⟩
   have g := (checked_never_stuck hf hd hi fuel).eval _ .tv [] [] [] .nil p.main p.ret (by intro i q h; simp at h) h.2
     ⟨rfl, by intro l t h; simp at h⟩ trivial
   simp only [Option.map_some, sub_tv] at g

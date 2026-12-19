@@ -729,21 +729,42 @@ def genGroup (W : World) : G World := do
     fns := fns ++ [{ g with body := body }]
   return (World.least { W with fns := fns }).withFirstErrors
 
-def genProtos (ds : List Decl) : G (List Proto) := do
-  if (← below 2) = 0 then return []
+def genProtos (ds : List Decl) : G (List Generic × List Proto) := do
+  if (← below 2) = 0 then return ([], [])
   let E : Env := { world := { decls := ds, fns := [] } }
-  (List.range (1 + (← below 2))).mapM fun _ => do
+  let plain ← (List.range (← below 3)).mapM fun _ => do
     let meths ← (List.range (1 + (← below 2))).mapM fun _ => do
       let as ← (List.range (← below 3)).mapM fun _ => genTy E 1
       let r ← if (← below 2) = 0 then pick [.int, .str, .bool] else genTy E 1
       return (as, r)
-    return ⟨meths⟩
+    return ({ meths := meths } : Proto)
+  if (← below 2) = 0 ∧ plain ≠ [] then return ([], plain)
+  let vars := 1 + (← below 2)
+  let flags := (List.range vars).map fun _ => false
+  let F : Env := { E with vars := vars, scope := ⟨none, flags, flags, []⟩ }
+  let meths ← (List.range (1 + (← below 2))).mapM fun _ => do
+    let as ← (List.range (1 + (← below 2))).mapM fun _ => genTy F 1
+    let r ← if (← below 2) = 0 then pure (.tv (← below vars)) else genTy F 1
+    return (as, r)
+  let G : Generic := ⟨vars, meths⟩
+  let pool : List Ty := [.int, .str, .bool, .list .int, .opt .str]
+  let mut seen : List (List Ty) := []
+  for _ in List.range (1 + (← below 2)) do
+    let ts ← (List.range vars).mapM fun _ => pick pool
+    if !seen.contains ts then seen := seen ++ [ts]
+  let applied := seen.map fun ts =>
+    ({ meths := meths.map (fun (as, r) => (as.map (·.sub (inst ts)), r.sub (inst ts))), of := some (0, ts) } : Proto)
+  return ([G], plain ++ applied)
 
 def genImpls (W : World) : G World := do
   let mut W := W
   for (d, k) in W.decls.zipIdx do
+    let mut bases : List Nat := []
     for (P, p) in W.protos.zipIdx do
       if (← below 3) = 0 then continue
+      if let some (g, _) := P.of then
+        if bases.contains g then continue
+        bases := bases ++ [g]
       let flags := (List.range 2).map fun i => decide (i ≥ d.vars)
       let bare : World := { decls := W.decls, fns := [] }
       let mut fs : List Nat := []
@@ -761,7 +782,8 @@ def genProg : G Prog := do
   for _ in List.range (← below 3) do
     ds := ds ++ [← genDecl ds]
   if ds = [] ∧ (← below 2) = 0 then ds := [← genDecl []]
-  let mut W : World := { decls := ds, fns := [], protos := ← genProtos ds }
+  let (gs, ps) ← genProtos ds
+  let mut W : World := { decls := ds, fns := [], protos := ps, generics := gs }
   W ← genImpls W
   for _ in List.range (← below 3) do
     W ← genGroup W
