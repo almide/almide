@@ -646,7 +646,11 @@ def genGroup (W : World) : G World := do
   let protos : List (List Nat) ← (List.range vars).mapM fun _ => do
     if W.protos = [] ∨ (← below 2) = 0 then return []
     let first ← below W.protos.length
-    if W.protos.length > 1 ∧ (← below 3) = 0 then return [first, (first + 1) % W.protos.length]
+    if W.protos.length > 1 ∧ (← below 3) = 0 then
+      let second := (first + 1) % W.protos.length
+      let base : Nat → Option Nat := fun q => (W.protos[q]?.bind (·.of)).map (·.1)
+      let r ← below 8
+      if base first = none ∨ base first ≠ base second ∨ r = 0 then return [first, second]
     return [first]
   let protos := if protos.all (·.isEmpty) then [] else protos
   let base := W.fns.length
