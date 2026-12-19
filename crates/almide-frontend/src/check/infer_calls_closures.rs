@@ -115,7 +115,11 @@ impl Checker {
                 self.infer_expr(expr)
             }
             ExprKind::Break | ExprKind::Continue => Ty::Unit,
-            ExprKind::Hole | ExprKind::Todo { .. } => self.fresh_var(),
+            ExprKind::Hole | ExprKind::Todo { .. } => {
+                let ty = self.fresh_var();
+                self.record_hole(&expr.kind, &ty, outer_span);
+                ty
+            }
             _ => return None,
         })
     }

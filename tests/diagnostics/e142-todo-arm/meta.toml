@@ -1,0 +1,3 @@
+expects_code = "E142"
+expects_error = "todo(\"square\") stands for a value of type Float"
+hint_substring = "reaching this point aborts"

@@ -1,0 +1,3 @@
+expects_code = "E142"
+expects_error = "hole `_` stands for a value of type String"
+hint_substring = "In scope: first: String, names: List[String]"
