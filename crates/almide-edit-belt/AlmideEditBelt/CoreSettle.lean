@@ -101,6 +101,7 @@ partial def Expr.settle (W : World) (S : Scope) (Γ : Ctx) (e : Expr) : Expr :=
       else .data k c ((solve p t 0).getD a) ((solve p t 1).getD b) e
     | _, _ => .data k c a b e
   | .field e i n => .field (go e) i n
+  | .meth p m e => .meth p m (go e)
   | .update e i n v => .update (go e) i n (go v)
   | .lam a (.scope lift b) =>
     if b.bangs then .lam a ((Expr.scope lift b).settle W { S with ret := none } (⟨.fixed, a⟩ :: captured Γ))
@@ -146,7 +147,7 @@ def World.boundsOf (W : World) (k : Nat) : World :=
       let has (flags old : List Bool) : Bool := (flags.zip old).all fun (f, o) => f || !o
       let wider := (flagSets (2 * g.vars)).filterMap fun flags =>
         let (eq, key) := (flags.take g.vars, flags.drop g.vars)
-        if has eq g.eq && has key g.key then some { g with eq := eq, key := key } else none
+        if has eq g.eq && has key g.key then some { g with eq := eq ++ g.eq.drop g.vars, key := key ++ g.key.drop g.vars } else none
       let sorted := wider.mergeSort fun g h => (g.eq ++ g.key).count true ≤ (h.eq ++ h.key).count true
       (sorted.findSome? fun g =>
         let next := ({ W with fns := W.fns.set k g } : World).copied
@@ -157,20 +158,20 @@ def World.bounded (W : World) : World :=
   if W.fns.all (fnOk W) then W
   else
     let bare : World := { W with fns := W.fns.map fun g =>
-      { g with eq := List.replicate g.vars false, key := List.replicate g.vars false } }
+      { g with eq := List.replicate g.vars false ++ g.eq.drop g.vars, key := List.replicate g.vars false ++ g.key.drop g.vars } }
     let n := bare.fns.length
     let next := (List.range (4 * n)).foldl (fun W _ => (List.range n).foldl World.boundsOf W) bare.copied
     if next.fns.all (fnOk next) then next else W
 
 def World.settleBodies (W : World) : World :=
   ({ W with fns := W.fns.map fun g =>
-      if g.firstErrorOf.isSome then g else { g with body := g.body.settle W ⟨some g.ret, g.eq, g.key⟩ (fixed g.params) } } : World).withFirstErrors
+      if g.firstErrorOf.isSome then g else { g with body := g.body.settle W ⟨some g.ret, g.eq, g.key, g.protos⟩ (fixed g.params) } } : World).withFirstErrors
 
 def World.settle (W : World) : World :=
   W.withFirstErrors.settleBodies.settleBodies.bounded.copied
 
 def Prog.settle (p : Prog) : Prog :=
   let W := p.world.settle
-  { p with world := W, main := p.main.settle W ⟨some p.ret, [], []⟩ [] }
+  { p with world := W, main := p.main.settle W ⟨some p.ret, [], [], []⟩ [] }
 
 end AlmideCore
