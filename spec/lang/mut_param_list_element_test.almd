@@ -122,7 +122,9 @@ test "a stdlib mutator writes an element" {
   string.push(names[1], "!")
   assert_eq(names, ["a", "b!"])
   var bufs = [bytes.zeros(1)]
-  bytes.append_u8(bufs[0], 7)
+  var b0 = bytes.thaw(bufs[0])
+  bytes.append_int(b0, 7, U8)
+  bufs[0] = bytes.freeze(b0)
   assert_eq(bytes.to_list(bufs[0]), [0, 7])
 }
 
