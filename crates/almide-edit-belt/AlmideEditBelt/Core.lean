@@ -391,29 +391,37 @@ structure World where
   impls : List Impl := []
   generics : List Generic := []
 
+def World.base (W : World) (p : Nat) : Option Nat := (W.protos[p]?.bind (·.of)).map (·.1)
+
+def World.argsOf (W : World) (p : Nat) : List Ty := ((W.protos[p]?.bind (·.of)).map (·.2)).getD []
+
+def World.serves (W : World) (q p : Nat) : Bool :=
+  match W.base p with
+  | some g => W.base q == some g
+  | none => q == p
+
 def World.impl (W : World) (k p : Nat) : Option Impl :=
-  W.impls.find? fun i => i.decl == k && i.proto == p
+  W.impls.find? fun i => i.decl == k && W.serves i.proto p
 
 def World.sig (W : World) (p m : Nat) : Option (List Ty × Ty) :=
   W.protos[p]?.bind (·.meths[m]?)
 
-def Ty.meets (W : World) (S : Scope) (p : Nat) : Ty → Bool
-  | .data k _ _ => (W.impl k p).isSome
-  | .tv i => (S.protos.getD i []).contains p
+def World.same (W : World) (θ : Nat → Ty) (q p : Nat) : Bool :=
+  W.serves q p && W.argsOf q == (W.argsOf p).map (·.sub θ)
+
+def Ty.meets (W : World) (S : Scope) (θ : Nat → Ty) (p : Nat) : Ty → Bool
+  | .data k _ _ => match W.impl k p with
+    | some i => W.argsOf i.proto == (W.argsOf p).map (·.sub θ)
+    | none => false
+  | .tv i => (S.protos.getD i []).any fun q => W.same θ q p
   | _ => false
 
-def Ty.conforms (W : World) (p : Nat) : Ty → Prop
-  | .data k _ _ => (W.impl k p).isSome = true
+def Ty.conforms (W : World) (p : Nat) (σ : Nat → Ty) : Ty → Prop
+  | .data k _ _ => ∃ i, W.impl k p = some i ∧ W.argsOf i.proto = (W.argsOf p).map (·.sub σ)
   | _ => False
 
 def Meets (W : World) (S : Scope) (σ : Nat → Ty) : Prop :=
-  ∀ i p, (S.protos.getD i []).contains p = true → (σ i).conforms W p
-
-theorem meets_conforms {W : World} {S : Scope} {σ : Nat → Ty} {p : Nat} {t : Ty}
-    (h : t.meets W S p = true) (hm : Meets W S σ) : (t.sub σ).conforms W p := by
-  cases t <;> simp [Ty.meets] at h <;> simp [Ty.conforms, Ty.sub]
-  · exact h
-  · exact hm _ _ (by simpa using h)
+  ∀ i p, (S.protos.getD i []).contains p = true → (σ i).conforms W p σ
 
 def Ty.closed : Ty → Bool
   | .tv _ => false
@@ -425,6 +433,52 @@ def Ty.closed : Ty → Bool
 theorem closed_sub {σ : Nat → Ty} : ∀ {t : Ty}, t.closed = true → t.sub σ = t := by
   intro t h
   induction t <;> simp_all [Ty.closed]
+
+theorem closed_map {σ : Nat → Ty} : ∀ {ts : List Ty}, ts.all Ty.closed = true → ts.map (·.sub σ) = ts
+  | [], _ => rfl
+  | t :: ts, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    simp [closed_sub h.1, closed_map h.2]
+
+def ArgsClosed (W : World) : Prop := ∀ k p i, W.impl k p = some i → (W.argsOf i.proto).all Ty.closed = true
+
+theorem impl_serves {W : World} {q p : Nat} (h : W.serves q p = true) (k : Nat) : W.impl k q = W.impl k p := by
+  unfold World.impl
+  congr 1
+  funext i
+  congr 1
+  unfold World.serves at h ⊢
+  cases hp : W.base p with
+  | none => rw [hp] at h; simp at h; subst h; simp [hp]
+  | some g => rw [hp] at h; simp at h; rw [h]
+
+theorem meets_conforms {W : World} {S : Scope} {θ σ : Nat → Ty} {p : Nat} {t : Ty} (hc : ArgsClosed W)
+    (h : t.meets W S θ p = true) (hm : Meets W S σ) : (t.sub σ).conforms W p (fun j => (θ j).sub σ) := by
+  cases t with
+  | data k a b =>
+    simp only [Ty.meets] at h
+    split at h
+    · rename_i i hi
+      simp only [beq_iff_eq] at h
+      refine ⟨i, hi, ?_⟩
+      have := hc k p i hi
+      rw [← closed_map (σ := σ) this, h, List.map_map]
+      congr 1; funext x; simp [sub_sub]
+    · simp at h
+  | tv i =>
+    simp only [Ty.meets, List.any_eq_true] at h
+    obtain ⟨q, hq, hs⟩ := h
+    simp only [World.same, Bool.and_eq_true, beq_iff_eq] at hs
+    have := hm i q (by simpa using hq)
+    simp only [Ty.sub]
+    revert this
+    cases σ i <;> simp only [Ty.conforms] <;> try exact id
+    rename_i k a b
+    rintro ⟨i', hi', ha⟩
+    refine ⟨i', by rw [← impl_serves hs.1]; exact hi', ?_⟩
+    rw [ha, hs.2, List.map_map]
+    congr 1; funext x; simp [sub_sub]
+  | _ => simp [Ty.meets] at h
 
 def selfTy (as : List Ty) (t : Ty) : Ty :=
   if as.isEmpty then t else match t with | .pair s _ => s | _ => .unit
@@ -852,7 +906,7 @@ theorem inst_captured (σ : Nat → Ty) (Γ : Ctx) : Ctx.inst σ (captured Γ) =
 def boundsOk (W : World) (S : Scope) (g : Fn) (ts : List Ty) : Bool :=
   ((List.range g.vars).all fun i =>
     (!g.eq.getD i false || (inst ts i).eqOk S) && (!g.key.getD i false || (inst ts i).keyOk W.decls S)) &&
-  (List.range g.protos.length).all fun i => (g.protos.getD i []).all fun p => (inst ts i).meets W S p
+  (List.range g.protos.length).all fun i => (g.protos.getD i []).all fun p => (inst ts i).meets W S (inst ts) p
 
 def hofTy : Hof → Ty → Ty → Option Ty
   | .map, .list t, .fn a (.res b) => if t = a then some (.res (.list b)) else none
@@ -949,7 +1003,7 @@ def check (W : World) (S : Scope) (Γ : Ctx) : Expr → Option Ty
   | .meth p m e =>
     match W.sig p m, check W S Γ e with
     | some (as, r), some t =>
-      if t = payload (selfTy as t :: as) ∧ (selfTy as t).meets W S p = true then some r else none
+      if t = payload (selfTy as t :: as) ∧ (selfTy as t).meets W S .tv p = true then some r else none
     | _, _ => none
   | .nil t => some (.list t)
   | .cons a b =>
@@ -2285,11 +2339,13 @@ def World.declOk (W : World) (k : Nat) (d : Decl) : Bool :=
   (!d.isRecord || decide (d.cases.length = 1)) && d.cases.all (·.all (Ty.eqOk anyVar)) && d.key == W.keyed k d
 
 def World.protosOk (W : World) : Bool :=
-  W.protos.all fun P => P.meths.all fun (as, r) => as.all Ty.closed && r.closed
+  W.protos.all fun P => P.of.isSome || P.meths.all fun (as, r) => as.all Ty.closed && r.closed
 
 def World.implOk (W : World) (i : Impl) : Bool :=
   match W.decls[i.decl]?, W.protos[i.proto]? with
-  | some _, some P => decide (i.fns.length = P.meths.length) && (i.fns.zip P.meths).all fun (f, (as, r)) =>
+  | some _, some P =>
+    (P.meths.all fun (as, r) => as.all Ty.closed && r.closed) && ((P.of.map (·.2)).getD []).all Ty.closed &&
+    decide (i.fns.length = P.meths.length) && (i.fns.zip P.meths).all fun (f, (as, r)) =>
       match W.fns[f]? with
       | some g => decide (g.params = .data i.decl (.tv 0) (.tv 1) :: as) && decide (g.ret = r) && g.protos.all (·.isEmpty)
       | none => false
@@ -2302,47 +2358,36 @@ def Ty.within (n : Nat) : Ty → Bool
   | .fn2 a b c => a.within n && b.within n && c.within n
   | _ => true
 
+def World.appliedOk (W : World) (P : Proto) : Bool :=
+  match P.of with
+  | some (g, ts) => match W.generics[g]? with
+    | some G => decide (ts.length = G.vars) &&
+        decide (P.meths = G.meths.map fun (as, r) => (as.map (·.sub (inst ts)), r.sub (inst ts)))
+    | none => false
+  | none => true
+
 def World.genericsOk (W : World) : Bool :=
   W.generics.all (fun G => decide (0 < G.vars) && G.meths.all fun (as, r) => as.all (·.within G.vars) && r.within G.vars) &&
-  W.protos.all (fun P => match P.of with
-    | some (g, ts) => match W.generics[g]? with
-      | some G => decide (ts.length = G.vars) && ts.all Ty.closed &&
-          decide (P.meths = G.meths.map fun (as, r) => (as.map (·.sub (inst ts)), r.sub (inst ts)))
-      | none => false
-    | none => true) &&
+  W.protos.all W.appliedOk &&
   decide ((W.protos.filterMap (·.of)).Nodup) &&
   (W.decls.zipIdx.all fun (_, k) =>
     decide (((W.impls.filter (·.decl = k)).filterMap fun i => (W.protos[i.proto]?.bind (·.of)).map (·.1)).Nodup)) &&
   W.fns.all fun g => g.protos.all fun ps => decide ((ps.filterMap fun p => (W.protos[p]?.bind (·.of)).map (·.1)).Nodup)
 
-def ImplsOk (W : World) : Prop := W.protosOk = true ∧ ∀ i ∈ W.impls, W.implOk i = true
+def ImplsOk (W : World) : Prop := W.protosOk = true ∧ (∀ i ∈ W.impls, W.implOk i = true) ∧ W.genericsOk = true
 
 def DeclsOk (W : World) : Prop :=
   ∀ (k : Nat) (d : Decl), W.decls[k]? = some d → d.isRecord = true → d.cases.length = 1
 
 theorem bounds_meets {W : World} {S : Scope} {σ : Nat → Ty} {g : Fn} {ts : List Ty} {r : Option Ty}
-    {e k : List Bool} (hb : boundsOk W S g ts = true) (hm : Meets W S σ) :
+    {e k : List Bool} (hac : ArgsClosed W) (hb : boundsOk W S g ts = true) (hm : Meets W S σ) :
     Meets W ⟨r, e, k, g.protos⟩ (fun i => (inst ts i).sub σ) := by
   intro i p hc
   simp only [boundsOk, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hb
   have hp : p ∈ g.protos.getD i [] := by simpa using hc
   by_cases hi : i < g.protos.length
-  · exact meets_conforms (hb.2 i hi p hp) hm
+  · exact meets_conforms hac (hb.2 i hi p hp) hm
   · simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_lt hi)] at hp
-
-theorem closed_map {σ : Nat → Ty} : ∀ {ts : List Ty}, ts.all Ty.closed = true → ts.map (·.sub σ) = ts
-  | [], _ => rfl
-  | t :: ts, h => by
-    simp only [List.all_cons, Bool.and_eq_true] at h
-    simp [closed_sub h.1, closed_map h.2]
-
-theorem sig_closed {W : World} {p m : Nat} {as : List Ty} {r : Ty} (hp : W.protosOk = true)
-    (hs : W.sig p m = some (as, r)) : as.all Ty.closed = true ∧ r.closed = true := by
-  simp only [World.sig, Option.bind_eq_some_iff] at hs
-  obtain ⟨P, hP, hm⟩ := hs
-  simp only [World.protosOk, List.all_eq_true] at hp
-  have := hp P (List.mem_of_getElem? hP) (as, r) (List.mem_of_getElem? hm)
-  simpa using this
 
 theorem self_fits {W : World} {Ψ : Store} {s : Ty} : ∀ {as : List Ty} {v : Val},
     fits W Ψ v (.ty (payload (s :: as))) → fits W Ψ (selfVal as v) (.ty s)
@@ -2352,34 +2397,121 @@ theorem self_fits {W : World} {Ψ : Store} {s : Ty} : ∀ {as : List Ty} {v : Va
     simp only [selfVal, List.isEmpty_cons]
     exact h.1
 
-theorem impl_lookup {W : World} (hi : ImplsOk W) {k p m : Nat} {as : List Ty} {r : Ty} {i : Impl}
-    (hk : W.impl k p = some i) (hs : W.sig p m = some (as, r)) :
-    ∃ f g, i.fns[m]? = some f ∧ W.fns[f]? = some g ∧ g.params = .data k (.tv 0) (.tv 1) :: as ∧ g.ret = r ∧
-      g.protos.all (·.isEmpty) = true := by
-  have hmem := List.mem_of_find?_eq_some hk
+theorem impl_mem {W : World} {k p : Nat} {i : Impl} (hk : W.impl k p = some i) :
+    i ∈ W.impls ∧ i.decl = k ∧ W.serves i.proto p = true := by
   have hpred := List.find?_some hk
   simp only [Bool.and_eq_true, beq_iff_eq] at hpred
-  obtain ⟨rfl, rfl⟩ := hpred
-  have hok := hi.2 i hmem
-  simp only [World.sig, Option.bind_eq_some_iff] at hs
-  obtain ⟨P, hP, hm⟩ := hs
+  exact ⟨List.mem_of_find?_eq_some hk, hpred.1, hpred.2⟩
+
+theorem impl_ok_parts {W : World} (hi : ImplsOk W) {i : Impl} (hmem : i ∈ W.impls) :
+    ∃ P, W.protos[i.proto]? = some P ∧ (P.meths.all fun (as, r) => as.all Ty.closed && r.closed) = true ∧
+      ((P.of.map (·.2)).getD []).all Ty.closed = true ∧ i.fns.length = P.meths.length ∧
+      ∀ f as r, (f, (as, r)) ∈ i.fns.zip P.meths → ∃ g, W.fns[f]? = some g ∧
+        g.params = .data i.decl (.tv 0) (.tv 1) :: as ∧ g.ret = r ∧ g.protos.all (·.isEmpty) = true := by
+  have hok := hi.2.1 i hmem
   simp only [World.implOk] at hok
   split at hok
-  · rename_i d P' hd hP'
-    rw [hP] at hP'; cases hP'
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hok
-    obtain ⟨hlen, hall⟩ := hok
-    have hlt : m < i.fns.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hm).1
-    have hz : (i.fns[m], (as, r)) ∈ i.fns.zip P.meths :=
-      List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨List.getElem?_eq_getElem hlt, hm⟩)
-    have := hall _ hz
+  · rename_i d P hd hP
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
+    obtain ⟨⟨⟨hc, ha⟩, hlen⟩, hall⟩ := hok
+    refine ⟨P, hP, hc, ha, hlen, fun f as r hz => ?_⟩
+    have := List.all_eq_true.mp hall _ hz
     simp only at this
     split at this
     · rename_i g hg
       simp only [Bool.and_eq_true, decide_eq_true_eq] at this
-      exact ⟨_, g, List.getElem?_eq_getElem hlt, hg, this.1.1, this.1.2, this.2⟩
+      exact ⟨g, hg, this.1.1, this.1.2, this.2⟩
     · simp at this
   · simp at hok
+
+theorem args_closed {W : World} (hi : ImplsOk W) : ArgsClosed W := by
+  intro k p i hk
+  obtain ⟨P, hP, -, ha, -⟩ := impl_ok_parts hi (impl_mem hk).1
+  simpa [World.argsOf, hP] using ha
+
+theorem impl_sig_closed {W : World} (hi : ImplsOk W) {k p m : Nat} {as : List Ty} {r : Ty} {i : Impl}
+    (hk : W.impl k p = some i) (hs : W.sig i.proto m = some (as, r)) : as.all Ty.closed = true ∧ r.closed = true := by
+  obtain ⟨P, hP, hc, -⟩ := impl_ok_parts hi (impl_mem hk).1
+  simp only [World.sig, hP, Option.bind_some] at hs
+  have := List.all_eq_true.mp hc (as, r) (List.mem_of_getElem? hs)
+  simpa using this
+
+theorem impl_lookup {W : World} (hi : ImplsOk W) {k p m : Nat} {as : List Ty} {r : Ty} {i : Impl}
+    (hk : W.impl k p = some i) (hs : W.sig i.proto m = some (as, r)) :
+    ∃ f g, i.fns[m]? = some f ∧ W.fns[f]? = some g ∧ g.params = .data k (.tv 0) (.tv 1) :: as ∧ g.ret = r ∧
+      g.protos.all (·.isEmpty) = true := by
+  obtain ⟨hmem, rfl, -⟩ := impl_mem hk
+  obtain ⟨P, hP, -, -, hlen, hall⟩ := impl_ok_parts hi hmem
+  simp only [World.sig, hP, Option.bind_some] at hs
+  have hlt : m < i.fns.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hs).1
+  have hz : (i.fns[m], (as, r)) ∈ i.fns.zip P.meths :=
+    List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨List.getElem?_eq_getElem hlt, hs⟩)
+  obtain ⟨g, hg, h1, h2, h3⟩ := hall _ _ _ hz
+  exact ⟨_, g, List.getElem?_eq_getElem hlt, hg, h1, h2, h3⟩
+
+theorem inst_map (σ : Nat → Ty) (ts : List Ty) : inst (ts.map (·.sub σ)) = fun j => (inst ts j).sub σ := by
+  funext j
+  simp only [inst, List.getD_eq_getElem?_getD, List.getElem?_map]
+  cases ts[j]? <;> rfl
+
+theorem applied_meths {W : World} (hi : ImplsOk W) {p : Nat} {P : Proto} {g : Nat} {ts : List Ty}
+    (hP : W.protos[p]? = some P) (hof : P.of = some (g, ts)) :
+    ∃ G, W.generics[g]? = some G ∧ P.meths = G.meths.map fun (as, r) => (as.map (·.sub (inst ts)), r.sub (inst ts)) := by
+  have hg := hi.2.2
+  simp only [World.genericsOk, Bool.and_eq_true] at hg
+  have := List.all_eq_true.mp hg.1.1.1.2 P (List.mem_of_getElem? hP)
+  simp only [World.appliedOk, hof] at this
+  split at this
+  · rename_i G hG
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at this
+    exact ⟨G, hG, this.2⟩
+  · simp at this
+
+theorem base_some {W : World} {p g : Nat} (h : W.base p = some g) :
+    ∃ P, W.protos[p]? = some P ∧ P.of = some (g, W.argsOf p) := by
+  simp only [World.base, Option.map_eq_some_iff, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨g', ts⟩, ⟨P, hP, hof⟩, rfl⟩ := h
+  exact ⟨P, hP, by simp [World.argsOf, hP, hof]⟩
+
+theorem sig_agree {W : World} (hi : ImplsOk W) {k p m : Nat} {σ : Nat → Ty} {as : List Ty} {r : Ty} {i : Impl}
+    (hk : W.impl k p = some i) (ha : W.argsOf i.proto = (W.argsOf p).map (·.sub σ))
+    (hs : W.sig p m = some (as, r)) : W.sig i.proto m = some (as.map (·.sub σ), r.sub σ) := by
+  obtain ⟨-, -, hsv⟩ := impl_mem hk
+  unfold World.serves at hsv
+  cases hb : W.base p with
+  | none =>
+    rw [hb] at hsv; simp only [beq_iff_eq] at hsv
+    rw [hsv]
+    simp only [World.sig, Option.bind_eq_some_iff] at hs
+    obtain ⟨P, hP, hm⟩ := hs
+    have hn : P.of = none := by
+      simp only [World.base, hP, Option.bind_some, Option.map_eq_none_iff] at hb; exact hb
+    have := List.all_eq_true.mp hi.1 P (List.mem_of_getElem? hP)
+    simp only [hn, Option.isSome_none, Bool.false_or] at this
+    have hc := List.all_eq_true.mp this (as, r) (List.mem_of_getElem? hm)
+    simp only [Bool.and_eq_true] at hc
+    simp [World.sig, hP, hm, closed_map hc.1, closed_sub hc.2]
+  | some g =>
+    rw [hb] at hsv; simp only [beq_iff_eq] at hsv
+    obtain ⟨P, hP, hof⟩ := base_some hb
+    obtain ⟨Q, hQ, hqf⟩ := base_some hsv
+    obtain ⟨G, hG, hPm⟩ := applied_meths hi hP hof
+    obtain ⟨G', hG', hQm⟩ := applied_meths hi hQ hqf
+    rw [hG] at hG'; cases hG'
+    simp only [World.sig, Option.bind_eq_some_iff] at hs ⊢
+    obtain ⟨P', hP', hm⟩ := hs
+    rw [hP] at hP'; cases hP'
+    refine ⟨Q, hQ, ?_⟩
+    rw [hPm, List.getElem?_map, Option.map_eq_some_iff] at hm
+    obtain ⟨⟨as0, r0⟩, hm0, he⟩ := hm
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    rw [hQm, List.getElem?_map, hm0, ha]
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, List.map_map]
+    have := inst_map σ (W.argsOf p)
+    constructor
+    · congr 1; funext x; simp only [Function.comp_def, sub_sub]; rw [this]
+    · rw [sub_sub, this]
 
 structure Sound (W : World) (n : Nat) : Prop where
   eval : ∀ (S : Scope) (σ : Nat → Ty) (Γ : Ctx) (Ψ : Store) (h : Heap) (env : Val) (e : Expr) (t : Ty),
@@ -2781,7 +2913,7 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) (hi : Im
           rw [← hgu.1, sub_sub, ← payload_sub] at hv
           have binds := spread_ok hv
           simp only [List.length_map] at binds
-          have := ih.eval _ (fun i => (inst ts i).sub σ) _ _ _ _ _ _ (bounds_meets hgu.2.1 hm) hbody hh (by
+          have := ih.eval _ (fun i => (inst ts i).sub σ) _ _ _ _ _ _ (bounds_meets (args_closed hi) hgu.2.1 hm) hbody hh (by
             have := env_push (Γ := []) (env := .nil) (Ψ := Ψ1) (W := W) (by simp only [fits]) binds.size binds.each
             simpa [Ctx.inst, fixed, Slot.inst, Function.comp_def] using this)
           rw [← sub_sub] at this
@@ -2797,17 +2929,21 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) (hi : Im
         · rename_i hgu
           simp at hc; subst hc
           obtain ⟨ht, hmeet⟩ := hgu
-          obtain ⟨hac, hrc⟩ := sig_closed hi.1 hsig
           simp only [AlmideCore.eval]
           refine (ih.eval _ _ _ _ _ _ _ _ hm hu hh he).bind fun Ψ1 h v g1 hh hv => ?_
-          have hconf := meets_conforms hmeet hm
-          rw [ht, ← payload_sub, List.map_cons, closed_map hac] at hv
+          have hconf := meets_conforms (args_closed hi) hmeet hm
+          simp only [Ty.sub] at hconf
+          rw [ht, ← payload_sub, List.map_cons] at hv
           generalize (selfTy as u).sub σ = s at hv hconf
           cases s <;> simp only [Ty.conforms] at hconf <;> try exact hconf.elim
           rename_i k a' b'
-          obtain ⟨i, hk⟩ := Option.isSome_iff_exists.mp hconf
-          obtain ⟨f, g, hf', hg, hpar, hret, hpro⟩ := impl_lookup hi hk hsig
+          obtain ⟨i, hk, hargs⟩ := hconf
+          have hsig' := sig_agree hi hk hargs hsig
+          obtain ⟨hac, hrc⟩ := impl_sig_closed hi hk hsig'
+          obtain ⟨f, g, hf', hg, hpar, hret, hpro⟩ := impl_lookup hi hk hsig'
           have hself := self_fits hv
+          have hsame : selfVal (as.map (·.sub σ)) v = selfVal as v := by simp [selfVal]
+          rw [hsame] at hself
           generalize hsv : selfVal as v = sv at hself
           cases sv <;> simp only [fits] at hself <;> try exact hself.elim
           rename_i k' c w
@@ -2834,7 +2970,6 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) (hi : Im
             simpa [Ctx.inst, fixed, Slot.inst, Function.comp_def] using this)
           simp only [Option.map_some] at this
           rw [hret, closed_sub hrc] at this
-          rw [closed_sub hrc]
           exact this.returned
         · simp at hc
       · simp at hc
@@ -3123,7 +3258,7 @@ theorem accepted_program_runs (p : Prog) (h : p.accepts = true) (fuel : Nat) :
     rcases this.1.1 with h' | h'
     · simp [hr] at h'
     · exact h'
-  have hi : ImplsOk p.world := ⟨h.1.1.1.2, fun i hi => List.all_eq_true.mp h.1.1.2 i hi⟩
+  have hi : ImplsOk p.world := ⟨h.1.1.1.2, fun i hi => List.all_eq_true.mp h.1.1.2 i hi, h.1.2⟩
   have g := (checked_never_stuck hf hd hi fuel).eval _ .tv [] [] [] .nil p.main p.ret (by intro i q h; simp at h) h.2
     ⟨rfl, by intro l t h; simp at h⟩ trivial
   simp only [Option.map_some, sub_tv] at g
