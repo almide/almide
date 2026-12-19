@@ -1,0 +1,3 @@
+fn area(w: Float, h: Float) -> Float = w * h
+
+fn main() -> Unit = println("${area(2.0, 3.0)}")
