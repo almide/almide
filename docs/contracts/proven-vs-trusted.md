@@ -1,5 +1,8 @@
 # Proven vs trusted — the boundary map
 
+The one-page summary of what you can rely on, what is trusted and the known
+holes is [threat-model.md](threat-model.md).
+
 The first question an auditor asks about a compiler that ships proofs is *which
 part is proven*. This page answers it, and points at the evidence for each
 answer.
