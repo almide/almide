@@ -1512,15 +1512,6 @@ probe = '(bytes.try_get_float_array(bytes.from_list([0, 0, 0, 0, 0, 0, 248, 63, 
 expect = "[1.5, 2.5]"
 
 [[bytes.fn]]
-name = "reader"
-index_unit = "cursor"
-setup = [
-  'let r = bytes.reader(bytes.from_list([1, 2, 3]))',
-]
-probe = '"${r.pos}/${bytes.remaining(r)}"'
-expect = "0/3"
-
-[[bytes.fn]]
 name = "remaining"
 index_unit = "byte-count"
 setup = [
@@ -1540,16 +1531,6 @@ setup = [
 ]
 probe = '"${a} ${b} ${r.pos}"'
 expect = "67305985 -1 4"
-
-[[bytes.fn]]
-name = "read_float"
-index_unit = "cursor"
-setup = [
-  'var r = bytes.reader(bytes.from_list([0, 0, 192, 63]))',
-  'let a = bytes.read_float(r, F32Le) ?? -1.0',
-]
-probe = '"${a} ${r.pos}"'
-expect = "1.5 4"
 
 [[bytes.fn]]
 name = "read_bytes"

@@ -147,11 +147,17 @@ test "bytes.copy_within unit=byte-offset" {
 
 test "bytes.get_bool unit=byte-offset" {
   let bb = bytes.from_list([0, 1, 2])
+  let sm_out = "${bytes.get_bool(bb, 0)} ${bytes.get_bool(bb, 1)} ${bytes.get_bool(bb, 2)}"
+  assert_eq("${sm_out}", "false true true")
+}
+
+test "bytes.try_get_bool unit=byte-offset" {
+  let bb = bytes.from_list([0, 1, 2])
   let sm_out = "${(bytes.try_get_bool(bb, 0) ?? false)} ${(bytes.try_get_bool(bb, 1) ?? false)} ${(bytes.try_get_bool(
     bb,
-    2,
+    3,
   ) ?? false)}"
-  assert_eq("${sm_out}", "false true true")
+  assert_eq("${sm_out}", "false true false")
 }
 
 test "bytes.remove_at unit=byte-offset" {
@@ -1259,7 +1265,7 @@ test "bytes.buf unit=byte-count" {
 
 test "bytes.get_int unit=value" {
   assert_eq(
-    "${(bytes.try_get_int(
+    "${bytes.get_int(
       bytes.from_list([
         255,
         254,
@@ -1272,12 +1278,52 @@ test "bytes.get_int unit=value" {
       ]),
       0,
       U32Le,
-    ) ?? 0)}",
+    )}",
     "4244504319",
   )
 }
 
+test "bytes.try_get_int unit=value" {
+  assert_eq(
+    "${(bytes.try_get_int(
+      bytes.from_list([
+        255,
+        254,
+        253,
+        252,
+        251,
+        250,
+        249,
+        248
+      ]),
+      6,
+      U32Le,
+    ) ?? 0)}",
+    "0",
+  )
+}
+
 test "bytes.get_float unit=value" {
+  assert_eq(
+    "${bytes.get_float(
+      bytes.from_list([
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        248,
+        63
+      ]),
+      0,
+      F64Le,
+    )}",
+    "1.5",
+  )
+}
+
+test "bytes.try_get_float unit=value" {
   assert_eq(
     "${(bytes.try_get_float(
       bytes.from_list([
@@ -1337,7 +1383,7 @@ test "bytes.next_float unit=cursor" {
 
 test "bytes.get_int_array unit=element-count" {
   assert_eq(
-    "${(bytes.try_get_int_array(
+    "${bytes.get_int_array(
       bytes.from_list([
         1,
         2,
@@ -1351,12 +1397,62 @@ test "bytes.get_int_array unit=element-count" {
       0,
       2,
       U32Le,
-    ) ?? [])}",
+    )}",
     "[67305985, 134678021]",
   )
 }
 
+test "bytes.try_get_int_array unit=element-count" {
+  assert_eq(
+    "${(bytes.try_get_int_array(
+      bytes.from_list([
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ]),
+      0,
+      3,
+      U32Le,
+    ) ?? [])}",
+    "[]",
+  )
+}
+
 test "bytes.get_float_array unit=element-count" {
+  assert_eq(
+    "${bytes.get_float_array(
+      bytes.from_list([
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        248,
+        63,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        64
+      ]),
+      0,
+      2,
+      F64Le,
+    )}",
+    "[1.5, 2.5]",
+  )
+}
+
+test "bytes.try_get_float_array unit=element-count" {
   assert_eq(
     "${(bytes.try_get_float_array(
       bytes.from_list([
@@ -1383,6 +1479,54 @@ test "bytes.get_float_array unit=element-count" {
     ) ?? [])}",
     "[1.5, 2.5]",
   )
+}
+
+test "bytes.remaining unit=byte-count" {
+  var r = bytes.reader(bytes.from_list([1, 2, 3, 4, 5]))
+  let _ = bytes.read_int(r, U16Le)
+  assert_eq("${bytes.remaining(r)}", "3")
+}
+
+test "bytes.read_int unit=cursor" {
+  var r = bytes.reader(bytes.from_list([1, 2, 3, 4, 5]))
+  let a = bytes.read_int(r, U32Le) ?? -1
+  let b = bytes.read_int(r, U16Le) ?? -1
+  assert_eq("${"${a} ${b} ${r.pos}"}", "67305985 -1 4")
+}
+
+test "bytes.read_bytes unit=byte-count" {
+  var r = bytes.reader(bytes.from_list([1, 2, 3, 4]))
+  let a = bytes.read_bytes(r, 3) ?? bytes.new()
+  let b = bytes.read_bytes(r, 3) ?? bytes.new()
+  assert_eq("${"${bytes.to_list(a)} ${bytes.len(b)} ${r.pos}"}", "[1, 2, 3] 0 3")
+}
+
+test "bytes.span unit=byte-offset" {
+  let b = bytes.from_list([
+    9,
+    1,
+    0,
+    2,
+    0,
+    7
+  ])
+  let s = bytes.span(b, 1, 4)
+  let sm_out = "${bytes.get_int(s, 0, U16Le)} ${bytes.get_int(s, 2, U16Le)} ${bytes.len(s)}"
+  assert_eq("${sm_out}", "1 2 4")
+}
+
+test "bytes.need unit=cursor" {
+  var r = bytes.reader(bytes.from_list([
+    5,
+    0,
+    0,
+    0,
+    6,
+    0
+  ]))
+  let s = bytes.need(r, 4)
+  let sm_out = "${bytes.get_int(s, 0, U32Le)} ${r.pos} ${bytes.to_list(bytes.to_bytes(s))}"
+  assert_eq("${sm_out}", "5 4 [5, 0, 0, 0]")
 }
 
 test "bytes.put_int unit=byte-offset" {
