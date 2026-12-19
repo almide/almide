@@ -86,7 +86,7 @@ _o_params: _bare_receiver (COMMA _nl param)* _comma
          | param (COMMA _nl param)* _comma
          |
 _bare_receiver: _o_mut _ident
-param: _o_attrs _o_mut _param_name COLON type_expr _o_default
+param: _o_attrs _o_mut _o_own _param_name COLON type_expr _o_default
 _param_name: _ident | VAR
 
 // ── type ─────────────────────────────────────────────────────────
@@ -501,7 +501,7 @@ _o_field_pat: COLON pattern
 // wherever the two qualifier heads do not claim it. Earley carries the one
 // ambiguity: in `match scoped { … }` the subject is this identifier and the
 // brace opens the match body, exactly as the parser reads it.
-_ident: IDENT | SCOPED | UNAME
+_ident: IDENT | SCOPED | OWN | UNAME
 // #1456: a name starting with a non-ASCII letter. The compiler reads a
 // caseless one (CJK, kana, Hangul, ...) as a value name unless its module
 // declares it as a type or variant case, and an uppercase one (`Δ`) as a
@@ -533,6 +533,9 @@ _o_effect: EFFECT
 _o_scoped: SCOPED
          |
 _o_mut: MUT
+      |
+
+_o_own: OWN
       |
 _o_generics: generic_params
            |
@@ -614,6 +617,9 @@ FN_TYPENAME: "Fn"
 // keeps its meaning, so `_ident` below admits it in every name position — a
 // reserved `scoped` would make `let scoped = 41` unsamplable.
 SCOPED: "scoped"
+// `own` (#5509) hands a parameter's value over: a modifier only when a
+// parameter name and `:` follow it, an ordinary identifier everywhere else.
+OWN: "own"
 
 // ── operators & delimiters (lexer.rs OPERATORS) ──── BEGIN-OPERATORS ──
 DOTDOTDOT: "..."
