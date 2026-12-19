@@ -3,6 +3,7 @@ use almide_lang::ast;
 use almide_lang::dialect::{standing, DialectStanding, CURRENT_DIALECT};
 
 pub fn check_dialect_stamp(program: &ast::Program, diagnostics: &mut Vec<Diagnostic>) {
+    check_regrouped_coalesce(program, None, diagnostics);
     check_dialect_stamp_in(None, program, diagnostics)
 }
 
@@ -15,7 +16,6 @@ pub fn check_dialect_stamp_in(
     program: &ast::Program,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    check_regrouped_coalesce(module, program, diagnostics);
     let Some(stamp) = program.dialect else { return };
     let DialectStanding::Ahead { epoch } = standing(Some(stamp.epoch)) else { return };
 
@@ -46,7 +46,7 @@ pub fn check_dialect_stamp_in(
     diagnostics.push(diag);
 }
 
-fn check_regrouped_coalesce(module: Option<&str>, program: &ast::Program, diagnostics: &mut Vec<Diagnostic>) {
+pub(crate) fn check_regrouped_coalesce(program: &ast::Program, file: Option<&str>, diagnostics: &mut Vec<Diagnostic>) {
     for site in &program.regrouped {
         let mut diag = Diagnostic::error(
             "this `??` groups differently since dialect 16: the same text meant something else before",
@@ -59,13 +59,10 @@ fn check_regrouped_coalesce(module: Option<&str>, program: &ast::Program, diagno
             "??",
         )
         .with_code("E120");
-        if let Some(m) = module {
-            diag.file = Some(m.to_string());
-        } else {
-            diag.line = Some(site.line);
-            diag.col = Some(site.col);
-            diag.end_col = Some(site.end_col);
-        }
+        diag.file = file.map(str::to_string);
+        diag.line = Some(site.line);
+        diag.col = Some(site.col);
+        diag.end_col = Some(site.end_col);
         diagnostics.push(diag);
     }
 }
