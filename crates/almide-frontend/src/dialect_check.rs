@@ -46,10 +46,7 @@ pub fn check_dialect_stamp_in(
     diagnostics.push(diag);
 }
 
-/// One E120 per `??` of `program` whose grouping changed at dialect 16, placed
-/// at its line and column in `file` (the file the caller is checking when
-/// `None`).
-pub fn check_regrouped_coalesce(program: &ast::Program, file: Option<&str>, diagnostics: &mut Vec<Diagnostic>) {
+pub(crate) fn check_regrouped_coalesce(program: &ast::Program, file: Option<&str>, diagnostics: &mut Vec<Diagnostic>) {
     for site in &program.regrouped {
         let mut diag = Diagnostic::error(
             "this `??` groups differently since dialect 16: the same text meant something else before",
