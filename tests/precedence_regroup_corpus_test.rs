@@ -112,6 +112,26 @@ fn an_old_reading_is_refused_until_its_parentheses_say_which() {
     assert_eq!(run(&stamped, "stamped", false), "4\n-1", "native, new reading");
 }
 
+#[test]
+fn an_old_reading_in_an_imported_module_is_placed_at_its_line_and_column() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.path().join("src/main.almd"), "import self.fit\n\neffect fn main() -> Unit = {\n  println(int.to_string(fit.f(none)))\n}\n").unwrap();
+    std::fs::write(dir.path().join("src/fit.almd"), "fn g() -> Int = 1\n\npub fn f(x: Option[Int]) -> Int =\n  x ?? 0 - 1\n").unwrap();
+    for cmd in ["check", "build"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_almide"))
+            .current_dir(dir.path())
+            .args([cmd, "src/main.almd"])
+            .output()
+            .expect("almide runs");
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success(), "{cmd}: {text}");
+        assert_eq!(text.matches("error[E120]").count(), 1, "{cmd}: {text}");
+        assert!(text.contains("--> src/fit.almd:4:5") && text.contains("4 |   x ?? 0 - 1"), "{cmd}: {text}");
+    }
+}
+
 fn probe(source: &str, name: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("almide_regroup_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
