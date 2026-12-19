@@ -78,7 +78,9 @@ fn elements() -> Unit = {
   set_both(xs[1], ys[0])
   println("${xs} ${ys}")
   var bufs = [bytes.zeros(1), bytes.zeros(1)]
-  bytes.append_u8(bufs[0], 7)
+  var b0 = bytes.thaw(bufs[0])
+  bytes.append_int(b0, 7, U8)
+  bufs[0] = bytes.freeze(b0)
   println("${bytes.to_list(bufs[0])} ${bytes.to_list(bufs[1])}")
 }
 
