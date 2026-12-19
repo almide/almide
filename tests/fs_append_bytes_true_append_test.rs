@@ -25,9 +25,9 @@ effect fn main() -> Unit = {
   let f1 = fs.read_bytes("f1.bin")!
   let n = bytes.len(f1)
   let got = bytes.slice(f1, n - 204803, n)
-  var want = bytes.from_list([7, 8, 9])
+  var want = bytes.thaw(bytes.from_list([7, 8, 9]))
   bytes.append_bytes(want, tail)
-  println("f1 tail_same=${got == want} zeros_before=${bytes.get(f1, n - 204804) ?? -1}")
+  println("f1 tail_same=${got == bytes.to_bytes(want)} zeros_before=${bytes.get(f1, n - 204804) ?? -1}")
 }
 "#;
 
@@ -67,7 +67,7 @@ fn append_bytes_reaches_only_the_append_op() {
     let append = ops("import fs\neffect fn main() -> Unit = fs.append_bytes(\"a.bin\", bytes.from_list([1, 2]))!\n");
     assert_eq!(append.into_iter().collect::<Vec<_>>(), vec![66], "fs.append_bytes must send the append op alone");
     let old = ops(
-        "import fs\neffect fn main() -> Unit = {\n  let p = \"a.bin\"\n  var all = if fs.exists(p) then fs.read_bytes(p)! else bytes.new()\n  bytes.append_bytes(all, bytes.from_list([1, 2]))\n  fs.write_bytes(p, all)!\n}\n",
+        "import fs\neffect fn main() -> Unit = {\n  let p = \"a.bin\"\n  var all = bytes.thaw(if fs.exists(p) then fs.read_bytes(p)! else bytes.new())\n  bytes.append_bytes(all, bytes.from_list([1, 2]))\n  fs.write_bytes(p, all)!\n}\n",
     );
     assert!(old.contains(&15), "control: the composition writes with op 15, got {old:?}");
     assert!(old.iter().any(|op| matches!(op, 14 | 63)), "control: the composition reads the file, got {old:?}");

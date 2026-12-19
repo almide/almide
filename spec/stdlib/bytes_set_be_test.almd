@@ -1,90 +1,90 @@
 // bytes.set_*_le, append_*_be, read_*_be_array — symmetric writers/readers.
 test "set_u8 overwrites byte at position" {
-  var b = bytes.zeros(4)
-  bytes.put_u8(b, 1, 0x42)
+  var b = bytes.buf(4)
+  bytes.put_int(b, 1, 0x42, U8)
   assert_eq(bytes.get(b, 1) ?? 0, 0x42)
 }
 
 test "set_u32_le round-trip" {
-  var b = bytes.zeros(8)
-  bytes.put_u32_le(b, 0, 0xDEADBEEF)
-  bytes.put_u32_le(b, 4, 0x12345678)
-  assert_eq(bytes.get_u32_le(b, 0) ?? 0, 0xDEADBEEF)
-  assert_eq(bytes.get_u32_le(b, 4) ?? 0, 0x12345678)
+  var b = bytes.buf(8)
+  bytes.put_int(b, 0, 0xDEADBEEF, U32Le)
+  bytes.put_int(b, 4, 0x12345678, U32Le)
+  assert_eq(bytes.try_get_int(b, 0, U32Le) ?? 0, 0xDEADBEEF)
+  assert_eq(bytes.try_get_int(b, 4, U32Le) ?? 0, 0x12345678)
 }
 
 test "set_i64_le round-trip" {
-  var b = bytes.zeros(8)
-  bytes.put_i64_le(b, 0, -1)
-  assert_eq(bytes.get_i64_le(b, 0) ?? 0, -1)
+  var b = bytes.buf(8)
+  bytes.put_int(b, 0, -1, I64Le)
+  assert_eq(bytes.try_get_int(b, 0, I64Le) ?? 0, -1)
 }
 
 test "set_f64_le round-trip" {
-  var b = bytes.zeros(8)
-  bytes.put_f64_le(b, 0, 3.14159265358979)
-  assert_eq(bytes.get_f64_le(b, 0) ?? 0.0, 3.14159265358979)
+  var b = bytes.buf(8)
+  bytes.put_float(b, 0, 3.14159265358979, F64Le)
+  assert_eq(bytes.try_get_float(b, 0, F64Le) ?? 0.0, 3.14159265358979)
 }
 
 test "append_u32_be writes most-significant byte first" {
-  var b = bytes.new()
-  bytes.append_u32_be(b, 0x01020304)
+  var b = bytes.new_buf()
+  bytes.append_int(b, 0x01020304, U32Be)
   assert_eq(bytes.len(b), 4)
   assert_eq(bytes.get(b, 0) ?? 0, 0x01)
   assert_eq(bytes.get(b, 1) ?? 0, 0x02)
   assert_eq(bytes.get(b, 2) ?? 0, 0x03)
   assert_eq(bytes.get(b, 3) ?? 0, 0x04)
   // Cross-check round-trip via existing read_u32_be
-  assert_eq(bytes.get_u32_be(b, 0) ?? 0, 0x01020304)
+  assert_eq(bytes.try_get_int(b, 0, U32Be) ?? 0, 0x01020304)
 }
 
 test "append_i32_be negative" {
-  var b = bytes.new()
-  bytes.append_i32_be(b, -1)
+  var b = bytes.new_buf()
+  bytes.append_int(b, -1, I32Be)
   assert_eq(bytes.get(b, 0) ?? 0, 0xFF)
   assert_eq(bytes.get(b, 3) ?? 0, 0xFF)
 }
 
 test "append_i64_be / read_i64_be round-trip" {
-  var b = bytes.new()
-  bytes.append_i64_be(b, 0x0102030405060708)
+  var b = bytes.new_buf()
+  bytes.append_int(b, 0x0102030405060708, I64Be)
   assert_eq(bytes.len(b), 8)
   assert_eq(bytes.get(b, 0) ?? 0, 0x01)
   assert_eq(bytes.get(b, 7) ?? 0, 0x08)
-  assert_eq(bytes.get_i64_be(b, 0) ?? 0, 0x0102030405060708)
+  assert_eq(bytes.try_get_int(b, 0, I64Be) ?? 0, 0x0102030405060708)
 }
 
 test "append_f64_be round-trip via read_f64_be" {
-  var b = bytes.new()
-  bytes.append_f64_be(b, 1.5)
-  assert_eq(bytes.get_f64_be(b, 0) ?? 0.0, 1.5)
+  var b = bytes.new_buf()
+  bytes.append_float(b, 1.5, F64Be)
+  assert_eq(bytes.try_get_float(b, 0, F64Be) ?? 0.0, 1.5)
 }
 
 test "read_u32_be_array round-trip" {
-  var b = bytes.new()
-  bytes.append_u32_be(b, 100)
-  bytes.append_u32_be(b, 200)
-  bytes.append_u32_be(b, 300)
-  let xs = bytes.get_u32_be_array(b, 0, 3) ?? []
+  var b = bytes.new_buf()
+  bytes.append_int(b, 100, U32Be)
+  bytes.append_int(b, 200, U32Be)
+  bytes.append_int(b, 300, U32Be)
+  let xs = bytes.try_get_int_array(b, 0, 3, U32Be) ?? []
   assert_eq(list.len(xs), 3)
-  assert_eq(list.get(xs, 0) |> option.unwrap_or(0), 100)
-  assert_eq(list.get(xs, 1) |> option.unwrap_or(0), 200)
-  assert_eq(list.get(xs, 2) |> option.unwrap_or(0), 300)
+  assert_eq(list.get(xs, 0) ?? 0, 100)
+  assert_eq(list.get(xs, 1) ?? 0, 200)
+  assert_eq(list.get(xs, 2) ?? 0, 300)
 }
 
 test "read_i64_be_array round-trip" {
-  var b = bytes.new()
-  bytes.append_i64_be(b, -1)
-  bytes.append_i64_be(b, 42)
-  let xs = bytes.get_i64_be_array(b, 0, 2) ?? []
-  assert_eq(list.get(xs, 0) |> option.unwrap_or(0), -1)
-  assert_eq(list.get(xs, 1) |> option.unwrap_or(0), 42)
+  var b = bytes.new_buf()
+  bytes.append_int(b, -1, I64Be)
+  bytes.append_int(b, 42, I64Be)
+  let xs = bytes.try_get_int_array(b, 0, 2, I64Be) ?? []
+  assert_eq(list.get(xs, 0) ?? 0, -1)
+  assert_eq(list.get(xs, 1) ?? 0, 42)
 }
 
 test "read_f64_be_array round-trip" {
-  var b = bytes.new()
-  bytes.append_f64_be(b, 1.5)
-  bytes.append_f64_be(b, -0.25)
-  let xs = bytes.get_f64_be_array(b, 0, 2) ?? []
-  assert_eq(list.get(xs, 0) |> option.unwrap_or(0.0), 1.5)
-  assert_eq(list.get(xs, 1) |> option.unwrap_or(0.0), -0.25)
+  var b = bytes.new_buf()
+  bytes.append_float(b, 1.5, F64Be)
+  bytes.append_float(b, -0.25, F64Be)
+  let xs = bytes.try_get_float_array(b, 0, 2, F64Be) ?? []
+  assert_eq(list.get(xs, 0) ?? 0.0, 1.5)
+  assert_eq(list.get(xs, 1) ?? 0.0, -0.25)
 }

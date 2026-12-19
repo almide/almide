@@ -1,4 +1,5 @@
 pub mod check;
+pub(crate) mod bytes_forms;
 /// E062 — the `env` shebang that runs on macOS and dies on Linux (#2159).
 pub mod lint_shebang;
 pub mod canonicalize;

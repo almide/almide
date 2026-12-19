@@ -1,8 +1,8 @@
 diff --git a/crates/almide-wasm/src/exit_plan.rs b/crates/almide-wasm/src/exit_plan.rs
-index f38a73d..5aeb239 100644
+index 89015d9af..ef9142d21 100644
 --- a/crates/almide-wasm/src/exit_plan.rs
 +++ b/crates/almide-wasm/src/exit_plan.rs
-@@ -131,6 +131,10 @@ impl Emitter<'_> {
+@@ -137,6 +137,10 @@ impl Emitter<'_> {
              if omit_first && k == 0 {
                  continue;
              }
@@ -13,7 +13,7 @@ index f38a73d..5aeb239 100644
              let dec = self.dec_fn_of_local(idx);
              self.f.instructions().local_get(idx).call(dec);
          }
-@@ -187,6 +191,7 @@ impl Emitter<'_> {
+@@ -193,6 +197,7 @@ impl Emitter<'_> {
      }
  }
  
@@ -21,7 +21,7 @@ index f38a73d..5aeb239 100644
  static OMIT_FIRST_RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
  
  /// Test hook (E083 negative half): make the emitter omit the first release
-@@ -530,6 +535,9 @@ pub(crate) fn validate_exits(
+@@ -536,6 +541,9 @@ pub(crate) fn validate_exits(
      drop_fns: &[u32],
      name_of: impl Fn(u32) -> String,
  ) -> Result<(), EmitError> {
@@ -32,10 +32,10 @@ index f38a73d..5aeb239 100644
      let ops = read_ops(f, &d)?;
      let mut order: Vec<usize> = (0..ledger.len()).collect();
 diff --git a/crates/almide-wasm/src/stmts.rs b/crates/almide-wasm/src/stmts.rs
-index aeb4d5b..9cc99df 100644
+index ef1bd7b8f..ebf6d0357 100644
 --- a/crates/almide-wasm/src/stmts.rs
 +++ b/crates/almide-wasm/src/stmts.rs
-@@ -254,6 +254,11 @@ impl Emitter<'_> {
+@@ -265,6 +265,11 @@ impl Emitter<'_> {
                  }
              }
              self.f.instructions().local_set(idx);
@@ -45,5 +45,5 @@ index aeb4d5b..9cc99df 100644
 +                crate::exit_plan::EARLY.store(idx, std::sync::atomic::Ordering::Relaxed);
 +            }
              if let Some((_, src)) = moved {
-                 self.empty_rebound(idx, src);
-             }
+                 let into_null = self.rc_droppable(declared) && self.bind_into_null == Some(*var);
+                 if let Some(w) = self.witness.as_mut() {

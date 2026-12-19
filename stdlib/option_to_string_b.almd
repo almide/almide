@@ -28,7 +28,7 @@ fn bytes_join(xs: List[Bytes], sep: Bytes) -> Bytes = match xs {
     // the whole accumulator at every element, O(n^2) in the total bytes.
     let k = bytes.len(sep)
     let total = list.fold(xs, 0 - k, (t, b) => t + k + bytes.len(b))
-    var out = bytes.zeros(total)
+    var out = bytes.buf(total)
     var at = 0
     var first = true
     for b in xs {
@@ -41,6 +41,6 @@ fn bytes_join(xs: List[Bytes], sep: Bytes) -> Bytes = match xs {
       bytes.copy_from(out, b, at, 0, bytes.len(b))
       at = at + bytes.len(b)
     }
-    out
+    bytes.freeze(out)
   },
 }

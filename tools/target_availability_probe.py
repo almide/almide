@@ -112,6 +112,14 @@ NOMINAL = {
     # value's path (R-value, wave 4A): built from `value.root()` by key/index.
     "Path": ("value.root()", "value.root", None),
     "Rng": ("random.seeded(1)", "random.seeded", "random"),
+    # Bytes 2.0 (#5509): a Buf is made by `bytes.buf` (zeroed, owned); a
+    # parameter that takes a Span lends a Bytes, so a Bytes value is one.
+    "Buf": ("bytes.buf(4)", "bytes.buf", None),
+    "Span": ("bytes.zeros(4)", "bytes.zeros", None),
+    # A width form: an array read has no one-byte form (U8, the first case,
+    # is refused there by E139), so a two-byte form serves every caller.
+    "IntForm": ("U16Le", "bytes.U16Le", None),
+    "FloatForm": ("F32Le", "bytes.F32Le", None),
     # A capability root over the probe's own working directory.
     "FsRoot": ('fs.open_root(".")!', "fs.open_root", "fs"),
     "SafeHtml": ("html.empty()", "html.empty", "html"),

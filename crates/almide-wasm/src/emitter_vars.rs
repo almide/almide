@@ -10,6 +10,7 @@ impl Emitter<'_> {
         idx: u32,
         ty: SliceTy,
     ) -> Result<(), EmitError> {
+        self.known_empty.remove(&idx);
         if self.cells.contains(&id) {
             let hv = self.hold_val(ty)?;
             self.f.instructions().local_set(hv);
@@ -53,16 +54,36 @@ impl Emitter<'_> {
             return Ok(());
         }
         self.emit_read_mut_var(id, idx, ty, global);
+        if ty == crate::bytes::BYTES && self.is_unique(*id) {
+            self.emit_assert_unique_on_stack();
+            if global {
+                self.witness_global_in_place(*id);
+            } else {
+                self.settle_tomb_read(id, ty);
+                self.witness_mut_read(*id, false);
+            }
+            return Ok(());
+        }
         if matches!(ty, SliceTy::List(_) | SliceTy::Scalar(Scalar::Bytes)) {
             let scr = self.scr_i32_local;
             let cow = self.cow_fn_of(ty);
             crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
-            self.f.instructions().call(cow);
-            crate::witness::bounds::judge(self.f);
-            self.f.instructions().local_set(scr);
-            self.f.instructions().local_get(scr);
-            self.emit_store_mut_var(*id, idx, ty, global)?;
-            self.f.instructions().local_get(scr);
+            if cow == crate::F_COW && (global || !self.cells.contains(id)) {
+                self.f.instructions().local_set(scr);
+                self.emit_is_shared(scr);
+                self.f.instructions().if_(wasm_encoder::BlockType::Empty).local_get(scr).call(cow);
+                crate::witness::bounds::judge(self.f);
+                self.emit_store_mut_var(*id, idx, ty, global)?;
+                self.f.instructions().end();
+                self.emit_read_mut_var(id, idx, ty, global);
+            } else {
+                self.f.instructions().call(cow);
+                crate::witness::bounds::judge(self.f);
+                self.f.instructions().local_set(scr);
+                self.f.instructions().local_get(scr);
+                self.emit_store_mut_var(*id, idx, ty, global)?;
+                self.f.instructions().local_get(scr);
+            }
             self.witness_mut_rebind(*id, global);
         } else {
             if !global {

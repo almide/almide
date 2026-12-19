@@ -45,58 +45,58 @@ fn flip(e: Endian) -> Endian = match e {
 }
 
 fn read_u16(b: Bytes, pos: Int, e: Endian) -> Int = match e {
-  LittleEndian => bytes.get_u16_le(b, pos) ?? 0,
-  BigEndian => bytes.get_u16_be(b, pos) ?? 0,
+  LittleEndian => bytes.try_get_int(b, pos, U16Le) ?? 0,
+  BigEndian => bytes.try_get_int(b, pos, U16Be) ?? 0,
 }
 
 fn read_u32(b: Bytes, pos: Int, e: Endian) -> Int = match e {
-  LittleEndian => bytes.get_u32_le(b, pos) ?? 0,
-  BigEndian => bytes.get_u32_be(b, pos) ?? 0,
+  LittleEndian => bytes.try_get_int(b, pos, U32Le) ?? 0,
+  BigEndian => bytes.try_get_int(b, pos, U32Be) ?? 0,
 }
 
 fn read_i32(b: Bytes, pos: Int, e: Endian) -> Int = match e {
-  LittleEndian => bytes.get_i32_le(b, pos) ?? 0,
-  BigEndian => bytes.get_i32_be(b, pos) ?? 0,
+  LittleEndian => bytes.try_get_int(b, pos, I32Le) ?? 0,
+  BigEndian => bytes.try_get_int(b, pos, I32Be) ?? 0,
 }
 
 fn read_f32(b: Bytes, pos: Int, e: Endian) -> Float = match e {
-  LittleEndian => bytes.get_f32_le(b, pos) ?? 0.0,
-  BigEndian => bytes.get_f32_be(b, pos) ?? 0.0,
+  LittleEndian => bytes.try_get_float(b, pos, F32Le) ?? 0.0,
+  BigEndian => bytes.try_get_float(b, pos, F32Be) ?? 0.0,
 }
 
-fn append_u16(mut b: Bytes, x: Int, e: Endian) -> Unit = match e {
-  LittleEndian => bytes.append_u16_le(b, x),
-  BigEndian => bytes.append_u16_be(b, x),
+fn append_u16(mut b: Buf, x: Int, e: Endian) -> Unit = match e {
+  LittleEndian => bytes.append_int(b, x, U16Le),
+  BigEndian => bytes.append_int(b, x, U16Be),
 }
 
-fn append_u32(mut b: Bytes, x: Int, e: Endian) -> Unit = match e {
-  LittleEndian => bytes.append_u32_le(b, x),
-  BigEndian => bytes.append_u32_be(b, x),
+fn append_u32(mut b: Buf, x: Int, e: Endian) -> Unit = match e {
+  LittleEndian => bytes.append_int(b, x, U32Le),
+  BigEndian => bytes.append_int(b, x, U32Be),
 }
 
-fn append_i32(mut b: Bytes, x: Int, e: Endian) -> Unit = match e {
-  LittleEndian => bytes.append_i32_le(b, x),
-  BigEndian => bytes.append_i32_be(b, x),
+fn append_i32(mut b: Buf, x: Int, e: Endian) -> Unit = match e {
+  LittleEndian => bytes.append_int(b, x, I32Le),
+  BigEndian => bytes.append_int(b, x, I32Be),
 }
 
-fn append_f32(mut b: Bytes, x: Float, e: Endian) -> Unit = match e {
-  LittleEndian => bytes.append_f32_le(b, x),
-  BigEndian => bytes.append_f32_be(b, x),
+fn append_f32(mut b: Buf, x: Float, e: Endian) -> Unit = match e {
+  LittleEndian => bytes.append_float(b, x, F32Le),
+  BigEndian => bytes.append_float(b, x, F32Be),
 }
 
-fn put_u16(mut b: Bytes, pos: Int, x: Int, e: Endian) -> Unit = match e {
-  LittleEndian => bytes.put_u16_le(b, pos, x),
-  BigEndian => bytes.put_u16_be(b, pos, x),
+fn put_u16(mut b: Buf, pos: Int, x: Int, e: Endian) -> Unit = match e {
+  LittleEndian => bytes.put_int(b, pos, x, U16Le),
+  BigEndian => bytes.put_int(b, pos, x, U16Be),
 }
 
-fn put_u32(mut b: Bytes, pos: Int, x: Int, e: Endian) -> Unit = match e {
-  LittleEndian => bytes.put_u32_le(b, pos, x),
-  BigEndian => bytes.put_u32_be(b, pos, x),
+fn put_u32(mut b: Buf, pos: Int, x: Int, e: Endian) -> Unit = match e {
+  LittleEndian => bytes.put_int(b, pos, x, U32Le),
+  BigEndian => bytes.put_int(b, pos, x, U32Be),
 }
 
-fn put_i32(mut b: Bytes, pos: Int, x: Int, e: Endian) -> Unit = match e {
-  LittleEndian => bytes.put_i32_le(b, pos, x),
-  BigEndian => bytes.put_i32_be(b, pos, x),
+fn put_i32(mut b: Buf, pos: Int, x: Int, e: Endian) -> Unit = match e {
+  LittleEndian => bytes.put_int(b, pos, x, I32Le),
+  BigEndian => bytes.put_int(b, pos, x, I32Be),
 }
 
 fn main() -> Unit = {
@@ -122,13 +122,13 @@ fn main() -> Unit = {
   // ── and the bare ctor form beside it (one representation) ──
   println("${read_u16(b, 2, LittleEndian)} ${read_u16(b, 2, BigEndian)}")
   // ── appends and puts with the bound value ──
-  var w = bytes.zeros(0)
+  var w = bytes.buf(0)
   append_u16(w, 258, e)
   append_u32(w, 258, f)
   append_i32(w, -2, flip(f))
   append_f32(w, 1.5, e)
   println("${bytes.to_list(w)}")
-  var s = bytes.zeros(8)
+  var s = bytes.buf(8)
   put_u16(s, 0, 258, e)
   put_u32(s, 2, 258, f)
   put_i32(s, 4, -2, pick(false))

@@ -1,26 +1,26 @@
 import bytes
 
-fn read_val(b: Bytes, off: Int) -> Float = bytes.get_f32_le(b, off) ?? 0.0
+fn read_val(b: Span, off: Int) -> Float = bytes.try_get_float(b, off, F32Le) ?? 0.0
 
 // Simulate skin.apply_skinning: function with many params and vars
-fn blend(mut verts: Bytes, vert_count: Int, stride: Int, jm: Bytes, data: Bytes, offset: Int) -> Unit = {
+fn blend(mut verts: Buf, vert_count: Int, stride: Int, jm: Span, data: Span, offset: Int) -> Unit = {
   var i = 0
   while i < vert_count {
     let dst = i * stride
-    let px = bytes.get_f32_le(verts, dst) ?? 0.0
-    let py = bytes.get_f32_le(verts, dst + 4) ?? 0.0
-    let pz = bytes.get_f32_le(verts, dst + 8) ?? 0.0
-    let nx = bytes.get_f32_le(verts, dst + 12) ?? 0.0
-    let ny = bytes.get_f32_le(verts, dst + 16) ?? 0.0
-    let nz = bytes.get_f32_le(verts, dst + 20) ?? 0.0
+    let px = bytes.try_get_float(verts, dst, F32Le) ?? 0.0
+    let py = bytes.try_get_float(verts, dst + 4, F32Le) ?? 0.0
+    let pz = bytes.try_get_float(verts, dst + 8, F32Le) ?? 0.0
+    let nx = bytes.try_get_float(verts, dst + 12, F32Le) ?? 0.0
+    let ny = bytes.try_get_float(verts, dst + 16, F32Le) ?? 0.0
+    let nz = bytes.try_get_float(verts, dst + 20, F32Le) ?? 0.0
     let jo = offset + i * 4
     let j0 = bytes.get(data, jo) ?? 0
     let j1 = bytes.get(data, jo + 1) ?? 0
     let wo = offset + 100 + i * 16
-    let w0 = bytes.get_f32_le(data, wo) ?? 0.0
-    let w1 = bytes.get_f32_le(data, wo + 4) ?? 0.0
-    let w2 = bytes.get_f32_le(data, wo + 8) ?? 0.0
-    let w3 = bytes.get_f32_le(data, wo + 12) ?? 0.0
+    let w0 = bytes.try_get_float(data, wo, F32Le) ?? 0.0
+    let w1 = bytes.try_get_float(data, wo + 4, F32Le) ?? 0.0
+    let w2 = bytes.try_get_float(data, wo + 8, F32Le) ?? 0.0
+    let w3 = bytes.try_get_float(data, wo + 12, F32Le) ?? 0.0
     var sx = 0.0
     var sy = 0.0
     var sz = 0.0
@@ -77,53 +77,53 @@ fn blend(mut verts: Bytes, vert_count: Int, stride: Int, jm: Bytes, data: Bytes,
       ) * nz)
     } else {
     }
-    bytes.put_f32_le(verts, dst, sx)
-    bytes.put_f32_le(verts, dst + 4, sy)
-    bytes.put_f32_le(verts, dst + 8, sz)
-    bytes.put_f32_le(verts, dst + 12, snx)
-    bytes.put_f32_le(verts, dst + 16, sny)
-    bytes.put_f32_le(verts, dst + 20, snz)
+    bytes.put_float(verts, dst, sx, F32Le)
+    bytes.put_float(verts, dst + 4, sy, F32Le)
+    bytes.put_float(verts, dst + 8, sz, F32Le)
+    bytes.put_float(verts, dst + 12, snx, F32Le)
+    bytes.put_float(verts, dst + 16, sny, F32Le)
+    bytes.put_float(verts, dst + 20, snz, F32Le)
     i = i + 1
   }
 }
 
 effect fn main() -> Unit = {
   // Identity matrix
-  var jm = bytes.zeros(128)
-  bytes.put_f32_le(jm, 0, 1.0)
-  bytes.put_f32_le(jm, 20, 1.0)
-  bytes.put_f32_le(jm, 40, 1.0)
-  bytes.put_f32_le(jm, 60, 1.0)
-  bytes.put_f32_le(jm, 64, 1.0)
-  bytes.put_f32_le(jm, 84, 1.0)
-  bytes.put_f32_le(jm, 104, 1.0)
-  bytes.put_f32_le(jm, 124, 1.0)
+  var jm = bytes.buf(128)
+  bytes.put_float(jm, 0, 1.0, F32Le)
+  bytes.put_float(jm, 20, 1.0, F32Le)
+  bytes.put_float(jm, 40, 1.0, F32Le)
+  bytes.put_float(jm, 60, 1.0, F32Le)
+  bytes.put_float(jm, 64, 1.0, F32Le)
+  bytes.put_float(jm, 84, 1.0, F32Le)
+  bytes.put_float(jm, 104, 1.0, F32Le)
+  bytes.put_float(jm, 124, 1.0, F32Le)
   // Vertex: pos=(3,4,5), norm=(0,1,0)
-  var verts = bytes.zeros(44)
-  bytes.put_f32_le(verts, 0, 3.0)
-  bytes.put_f32_le(verts, 4, 4.0)
-  bytes.put_f32_le(verts, 8, 5.0)
-  bytes.put_f32_le(verts, 12, 0.0)
-  bytes.put_f32_le(verts, 16, 1.0)
-  bytes.put_f32_le(verts, 20, 0.0)
+  var verts = bytes.buf(44)
+  bytes.put_float(verts, 0, 3.0, F32Le)
+  bytes.put_float(verts, 4, 4.0, F32Le)
+  bytes.put_float(verts, 8, 5.0, F32Le)
+  bytes.put_float(verts, 12, 0.0, F32Le)
+  bytes.put_float(verts, 16, 1.0, F32Le)
+  bytes.put_float(verts, 20, 0.0, F32Le)
   // Skin data: joints=[0,0], weights=[0.6,0.4,0,0]
-  var data = bytes.zeros(200)
-  bytes.put_u8(data, 0, 0)
+  var data = bytes.buf(200)
+  bytes.put_int(data, 0, 0, U8)
   // j0
-  bytes.put_u8(data, 1, 0)
+  bytes.put_int(data, 1, 0, U8)
   // j1
-  bytes.put_f32_le(data, 100, 0.6)
+  bytes.put_float(data, 100, 0.6, F32Le)
   // w0
-  bytes.put_f32_le(data, 104, 0.4)
+  bytes.put_float(data, 104, 0.4, F32Le)
   // w1
-  bytes.put_f32_le(data, 108, 0.0)
+  bytes.put_float(data, 108, 0.0, F32Le)
   // w2
-  bytes.put_f32_le(data, 112, 0.0)
+  bytes.put_float(data, 112, 0.0, F32Le)
   // w3
   blend(verts, 1, 44, jm, data, 0)
-  let rx = bytes.get_f32_le(verts, 0) ?? 0.0
-  let ry = bytes.get_f32_le(verts, 4) ?? 0.0
-  let rz = bytes.get_f32_le(verts, 8) ?? 0.0
+  let rx = bytes.try_get_float(verts, 0, F32Le) ?? 0.0
+  let ry = bytes.try_get_float(verts, 4, F32Le) ?? 0.0
+  let rz = bytes.try_get_float(verts, 8, F32Le) ?? 0.0
   // Expected: (0.6+0.4)*3=3, (0.6+0.4)*4=4, (0.6+0.4)*5=5
   println("x=" + float.to_string(rx) + " y=" + float.to_string(ry) + " z=" + float.to_string(rz))
   let pass = float.abs(rx - 3.0) < 0.01 and float.abs(ry - 4.0) < 0.01 and float.abs(rz - 5.0) < 0.01

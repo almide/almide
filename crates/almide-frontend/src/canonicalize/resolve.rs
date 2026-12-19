@@ -489,6 +489,8 @@ pub const BUILTIN_TYPE_HEADS: &[BuiltinTypeHead] = &[
     BuiltinTypeHead { name: "Bool", arity: BuiltinArity::Bare, build: |_| Ty::Bool },
     BuiltinTypeHead { name: "Unit", arity: BuiltinArity::Bare, build: |_| Ty::Unit },
     BuiltinTypeHead { name: "Bytes", arity: BuiltinArity::Bare, build: |_| Ty::Bytes },
+    BuiltinTypeHead { name: "Buf", arity: BuiltinArity::Bare, build: |_| Ty::Buf },
+    BuiltinTypeHead { name: "Span", arity: BuiltinArity::Bare, build: |_| Ty::Span },
     BuiltinTypeHead { name: "Matrix", arity: BuiltinArity::Bare, build: |_| Ty::Matrix },
     BuiltinTypeHead { name: "Handle", arity: BuiltinArity::Bare, build: |_| Ty::RawPtr },
     BuiltinTypeHead { name: "Path", arity: BuiltinArity::Bare, build: |_| Ty::String },

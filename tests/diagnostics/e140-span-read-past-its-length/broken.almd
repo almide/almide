@@ -1,0 +1,6 @@
+fn header(b: Span) -> Int = {
+  let h = bytes.span(b, 0, 8)
+  bytes.get_int(h, 6, U32Le)
+}
+
+fn main() -> Unit = println("${header(bytes.zeros(16))}")

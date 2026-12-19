@@ -13,20 +13,20 @@ fn almide_bin() -> String {
 }
 
 const SRC: &str = r#"
-var buf = bytes.zeros(8)
+var buf = bytes.buf(8)
 var xs: List[Int] = [1, 2, 3]
 
 fn write(o: Int, x: Float) -> Unit = {
-  bytes.put_u8(buf, o, 7)
-  bytes.put_f32_le(buf, o + 4, x)
+  bytes.put_int(buf, o, 7, U8)
+  bytes.put_float(buf, o + 4, x, F32Le)
 }
 
 effect fn main() -> Unit = {
-  let snap = buf
+  let snap = bytes.copy(buf)
   write(0, 1.5)
-  for i in 0..<3 { bytes.put_u8(buf, 1, i + 1) }
+  for i in 0..<3 { bytes.put_int(buf, 1, i + 1, U8) }
   list.push(xs, list.len(xs) + 1)
-  println("${bytes.get(buf, 0) ?? 0} ${bytes.get(buf, 1) ?? 0} ${bytes.get(snap, 0) ?? 0} ${bytes.get_f32_le(buf, 4) ?? 0.0} ${bytes.len(buf)} ${list.len(xs)}")
+  println("${bytes.get(buf, 0) ?? 0} ${bytes.get(buf, 1) ?? 0} ${bytes.get(snap, 0) ?? 0} ${bytes.try_get_float(buf, 4, F32Le) ?? 0.0} ${bytes.len(buf)} ${list.len(xs)}")
 }
 "#;
 

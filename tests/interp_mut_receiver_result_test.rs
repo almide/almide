@@ -32,7 +32,7 @@ fn assert_answers(source: &str, expected: &str) {
 #[test]
 fn bytes_pop_on_a_var_never_read_again_answers_the_byte() {
     assert_answers(
-        "fn main() -> Unit = {\n  var s: Bytes = bytes.from_list([2, 7])\n  let r: Int? = bytes.pop(s)\n  println(\"r = ${r}\")\n}\n",
+        "fn main() -> Unit = {\n  var s: Buf = bytes.thaw(bytes.from_list([2, 7]))\n  let r: Int? = bytes.pop(s)\n  println(\"r = ${r}\")\n}\n",
         "r = some(7)\n",
     );
 }
@@ -40,7 +40,7 @@ fn bytes_pop_on_a_var_never_read_again_answers_the_byte() {
 #[test]
 fn bytes_pop_on_a_var_read_again_answers_the_byte_and_shortens_it() {
     assert_answers(
-        "fn main() -> Unit = {\n  var s: Bytes = bytes.from_list([2, 7])\n  let r: Int? = bytes.pop(s)\n  println(\"r = ${r} ${bytes.to_list(s)}\")\n}\n",
+        "fn main() -> Unit = {\n  var s: Buf = bytes.thaw(bytes.from_list([2, 7]))\n  let r: Int? = bytes.pop(s)\n  println(\"r = ${r} ${bytes.to_list(s)}\")\n}\n",
         "r = some(7) [2]\n",
     );
 }
@@ -48,7 +48,7 @@ fn bytes_pop_on_a_var_read_again_answers_the_byte_and_shortens_it() {
 #[test]
 fn bytes_pop_on_an_empty_var_answers_none() {
     assert_answers(
-        "fn main() -> Unit = {\n  var s: Bytes = bytes.from_list([])\n  let r = bytes.pop(s)\n  println(\"r = ${r}\")\n}\n",
+        "fn main() -> Unit = {\n  var s: Buf = bytes.thaw(bytes.from_list([]))\n  let r = bytes.pop(s)\n  println(\"r = ${r}\")\n}\n",
         "r = none\n",
     );
 }
@@ -64,7 +64,7 @@ fn list_pop_on_a_var_never_read_again_answers_the_element() {
 #[test]
 fn the_upsert_campaign_program() {
     assert_answers(
-        "fn main() -> Unit = {\n  var s7: Bytes = (if string.is_alpha(string.take(string.to_upper(\"\u{0391}\u{0392}\u{0393}\"), 2)) then bytes.from_list([2, 7])\n  else bytes.from_list([]))\n  let r8: Int? = bytes.pop(s7)\n  let r9: (String, Int) = (\"\", uint32.bit_length(uint32.from(1)))\n  println(\"r8 = ${r8}\")\n  println(\"r9 = ${r9}\")\n}\n",
+        "fn main() -> Unit = {\n  var s7: Buf = bytes.thaw(if string.is_alpha(string.take(string.to_upper(\"\u{0391}\u{0392}\u{0393}\"), 2)) then bytes.from_list([2, 7])\n  else bytes.from_list([]))\n  let r8: Int? = bytes.pop(s7)\n  let r9: (String, Int) = (\"\", uint32.bit_length(uint32.from(1)))\n  println(\"r8 = ${r8}\")\n  println(\"r9 = ${r9}\")\n}\n",
         "r8 = some(7)\nr9 = (\"\", 1)\n",
     );
 }
@@ -72,7 +72,7 @@ fn the_upsert_campaign_program() {
 #[test]
 fn the_merge_campaign_program() {
     assert_answers(
-        "fn main() -> Unit = {\n  var tmp2: Bytes = bytes.from_list([100, 100, 7, 2])\n  let r3: Int? = bytes.pop(tmp2)\n  let r5: String? = (if false then some(float.to_string(math.atanh(-0.0))) else some(\" nbsp \"))\n  println(\"r3 = ${r3}\")\n  println(\"r5 = ${r5}\")\n}\n",
+        "fn main() -> Unit = {\n  var tmp2: Buf = bytes.thaw(bytes.from_list([100, 100, 7, 2]))\n  let r3: Int? = bytes.pop(tmp2)\n  let r5: String? = (if false then some(float.to_string(math.atanh(-0.0))) else some(\" nbsp \"))\n  println(\"r3 = ${r3}\")\n  println(\"r5 = ${r5}\")\n}\n",
         "r3 = some(2)\nr5 = some(\" nbsp \")\n",
     );
 }
@@ -80,7 +80,7 @@ fn the_merge_campaign_program() {
 #[test]
 fn bytes_put_on_a_var_never_read_again_leaves_the_program_running() {
     assert_answers(
-        "fn main() -> Unit = {\n  var s: Bytes = bytes.zeros(2)\n  bytes.put_u8(s, 0, 9)\n  println(\"done\")\n}\n",
+        "fn main() -> Unit = {\n  var s: Buf = bytes.buf(2)\n  bytes.put_int(s, 0, 9, U8)\n  println(\"done\")\n}\n",
         "done\n",
     );
 }
@@ -88,7 +88,7 @@ fn bytes_put_on_a_var_never_read_again_leaves_the_program_running() {
 #[test]
 fn bytes_put_on_a_var_read_again_writes_the_byte() {
     assert_answers(
-        "fn main() -> Unit = {\n  var s: Bytes = bytes.zeros(2)\n  bytes.put_u8(s, 0, 9)\n  println(\"${bytes.to_list(s)}\")\n}\n",
+        "fn main() -> Unit = {\n  var s: Buf = bytes.buf(2)\n  bytes.put_int(s, 0, 9, U8)\n  println(\"${bytes.to_list(s)}\")\n}\n",
         "[9, 0]\n",
     );
 }

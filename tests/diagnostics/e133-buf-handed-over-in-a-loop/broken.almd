@@ -1,0 +1,10 @@
+fn seal(own b: Buf) -> Bytes = bytes.freeze(b)
+
+fn main() -> Unit = {
+  var b = bytes.buf(2)
+  var n = 0
+  for i in 0..<3 {
+    n = n + bytes.len(seal(b))
+  }
+  println("${n}")
+}

@@ -458,6 +458,7 @@ impl Checker {
         let call_span = self.current_span;
 
         self.last_mut_params = self.mut_arg_positions(&sig);
+        self.last_own_params = sig.own_params.clone();
 
         self.check_effect_isolation(name, &sig);
         if sig.is_effect && !sig.ret.is_result() && let Some(s) = self.current_span {
@@ -640,6 +641,23 @@ impl Checker {
                 self.current_span = Some(sp);
             }
             let site = ArgSite { fn_name: name, param_name: pname };
+            let lent = Ty::Bytes;
+            if matches!(pty, Ty::TypeVar(_)) && matches!(resolve_ty(aty, &self.uf), Ty::Buf | Ty::Span) && !self.in_byte_owner_module() {
+                self.buf_generic_lends.push(self.arg_spans.get(i).copied().flatten());
+            }
+            let aty = if self.lends_buf_for_reading(name, sig, i, pty, aty) {
+                &lent
+            } else if self.lends_to_span(pty, aty) {
+                pty
+            } else if self.same_block_in_owner_module(pty, aty) {
+                pty
+            } else if let Some(wants_buf) = self.crosses_buf_line(pty, aty) {
+                let at = self.arg_spans.get(i).copied().flatten();
+                self.buf_crossings.push((at, wants_buf, Some((name.to_string(), *pname)), sig.mut_params.contains(&i)));
+                pty
+            } else {
+                aty
+            };
             let fired = self.unify_call_arg(site, pty, aty, &sig.structural_bounds, &apart, bindings);
             if !fired { self.current_span = saved_span; }
             e005_fired.push(fired);
@@ -820,6 +838,9 @@ impl Checker {
                 None => match arg_tys.get(i) { Some(t) => t.clone(), None => continue },
             };
             let expected = if bindings.is_empty() { pty.clone() } else { crate::types::substitute(pty, bindings) };
+            if self.lends_buf_for_reading(name, sig, i, pty, &aty) || self.lends_to_span(pty, &aty) || self.crosses_buf_line(pty, &aty).is_some() {
+                continue;
+            }
             if expected != Ty::Unknown {
                 self.constrain(expected, aty, format!("call to {}()", name));
             }
@@ -920,6 +941,7 @@ impl Checker {
     }
     fn check_unresolved_named_call(&mut self, name: &str, arg_tys: &[Ty]) -> Ty {
         self.last_mut_params = vec![];
+        self.last_own_params = vec![];
         if let Some(ty) = self.try_unresolved_call_ctor_or_var(name, arg_tys) {
             return ty;
         }
@@ -1263,4 +1285,42 @@ fn argv_reader_hint(name: &str) -> Option<String> {
              and pass the value in as a parameter"
         )
     })
+}
+
+impl Checker {
+    fn crosses_buf_line(&self, pty: &Ty, aty: &Ty) -> Option<bool> {
+        if self.in_byte_owner_module() {
+            return None;
+        }
+        match (pty, resolve_ty(aty, &self.uf)) {
+            (Ty::Buf, Ty::Bytes) => Some(true),
+            (Ty::Bytes, Ty::Buf | Ty::Span) => Some(false),
+            _ => None,
+        }
+    }
+
+    fn same_block_in_owner_module(&self, pty: &Ty, aty: &Ty) -> bool {
+        self.in_byte_owner_module()
+            && matches!(pty, Ty::Bytes | Ty::Buf | Ty::Span)
+            && matches!(resolve_ty(aty, &self.uf), Ty::Bytes | Ty::Buf | Ty::Span)
+    }
+
+    fn lends_to_span(&self, pty: &Ty, aty: &Ty) -> bool {
+        matches!(pty, Ty::Span) && matches!(resolve_ty(aty, &self.uf), Ty::Bytes | Ty::Buf | Ty::Span)
+    }
+
+    fn lends_buf_for_reading(&self, name: &str, sig: &crate::types::FnSig, i: usize, pty: &Ty, aty: &Ty) -> bool {
+        fn holds_bytes(t: &Ty) -> bool {
+            matches!(t, Ty::Bytes | Ty::Buf | Ty::TypeVar(_)) || t.children().into_iter().any(holds_bytes)
+        }
+        let lent = resolve_ty(aty, &self.uf);
+        let writes = sig.mut_params.contains(&i);
+        matches!(pty, Ty::Bytes)
+            && (matches!(lent, Ty::Buf) || (matches!(lent, Ty::Span) && !writes))
+            && !sig.own_params.contains(&i)
+            && !holds_bytes(&sig.ret)
+            && (name.split_once('.').is_some_and(|(m, _)| Some(m) == Ty::Buf.stdlib_module())
+                || self.is_extern_fn(name)
+                || sig.native_body)
+    }
 }

@@ -154,7 +154,7 @@ fn short_copy_kernel(len: usize, rounds: usize) -> String {
     format!(
         r#"fn main() -> Unit = {{
   let src = bytes.zeros(64)
-  var dst = bytes.zeros(64)
+  var dst = bytes.buf(64)
   var r = 0
   while r < {rounds} {{
     bytes.copy_from(dst, src, 8, 4, {len})
@@ -227,13 +227,13 @@ const EQUAL_RUN_CEILING: f64 = 0.5;
 
 fn byte_kernel(n: usize, rounds: usize, store: bool) -> String {
     let (decl, step, out) = if store {
-        ("", "bytes.put_u8(b, i, 7)", "b[0]")
+        ("", "bytes.put_int(b, i, 7, U8)", "b[0]")
     } else {
         ("  var acc = 0\n", "acc = acc + b[i]", "acc")
     };
     format!(
         r#"fn main() -> Unit = {{
-  var b = bytes.zeros({n})
+  var b = bytes.buf({n})
 {decl}  var r = 0
   while r < {rounds} {{
     for i in 0..<{n} {{

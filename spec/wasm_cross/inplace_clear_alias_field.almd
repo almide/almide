@@ -10,7 +10,9 @@ type R = { name: String, buf: Bytes, xs: List[Int], m: Map[String, Int] }
 
 fn wipe_record(mut r: R) -> Unit = {
   string.clear(r.name)
-  bytes.clear(r.buf)
+  var r_buf = bytes.thaw(r.buf)
+  bytes.clear(r_buf)
+  r.buf = bytes.freeze(r_buf)
   list.clear(r.xs)
   map.clear(r.m)
 }
@@ -24,7 +26,9 @@ fn main() -> Unit = {
   var r = R { name: "hi", buf: bytes.from_list([1, 2]), xs: [7, 8, 9], m: m0 }
   let r2 = r
   string.clear(r.name)
-  bytes.clear(r.buf)
+  var r_buf = bytes.thaw(r.buf)
+  bytes.clear(r_buf)
+  r.buf = bytes.freeze(r_buf)
   list.clear(r.xs)
   map.clear(r.m)
   println("C.r=" + show(r) + " r2=" + show(r2))

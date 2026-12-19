@@ -333,7 +333,7 @@ fn r1(mut s: String, o: R?) -> R? = {
   some(v)
 }
 
-fn r2(mut b: Bytes, o: List[String]?) -> Int? = {
+fn r2(mut b: Buf, o: List[String]?) -> Int? = {
   bytes.push(b, 1)
   some(list.len(o!))
 }
@@ -359,7 +359,7 @@ fn r5(mut x: Bool, o: (Int?)?) -> Int? = {
 effect fn main() -> Unit = {
   var s = ""
   println("${r1(s, none) == none} ${s} ${r1(s, some(R { a: "q", k: 1 })) != none} ${s}")
-  var b = bytes.new()
+  var b = bytes.new_buf()
   println("${r2(b, none) ?? 7} ${bytes.len(b)} ${r2(b, some(["a", "b"])) ?? 7} ${bytes.len(b)}")
   var m: Map[String, Int] = [:]
   println("${r3(m, none) ?? "z"} ${m} ${r3(m, some((4, "k"))) ?? "z"} ${m}")

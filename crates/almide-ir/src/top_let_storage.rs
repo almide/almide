@@ -764,7 +764,7 @@ mod tests {
         for n in names {
             for origin in [None, Some("cfg".to_string()), Some("a_b".to_string())] {
                 let vi = crate::VarInfo { name: sym(n), ty: Ty::Int, mutability: crate::Mutability::Let, span: None,
-                    use_count: 0, module_origin: origin.clone(), synthetic: false };
+                    use_count: 0, module_origin: origin.clone(), synthetic: false, unique: false };
                 let st = static_name(&vi);
                 assert!(!crate::is_runtime_item_name(&st), "global `{n}` ({origin:?}) is the static `{st}`, a runtime name");
             }

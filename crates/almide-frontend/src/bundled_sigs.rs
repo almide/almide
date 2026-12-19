@@ -245,6 +245,7 @@ fn build_fn_sig(
     let ret = crate::canonicalize::resolve::resolve_type_expr(return_type, resolver_ctx);
     let is_effect = effect.unwrap_or(false);
     let mut_params = almide_ir::mut_args::declared_mut_positions(params, attrs);
+    let own_params = params.iter().enumerate().filter(|(_, p)| p.is_own).map(|(i, _)| i).collect();
     FnSig {
         generics: gnames,
         params: ptys,
@@ -254,6 +255,8 @@ fn build_fn_sig(
         protocol_bounds: HashMap::new(),
         protocol_bound_args: HashMap::new(),
         mut_params,
+        own_params,
+        native_body: attrs.iter().any(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic")),
     }
 }
 

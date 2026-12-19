@@ -200,6 +200,7 @@ impl Checker {
                     if let Some(proto_def) = self.env.protocols.get(proto_name).cloned() {
                         if let Some(method_sig) = proto_def.methods.iter().find(|m| m.name == *field) {
                             self.last_mut_params = method_sig.mut_params.clone();
+                            self.last_own_params = vec![];
                             let mut ret = self.substitute_self_in_ty(&method_sig.ret, obj_concrete);
                             if !proto_def.generics.is_empty() {
                                 let args = self.env.generic_protocol_bound_args.get(&(*tv, *proto_name)).cloned()

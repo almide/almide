@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 54 stdlib modules, 1351 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 54 stdlib modules, 1258 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -12,7 +12,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [base64](#base64) | 4 | 0 |
 | [bigint](#bigint) | 24 | 1 |
 | [bool](#bool) | 3 | 0 |
-| [bytes](#bytes) | 178 | 0 |
+| [bytes](#bytes) | 85 | 3 |
 | [compute](#compute) | 7 | 0 |
 | [datetime](#datetime) | 18 | 0 |
 | [deque](#deque) | 60 | 0 |
@@ -121,28 +121,13 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 
 [bytes.md](bytes.md)
 
-- `bytes.append_f32_be(mut b: Bytes, x: Float) -> Unit` — Appends x rounded to f32, BE.
-- `bytes.append_f32_le(mut b: Bytes, x: Float) -> Unit` — Appends x rounded to f32, LE.
-- `bytes.append_f64_be(mut b: Bytes, x: Float) -> Unit` — Appends x as 8-byte f64, BE.
-- `bytes.append_f64_le(mut b: Bytes, x: Float) -> Unit` — Appends x as 8-byte f64, LE.
-- `bytes.append_i16_be(mut b: Bytes, x: Int) -> Unit` — Appends x's low 16 bits, BE.
-- `bytes.append_i16_le(mut b: Bytes, x: Int) -> Unit` — Appends x's low 16 bits, LE.
-- `bytes.append_i32_be(mut b: Bytes, x: Int) -> Unit` — Appends x's low 32 bits, BE.
-- `bytes.append_i32_le(mut b: Bytes, x: Int) -> Unit` — Appends x's low 32 bits, LE.
-- `bytes.append_i64_be(mut b: Bytes, x: Int) -> Unit` — Appends x as 8 bytes, BE.
-- `bytes.append_i64_le(mut b: Bytes, x: Int) -> Unit` — Appends x as 8 bytes, LE.
-- `bytes.append_u16_be(mut b: Bytes, x: Int) -> Unit` — Appends x's low 16 bits, BE.
-- `bytes.append_u16_le(mut b: Bytes, x: Int) -> Unit` — Appends x's low 16 bits, LE.
-- `bytes.append_u32_be(mut b: Bytes, x: Int) -> Unit` — Appends x's low 32 bits, BE.
-- `bytes.append_u32_le(mut b: Bytes, x: Int) -> Unit` — Appends x's low 32 bits, LE.
-- `bytes.append_u8(mut b: Bytes, x: Int) -> Unit` — Appends x's low 8 bits; 256 becomes 0.
-- `bytes.clear(mut b: Bytes) -> Unit` — Truncates b to length 0 in place.
+- `bytes.clear(mut b: Buf) -> Unit` — Truncates b to length 0 in place.
 - `bytes.compare(a: Bytes, b: Bytes) -> Int` — Lexicographic -1, 0 or 1; a prefix sorts first.
 - `bytes.contains(b: Bytes, needle: Bytes) -> Bool` — True if needle occurs in b, or needle is empty.
-- `bytes.copy_from(mut b: Bytes, src: Bytes, dst_off: Int, src_off: Int, len: Int) -> Unit` — Copies len bytes of src into b; clamped to fit.
+- `bytes.copy_from(mut b: Buf, src: Bytes, dst_off: Int, src_off: Int, len: Int) -> Unit` — Copies len bytes of src into b; clamped to fit.
 - `bytes.ends_with(b: Bytes, suffix: Bytes) -> Bool` — True if b ends with suffix, or suffix is empty.
 - `bytes.is_eof(b: Bytes, pos: Int) -> Bool` — True if pos >= len or pos is negative.
-- `bytes.fill(mut b: Bytes, x: Int) -> Unit` — Sets every byte to x's low 8 bits in place.
+- `bytes.fill(mut b: Buf, x: Int) -> Unit` — Sets every byte to x's low 8 bits in place.
 - `bytes.from_list(xs: List[Int]) -> Bytes` — xs as bytes, low 8 bits each; -1 becomes 255.
 - `bytes.from_string(s: String) -> Bytes` — UTF-8 encoding of s.
 - `bytes.get(b: Bytes, i: Int) -> Option[Int]` — Byte at index i, or none when out of range.
@@ -155,150 +140,72 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `bytes.zeros(n: Int) -> Bytes` — n zero bytes; empty if n <= 0.
 - `bytes.pad_start(b: Bytes, n: Int, fill: Int) -> Bytes` — Left-padded with fill to length n; as-is if longer.
 - `bytes.pad_end(b: Bytes, n: Int, fill: Int) -> Bytes` — Right-padded with fill to length n; as-is if longer.
-- `bytes.push(mut b: Bytes, x: Int) -> Unit` — Appends x's low 8 bits in place.
-- `bytes.copy_within(mut b: Bytes, src_start: Int, src_end: Int, dst: Int) -> Unit` — Copies src_start..src_end to dst; no-op if it won't fit.
+- `bytes.push(mut b: Buf, x: Int) -> Unit` — Appends x's low 8 bits in place.
+- `bytes.copy_within(mut b: Buf, src_start: Int, src_end: Int, dst: Int) -> Unit` — Copies src_start..src_end to dst; no-op if it won't fit.
 - `bytes.remove_at(b: Bytes, i: Int) -> Bytes` — Copy without the byte at pos; as-is if out of range.
 - `bytes.repeat(b: Bytes, n: Int) -> Bytes` — b concatenated n times; empty if n <= 0.
 - `bytes.reverse(b: Bytes) -> Bytes` — Copy with the byte order reversed.
 - `bytes.set(b: Bytes, i: Int, x: Int) -> Bytes` — Copy with byte i set to x; as-is if out of range.
 - `bytes.skip(b: Bytes, pos: Int, n: Int) -> Int` — pos + n, capped at len.
-- `bytes.slice(b: Bytes, start: Int, end: Int) -> Bytes` — Copy of start..end, each clamped to 0..len; empty if start >= end.
+- `bytes.slice(b: Span, start: Int, end: Int) -> Bytes` — Copy of start..end, each clamped to 0..len; empty if start >= end.
 - `bytes.split(b: Bytes, sep: Bytes) -> List[Bytes]` — Pieces between sep matches; [b] for an empty sep.
 - `bytes.starts_with(b: Bytes, prefix: Bytes) -> Bool` — True if b begins with prefix, or prefix is empty.
 - `bytes.is_equal_constant_time(a: Bytes, b: Bytes) -> Bool` — True if a and b hold the same bytes, in time that depends only on their lengths: no early exit on the first differing byte.
 - `bytes.to_list(b: Bytes) -> List[Int]` — Each byte as an Int in 0..255.
 - `bytes.to_string(b: Bytes) -> Result[String, String]` — UTF-8 decode; err "invalid UTF-8: ..." if bad.
 - `bytes.to_string_lossy(b: Bytes) -> String` — UTF-8 decode; invalid sequences become U+FFFD.
-- `bytes.append_bool(mut b: Bytes, x: Bool) -> Unit` — Appends 1 for true, 0 for false.
+- `bytes.append_bool(mut b: Buf, x: Bool) -> Unit` — Appends 1 for true, 0 for false.
 - `bytes.xor(a: Bytes, b: Bytes) -> Bytes` — Bytewise XOR, as long as the shorter input.
-- `bytes.get_u8(b: Bytes, pos: Int) -> Option[Int]` — The byte at pos as 0..255; none outside 0..len.
-- `bytes.next_u8(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_u8(b, pos), pos + 1); the position stays at pos when nothing is read.
-- `bytes.put_u8(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x's low 8 bits at pos in place; pos outside 0..len aborts.
-- `bytes.get_i8(b: Bytes, pos: Int) -> Option[Int]` — The byte at pos as a signed -128..127; none outside 0..len.
-- `bytes.next_i8(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_i8(b, pos), pos + 1); the position stays at pos when nothing is read.
-- `bytes.put_i8(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x's low 8 bits at pos in place; pos outside 0..len aborts.
-- `bytes.append_i8(mut b: Bytes, x: Int) -> Unit` — Appends x's low 8 bits in place; -1 becomes 255.
-- `bytes.get_bool(b: Bytes, pos: Int) -> Option[Bool]` — The byte at pos != 0; none outside 0..len.
-- `bytes.next_bool(b: Bytes, pos: Int) -> (Option[Bool], Int)` — (get_bool(b, pos), pos + 1); the position stays at pos when nothing is read.
-- `bytes.put_bool(mut b: Bytes, pos: Int, x: Bool) -> Unit` — Writes 1 for true, 0 for false at pos in place; pos outside 0..len aborts.
-- `bytes.get_u16_le(b: Bytes, pos: Int) -> Option[Int]` — The u16 LE at pos; none unless 2 bytes fit.
-- `bytes.next_u16_le(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_u16_le(b, pos), pos + 2); the position stays at pos when nothing is read.
-- `bytes.get_u16_le_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count u16 LE from pos; none unless all fit or if count < 0.
-- `bytes.put_u16_le(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as u16 LE at pos in place; a window outside 0..len aborts.
-- `bytes.get_u16_be(b: Bytes, pos: Int) -> Option[Int]` — The u16 BE at pos; none unless 2 bytes fit.
-- `bytes.next_u16_be(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_u16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
-- `bytes.get_u16_be_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count u16 BE from pos; none unless all fit or if count < 0.
-- `bytes.put_u16_be(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as u16 BE at pos in place; a window outside 0..len aborts.
-- `bytes.get_i16_le(b: Bytes, pos: Int) -> Option[Int]` — The i16 LE at pos; none unless 2 bytes fit.
-- `bytes.next_i16_le(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_i16_le(b, pos), pos + 2); the position stays at pos when nothing is read.
-- `bytes.get_i16_le_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count i16 LE from pos; none unless all fit or if count < 0.
-- `bytes.put_i16_le(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as i16 LE at pos in place; a window outside 0..len aborts.
-- `bytes.get_i16_be(b: Bytes, pos: Int) -> Option[Int]` — The i16 BE at pos; none unless 2 bytes fit.
-- `bytes.next_i16_be(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_i16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
-- `bytes.get_i16_be_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count i16 BE from pos; none unless all fit or if count < 0.
-- `bytes.put_i16_be(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as i16 BE at pos in place; a window outside 0..len aborts.
-- `bytes.get_u32_le(b: Bytes, pos: Int) -> Option[Int]` — The u32 LE at pos; none unless 4 bytes fit.
-- `bytes.next_u32_le(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_u32_le(b, pos), pos + 4); the position stays at pos when nothing is read.
-- `bytes.get_u32_le_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count u32 LE from pos; none unless all fit or if count < 0.
-- `bytes.put_u32_le(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as u32 LE at pos in place; a window outside 0..len aborts.
-- `bytes.get_u32_be(b: Bytes, pos: Int) -> Option[Int]` — The u32 BE at pos; none unless 4 bytes fit.
-- `bytes.next_u32_be(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_u32_be(b, pos), pos + 4); the position stays at pos when nothing is read.
-- `bytes.get_u32_be_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count u32 BE from pos; none unless all fit or if count < 0.
-- `bytes.put_u32_be(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as u32 BE at pos in place; a window outside 0..len aborts.
-- `bytes.get_i32_le(b: Bytes, pos: Int) -> Option[Int]` — The i32 LE at pos; none unless 4 bytes fit.
-- `bytes.next_i32_le(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_i32_le(b, pos), pos + 4); the position stays at pos when nothing is read.
-- `bytes.get_i32_le_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count i32 LE from pos; none unless all fit or if count < 0.
-- `bytes.put_i32_le(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as i32 LE at pos in place; a window outside 0..len aborts.
-- `bytes.get_i32_be(b: Bytes, pos: Int) -> Option[Int]` — The i32 BE at pos; none unless 4 bytes fit.
-- `bytes.next_i32_be(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_i32_be(b, pos), pos + 4); the position stays at pos when nothing is read.
-- `bytes.get_i32_be_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count i32 BE from pos; none unless all fit or if count < 0.
-- `bytes.put_i32_be(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as i32 BE at pos in place; a window outside 0..len aborts.
-- `bytes.get_i64_le(b: Bytes, pos: Int) -> Option[Int]` — The i64 LE at pos; none unless 8 bytes fit.
-- `bytes.next_i64_le(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_i64_le(b, pos), pos + 8); the position stays at pos when nothing is read.
-- `bytes.get_i64_le_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count i64 LE from pos; none unless all fit or if count < 0.
-- `bytes.put_i64_le(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as i64 LE at pos in place; a window outside 0..len aborts.
-- `bytes.get_i64_be(b: Bytes, pos: Int) -> Option[Int]` — The i64 BE at pos; none unless 8 bytes fit.
-- `bytes.next_i64_be(b: Bytes, pos: Int) -> (Option[Int], Int)` — (get_i64_be(b, pos), pos + 8); the position stays at pos when nothing is read.
-- `bytes.get_i64_be_array(b: Bytes, pos: Int, count: Int) -> Option[List[Int]]` — count i64 BE from pos; none unless all fit or if count < 0.
-- `bytes.put_i64_be(mut b: Bytes, pos: Int, x: Int) -> Unit` — Writes x as i64 BE at pos in place; a window outside 0..len aborts.
-- `bytes.get_f32_le(b: Bytes, pos: Int) -> Option[Float]` — The f32 LE at pos; none unless 4 bytes fit.
-- `bytes.next_f32_le(b: Bytes, pos: Int) -> (Option[Float], Int)` — (get_f32_le(b, pos), pos + 4); the position stays at pos when nothing is read.
-- `bytes.get_f32_le_array(b: Bytes, pos: Int, count: Int) -> Option[List[Float]]` — count f32 LE from pos; none unless all fit or if count < 0.
-- `bytes.put_f32_le(mut b: Bytes, pos: Int, x: Float) -> Unit` — Writes x as f32 LE at pos in place; a window outside 0..len aborts.
-- `bytes.get_f32_be(b: Bytes, pos: Int) -> Option[Float]` — The f32 BE at pos; none unless 4 bytes fit.
-- `bytes.next_f32_be(b: Bytes, pos: Int) -> (Option[Float], Int)` — (get_f32_be(b, pos), pos + 4); the position stays at pos when nothing is read.
-- `bytes.get_f32_be_array(b: Bytes, pos: Int, count: Int) -> Option[List[Float]]` — count f32 BE from pos; none unless all fit or if count < 0.
-- `bytes.put_f32_be(mut b: Bytes, pos: Int, x: Float) -> Unit` — Writes x as f32 BE at pos in place; a window outside 0..len aborts.
-- `bytes.get_f64_le(b: Bytes, pos: Int) -> Option[Float]` — The f64 LE at pos; none unless 8 bytes fit.
-- `bytes.next_f64_le(b: Bytes, pos: Int) -> (Option[Float], Int)` — (get_f64_le(b, pos), pos + 8); the position stays at pos when nothing is read.
-- `bytes.get_f64_le_array(b: Bytes, pos: Int, count: Int) -> Option[List[Float]]` — count f64 LE from pos; none unless all fit or if count < 0.
-- `bytes.put_f64_le(mut b: Bytes, pos: Int, x: Float) -> Unit` — Writes x as f64 LE at pos in place; a window outside 0..len aborts.
-- `bytes.get_f64_be(b: Bytes, pos: Int) -> Option[Float]` — The f64 BE at pos; none unless 8 bytes fit.
-- `bytes.next_f64_be(b: Bytes, pos: Int) -> (Option[Float], Int)` — (get_f64_be(b, pos), pos + 8); the position stays at pos when nothing is read.
-- `bytes.get_f64_be_array(b: Bytes, pos: Int, count: Int) -> Option[List[Float]]` — count f64 BE from pos; none unless all fit or if count < 0.
-- `bytes.put_f64_be(mut b: Bytes, pos: Int, x: Float) -> Unit` — Writes x as f64 BE at pos in place; a window outside 0..len aborts.
-- `bytes.get_f16_le(b: Bytes, pos: Int) -> Option[Float]` — The f16 LE at pos as a Float; none unless 2 bytes fit.
-- `bytes.next_f16_le(b: Bytes, pos: Int) -> (Option[Float], Int)` — (get_f16_le(b, pos), pos + 2); the position stays at pos when nothing is read.
-- `bytes.get_f16_le_array(b: Bytes, pos: Int, count: Int) -> Option[List[Float]]` — count f16 LE from pos; none unless all fit or if count < 0.
-- `bytes.get_f16_be(b: Bytes, pos: Int) -> Option[Float]` — The f16 BE at pos as a Float; none unless 2 bytes fit.
-- `bytes.next_f16_be(b: Bytes, pos: Int) -> (Option[Float], Int)` — (get_f16_be(b, pos), pos + 2); the position stays at pos when nothing is read.
-- `bytes.get_f16_be_array(b: Bytes, pos: Int, count: Int) -> Option[List[Float]]` — count f16 BE from pos; none unless all fit or if count < 0.
-- `bytes.put_f16_le(mut b: Bytes, pos: Int, x: Float) -> Unit` — Writes x rounded to f16 LE at pos in place; a window outside 0..len aborts.
-- `bytes.put_f16_be(mut b: Bytes, pos: Int, x: Float) -> Unit` — Writes x rounded to f16 BE at pos in place; a window outside 0..len aborts.
-- `bytes.append_f16_le(mut b: Bytes, x: Float) -> Unit` — Appends x rounded to f16 (nearest even; overflow is inf), LE.
-- `bytes.append_f16_be(mut b: Bytes, x: Float) -> Unit` — Appends x rounded to f16 (nearest even; overflow is inf), BE.
+- `bytes.try_get_bool(b: Bytes, pos: Int) -> Option[Bool]` — The byte at pos != 0; none outside 0..len.
+- `bytes.next_bool(b: Bytes, pos: Int) -> (Option[Bool], Int)` — (try_get_bool(b, pos), pos + 1); the position stays at pos when nothing is read.
+- `bytes.put_bool(mut b: Buf, pos: Int, x: Bool) -> Unit` — Writes 1 for true, 0 for false at pos in place; pos outside 0..len aborts.
 - `bytes.next_bytes(b: Bytes, pos: Int, n: Int) -> (Option[Bytes], Int)` — (the n bytes at pos, pos + n); (none, pos) unless they fit or if n < 0.
-- `bytes.append_bytes(mut b: Bytes, src: Bytes) -> Unit` — Appends src's bytes to b in place.
+- `bytes.append_bytes(mut b: Buf, src: Bytes) -> Unit` — Appends src's bytes to b in place.
 - `bytes.new() -> Bytes` — An empty byte buffer.
+- `bytes.buf(n: Int) -> Buf` — A buffer of n zero bytes for writing in place; empty if n <= 0.
+- `bytes.new_buf() -> Buf` — An empty buffer for writing in place.
+- `bytes.freeze(own b: Buf) -> Bytes` — b's bytes as a value that can be shared; copies nothing.
+- `bytes.thaw(x: Bytes) -> Buf` — A buffer holding a copy of x's bytes, for writing in place.
+- `bytes.copy(b: Buf) -> Buf` — A second buffer holding a copy of b's bytes.
+- `bytes.to_bytes(b: Span) -> Bytes` — A copy of the bytes lent as a value: of a Buf, which stays usable, or of a Span.
 - `bytes.chunk(b: Bytes, n: Int) -> List[Bytes]` — n-byte pieces in order, the last may be short; n <= 0 aborts.
-- `bytes.pop(mut b: Bytes) -> Option[Int]` — Removes and returns the last byte; none if b is empty.
-- `bytes.take(b: Bytes, n: Int) -> Bytes` — The first n bytes; all of b past its length; empty if n < 0.
-- `bytes.drop(b: Bytes, n: Int) -> Bytes` — b without its first n bytes; empty past its length; all of b if n < 0.
-- `bytes.take_end(b: Bytes, n: Int) -> Bytes` — The last n bytes; all of b past its length; empty if n < 0.
+- `bytes.pop(mut b: Buf) -> Option[Int]` — Removes and returns the last byte; none if b is empty.
+- `bytes.take(b: Span, n: Int) -> Bytes` — The first n bytes; all of b past its length; empty if n < 0.
+- `bytes.drop(b: Span, n: Int) -> Bytes` — b without its first n bytes; empty past its length; all of b if n < 0.
+- `bytes.take_end(b: Span, n: Int) -> Bytes` — The last n bytes; all of b past its length; empty if n < 0.
 - `bytes.drop_end(b: Bytes, n: Int) -> Bytes` — b without its last n bytes; empty past its length; all of b if n < 0.
-- `bytes.split_at(b: Bytes, n: Int) -> (Bytes, Bytes)` — (first n bytes, the rest); n past the end gives (b, empty), n < 0 gives (empty, b).
+- `bytes.split_at(b: Span, n: Int) -> (Bytes, Bytes)` — (first n bytes, the rest); n past the end gives (b, empty), n < 0 gives (empty, b).
 - `bytes.first(b: Bytes) -> Option[Int]` — The first byte, or none if b is empty.
 - `bytes.last(b: Bytes) -> Option[Int]` — The last byte, or none if b is empty.
-- `bytes.filter(b: Bytes, f: (Int) -> Bool) -> Bytes` — The bytes for which f is true.
-- `bytes.fold(b: Bytes, init: B, f: (B, Int) -> B) -> B` — f folded over the bytes, left to right.
-- `bytes.any(b: Bytes, f: (Int) -> Bool) -> Bool` — True when f holds for some byte; false for empty b.
-- `bytes.all(b: Bytes, f: (Int) -> Bool) -> Bool` — True when f holds for every byte; true for empty b.
-- `bytes.count(b: Bytes, f: (Int) -> Bool) -> Int` — How many bytes satisfy f.
-- `bytes.find(b: Bytes, f: (Int) -> Bool) -> Option[Int]` — The first byte satisfying f, or none.
-- `bytes.find_index(b: Bytes, f: (Int) -> Bool) -> Option[Int]` — Index of the first byte satisfying f, or none.
-- `bytes.enumerate(b: Bytes) -> List[(Int, Int)]` — (index, byte) pairs from 0.
-- `bytes.zip(b: Bytes, ys: List[B]) -> List[(Int, B)]` — Bytes paired with ys; stops at the shorter.
-- `bytes.zip_with(b: Bytes, ys: List[B], f: (Int, B) -> C) -> List[C]` — f over bytes paired with ys; stops at the shorter.
-- `bytes.filter_map(b: Bytes, f: (Int) -> Option[B]) -> List[B]` — The some results of f over the bytes, in order.
-- `bytes.find_map(b: Bytes, f: (Int) -> Option[B]) -> Option[B]` — The first some result of f over the bytes, or none.
-- `bytes.reduce(b: Bytes, f: (Int, Int) -> Int) -> Option[Int]` — f folded over the bytes from the first; none if b is empty.
-- `bytes.scan(b: Bytes, init: B, f: (B, Int) -> B) -> List[B]` — The running fold over the bytes, init excluded.
-- `bytes.partition(b: Bytes, f: (Int) -> Bool) -> (List[Int], List[Int])` — (bytes where f is true, the rest), each in order.
-- `bytes.group_by(b: Bytes, f: (Int) -> B) -> Map[B, List[Int]]` — Bytes grouped by f's key, each group in order.
-- `bytes.sort(b: Bytes) -> List[Int]` — The bytes in ascending order.
-- `bytes.sort_by(b: Bytes, f: (Int) -> B) -> List[Int]` — The bytes ordered by f's key; equal keys keep their order.
-- `bytes.sort_with(b: Bytes, cmp: (Int, Int) -> Int) -> List[Int]` — The bytes ordered by cmp (negative = first argument first); stable.
-- `bytes.min(b: Bytes) -> Option[Int]` — The smallest byte; none if empty.
-- `bytes.max(b: Bytes) -> Option[Int]` — The largest byte; none if empty.
-- `bytes.min_by(b: Bytes, f: (Int) -> K) -> Option[Int]` — The first byte with the smallest key; none if empty.
-- `bytes.max_by(b: Bytes, f: (Int) -> K) -> Option[Int]` — The last byte with the largest key; none if empty.
-- `bytes.min_with(b: Bytes, cmp: (Int, Int) -> Int) -> Option[Int]` — The first smallest byte by cmp; none if empty.
-- `bytes.max_with(b: Bytes, cmp: (Int, Int) -> Int) -> Option[Int]` — The last largest byte by cmp; none if empty.
-- `bytes.sum(b: Bytes) -> Int` — The sum of the bytes; 0 for empty b.
-- `bytes.product(b: Bytes) -> Int` — The product of the bytes, wrapping; 1 for empty b.
-- `bytes.take_while(b: Bytes, f: (Int) -> Bool) -> Bytes` — The longest prefix whose bytes all satisfy f.
-- `bytes.drop_while(b: Bytes, f: (Int) -> Bool) -> Bytes` — b after the longest prefix whose bytes all satisfy f.
 - `bytes.window(b: Bytes, n: Int) -> List[Bytes]` — Every run of n consecutive bytes; [] if n > len; n <= 0 aborts.
-- `bytes.dedup(b: Bytes) -> Bytes` — b with each run of equal adjacent bytes collapsed to one.
-- `bytes.intersperse(b: Bytes, sep: Int) -> Bytes` — The bytes of b with sep between each pair.
-- `bytes.unique(b: Bytes) -> Bytes` — The first occurrence of each byte value, in order.
-- `bytes.unique_by(b: Bytes, f: (Int) -> K) -> Bytes` — The first byte of each key f gives, in order.
 - `bytes.last_index_of(b: Bytes, needle: Bytes) -> Option[Int]` — Byte index of the last needle, or none; an empty needle is found at len.
 - `bytes.replace(b: Bytes, from: Bytes, to: Bytes) -> Bytes` — b with every non-overlapping from replaced by to, left to right.
 - `bytes.replace_first(b: Bytes, from: Bytes, to: Bytes) -> Bytes` — b with the first from replaced by to.
 - `bytes.strip_prefix(b: Bytes, prefix: Bytes) -> Option[Bytes]` — b without prefix, or none when b does not start with it.
 - `bytes.strip_suffix(b: Bytes, suffix: Bytes) -> Option[Bytes]` — b without suffix, or none when b does not end with it.
 - `bytes.count_matches(b: Bytes, needle: Bytes) -> Int` — Non-overlapping occurrences of needle; len + 1 for an empty needle.
+- `bytes.get_bool(b: Span, pos: Int) -> Bool` — The byte at pos != 0; pos outside 0..len stops.
+- `bytes.try_get_int(b: Span, pos: Int, form: IntForm) -> Option[Int]` — The integer in form at pos; none unless it fits.
+- `bytes.try_get_float(b: Span, pos: Int, form: FloatForm) -> Option[Float]` — The float in form at pos; none unless it fits.
+- `bytes.next_int(b: Span, pos: Int, form: IntForm) -> (Option[Int], Int)` — (try_get_int(b, pos, form), the position past it); the position stays at pos when nothing is read.
+- `bytes.next_float(b: Span, pos: Int, form: FloatForm) -> (Option[Float], Int)` — (try_get_float(b, pos, form), the position past it); the position stays at pos when nothing is read.
+- `bytes.try_get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> Option[List[Int]]` — count integers in form from pos; none unless every one fits.
+- `bytes.try_get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> Option[List[Float]]` — count floats in form from pos; none unless every one fits.
+- `bytes.get_int(b: Span, pos: Int, form: IntForm) -> Int` — The integer in form at pos; a window outside 0..len stops.
+- `bytes.get_float(b: Span, pos: Int, form: FloatForm) -> Float` — The float in form at pos; a window outside 0..len stops.
+- `bytes.get_int_array(b: Span, pos: Int, count: Int, form: IntForm) -> List[Int]` — count integers in form from pos; stops unless every one fits.
+- `bytes.get_float_array(b: Span, pos: Int, count: Int, form: FloatForm) -> List[Float]` — count floats in form from pos; stops unless every one fits.
+- `bytes.put_int(mut b: Buf, pos: Int, x: Int, form: IntForm) -> Unit` — Writes x in form at pos in place; a window outside 0..len aborts.
+- `bytes.put_float(mut b: Buf, pos: Int, x: Float, form: FloatForm) -> Unit` — Writes x in form at pos in place; a window outside 0..len aborts.
+- `bytes.append_int(mut b: Buf, x: Int, form: IntForm) -> Unit` — Appends x in form.
+- `bytes.append_float(mut b: Buf, x: Float, form: FloatForm) -> Unit` — Appends x in form.
+- `bytes.reader(b: Bytes) -> Reader` — A Reader at the start of b.
+- `bytes.remaining(r: Reader) -> Int` — How many bytes are left to read.
+- `bytes.read_bytes(mut r: Reader, n: Int) -> Option[Bytes]` — The next n bytes, copied, and the position moved past them; none, and the position kept, unless n bytes are left.
+- `bytes.span(b: Span, at: Int, n: Int) -> Span` — The n bytes of b at at, checked once, as a Span read at constant positions; outside 0..len stops.
+- `bytes.need(mut r: Reader, n: Int) -> Span` — The next n bytes of r as a Span, checked once, and r moved past them; fewer than n left stops.
+- `bytes.read_int(mut r: Reader, form: IntForm) -> Option[Int]` — The integer in form at the position, and the position moved past it; none, and the position kept, unless it fits.
+- `bytes.read_float(mut r: Reader, form: FloatForm) -> Option[Float]` — The float in form at the position, and the position moved past it; none, and the position kept, unless it fits.
 
 ## compute
 

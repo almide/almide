@@ -218,7 +218,7 @@ else if sym == 16 then 2
 else if sym == 17 then 3 else 4
 
 // (status, pos, buf, cnt)
-fn codes(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, lencode: List[Int], distcode: List[Int]) -> (Int, Int, Int, Int) = {
+fn codes(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Buf, lencode: List[Int], distcode: List[Int]) -> (Int, Int, Int, Int) = {
   var p = pos
   var b = buf
   var c = cnt
@@ -320,7 +320,7 @@ fn read_lengths(pos: Int, buf: Int, cnt: Int, inp: Bytes, lencode: List[Int], to
 }
 
 // (status, pos, buf, cnt)
-fn dynamic(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes) -> (Int, Int, Int, Int) = {
+fn dynamic(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Buf) -> (Int, Int, Int, Int) = {
   let order = [
     16,
     17,
@@ -375,7 +375,7 @@ fn dynamic(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes) -> (Int, In
 }
 
 // (status, pos, 0, 0) — stored blocks are byte-aligned
-fn stored(pos: Int, inp: Bytes, mut out: Bytes) -> (Int, Int, Int, Int) = {
+fn stored(pos: Int, inp: Bytes, mut out: Buf) -> (Int, Int, Int, Int) = {
   let len = int.bor(bytes.get(inp, pos) ?? 0, int.bshl(bytes.get(inp, pos + 1) ?? 0, 8))
   let nlen = int.bor(bytes.get(inp, pos + 2) ?? 0, int.bshl(bytes.get(inp, pos + 3) ?? 0, 8))
   let start = pos + 4
@@ -390,7 +390,7 @@ fn stored(pos: Int, inp: Bytes, mut out: Bytes) -> (Int, Int, Int, Int) = {
 }
 
 // Inflate one DEFLATE stream starting at byte `pos`; returns (status, pos of the first byte after it).
-fn inflate(pos: Int, inp: Bytes, mut out: Bytes) -> (Int, Int) = {
+fn inflate(pos: Int, inp: Bytes, mut out: Buf) -> (Int, Int) = {
   let flit = fixed_lit()
   let fdist = construct(list.repeat(5, 30), 30)
   var p = pos
@@ -432,7 +432,7 @@ fn crc_table() -> List[Int] = {
   t
 }
 
-fn crc32(t: List[Int], b: Bytes, start: Int) -> Int = {
+fn crc32(t: List[Int], b: Span, start: Int) -> Int = {
   var cc = 4294967295
   var i = start
   let n = bytes.len(b)
@@ -474,7 +474,7 @@ fn header_end(inp: Bytes, pos: Int) -> Int = {
 }
 
 // gzip members back to back; returns 0 on success, else an error code (see error_text).
-fn gunzip(inp: Bytes, mut out: Bytes) -> Int = {
+fn gunzip(inp: Bytes, mut out: Buf) -> Int = {
   let t = crc_table()
   var pos = 0
   var code = 0
@@ -1646,7 +1646,7 @@ let gz_bytes = [
 
 fn main() -> Unit = {
   let inp = bytes.from_list(gz_bytes)
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   let code = gunzip(inp, out)
   println("${code},${bytes.len(out)}")
   println(bytes.to_string_lossy(out))

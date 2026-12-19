@@ -43,12 +43,12 @@ test "bytes.drop_end in a rebind loop and a tail call" {
 }
 
 test "bytes.pop removes the last byte and leaves an alias whole" {
-  var b = bytes.from_list([1, 2, 3])
-  let keep = b
+  var b = bytes.thaw(bytes.from_list([1, 2, 3]))
+  let keep = bytes.copy(b)
   assert_eq(bytes.pop(b), some(3))
   assert_eq(bytes.to_list(b), [1, 2])
   assert_eq(bytes.to_list(keep), [1, 2, 3])
-  var e = bytes.new()
+  var e = bytes.new_buf()
   assert_eq(bytes.pop(e), none)
   assert_eq(bytes.len(e), 0)
 }

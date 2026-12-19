@@ -202,13 +202,13 @@ fn main() -> Unit = {
 "#, "none\n\n日\nerror\nnone\n"),
         ("global_snapshots", include_str!("../spec/wasm_cross/mutable_global_repeat_writes.almd"), "7\n99\n10\n20\n11\n22\n"),
         ("global_cow_publication", r#"
-var buf = bytes.zeros(4)
+var buf = bytes.buf(4)
 var xs: List[Int] = [1, 2, 3]
 effect fn main() -> Unit = {
- bytes.put_u8(buf, 0, 7)
- let old = buf
+ bytes.put_int(buf, 0, 7, U8)
+ let old = bytes.copy(buf)
  bytes.copy_from(buf, old, 1, 0, 1)
- bytes.copy_from(buf, buf, 2, 1, 1)
+ bytes.copy_from(buf, bytes.copy(buf), 2, 1, 1)
  let before = xs
  println("${list.pop(xs) ?? -1}")
  println("${list.len(xs)}:${list.len(before)}")

@@ -2,10 +2,14 @@ mod types;
 mod fallible_user_hof;
 mod forwarded_callback;
 mod lent_region_escape;
+mod buf_owner;
+mod bytes_surface;
+mod span_cut;
 mod toplet_order;
 mod infer;
 pub(crate) mod calls;
 mod builtin_calls;
+pub use buf_owner::lend_only_byte_params;
 pub use builtin_calls::{is_output_abort_builtin, OUTPUT_ABORT_BUILTINS};
 mod static_dispatch;
 mod solving;
@@ -132,6 +136,32 @@ pub struct Checker {
     /// that have access to argument expressions for mutability validation.
     pub(crate) last_mut_params: Vec<usize>,
     pub(crate) known_receiver: Option<crate::types::Ty>,
+    /// `own` parameter indices from the same signature (#5509).
+    pub(crate) last_own_params: Vec<usize>,
+    /// How each plain-name argument was passed: lent for writing (`mut`) or
+    /// handed over (`own`). A name not in the map was lent for reading. Read
+    /// by the `Buf` ownership check once types are solved.
+    pub(crate) arg_modes: std::collections::HashMap<ast::ExprId, buf_owner::ArgMode>,
+    /// Call arguments on the wrong side of the `Bytes` / `Buf` line: where,
+    /// and whether the parameter wanted a `Buf`. Each is reported by the
+    /// `Buf` ownership check.
+    pub(crate) buf_crossings: Vec<(Option<crate::ast::Span>, bool, Option<(String, Sym)>, bool)>,
+    /// Where the `Buf` ownership check reported, so the plain type mismatch
+    /// at the same place is not said twice.
+    pub(crate) buf_reported: std::collections::HashSet<(usize, usize)>,
+    /// `Bytes` parameters the project's other modules only lend, keyed by
+    /// (module, fn, parameter): the file and the `p: Bytes` text to make
+    /// `p: Span`. Filled by `almide fix`, so a Buf or a Span passed to one is
+    /// fixed at the parameter instead of with a copy at every call (#5509).
+    /// Functions declared `@extern` (bound to host code): qualified names of
+    /// every module's, and the bare names of the module being checked. A Buf
+    /// is lent to their `Bytes` parameters as to the stdlib's (#5509).
+    pub(crate) extern_fns: std::collections::HashSet<String>,
+    pub(crate) local_extern_fns: std::collections::HashSet<Sym>,
+    pub foreign_span_params: std::collections::HashMap<(String, Sym, Sym), (String, crate::ast::Span)>,
+    /// A `Buf` or `Span` passed to a parameter typed by a type parameter:
+    /// the callee could hand it back or keep it, so it would get a second name.
+    pub(crate) buf_generic_lends: Vec<Option<crate::ast::Span>>,
     /// Argument spans for the current call. Set before `check_named_call_*`
     /// so E005 can point at the exact argument expression.
     pub(crate) arg_spans: Vec<Option<crate::ast::Span>>,
@@ -219,6 +249,8 @@ pub struct Checker {
     /// top_lets without explicit ascription regress to `Ty::Unknown`
     /// and codegen emits `LazyLock<_>`.
     pub(crate) current_module_prefix: Option<String>,
+    /// The stdlib module whose source `infer_program_of_module` checks.
+    pub(crate) stdlib_source_module: Option<String>,
     /// Deferred resolution targets for expressions whose types depend on
     /// a yet-unbound TypeVar's structure (e.g. `p.1` on a fresh lambda
     /// param). Each entry is `(object_ty, index, result_var)`: once
@@ -640,6 +672,14 @@ impl Checker {
             member_call_type_args: None,
             last_mut_params: Vec::new(),
             known_receiver: None,
+            last_own_params: Vec::new(),
+            arg_modes: std::collections::HashMap::new(),
+            buf_crossings: Vec::new(),
+            buf_reported: std::collections::HashSet::new(),
+            foreign_span_params: std::collections::HashMap::new(),
+            extern_fns: std::collections::HashSet::new(),
+            local_extern_fns: std::collections::HashSet::new(),
+            buf_generic_lends: Vec::new(),
             arg_spans: Vec::new(),
             shadowed_receiver: None,
             named_arg_meta: None,
@@ -656,6 +696,7 @@ impl Checker {
             constraints: Vec::new(), result_slot_defaults: Vec::new(), uf: UnionFind::new(),
             unify_named_in_progress: std::collections::HashSet::new(),
             current_module_prefix: None,
+            stdlib_source_module: None,
             deferred_tuple_indices: Vec::new(),
             deferred_field_accesses: Vec::new(),
             deferred_map_key_checks: Vec::new(),
@@ -994,11 +1035,22 @@ impl Checker {
         }
     }
 
+    /// `infer_program` for the source of a stdlib module checked on its own,
+    /// so the rules that hold only inside that module apply to it
+    /// (`in_byte_owner_module`). Nothing else reads the module's name.
+    pub fn infer_program_of_module(&mut self, program: &mut ast::Program, module: Option<&str>) -> Vec<Diagnostic> {
+        let saved = std::mem::replace(&mut self.stdlib_source_module, module.map(str::to_string));
+        let diags = self.infer_program(program);
+        self.stdlib_source_module = saved;
+        diags
+    }
+
     /// Type-check a program whose environment was pre-populated by `canonicalize_program`.
     /// Skips import table building and declaration registration — inference only.
     pub fn infer_program(&mut self, program: &mut ast::Program) -> Vec<Diagnostic> {
         let _phase = almide_base::profile::phase_scope(almide_base::profile::Phase::Check);
         self.env.admit_selected_vars();
+        self.note_extern_fns(program, None);
         self.check_top_let_shapes(&program.decls);
         for decl in &program.decls {
             if let ast::Decl::Fn { name, return_type, .. } = decl {
@@ -1691,5 +1743,30 @@ impl Checker {
             .filter(|(_, c)| **c == m).map(|(a, _)| *a).collect();
         hits.sort_by_key(|a| a.as_str().to_string());
         hits.into_iter().next()
+    }
+}
+
+impl Checker {
+    /// Records the `@extern` functions of `prog`: by qualified name when it is
+    /// a module, and by bare name for the checks that follow (the module or
+    /// program about to be checked).
+    pub(crate) fn note_extern_fns(&mut self, prog: &ast::Program, module_name: Option<&str>) {
+        self.local_extern_fns.clear();
+        for d in &prog.decls {
+            if let ast::Decl::Fn { name, extern_attrs, .. } = d
+                && !extern_attrs.is_empty()
+            {
+                self.local_extern_fns.insert(*name);
+                if let Some(m) = module_name {
+                    self.extern_fns.insert(format!("{m}.{name}"));
+                    let short = m.rsplit('.').next().unwrap_or(m);
+                    self.extern_fns.insert(format!("{short}.{name}"));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn is_extern_fn(&self, name: &str) -> bool {
+        self.extern_fns.contains(name) || (!name.contains('.') && self.local_extern_fns.contains(&almide_base::intern::sym(name)))
     }
 }

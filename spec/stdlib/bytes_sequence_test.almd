@@ -8,26 +8,26 @@ fn b(xs: List[Int]) -> Bytes = bytes.from_list(xs)
 fn l(x: Bytes) -> List[Int] = bytes.to_list(x)
 
 test "get_u8, get_i8, next_i8" {
-  assert_eq(bytes.get_u8(b([7, 255]), 1), some(255))
-  assert_eq(bytes.get_u8(b([7]), 1), none)
-  assert_eq(bytes.get_u8(b([7]), -1), none)
-  assert_eq(bytes.get_i8(b([127, 128, 255]), 1), some(-128))
-  assert_eq(bytes.get_i8(b([255]), 0), some(-1))
-  assert_eq(bytes.next_i8(b([1, 254]), 1), (some(-2), 2))
-  assert_eq(bytes.next_i8(b([1]), 1), (none, 1))
+  assert_eq(bytes.try_get_int(b([7, 255]), 1, U8), some(255))
+  assert_eq(bytes.try_get_int(b([7]), 1, U8), none)
+  assert_eq(bytes.try_get_int(b([7]), -1, U8), none)
+  assert_eq(bytes.try_get_int(b([127, 128, 255]), 1, I8), some(-128))
+  assert_eq(bytes.try_get_int(b([255]), 0, I8), some(-1))
+  assert_eq(bytes.next_int(b([1, 254]), 1, I8), (some(-2), 2))
+  assert_eq(bytes.next_int(b([1]), 1, I8), (none, 1))
 }
 
 test "big-endian half floats" {
-  assert_eq(bytes.get_f16_be(b([60, 0]), 0), some(1.0))
-  assert_eq(bytes.get_f16_be(b([192, 0, 1]), 0), some(-2.0))
-  assert_eq(bytes.get_f16_be(b([60]), 0), none)
-  assert_eq(bytes.get_f16_be(b([60, 0]), -1), none)
-  assert_eq(bytes.next_f16_be(b([0, 60, 0]), 1), (some(1.0), 3))
-  assert_eq(bytes.next_f16_be(b([60]), 0), (none, 0))
-  assert_eq(bytes.get_f16_be_array(b([60, 0, 64, 0]), 0, 2), some([1.0, 2.0]))
-  assert_eq(bytes.get_f16_be_array(b([60, 0, 64]), 0, 2), none)
-  assert_eq(bytes.get_f16_be_array(b([60, 0]), 0, 0), some([]))
-  assert_eq(bytes.get_f16_be_array(b([60, 0]), 0, -1), none)
+  assert_eq(bytes.try_get_float(b([60, 0]), 0, F16Be), some(1.0))
+  assert_eq(bytes.try_get_float(b([192, 0, 1]), 0, F16Be), some(-2.0))
+  assert_eq(bytes.try_get_float(b([60]), 0, F16Be), none)
+  assert_eq(bytes.try_get_float(b([60, 0]), -1, F16Be), none)
+  assert_eq(bytes.next_float(b([0, 60, 0]), 1, F16Be), (some(1.0), 3))
+  assert_eq(bytes.next_float(b([60]), 0, F16Be), (none, 0))
+  assert_eq(bytes.try_get_float_array(b([60, 0, 64, 0]), 0, 2, F16Be), some([1.0, 2.0]))
+  assert_eq(bytes.try_get_float_array(b([60, 0, 64]), 0, 2, F16Be), none)
+  assert_eq(bytes.try_get_float_array(b([60, 0]), 0, 0, F16Be), some([]))
+  assert_eq(bytes.try_get_float_array(b([60, 0]), 0, -1, F16Be), none)
 }
 
 test "take, drop, take_end, drop_end, split_at clamp and abort" {
@@ -57,53 +57,56 @@ test "first, last, filter, fold, any, all, count, find, find_index" {
   assert_eq(bytes.first(x), some(3))
   assert_eq(bytes.last(x), some(8))
   assert_eq(bytes.first(b([])), none)
-  assert_eq(l(bytes.filter(x, (v) => v > 4)), [8, 5, 8])
-  assert_eq(bytes.fold(x, 0, (acc, v) => acc + v), 24)
-  assert_eq(bytes.any(x, (v) => v == 5), true)
-  assert_eq(bytes.all(x, (v) => v > 2), true)
-  assert_eq(bytes.all(b([]), (v) => v > 2), true)
-  assert_eq(bytes.count(x, (v) => v == 8), 2)
-  assert_eq(bytes.find(x, (v) => v > 4), some(8))
-  assert_eq(bytes.find_index(x, (v) => v == 5), some(2))
-  assert_eq(bytes.find_index(x, (v) => v == 9), none)
+  assert_eq(l(bytes.from_list(list.filter(bytes.to_list(x), (v) => v > 4))), [8, 5, 8])
+  assert_eq(list.fold(bytes.to_list(x), 0, (acc, v) => acc + v), 24)
+  assert_eq(list.any(bytes.to_list(x), (v) => v == 5), true)
+  assert_eq(list.all(bytes.to_list(x), (v) => v > 2), true)
+  assert_eq(list.all(bytes.to_list(b([])), (v) => v > 2), true)
+  assert_eq(list.count(bytes.to_list(x), (v) => v == 8), 2)
+  assert_eq(list.find(bytes.to_list(x), (v) => v > 4), some(8))
+  assert_eq(list.find_index(bytes.to_list(x), (v) => v == 5), some(2))
+  assert_eq(list.find_index(bytes.to_list(x), (v) => v == 9), none)
 }
 
 test "enumerate, zip, zip_with, filter_map, find_map, reduce, scan" {
   let x = b([1, 2, 3])
-  assert_eq(bytes.enumerate(b([9, 8])), [(0, 9), (1, 8)])
-  assert_eq(bytes.zip(x, ["a", "b"]), [(1, "a"), (2, "b")])
-  assert_eq(bytes.zip_with(x, [10, 20, 30], (p, q) => p + q), [11, 22, 33])
-  assert_eq(bytes.filter_map(x, (v) => if v % 2 == 1 then some(v * 10) else none), [10, 30])
-  let found = bytes.find_map(x, (v) => if v > 1 then some(v * 10) else none)
+  assert_eq(list.enumerate(bytes.to_list(b([9, 8]))), [(0, 9), (1, 8)])
+  assert_eq(list.zip(bytes.to_list(x), ["a", "b"]), [(1, "a"), (2, "b")])
+  assert_eq(list.zip_with(bytes.to_list(x), [10, 20, 30], (p, q) => p + q), [11, 22, 33])
+  assert_eq(
+    list.filter_map(bytes.to_list(x), (v) => if v % 2 == 1 then some(v * 10) else none),
+    [10, 30],
+  )
+  let found = list.find_map(bytes.to_list(x), (v) => if v > 1 then some(v * 10) else none)
   assert_eq(found, some(20))
-  assert_eq(bytes.reduce(x, (p, q) => p * 10 + q), some(123))
-  assert_eq(bytes.reduce(b([]), (p, q) => p + q), none)
-  assert_eq(bytes.scan(x, 0, (acc, v) => acc + v), [1, 3, 6])
+  assert_eq(list.reduce(bytes.to_list(x), (p, q) => p * 10 + q), some(123))
+  assert_eq(list.reduce(bytes.to_list(b([])), (p, q) => p + q), none)
+  assert_eq(list.scan(bytes.to_list(x), 0, (acc, v) => acc + v), [1, 3, 6])
 }
 
 test "partition, group_by, sort, sort_by, sort_with" {
   let x = b([5, 2, 8, 1])
-  assert_eq(bytes.partition(x, (v) => v > 3), ([5, 8], [2, 1]))
-  assert_eq(map.get(bytes.group_by(x, (v) => v % 2), 0), some([2, 8]))
-  assert_eq(bytes.sort(x), [1, 2, 5, 8])
-  assert_eq(bytes.sort_by(x, (v) => 0 - v), [8, 5, 2, 1])
-  assert_eq(bytes.sort_with(x, (p, q) => q - p), [8, 5, 2, 1])
+  assert_eq(list.partition(bytes.to_list(x), (v) => v > 3), ([5, 8], [2, 1]))
+  assert_eq(map.get(list.group_by(bytes.to_list(x), (v) => v % 2), 0), some([2, 8]))
+  assert_eq(list.sort(bytes.to_list(x)), [1, 2, 5, 8])
+  assert_eq(list.sort_by(bytes.to_list(x), (v) => 0 - v), [8, 5, 2, 1])
+  assert_eq(list.sort_with(bytes.to_list(x), (p, q) => q - p), [8, 5, 2, 1])
 }
 
 test "min, max and their _by and _with forms, sum, product" {
   let x = b([5, 2, 8, 2])
-  assert_eq(bytes.min(x), some(2))
-  assert_eq(bytes.max(x), some(8))
-  assert_eq(bytes.min(b([])), none)
-  assert_eq(bytes.min_by(x, (v) => 0 - v), some(8))
-  assert_eq(bytes.max_by(x, (v) => 0 - v), some(2))
-  assert_eq(bytes.min_with(x, (p, q) => p - q), some(2))
-  assert_eq(bytes.max_with(x, (p, q) => p - q), some(8))
-  assert_eq(bytes.max_with(b([]), (p, q) => p - q), none)
-  assert_eq(bytes.sum(x), 17)
-  assert_eq(bytes.sum(b([])), 0)
-  assert_eq(bytes.product(x), 160)
-  assert_eq(bytes.product(b([])), 1)
+  assert_eq(list.min(bytes.to_list(x)), some(2))
+  assert_eq(list.max(bytes.to_list(x)), some(8))
+  assert_eq(list.min(bytes.to_list(b([]))), none)
+  assert_eq(list.min_by(bytes.to_list(x), (v) => 0 - v), some(8))
+  assert_eq(list.max_by(list.reverse(bytes.to_list(x)), (v) => 0 - v), some(2))
+  assert_eq(list.min_with(bytes.to_list(x), (p, q) => p - q), some(2))
+  assert_eq(list.max_with(list.reverse(bytes.to_list(x)), (p, q) => p - q), some(8))
+  assert_eq(list.max_with(list.reverse(bytes.to_list(b([]))), (p, q) => p - q), none)
+  assert_eq(list.sum(bytes.to_list(x)), 17)
+  assert_eq(list.sum(bytes.to_list(b([]))), 0)
+  assert_eq(list.product(bytes.to_list(x)), 160)
+  assert_eq(list.product(bytes.to_list(b([]))), 1)
 }
 
 test "take_while, drop_while, window, dedup, intersperse, unique, unique_by" {
@@ -115,18 +118,18 @@ test "take_while, drop_while, window, dedup, intersperse, unique, unique_by" {
     3,
     1
   ])
-  assert_eq(l(bytes.take_while(x, (v) => v < 2)), [1, 1])
-  assert_eq(l(bytes.drop_while(x, (v) => v < 2)), [2, 3, 3, 1])
+  assert_eq(l(bytes.from_list(list.take_while(bytes.to_list(x), (v) => v < 2))), [1, 1])
+  assert_eq(l(bytes.from_list(list.drop_while(bytes.to_list(x), (v) => v < 2))), [2, 3, 3, 1])
   assert_eq(bytes.window(b([1, 2, 3]), 2) |> list.map((w) => l(w)), [
     [1, 2],
     [2, 3]
   ])
   assert_eq(list.len(bytes.window(b([1]), 2)), 0)
   testing.assert_aborts("bytes.window", () => bytes.window(bytes.from_list([1, 2, 3]), 0))
-  assert_eq(l(bytes.dedup(x)), [1, 2, 3, 1])
-  assert_eq(l(bytes.intersperse(b([1, 2, 3]), 0)), [1, 0, 2, 0, 3])
-  assert_eq(l(bytes.unique(x)), [1, 2, 3])
-  assert_eq(l(bytes.unique_by(x, (v) => v % 2)), [1, 2])
+  assert_eq(l(bytes.from_list(list.dedup(bytes.to_list(x)))), [1, 2, 3, 1])
+  assert_eq(l(bytes.from_list(list.intersperse(bytes.to_list(b([1, 2, 3])), 0))), [1, 0, 2, 0, 3])
+  assert_eq(l(bytes.from_list(list.unique(bytes.to_list(x)))), [1, 2, 3])
+  assert_eq(l(bytes.from_list(list.unique_by(bytes.to_list(x), (v) => v % 2))), [1, 2])
 }
 
 test "last_index_of, count_matches, replace, replace_first" {

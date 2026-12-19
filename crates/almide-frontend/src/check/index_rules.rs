@@ -60,7 +60,15 @@ impl Checker {
         }
         match shape {
             Ty::Applied(TypeConstructorId::Map, _) => None,
-            Ty::Applied(TypeConstructorId::List, _) | Ty::Bytes => {
+            Ty::Span if site.written => Some((
+                "a Span is read-only".to_string(),
+                "Write through the Buf the Span was lent from".to_string(),
+            )),
+            Ty::Bytes if site.written => Some((
+                "Bytes cannot be written in place".to_string(),
+                "Only a Buf is written in place: make the variable a Buf (`bytes.buf(n)`, `bytes.thaw(x)`)".to_string(),
+            )),
+            Ty::Applied(TypeConstructorId::List, _) | Ty::Bytes | Ty::Buf | Ty::Span => {
                 if is_int(index) || matches!(index, Ty::Unknown | Ty::Never) || mentions_unresolved(index) {
                     return None;
                 }

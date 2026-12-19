@@ -10,7 +10,7 @@ mod writers;
 use shapes::{first_read, has_scalar_module_call, is_call_tree, is_forwarder, is_ordered_forwarder, is_portable};
 pub use readers::reader_sites;
 pub use writers::writer_sites;
-use readers::reader_body;
+use readers::{reader_body, strict_reader_body};
 use writers::writer_body;
 
 const MAX_SIZE: usize = 12;
@@ -410,6 +410,9 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
         if never_inlined(f, count[name], shadowed) {
             continue;
         }
+        if module == Some("bytes") && name == "__cut" {
+            continue;
+        }
         if let Some(m) = module
             && !calls_itself(&f.body, name)
             && let Some((k, body)) = writer_body(f, &names, m, fns)
@@ -429,6 +432,15 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
             let params = f.params.iter().map(|p| (p.var, p.ty.clone())).collect();
             let infos = f.params.iter().map(|p| vt.get(p.var).clone()).collect();
             out.insert(name.to_string(), Callee { params, infos, body, portable: true, ordered_forwarder: false, writer: None, reader: true });
+            continue;
+        }
+        if let Some(m) = module
+            && !calls_itself(&f.body, name)
+            && let Some(body) = strict_reader_body(f, &names, m, fns)
+        {
+            let params = f.params.iter().map(|p| (p.var, p.ty.clone())).collect();
+            let infos = f.params.iter().map(|p| vt.get(p.var).clone()).collect();
+            out.insert(name.to_string(), Callee { params, infos, body, portable: true, ordered_forwarder: false, writer: None, reader: false });
             continue;
         }
         if !is_scalar(&f.ret_ty) {

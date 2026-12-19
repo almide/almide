@@ -10,5 +10,5 @@
 # with the reason in the message.
 #
 # leg       accesses
-fixtures    18433
-tests       12392
+fixtures    18569
+tests       11805

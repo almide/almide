@@ -25,7 +25,7 @@ fn program(ret_ty: &str, ret: &str, call: &str, blocks: u32) -> String {
     format!(
         "type Rec = {{ n: Int, s: String }}
 
-fn fill(mut out: Bytes, n: Int) -> {ret_ty} = {{
+fn fill(mut out: Buf, n: Int) -> {ret_ty} = {{
   var k = 0
   while k < n {{
     bytes.push(out, 7)
@@ -35,7 +35,7 @@ fn fill(mut out: Bytes, n: Int) -> {ret_ty} = {{
 }}
 
 fn run(nb: Int) -> Int = {{
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   var acc = 0
   var i = 0
   while i < nb {{
@@ -70,8 +70,8 @@ fn a_mut_buffer_call_is_linear_in_bytes_whatever_it_returns() {
     assert!(bad.is_empty(), "a `mut` buffer call copies the buffer per call:\n{}", bad.join("\n"));
 }
 
-const ALIAS: &str = r#"fn fill(mut out: Bytes, n: Int) -> (Int, String) = {
-  let before = out
+const ALIAS: &str = r#"fn fill(mut out: Buf, n: Int) -> (Int, String) = {
+  let before = bytes.copy(out)
   var k = 0
   while k < n {
     bytes.push(out, 7)
@@ -81,11 +81,11 @@ const ALIAS: &str = r#"fn fill(mut out: Bytes, n: Int) -> (Int, String) = {
 }
 
 fn main() -> Unit = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   var log = ""
   var i = 0
   while i < 3 {
-    let old = out
+    let old = bytes.copy(out)
     let (r, s) = fill(out, 4)
     log = log + "${bytes.len(old)}/${bytes.len(out)}/${r}${s} "
     i = i + 1
@@ -103,18 +103,18 @@ fn an_alias_taken_before_the_call_keeps_its_content() {
 
 const RETURNED_ALIAS: &str = r#"type Box = { b: Bytes, n: Int }
 
-fn grab(mut out: Bytes, v: Int) -> (Bytes, Int) = {
+fn grab(mut out: Buf, v: Int) -> (Bytes, Int) = {
   bytes.push(out, v)
-  (out, bytes.len(out))
+  (bytes.to_bytes(out), bytes.len(out))
 }
 
-fn boxed(mut out: Bytes, v: Int) -> Box = {
+fn boxed(mut out: Buf, v: Int) -> Box = {
   bytes.push(out, v)
-  Box { b: out, n: v }
+  Box { b: bytes.to_bytes(out), n: v }
 }
 
 fn main() -> Unit = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   var keep: List[Bytes] = []
   var i = 0
   while i < 3 {

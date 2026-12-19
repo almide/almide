@@ -95,7 +95,8 @@ pub(crate) fn operator_defined(env: &TypeEnv, op: &str, left: &(Ty, bool), right
         RANGE => is_int(&l.0) && is_int(&r.0) && (same_number(&l, &r) || is_word_pair(&l.0, &r.0)),
         _ if is_ordering(op) => is_number(&l.0) || env.is_ord(&left.0),
         _ if is_matrix(&l.0) || is_matrix(&r.0) => true,
-        "+" if l.0 == Ty::String || l.0 == Ty::Bytes => l.0 == r.0,
+        "+" if matches!(l.0, Ty::Bytes | Ty::Buf | Ty::Span) => matches!(r.0, Ty::Bytes | Ty::Buf | Ty::Span),
+        "+" if l.0 == Ty::String => l.0 == r.0,
         "+" if is_list(&l.0) => is_list(&r.0),
         _ => is_number(&l.0) && is_number(&r.0) && same_number(&l, &r),
     }

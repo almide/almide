@@ -1,0 +1,6 @@
+fn seal_with(own b: Buf, peek: Span) -> Int = bytes.len(bytes.freeze(b)) + bytes.len(peek)
+
+fn main() -> Unit = {
+  var b = bytes.buf(2)
+  println("${seal_with(b, bytes.copy(b))}")
+}

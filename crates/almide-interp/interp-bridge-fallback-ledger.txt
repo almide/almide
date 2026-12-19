@@ -15,8 +15,13 @@
 # Regenerate (then review the diff!):
 #   ALMIDE_UPDATE_INTERP_LEDGER=1 cargo test --test wasm_runtime_interp_ledger interp_bridge_fallback_ledger
 
+bytes.buf  assign_operand_writes_own_target  bytes.buf: no lowered body
+bytes.copy  bytes_copy_from_negative_len  bytes.copy: no lowered body
+bytes.freeze  bytes_push_inplace  bytes.freeze: no lowered body
 bytes.len  bytes_is_equal_constant_time  floor: consumed inside a self-hosted body
-bytes.zeros  zlib_call_vs_user_namesake  floor: consumed inside a self-hosted body
+bytes.new_buf  tco_bytes_value_arg  bytes.new_buf: no lowered body
+bytes.thaw  bytes_access_under_a_length_floor  bytes.thaw: no lowered body
+bytes.to_bytes  bytes_writer_family  bytes.to_bytes: no lowered body
 env.__environ  env_vars_remove  env.__environ: no lowered body
 env.__set  env_secret  env.__set: no lowered body
 env.sleep_ms  env_sleep_pause  env.sleep_ms: no lowered body

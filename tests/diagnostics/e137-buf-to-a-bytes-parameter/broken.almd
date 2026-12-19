@@ -1,0 +1,6 @@
+fn total(b: Bytes) -> Int = bytes.len(b)
+
+fn main() -> Unit = {
+  var b = bytes.buf(4)
+  println("${total(b)}")
+}

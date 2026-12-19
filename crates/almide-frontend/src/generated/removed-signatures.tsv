@@ -11,41 +11,41 @@ bytes.map_each	bytes.map_each(b: Bytes, f: (Int) -> Int) -> Bytes	bytes.map(b: B
 bytes.pad_left	bytes.pad_left(b: Bytes, target_len: Int, val: Int) -> Bytes	bytes.pad_start(b: Bytes, n: Int, fill: Int) -> Bytes	0778f4535652
 bytes.pad_right	bytes.pad_right(b: Bytes, target_len: Int, val: Int) -> Bytes	bytes.pad_end(b: Bytes, n: Int, fill: Int) -> Bytes	0778f4535652
 bytes.read_bool_at	bytes.read_bool_at(b: Bytes, pos: Int) -> (Int, Option[Bool])	bytes.next_bool(b: Bytes, pos: Int) -> (Option[Bool], Int)	0778f4535652
-bytes.read_f16_le_at	bytes.read_f16_le_at(b: Bytes, pos: Int) -> (Int, Option[Float])	bytes.next_f16_le(b: Bytes, pos: Int) -> (Option[Float], Int)	0778f4535652
-bytes.read_f32_be_at	bytes.read_f32_be_at(b: Bytes, pos: Int) -> (Int, Option[Float])	bytes.next_f32_be(b: Bytes, pos: Int) -> (Option[Float], Int)	0778f4535652
-bytes.read_f32_le_at	bytes.read_f32_le_at(b: Bytes, pos: Int) -> (Int, Option[Float])	bytes.next_f32_le(b: Bytes, pos: Int) -> (Option[Float], Int)	0778f4535652
-bytes.read_f64_be_at	bytes.read_f64_be_at(b: Bytes, pos: Int) -> (Int, Option[Float])	bytes.next_f64_be(b: Bytes, pos: Int) -> (Option[Float], Int)	0778f4535652
-bytes.read_f64_le_at	bytes.read_f64_le_at(b: Bytes, pos: Int) -> (Int, Option[Float])	bytes.next_f64_le(b: Bytes, pos: Int) -> (Option[Float], Int)	0778f4535652
-bytes.read_i16_be_at	bytes.read_i16_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_i16_be(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_i16_le_at	bytes.read_i16_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_i16_le(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_i32_be_at	bytes.read_i32_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_i32_be(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_i32_le_at	bytes.read_i32_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_i32_le(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_i64_be_at	bytes.read_i64_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_i64_be(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_i64_le_at	bytes.read_i64_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_i64_le(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_string_be	bytes.read_string_be(b: Bytes, pos: Int) -> String	bytes.get_u32_be(b: Bytes, pos: Int) -> Option[Int]	6845dfcf68e9
-bytes.read_string_be_at	bytes.read_string_be_at(b: Bytes, pos: Int) -> (Int, Option[String])	bytes.next_u32_be(b: Bytes, pos: Int) -> (Option[Int], Int)	6845dfcf68e9
-bytes.read_u16_be_at	bytes.read_u16_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_u16_be(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_u16_le_at	bytes.read_u16_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_u16_le(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_u32_be_at	bytes.read_u32_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_u32_be(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_u32_le_at	bytes.read_u32_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_u32_le(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.read_u8_at	bytes.read_u8_at(b: Bytes, pos: Int) -> (Int, Option[Int])	bytes.next_u8(b: Bytes, pos: Int) -> (Option[Int], Int)	0778f4535652
-bytes.set_f32_be	bytes.set_f32_be(mut b: Bytes, pos: Int, val: Float) -> Unit	bytes.put_f32_be(mut b: Bytes, pos: Int, x: Float) -> Unit	0778f4535652
-bytes.set_f32_le	bytes.set_f32_le(mut b: Bytes, pos: Int, val: Float) -> Unit	bytes.put_f32_le(mut b: Bytes, pos: Int, x: Float) -> Unit	0778f4535652
-bytes.set_f64_be	bytes.set_f64_be(mut b: Bytes, pos: Int, val: Float) -> Unit	bytes.put_f64_be(mut b: Bytes, pos: Int, x: Float) -> Unit	0778f4535652
-bytes.set_f64_le	bytes.set_f64_le(mut b: Bytes, pos: Int, val: Float) -> Unit	bytes.put_f64_le(mut b: Bytes, pos: Int, x: Float) -> Unit	0778f4535652
-bytes.set_i16_be	bytes.set_i16_be(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_i16_be(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_i16_le	bytes.set_i16_le(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_i16_le(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_i32_be	bytes.set_i32_be(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_i32_be(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_i32_le	bytes.set_i32_le(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_i32_le(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_i64_be	bytes.set_i64_be(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_i64_be(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_i64_le	bytes.set_i64_le(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_i64_le(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_u16_be	bytes.set_u16_be(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_u16_be(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_u16_le	bytes.set_u16_le(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_u16_le(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_u32_be	bytes.set_u32_be(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_u32_be(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_u32_le	bytes.set_u32_le(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_u32_le(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
-bytes.set_u8	bytes.set_u8(mut b: Bytes, pos: Int, val: Int) -> Unit	bytes.put_u8(mut b: Bytes, pos: Int, x: Int) -> Unit	0778f4535652
+bytes.read_f16_le_at	bytes.read_f16_le_at(b: Bytes, pos: Int) -> (Int, Option[Float])	-	0778f4535652
+bytes.read_f32_be_at	bytes.read_f32_be_at(b: Bytes, pos: Int) -> (Int, Option[Float])	-	0778f4535652
+bytes.read_f32_le_at	bytes.read_f32_le_at(b: Bytes, pos: Int) -> (Int, Option[Float])	-	0778f4535652
+bytes.read_f64_be_at	bytes.read_f64_be_at(b: Bytes, pos: Int) -> (Int, Option[Float])	-	0778f4535652
+bytes.read_f64_le_at	bytes.read_f64_le_at(b: Bytes, pos: Int) -> (Int, Option[Float])	-	0778f4535652
+bytes.read_i16_be_at	bytes.read_i16_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_i16_le_at	bytes.read_i16_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_i32_be_at	bytes.read_i32_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_i32_le_at	bytes.read_i32_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_i64_be_at	bytes.read_i64_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_i64_le_at	bytes.read_i64_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_string_be	bytes.read_string_be(b: Bytes, pos: Int) -> String	-	6845dfcf68e9
+bytes.read_string_be_at	bytes.read_string_be_at(b: Bytes, pos: Int) -> (Int, Option[String])	-	6845dfcf68e9
+bytes.read_u16_be_at	bytes.read_u16_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_u16_le_at	bytes.read_u16_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_u32_be_at	bytes.read_u32_be_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_u32_le_at	bytes.read_u32_le_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.read_u8_at	bytes.read_u8_at(b: Bytes, pos: Int) -> (Int, Option[Int])	-	0778f4535652
+bytes.set_f32_be	bytes.set_f32_be(mut b: Bytes, pos: Int, val: Float) -> Unit	-	0778f4535652
+bytes.set_f32_le	bytes.set_f32_le(mut b: Bytes, pos: Int, val: Float) -> Unit	-	0778f4535652
+bytes.set_f64_be	bytes.set_f64_be(mut b: Bytes, pos: Int, val: Float) -> Unit	-	0778f4535652
+bytes.set_f64_le	bytes.set_f64_le(mut b: Bytes, pos: Int, val: Float) -> Unit	-	0778f4535652
+bytes.set_i16_be	bytes.set_i16_be(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_i16_le	bytes.set_i16_le(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_i32_be	bytes.set_i32_be(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_i32_le	bytes.set_i32_le(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_i64_be	bytes.set_i64_be(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_i64_le	bytes.set_i64_le(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_u16_be	bytes.set_u16_be(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_u16_le	bytes.set_u16_le(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_u32_be	bytes.set_u32_be(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_u32_le	bytes.set_u32_le(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
+bytes.set_u8	bytes.set_u8(mut b: Bytes, pos: Int, val: Int) -> Unit	-	0778f4535652
 bytes.take_at	bytes.take_at(b: Bytes, pos: Int, n: Int) -> (Int, Option[Bytes])	bytes.next_bytes(b: Bytes, pos: Int, n: Int) -> (Option[Bytes], Int)	0778f4535652
-bytes.write_bool	bytes.write_bool(mut b: Bytes, val: Bool) -> Unit	bytes.append_bool(mut b: Bytes, x: Bool) -> Unit	0778f4535652
+bytes.write_bool	bytes.write_bool(mut b: Bytes, val: Bool) -> Unit	bytes.append_bool(mut b: Buf, x: Bool) -> Unit	0778f4535652
 env.millis	effect env.millis() -> Int	effect datetime.now_ms() -> Int	6845dfcf68e9
 env.temp_dir	effect env.temp_dir() -> String	effect fs.temp_dir() -> String	6845dfcf68e9
 env.unix_timestamp	effect env.unix_timestamp() -> Int	effect datetime.now() -> Int	6845dfcf68e9
@@ -53,7 +53,7 @@ ffi.address	ffi.address(b: Bytes) -> RawPtr	ffi.region(b: Bytes) -> Region	0fdff
 float.from_float32	float.from_float32(n: Float32) -> Float	float.from(x: S) -> Float	6845dfcf68e9
 float.from_float64	float.from_float64(n: Float64) -> Float	float.from(x: S) -> Float	6845dfcf68e9
 float.from_int	float.from_int(n: Int) -> Float	float.from(x: S) -> Float	6845dfcf68e9
-float.sign	float.sign(n: Float) -> Float	float.signum(x: Float) -> Float	0778f4535652
+float.sign	float.sign(n: Float) -> Float	float.signum(x: Float) -> Float	3ea7a2acd376
 float.sqrt	float.sqrt(n: Float) -> Float	math.sqrt(x: Float) -> Float	6845dfcf68e9
 float.to_float32	float.to_float32(n: Float) -> Float32	float32.from(x: S) -> Float32	6845dfcf68e9
 float.to_float32_checked	float.to_float32_checked(n: Float) -> Option[Float32]	float32.from_checked(x: S) -> Option[Float32]	6845dfcf68e9
@@ -117,7 +117,7 @@ http.html	http.html(status: Int, body: SafeHtml) -> HttpResponse	http.response(s
 http.req_body	http.req_body(req: HttpRequest) -> String	http.body(m: M) -> String	867d094c510c
 http.status	http.status(resp: HttpResponse, code: Int) -> HttpResponse	http.set_status(resp: HttpResponse, code: Int) -> HttpResponse	867d094c510c
 http.status_code	http.status_code(resp: HttpResponse) -> Int	http.status(resp: HttpResponse) -> Int	867d094c510c
-int.bit_width	int.bit_width(n: Int) -> Int	int.bit_length(x: Int) -> Int	0778f4535652
+int.bit_width	int.bit_width(n: Int) -> Int	int.bit_length(x: Int) -> Int	3ea7a2acd376
 int.bits_to_float	int.bits_to_float(bits: Int) -> Float	float.from_bits(bits: Int) -> Float	6845dfcf68e9
 int.from_int16	int.from_int16(n: Int16) -> Int	int.from(x: S) -> Int	6845dfcf68e9
 int.from_int32	int.from_int32(n: Int32) -> Int	int.from(x: S) -> Int	6845dfcf68e9
@@ -129,7 +129,7 @@ int.from_uint64	int.from_uint64(n: UInt64) -> Int	int.from_wrapping(x: S) -> Int
 int.from_uint64_checked	int.from_uint64_checked(n: UInt64) -> Option[Int]	int.from_checked(x: S) -> Option[Int]	6845dfcf68e9
 int.from_uint64_saturating	int.from_uint64_saturating(n: UInt64) -> Int	int.from_saturating(x: S) -> Int	6845dfcf68e9
 int.from_uint8	int.from_uint8(n: UInt8) -> Int	int.from(x: S) -> Int	6845dfcf68e9
-int.pop_count	int.pop_count(n: Int) -> Int	int.count_ones(x: Int) -> Int	0778f4535652
+int.pop_count	int.pop_count(n: Int) -> Int	int.count_ones(x: Int) -> Int	3ea7a2acd376
 int.to_float	int.to_float(n: Int) -> Float	float.from(x: S) -> Float	6845dfcf68e9
 int.to_float32	int.to_float32(n: Int) -> Float32	float32.from(x: S) -> Float32	6845dfcf68e9
 int.to_float32_checked	int.to_float32_checked(n: Int) -> Option[Float32]	float32.from_checked(x: S) -> Option[Float32]	6845dfcf68e9
@@ -261,7 +261,7 @@ net.unix_listen	effect net.unix_listen(path: String) -> Int	effect unix.listen(p
 net.unix_send	effect net.unix_send(sock: Int, data: Bytes, fds: List[Int]) -> Unit	effect unix.write_fds(sock: Fd, data: Bytes, fds: List[Fd]) -> Unit	a1bc6ad4898d
 process.args	effect process.args() -> List[String]	effect env.args() -> List[String]	6845dfcf68e9
 process.sleep	effect process.sleep(ms: Int) -> Unit	effect env.sleep_ms(ms: Int) -> Unit	6845dfcf68e9
-regex.full_match	regex.full_match(pat: String, s: String) -> Bool	regex.is_full_match(re: Regex, s: String) -> Bool	0778f4535652
+regex.full_match	regex.full_match(re: Regex, s: String) -> Bool	regex.is_full_match(re: Regex, s: String) -> Bool	3ea7a2acd376
 string.chars	string.chars(s: String) -> List[String]	string.to_list(s: String) -> List[String]	07f539ab640e
 string.codepoint	string.codepoint(s: String) -> Option[Int]	string.to_codepoint(s: String) -> Option[Int]	07f539ab640e
 string.run_length_encode	string.run_length_encode(s: String) -> List[(String, Int)]	-	6845dfcf68e9
