@@ -300,7 +300,7 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
       return .prop (.tryFold (← sub Γ (.list a)) (← sub Γ z) (← genTryOver E n Γ [t, a] t))
     | _, _ => return .fold (← sub Γ (.list a)) (← sub Γ z) (← genCallback2 E n Γ t a t)
   | 0 | 1 | 2 | 3 =>
-    let rets := W.protos.flatMap fun P => P.meths.map (·.2)
+    let rets := W.protos.zipIdx.flatMap fun (P, p) => if W.fitsIn E.vars E.vars p then P.meths.map (·.2) else []
     let s ← if rets ≠ [] ∧ (← below 2) = 0 then pick rets else genAnyTy E 2
     let ann := if (← below 3) = 0 then none else some s
     let e ← if rets.contains s then genMeth E n Γ s else sub Γ s
