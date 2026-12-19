@@ -239,7 +239,7 @@ impl<'a> CallWrites<'a> {
     }
 }
 
-fn stays(e: &IrExpr) -> bool {
+pub fn stays(e: &IrExpr) -> bool {
     matches!(
         e.kind,
         IrExprKind::LitInt { .. }
@@ -262,7 +262,7 @@ struct Hoister<'a, 'b> {
     own_places_only: bool,
 }
 
-fn can_raise(e: &IrExpr) -> bool {
+pub fn can_raise(e: &IrExpr) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
         fn visit_expr(&mut self, e: &IrExpr) {
@@ -410,11 +410,14 @@ fn mentions(e: &IrExpr, roots: &HashSet<u32>) -> bool {
 }
 
 fn writes_no_variable(module: &str, func: &str, args: &[IrExpr]) -> bool {
+    runs_no_program_code(module, args) && crate::mut_args::stdlib_mut_positions(module, func).is_none()
+}
+
+pub fn runs_no_program_code<'a>(module: &str, operands: impl IntoIterator<Item = &'a IrExpr>) -> bool {
     use almide_lang::types::Ty;
     let runs_or_hides_code = |t: &Ty| t.is_fn() || matches!(t, Ty::Unknown);
     almide_lang::stdlib_info::is_bundled_module(module)
-        && crate::mut_args::stdlib_mut_positions(module, func).is_none()
-        && !args.iter().any(|a| runs_or_hides_code(&a.ty) || a.ty.any_child_recursive(&runs_or_hides_code))
+        && !operands.into_iter().any(|a| runs_or_hides_code(&a.ty) || a.ty.any_child_recursive(&runs_or_hides_code))
 }
 
 fn bind_first(vars: &mut VarTable, name: &str, a: &mut IrExpr, binds: &mut Vec<IrStmt>) {

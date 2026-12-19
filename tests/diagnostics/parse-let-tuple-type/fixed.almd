@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let (a, b) = ((1, "x"): (Int, String))
+  println("${a}${b}")
+}

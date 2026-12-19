@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  let g = [[1]]
+  g[0].push(2)
+  println("${g}")
+}

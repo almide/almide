@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let ys = [1, 2].map({ $0 * 2 })
+  println("${ys}")
+}

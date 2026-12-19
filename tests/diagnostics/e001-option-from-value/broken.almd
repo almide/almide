@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  var a: Int? = none
+  a = 3
+  println("${a}")
+}

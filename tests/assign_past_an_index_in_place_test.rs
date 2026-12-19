@@ -142,3 +142,16 @@ fn the_right_side_reads_the_list_as_it_was() {
          [[1, 5], [3, 4]]\n",
     );
 }
+
+#[test]
+fn a_push_through_an_index_does_not_copy_the_row() {
+    check(&long_row("var g = [row, [0]]", "g[0].push(k)", "list.len(g[0])"), "1200000\n");
+}
+
+#[test]
+fn a_push_through_an_index_and_fields_does_not_copy_the_list() {
+    check(
+        &long_row("var ds = [Deep { r: R { xs: row, n: 1 }, name: \"d\" }]", "list.push(ds[0].r.xs, k)", "list.len(ds[0].r.xs)"),
+        "1200000\n",
+    );
+}

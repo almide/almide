@@ -70,6 +70,7 @@ pub fn optimize_half(ir: &mut IrProgram) {
     almide_ir::exit_code::guard_exit_codes(ir);
     almide_ir::diverge::cut_diverging_operands(ir);
     almide_optimize::optimize::optimize_program(ir);
+    almide_ir::callee_first::bind_computed_callees(ir);
     almide_ir::exit_anf::hoist_value_exits(ir);
     almide_ir::addr_hold::hold_address_blocks(ir);
     almide_ir::reclassify_top_lets(ir);

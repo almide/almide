@@ -215,6 +215,6 @@ fn bind_env(side: &mut FnArgOut, name: &str, (blk, t): (ValueId, NTy), slots: Op
 fn callback_head(lambda: Option<&str>, env: &str, ps: &[NativeSigKind], handed: &[bool], ret: Option<NativeSigKind>) -> Option<String> {
     if let Some(lambda) = lambda { return Some(format!("{}(&{env}", crate::render_native::mangle(lambda))); }
     let key = if handed.contains(&true) { clo::demand_handed_dispatch(ps, handed, ret)? }
-        else { clo::sig_key(ps, &[], ret).unwrap_or_else(|| ps.len().to_string()) };
+        else { clo::demand_dispatch(ps, ret) };
     Some(format!("__almd_ci_{key}({env}_index, &{env}"))
 }

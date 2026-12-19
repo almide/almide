@@ -24,6 +24,7 @@ impl Parser {
         }
         if (self.check(TokenType::Ident) || self.is_soft_keyword_name())
             && self.peek_at(1).map(|t| &t.token_type) == Some(&TokenType::Colon)
+            && self.foreign_statement().is_none()
         {
             let pending = initial_comments.into_iter().filter_map(|s| match s {
                 Stmt::Comment { text } => Some(text), _ => None,
@@ -136,6 +137,7 @@ impl Parser {
                 continue;
             }
             let pre_err_len = self.errors.len();
+            let start = self.pos;
             match self.parse_stmt() {
                 Ok(stmt) => {
                     let mut trailing = Vec::new();
@@ -162,7 +164,8 @@ impl Parser {
                         self.errors.push(self.string_to_diagnostic(&msg));
                     }
                     self.recover_to_sync_point(true);
-                    stmts.push(Stmt::Error { span: err_span });
+                    let failed = self.failed_statement(start, err_span);
+                    stmts.push(failed);
                 }
             }
         }
@@ -179,6 +182,7 @@ impl Parser {
 
         loop {
             let pre_err_len = self.errors.len();
+            let start = self.pos;
             match self.parse_stmt() {
                 Ok(stmt) => {
                     self.skip_newlines();
@@ -203,7 +207,8 @@ impl Parser {
                         self.errors.push(self.string_to_diagnostic(&msg));
                     }
                     self.recover_to_sync_point(false);
-                    stmts.push(Stmt::Error { span: err_span });
+                    let failed = self.failed_statement(start, err_span);
+                    stmts.push(failed);
                     if self.is_at_braceless_block_end() {
                         break;
                     }

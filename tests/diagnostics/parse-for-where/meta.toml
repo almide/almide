@@ -1,0 +1,2 @@
+expects_error = "a `for` has no `where`"
+hint_substring = "`guard cond else continue`"

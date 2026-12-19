@@ -1088,20 +1088,24 @@ pub(crate) fn pattern_binders(p: &Pattern) -> Vec<Sym> {
     out
 }
 
+fn place_root(e: &Expr) -> Option<Sym> {
+    match &e.kind {
+        ExprKind::Ident { name } | ExprKind::TypeName { name } => Some(*name),
+        ExprKind::Member { object, .. } | ExprKind::TupleIndex { object, .. } | ExprKind::IndexAccess { object, .. } => place_root(object),
+        _ => None,
+    }
+}
+
 fn collect_written(e: &Expr, out: &mut HashSet<Sym>) {
     ast::visit_expr(e, &mut |x| match &x.kind {
-        ExprKind::Call { args, .. } => {
-            for a in args {
-                if let ExprKind::Ident { name } | ExprKind::TypeName { name } = &a.kind {
-                    out.insert(*name);
-                }
-            }
+        ExprKind::Call { callee, args, named_args, .. } => {
+            let receiver = match &callee.kind {
+                ExprKind::Member { object, .. } => Some(&**object),
+                _ => None,
+            };
+            out.extend(args.iter().chain(named_args.iter().map(|(_, a)| a)).chain(receiver).filter_map(place_root));
         }
-        ExprKind::Pipe { left, .. } => {
-            if let ExprKind::Ident { name } | ExprKind::TypeName { name } = &left.kind {
-                out.insert(*name);
-            }
-        }
+        ExprKind::Pipe { left, .. } => out.extend(place_root(left)),
         ExprKind::Block { stmts, .. } => collect_written_stmts(stmts, out),
         ExprKind::ForIn { body, .. } | ExprKind::While { body, .. } => collect_written_stmts(body, out),
         _ => {}

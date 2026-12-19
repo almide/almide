@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let f: (Int) -> Int = (x) => x * 2
+  println("${f(2)}")
+}

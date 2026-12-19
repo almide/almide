@@ -14,11 +14,18 @@ struct NameSource<'a> {
 fn name_source(e: &mut IrExpr, indexed: bool, vars: &mut VarTable) -> Option<IrStmt> {
     let heap = crate::lower::is_heap_ty(&e.ty);
     match &mut e.kind {
-        IrExprKind::IndexAccess { object, .. } if heap && matches!(object.kind, IrExprKind::IndexAccess { .. }) => Some(bind_to_name(object, vars)),
+        IrExprKind::IndexAccess { object, .. } if indexes(object) > usize::from(!heap) => Some(bind_to_name(object, vars)),
         IrExprKind::IndexAccess { object, .. } => name_source(object, true, vars),
         IrExprKind::Member { object, .. } | IrExprKind::TupleIndex { object, .. } => name_source(object, indexed, vars),
         IrExprKind::Var { .. } | IrExprKind::List { .. } => None,
         _ => indexed.then(|| bind_to_name(e, vars)),
+    }
+}
+
+fn indexes(e: &IrExpr) -> usize {
+    match &e.kind {
+        IrExprKind::IndexAccess { object, .. } => 1 + indexes(object),
+        _ => 0,
     }
 }
 

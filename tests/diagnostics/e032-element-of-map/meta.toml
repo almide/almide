@@ -1,0 +1,3 @@
+expects_code = "E032"
+expects_error = "an entry of a Map"
+hint_substring = "`m[key] = value`"

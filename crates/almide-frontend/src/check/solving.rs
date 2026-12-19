@@ -78,6 +78,7 @@ impl Checker {
             .or_else(|| arity_shape_hint(&exp, &act))
             .or_else(|| self.encode_into_hint(&exp, &act))
             .or_else(|| self.anonymous_record_hint(&exp, &act))
+            .or_else(|| bare_value_for_option_hint(&exp, &act))
         {
             Some(h) => h,
             None => Self::hint_with_conversion(mismatch_hint(&c.context), &exp, &act),
@@ -687,6 +688,11 @@ fn let_call_unwrap(fix_hint: Option<&FixHint>, exp: &Ty, act: &Ty) -> Option<(cr
     let Ty::Applied(crate::types::TypeConstructorId::Result, args) = act else { return None };
     let ok = args.first()?;
     (ok == exp).then_some((*span, *can_propagate))
+}
+
+fn bare_value_for_option_hint(exp: &Ty, act: &Ty) -> Option<String> {
+    let held = exp.option_inner()?;
+    (held == *act).then(|| "The place holds an Option: write `some(...)` around the value, or `none` when there is none".to_string())
 }
 
 fn unwrap_first_hint(act: &Ty) -> String {

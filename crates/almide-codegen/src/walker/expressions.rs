@@ -131,7 +131,14 @@ fn render_expr_lit_float(ctx: &RenderContext, expr: &IrExpr, value: f64) -> Stri
 
 fn render_expr_match(ctx: &RenderContext, expr: &IrExpr) -> String {
     let IrExprKind::Match { subject, arms } = &expr.kind else { unreachable!() };
-    let mut subj = render_expr(ctx, subject);
+    let mut subj = match &subject.kind {
+        IrExprKind::Borrow { expr, as_str: false, mutable: false }
+            if matches!(&expr.kind, IrExprKind::Var { id } if ctx.ann.get_var_storage(id) == VarStorage::RcCow) =>
+        {
+            format!("&*{}", render_expr(ctx, expr))
+        }
+        _ => render_expr(ctx, subject),
+    };
     if !matches!(subject.kind, IrExprKind::Tuple { .. }) {
         subj = typed_open_body(ctx, subject, subj);
     }

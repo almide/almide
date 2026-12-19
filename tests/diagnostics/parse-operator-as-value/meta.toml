@@ -1,0 +1,2 @@
+expects_error = "an operator is not a value"
+hint_substring = "`(a, b) => a + b`"

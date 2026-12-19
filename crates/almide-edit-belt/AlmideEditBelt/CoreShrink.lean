@@ -41,6 +41,10 @@ partial def Expr.unbind (cut n : Nat) (e : Expr) : Expr :=
   | .update e i m v => .update (u e) i m (u v)
   | .lam a b => .lam a (b.unbind (cut + 1) n)
   | .app f e => .app (u f) (u e)
+  | .lam2 a c b => .lam2 a c (b.unbind (cut + 2) n)
+  | .app2 f x y => .app2 (u f) (u x) (u y)
+  | .fold xs z f => .fold (u xs) (u z) (u f)
+  | .tryFold xs z f => .tryFold (u xs) (u z) (u f)
   | e => e
 partial def Arms.unbind (cut n : Nat) : Arms → Arms
   | .nil => .nil
@@ -99,6 +103,16 @@ partial def Expr.smaller (e : Expr) : List Expr :=
       b.unbind 0 1 :: (b.smaller.filter (·.bangs)).flatMap fun b => [.lam a (.scope lift b), .lam a (.scope (!lift) b)]
     | .lam a b => b.unbind 0 1 :: b.smaller.map (.lam a)
     | .app f e => two .app f e
+    | .lam2 a c (.scope lift b) =>
+      b.unbind 0 2 :: (b.smaller.filter (·.bangs)).flatMap fun b => [.lam2 a c (.scope lift b), .lam2 a c (.scope (!lift) b)]
+    | .lam2 a c b => b.unbind 0 2 :: b.smaller.map (.lam2 a c)
+    | .app2 f x y =>
+      [f, x, y] ++ f.smaller.map (.app2 · x y) ++ x.smaller.map (.app2 f · y) ++ y.smaller.map (.app2 f x ·)
+    | .fold xs z f =>
+      [xs, z, f] ++ xs.smaller.map (.fold · z f) ++ z.smaller.map (.fold xs · f) ++ f.smaller.map (.fold xs z ·)
+    | .tryFold xs z f =>
+      [xs, z] ++ xs.smaller.map (.tryFold · z f) ++ z.smaller.map (.tryFold xs · f) ++
+        (f.smaller.filter (·.isTry)).map (.tryFold xs z ·)
     | _ => []
 partial def packedSmaller : Expr → List Expr
   | .pair a b => a.smaller.map (.pair · b) ++ (packedSmaller b).map (.pair a ·)

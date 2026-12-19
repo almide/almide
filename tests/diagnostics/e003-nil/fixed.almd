@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let a: Int? = none
+  println("${a ?? 0}")
+}

@@ -903,6 +903,7 @@ breaks = [
   "a case constructor binds each type parameter once (#5494): `P2(1, \"a\")` with `type P[A] = | P2(A, A)`, and `N(1, t)` with `type T[A] = | L | N(A, T[A])` and `t: T[String]`, are E001, where they passed",
   "a callback with `!` stops a method call at the first error too (#5490): `xs.map((x) => f(x)!)` is a `Result[List[T], E]`, as `list.map(xs, (x) => f(x)!)` and the pipe are, where it was a `List[Result[T, E]]`. For a list of results, bind the callback to a name and pass the name",
   "a function that leaves early with `!` on an `Option` or with `guard` takes no callback with `!` (#5488): the call is E005, where it answered `err(\"none\")` for `ok(none)`. Declare the parameter as `(A) -> B!` and use its `Result` in the body",
+  "a function that passes its callback on takes a callback with `!` too: with `fn h[B](xs: List[Int], g: (Int) -> B) -> List[B] = list.map(xs, g)`, `h(xs, (x) => f(x)!)` is a `Result[List[T], E]`, as a function that calls `g` itself gives, where it was a `List[Result[T, E]]`. For a list of results, bind the callback to a name and pass the name",
 ]
 notes = [
   "2026-12-15, 0.72.0 (#5357): a `match` with a missing arm is E010 whatever the types beside it are. `match (g, b) { (_, true) => 1 }` passed `check` when `g` was a function, a `Map`, a `Set`, `Bytes`, a `Matrix`, a sized number or of a parameter type, as did `match n { 1 => 1 }` on an `Int8`; native did not build it and wasm trapped. Add the missing arm. An arm after a catch-all on such a type is E014",
@@ -910,7 +911,7 @@ notes = [
 
 [[epoch]]
 n = 20
-since = "0.73.0"
+since = "0.72.0"
 name = "bytes-buf-span"
 summary = "Bytes is a value that is never written in place; a Buf is a buffer with one owner, written in place with no check and no copy; a Span is a lent read-only view of either (#5509). The writers take `mut b: Buf`, and the checker keeps each Buf with one owner (E132-E137), so whether a write copies no longer depends on the rest of the program. `almide fix` rewrites a program written for in-place Bytes, across every module of the project, and moves the bytes functions folded into ten that take a form. Measured on this repository: 165 .almd files under spec/, tests/, research/ and proofs/ and 70 Rust test files changed, 2 of them removed. Most changed by almide fix; the rest were changed by hand where a record's Bytes field was written in place, a closure wrote a captured buffer, a fixture is meant to fail, or a test lists the stdlib's functions by name."
 breaks = [

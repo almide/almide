@@ -1,5 +1,6 @@
 mod types;
 mod fallible_user_hof;
+mod forwarded_callback;
 mod lent_region_escape;
 mod buf_owner;
 mod bytes_surface;
@@ -134,6 +135,7 @@ pub struct Checker {
     /// Set by `check_named_call_with_type_args`, consumed by callers
     /// that have access to argument expressions for mutability validation.
     pub(crate) last_mut_params: Vec<usize>,
+    pub(crate) known_receiver: Option<crate::types::Ty>,
     /// `own` parameter indices from the same signature (#5509).
     pub(crate) last_own_params: Vec<usize>,
     /// How each plain-name argument was passed: lent for writing (`mut`) or
@@ -669,6 +671,7 @@ impl Checker {
             call_span_hint: None,
             member_call_type_args: None,
             last_mut_params: Vec::new(),
+            known_receiver: None,
             last_own_params: Vec::new(),
             arg_modes: std::collections::HashMap::new(),
             buf_crossings: Vec::new(),
@@ -1216,7 +1219,18 @@ impl Checker {
             self.diagnostics.push(diag);
         }
         self.check_reimpl_lint(program);
-        std::mem::take(&mut self.diagnostics)
+        let mut diagnostics = std::mem::take(&mut self.diagnostics);
+        if !program.damaged_lines.is_empty() {
+            let root = self.source_file.clone();
+            diagnostics.retain(|d| {
+                let same_file = d.file.is_none() || d.file == root;
+                let inside = d.line.is_some_and(|l| {
+                    program.damaged_lines.iter().any(|&(first, last)| first <= l && l <= last)
+                });
+                !(same_file && inside)
+            });
+        }
+        diagnostics
     }
 
     pub(crate) fn check_reimpl_lint(&mut self, program: &ast::Program) {

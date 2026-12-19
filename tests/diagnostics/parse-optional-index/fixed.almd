@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  let o: List[Int]? = some([7])
+  let n = list.get(o ?? [], 0) ?? 0
+  println("${n}")
+}

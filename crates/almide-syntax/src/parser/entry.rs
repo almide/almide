@@ -60,6 +60,7 @@ impl Parser {
             parse_recovered: false,
             expr_comments: std::collections::HashMap::new(),
             regrouped: Vec::new(),
+            damaged_lines: Vec::new(),
         };
         let mentions_coalesce = !self.legacy_grouping && super::regroup::mentions_coalesce(&self.tokens);
 
@@ -165,6 +166,11 @@ impl Parser {
                     }
                     self.skip_to_next_decl();
                 }
+            }
+            if self.errors.len() > pre_err_len {
+                let first = self.tokens.get(start_idx).map_or(0, |t| t.line);
+                let last = self.tokens.get(self.pos.saturating_sub(1)).map_or(first, |t| t.line);
+                program.damaged_lines.push((first, last.max(first)));
             }
             let (p, b) = self.skip_newlines_collect_comments();
             pending = p;

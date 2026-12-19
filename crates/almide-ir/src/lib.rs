@@ -30,6 +30,7 @@ pub mod entry_split;
 pub mod addr_hold;
 pub mod diverge;
 pub mod exit_anf;
+pub mod callee_first;
 pub mod fusion;
 pub mod speculation;
 pub mod mut_args;

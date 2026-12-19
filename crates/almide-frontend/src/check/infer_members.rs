@@ -334,7 +334,10 @@ impl Checker {
             Some(close) => format!("Did you mean `{}`? Available fields: {}", close, available),
             None => format!("Available fields: {}", available),
         };
-        let hint = format!("{}{}", hint, self.stdlib_shadow_note(concrete).unwrap_or_default());
+        let hint = match self.call_spelling_hint(concrete, field) {
+            Some(call) => format!("{call} {hint}"),
+            None => format!("{}{}", hint, self.stdlib_shadow_note(concrete).unwrap_or_default()),
+        };
         let mut diag = super::err(
             format!("no field '{}' on {}", field, concrete.display()),
             hint,
@@ -361,10 +364,10 @@ impl Checker {
             Ty::TypeVar(parameter) => format!(
                 "`{parameter}` is a type parameter. Declare the field it must have, with the field's own type: `{parameter}: {{ {field}: String, .. }}`"
             ),
-            _ => format!(
+            _ => self.case_spelling_hint(object, field).or_else(|| self.call_spelling_hint(concrete, field)).unwrap_or_else(|| format!(
                 "Almide values outside records have no fields. Use the type's stdlib module functions instead.{}",
                 self.stdlib_shadow_note(concrete).unwrap_or_default()
-            ),
+            )),
         };
         let diag = super::err(
             format!("no field '{}' on {} — the type has no fields", field, concrete.display()),
@@ -373,6 +376,22 @@ impl Checker {
         ).with_code("E013");
         self.emit_unless_unknown_type(concrete, diag);
     }
+    }
+
+    fn call_spelling(&mut self, receiver: &Ty, field: &almide_base::intern::Sym) -> Option<String> {
+        let rest = self.method_sig(receiver, field)?.params.len().saturating_sub(1);
+        Some(format!(".{field}({})", if rest == 0 { "" } else { "..." }))
+    }
+
+    fn call_spelling_hint(&mut self, receiver: &Ty, field: &almide_base::intern::Sym) -> Option<String> {
+        let call = self.call_spelling(receiver, field)?;
+        Some(format!("`{field}` is a function: call it with parentheses, `{call}`. A callback goes inside them."))
+    }
+
+    fn case_spelling_hint(&self, object: &ast::Expr, field: &almide_base::intern::Sym) -> Option<String> {
+        let ExprKind::TypeName { name } = &object.kind else { return None };
+        let (owner, _) = self.env.lookup_ctor_in(field, self.current_module_prefix.as_deref())?;
+        (owner == *name).then(|| format!("A case is written by its name alone: `{field}`."))
     }
 
     fn stdlib_shadow_note(&self, concrete: &Ty) -> Option<String> {
@@ -412,6 +431,8 @@ impl Checker {
                 "Almide values have no fields — use the `{m}` stdlib module. No method-call or field-access syntax is supported.",
                 m = module
             )
+        } else if let Some(call) = self.call_spelling_hint(concrete, field) {
+            call
         } else {
             format!(
                 "Almide values have no fields. Use `{m}.<fn>(x)` (or `x |> {m}.<fn>`) — see docs/stdlib/{m}.md for available functions.",
@@ -537,9 +558,13 @@ impl Checker {
                         if !matches!(field_ty, Ty::Unknown) {
                             Ty::option(field_ty)
                         } else {
+                            let hint = match self.call_spelling(&inner_ty, field) {
+                                Some(call) => format!("`?.` reads a field. To call a function on the value inside, write `.map((v) => v{call})`"),
+                                None => "Optional chaining requires a record type inside Option".to_string(),
+                            };
                             self.emit(super::err(
                                 format!("cannot access field '{}' on type {}", field, resolve_ty(&inner_ty, &self.uf).display()),
-                                "Optional chaining requires a record type inside Option",
+                                hint,
                                 format!("field {}", field),
                             ).with_code("E013"));
                             Ty::Unknown

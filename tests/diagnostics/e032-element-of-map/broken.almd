@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  var m = ["a": [1]]
+  list.push(m["a"], 2)
+  println("${m}")
+}

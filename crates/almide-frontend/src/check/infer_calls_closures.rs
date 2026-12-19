@@ -164,8 +164,9 @@ impl Checker {
             }
 
             ExprKind::TypeAscription { expr, ty } => {
-                let inferred = self.infer_expr(expr);
                 let ascribed = self.resolve_type_expr(ty);
+                self.expect_expr(expr, &ascribed);
+                let inferred = self.infer_expr(expr);
                 self.constrain(ascribed.clone(), inferred, "type ascription");
                 ascribed
             }
@@ -819,28 +820,32 @@ impl Checker {
         }
     }
 
-    fn normalize_fallible_hof_callback(&mut self, callee: &mut ast::Expr, args: &[ast::Expr]) {
+    fn normalize_fallible_hof_callback(&mut self, callee: &mut ast::Expr, args: &[ast::Expr], receiver: Option<&Ty>, before: usize) {
         if self.env.in_test_block {
             return;
         }
         const FALLIBLE_HOF_FS: &[&str] = &["fold_lines", "for_each_line"];
         let ExprKind::Member { object, field } = &mut callee.kind else { return };
-        let ExprKind::Ident { name: mod_name, .. } = &object.kind else { return };
-        let known = match mod_name.as_str() {
-            "fs" => FALLIBLE_HOF_FS.contains(&field.as_str()),
-            m => almide_lang::fallible_hofs::is_fallible_hof(m, field.as_str()),
+        let module = match (receiver, &object.kind) {
+            (Some(ty), _) => super::builtin_calls::builtin_module_for_type(&resolve_ty(ty, &self.uf)),
+            (None, ExprKind::Ident { name }) if self.env.lookup_var(name.as_str()).is_none() => Some(name.as_str()),
+            _ => None,
         };
-        if !known || self.env.lookup_var(mod_name.as_str()).is_some() {
-            return;
-        }
-        if self.passes_failing_callback(args) {
+        let known = match module {
+            Some("fs") => FALLIBLE_HOF_FS.contains(&field.as_str()),
+            Some(m) => almide_lang::fallible_hofs::is_fallible_hof(m, field.as_str()),
+            None => false,
+        };
+        let Some(module) = module.filter(|_| known) else { return };
+        if self.passes_failing_callback(args, module, field.as_str(), before) {
             *field = almide_base::intern::sym(&format!("__fallible_{}", field.as_str()));
             self.hof_rewritten_calls.insert(object.id);
         }
     }
 
-    pub(super) fn passes_failing_callback(&self, args: &[ast::Expr]) -> bool {
-        args.iter().any(|a| match &super::fallible_user_hof::unparenthesized(a).kind {
+    pub(super) fn passes_failing_callback(&self, args: &[ast::Expr], module: &str, hof: &str, before: usize) -> bool {
+        let slot = crate::bundled_sigs::callback_position(module, hof).and_then(|at| at.checked_sub(before));
+        slot.and_then(|at| args.get(at)).is_some_and(|a| match &super::fallible_user_hof::unparenthesized(a).kind {
             ExprKind::Lambda { body, .. } => super::fallible_user_hof::body_has_own_bang(body),
             ExprKind::Ident { name, .. } => {
                 self.fallible_marker_fns.contains(name) && self.env.lookup_var(name.as_str()).is_none()
@@ -932,7 +937,8 @@ impl Checker {
         named_args: &mut Vec<(almide_base::intern::Sym, ast::Expr)>,
         type_args: &Option<Vec<ast::TypeExpr>>,
     ) -> Ty {
-        self.normalize_fallible_hof_callback(callee, args);
+        let receiver = self.method_receiver(callee, args.iter().chain(named_args.iter().map(|(_, a)| a)));
+        self.normalize_fallible_hof_callback(callee, args, receiver.as_ref(), usize::from(receiver.is_some()));
         if matches!(callee.kind, ExprKind::Ident { .. } | ExprKind::Member { .. }) {
             let slot_params: Option<Vec<Ty>> = self.lookup_call_sig(callee).map(|s| s.params.into_iter().map(|(_, t)| t).collect());
             self.check_effect_fn_args(args, slot_params.as_deref());
@@ -945,7 +951,7 @@ impl Checker {
             tas.iter().map(|te| self.resolve_type_expr(te)).collect());
         self.named_arg_meta = if named_names.is_empty() { None }
             else { Some((named_start, named_names.clone())) };
-        let ret = self.check_call_with_type_args(callee, args, resolved_type_args.as_deref());
+        let ret = self.check_call_with_type_args(callee, args, resolved_type_args.as_deref(), receiver);
         self.named_arg_meta = None;
         let named_exprs: Vec<ast::Expr> = args.drain(named_start..).collect();
         *named_args = named_names.into_iter().zip(named_exprs).collect();
@@ -1139,7 +1145,7 @@ impl Checker {
 
     fn infer_pipe_direct(&mut self, left: &mut Box<ast::Expr>, right: &mut Box<ast::Expr>) -> Ty {
         if let ExprKind::Call { callee, args, .. } = &mut right.kind {
-            self.normalize_fallible_hof_callback(callee, args);
+            self.normalize_fallible_hof_callback(callee, args, None, 1);
         }
         if let ExprKind::Call { callee, args, .. } = &mut right.kind
             && matches!(args.first().map(|a| &a.kind), Some(ExprKind::Placeholder))
@@ -1197,7 +1203,7 @@ impl Checker {
                 }
                 let mut all_arg_tys: Vec<Ty> = vec![left_ty];
                 self.pending_call_ret = right_expect;
-                all_arg_tys.extend(self.infer_call_arg_tys(callee, args, &call_sig));
+                all_arg_tys.extend(self.infer_call_arg_tys(callee, args, &call_sig, std::collections::HashMap::new()));
                 self.record_purity_args(callee, Some(&**left), args, named_args);
                 self.pending_call_ret = None;
                 self.arg_spans = std::iter::once(left_span).chain(args.iter().map(|a| a.span)).collect();
@@ -1259,6 +1265,9 @@ impl Checker {
                 ret
             }
             _ => {
+                if super::calls::is_lambda_arg(right) {
+                    self.lambda_arg_hint = Some(vec![Some(left_ty.clone())]);
+                }
                 let rt = self.infer_expr(right);
                 let ret = self.fresh_var();
                 self.constrain(rt, Ty::Fn { params: vec![left_ty], ret: Box::new(ret.clone()), is_effect: false }, "pipe call");

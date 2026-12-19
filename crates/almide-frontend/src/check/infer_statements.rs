@@ -181,6 +181,7 @@ impl Checker {
         let ast::Stmt::Var { name, ty, value, span } = stmt else { unreachable!() };
         if let Some(te) = ty.as_ref() {
             let declared = self.resolve_type_expr(te);
+            self.expect_expr(value, &declared);
             self.expect_annotated_value(&declared);
         }
         let val_ty = self.infer_expr(value);
@@ -223,6 +224,9 @@ impl Checker {
 
     fn check_stmt_assign(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::Assign { name, value, .. } = stmt else { unreachable!() };
+        if let Some(target) = self.assign_target_ty(name) {
+            self.expect_expr(value, &target);
+        }
         let val_ty = self.infer_expr(value);
         self.record_purity_binding(name.as_str(), value);
         if let Some(target) = self.effect_fn_value_target(value)
@@ -249,6 +253,28 @@ impl Checker {
     fn infer_place_indexes(&mut self, path: &mut [ast::PlaceStep]) {
         for index in path.iter_mut().filter_map(ast::PlaceStep::index_mut) {
             self.infer_expr(index);
+        }
+    }
+
+    fn expect_into_place(
+        &mut self,
+        target: &Sym,
+        path: &[ast::PlaceStep],
+        value: &ast::Expr,
+        slot: impl FnOnce(&mut Checker, &Ty) -> Ty,
+    ) {
+        let mut holds_lambda = false;
+        ast::visit_expr(value, &mut |e| holds_lambda |= matches!(e.kind, ast::ExprKind::Lambda { .. }));
+        if !holds_lambda {
+            return;
+        }
+        let marks = (self.diagnostics.len(), self.deferred_index_checks.len());
+        let held = self.place_ty(target, path);
+        self.diagnostics.truncate(marks.0);
+        self.deferred_index_checks.truncate(marks.1);
+        if let Some(held) = held {
+            let expected = slot(self, &held);
+            self.expect_expr(value, &expected);
         }
     }
 
@@ -323,6 +349,7 @@ impl Checker {
     fn check_stmt_field_assign(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::FieldAssign { target, path, field, value, .. } = stmt else { unreachable!() };
         self.infer_place_indexes(path);
+        self.expect_into_place(target, path, value, |checker, held| checker.resolve_field_type(held, field.as_str()));
         let val_ty = self.infer_expr(value);
         let shape = format!("{}.{} = ...", Self::place_label(target, path), field);
         if path.is_empty() && let Some(key) = self.module_place(target, Some(field)) {
@@ -491,6 +518,10 @@ impl Checker {
         let ast::Stmt::IndexAssign { target, path, index, value, .. } = stmt else { unreachable!() };
         self.infer_place_indexes(path);
         let idx_ty = self.infer_expr(index);
+        self.expect_into_place(target, path, value, |checker, held| match checker.env.resolve_named(&checker.opened(held)) {
+            Ty::Applied(TypeConstructorId::List | TypeConstructorId::Map, args) => args.last().cloned().unwrap_or(Ty::Unknown),
+            _ => Ty::Unknown,
+        });
         let val_ty = self.infer_expr(value);
         self.unify_index_assign(target, path, (index, idx_ty), (value, &val_ty));
         let shape = format!("{}[...] = ...", Self::place_label(target, path));

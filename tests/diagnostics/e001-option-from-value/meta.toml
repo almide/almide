@@ -1,0 +1,3 @@
+expects_code = "E001"
+expects_error = "expected Option[Int] but got Int"
+hint_substring = "`some(...)`"

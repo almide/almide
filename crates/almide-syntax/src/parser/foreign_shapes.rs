@@ -6,20 +6,20 @@ pub(crate) struct ForeignShape {
     pub hint: String,
 }
 
-fn shape(message: &'static str, hint: impl Into<String>) -> Option<ForeignShape> {
+pub(crate) fn shape(message: &'static str, hint: impl Into<String>) -> Option<ForeignShape> {
     Some(ForeignShape { message, hint: hint.into() })
 }
 
 impl Parser {
-    fn back(&self, n: usize) -> Option<&Token> {
+    pub(super) fn back(&self, n: usize) -> Option<&Token> {
         self.pos.checked_sub(n).and_then(|i| self.tokens.get(i))
     }
 
-    fn back_is(&self, n: usize, kind: T) -> bool {
+    pub(super) fn back_is(&self, n: usize, kind: T) -> bool {
         self.back(n).is_some_and(|t| t.token_type == kind)
     }
 
-    fn starts_statement(&self, at: usize) -> bool {
+    pub(super) fn starts_statement(&self, at: usize) -> bool {
         at == 0
             || matches!(
                 self.tokens[at - 1].token_type,
@@ -107,7 +107,7 @@ impl Parser {
                     format!("Almide has no field shorthand. Write `{field}: {field}`."),
                 )
             }
-            _ => None,
+            _ => self.foreign_operand(),
         }
     }
 
@@ -145,6 +145,11 @@ impl Parser {
                     format!("It unwraps the value itself. Write the name alone: `{form}`."),
                 )
             }
+            T::TypeName => self.foreign_case_binding(),
+            T::LBrace if self.back_is(1, T::LParen) || (self.back_is(1, T::Comma) && !self.back_is(2, T::RBrace)) => shape(
+                "a lambda parameter is a name or a tuple, not a record pattern",
+                "Name it and read its fields: `(item) => item.x ...`.",
+            ),
             T::LBracket if after_let => shape(
                 "a `let` cannot take a list apart",
                 "A list may have another length. Say what happens then: `match xs { [a, b] => ..., _ => ... }`.",
