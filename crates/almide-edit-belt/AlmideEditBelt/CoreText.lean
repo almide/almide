@@ -17,9 +17,10 @@ def Names.data (N : Names) (k : Nat) : String := s!"{N.pre.toUpper}T{k}"
 
 def Names.case (N : Names) (k c : Nat) : String := s!"{N.data k}C{c}"
 
-def Names.proto (N : Names) (p : Nat) : String := s!"{N.pre.toUpper}P{p}"
-
-def Names.meth (N : Names) (p m : Nat) : String := s!"{N.pre}p{p}m{m}"
+def Names.meth (N : Names) (p m : Nat) : String :=
+  match N.world.protos[p]?.bind (·.of) with
+  | some (g, _) => s!"{N.pre}g{g}m{m}"
+  | none => s!"{N.pre}p{p}m{m}"
 
 def World.implOf (W : World) (f : Nat) : Option (Nat × Nat × Nat) :=
   W.impls.findSome? fun i => (i.fns.idxOf? f).map fun m => (i.decl, i.proto, m)
@@ -54,6 +55,13 @@ def Ty.text (N : Names) : Ty → String
   | .dict k v => s!"Map[{k.text N}, {v.text N}]"
   | .set k => s!"Set[{k.text N}]"
   | .tv i => varName i
+
+def Names.generic (N : Names) (g : Nat) : String := s!"{N.pre.toUpper}G{g}"
+
+def Names.proto (N : Names) (p : Nat) : String :=
+  match N.world.protos[p]?.bind (·.of) with
+  | some (g, ts) => N.generic g ++ bracketed (ts.map (·.text N))
+  | none => s!"{N.pre.toUpper}P{p}"
 
 def intText (n : Int) : String := if n < 0 then s!"({n})" else s!"{n}"
 
@@ -380,7 +388,17 @@ def declText (N : Names) (k : Nat) (d : Decl) : String :=
       if tys.isEmpty then N.case k c else s!"{N.case k c}({commas (tys.map (·.text N))})"
     head ++ " = | " ++ " | ".intercalate cases
 
+def methLines (N : Names) (name : Nat → String) (meths : List (List Ty × Ty)) : List String :=
+  meths.zipIdx.map (fun ((as, r), m) =>
+    let params := "self" :: as.zipIdx.map fun (t, i) => s!"a{i}: {t.text N}"
+    s!"  fn {name m}({commas params}) -> {r.text N}") ++ ["}"]
+
+def genericLines (N : Names) (g : Nat) (G : Generic) : List String :=
+  [s!"protocol {N.generic g}{bracketed ((List.range G.vars).map varName)} " ++ "{"] ++
+    methLines N (fun m => s!"{N.pre}g{g}m{m}") G.meths
+
 def protoLines (N : Names) (p : Nat) (P : Proto) : List String :=
+  if P.of.isSome then [] else
   [s!"protocol {N.proto p} " ++ "{"] ++
     P.meths.zipIdx.map (fun ((as, r), m) =>
       let params := "self" :: as.zipIdx.map fun (t, i) => s!"a{i}: {t.text N}"
@@ -388,7 +406,8 @@ def protoLines (N : Names) (p : Nat) (P : Proto) : List String :=
 
 def Prog.lines (p : Prog) (pre : String) : List String :=
   let N : Names := ⟨pre, p.world⟩
-  let protos := p.world.protos.zipIdx.flatMap fun (P, i) => protoLines N i P
+  let protos := p.world.generics.zipIdx.flatMap (fun (G, g) => genericLines N g G) ++
+    p.world.protos.zipIdx.flatMap fun (P, i) => protoLines N i P
   let types := p.world.decls.zipIdx.flatMap fun (d, k) => [declText N k d, showData N k d]
   let defs := (p.world.fns.zipIdx.filter (·.1.firstErrorOf = none)).map fun (f, k) =>
     let vars := (List.range f.vars).map fun i =>
