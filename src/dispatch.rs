@@ -922,6 +922,7 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
         Commands::Run { .. } | Commands::Test { .. } | Commands::Bench { .. } | Commands::Check { .. }
             | Commands::Build { print_release_rustflags: false, .. }
             | Commands::Emit { emit_ast: false, emit_ir: false, emit_dialect: false, .. }
+            | Commands::EntryReach { .. }
     ) {
         for entry in entries_or_cwd(&command) {
             cli::review_records_or_exit(&entry);
