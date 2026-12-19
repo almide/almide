@@ -1,0 +1,6 @@
+fn main() -> Unit = {
+  var b = bytes.buf(2)
+  let twice = bytes.repeat(bytes.to_bytes(b), 2)
+  bytes.put_int(b, 0, 1, U8)
+  println("${bytes.to_list(twice)}")
+}

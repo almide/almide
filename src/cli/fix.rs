@@ -7,7 +7,7 @@ use serde::Serialize;
 
 const FIX_REPORT_SCHEMA_VERSION: u32 = 1;
 
-const MAX_FIX_ROUNDS: usize = 4;
+const MAX_FIX_ROUNDS: usize = 16;
 
 #[derive(Serialize)]
 struct FixReport<'a> {
@@ -170,26 +170,26 @@ fn report_fix_result(outcome: FixOutcome, dry_run: bool, json: bool) {
     }
 }
 
-fn collect_diagnostics(file: &str, source: &str) -> (Vec<Diagnostic>, usize) {
+fn collect_diagnostics(file: &str, source: &str) -> (Vec<Diagnostic>, usize, bool) {
     let tokens = almide::lexer::Lexer::tokenize(source);
     let mut parser = almide::parser::Parser::new(tokens).with_file(file);
     let Ok(mut prog) = parser.parse() else {
-        return (Vec::new(), 1);
+        return (Vec::new(), 1, false);
     };
     let parse_errors = std::mem::take(&mut parser.errors);
     let parse_error_count = parse_errors.len();
     if parse_error_count > 0 {
-        return (parse_errors, parse_error_count);
+        return (parse_errors, parse_error_count, false);
     }
 
-    let mut diagnostics = infer_entry(file, source, &mut prog);
+    let (mut diagnostics, unresolved) = infer_entry(file, source, &mut prog);
     if let Some(d) = almide::lint_shebang::split_string_warning(file, source) {
         diagnostics.push(d);
     }
-    (diagnostics, 0)
+    (diagnostics, 0, unresolved)
 }
 
-fn infer_entry(file: &str, source: &str, prog: &mut almide::ast::Program) -> Vec<Diagnostic> {
+fn infer_entry(file: &str, source: &str, prog: &mut almide::ast::Program) -> (Vec<Diagnostic>, bool) {
     use almide::check::Checker;
     use almide::canonicalize;
 
@@ -203,16 +203,42 @@ fn infer_entry(file: &str, source: &str, prog: &mut almide::ast::Program) -> Vec
         .entry(manifest)
         .or_insert_with(|| super::dep_paths_for(file))
         .clone();
-    let resolved = almide::resolve::resolve_imports_with_deps(file, prog, &dep_paths);
+    let resolved = almide::resolve::resolve_imports_with_deps(file, prog, &dep_paths)
+        .and_then(|mut r| almide::resolve::include_native_callback_modules(file, &dep_paths, &mut r).map(|_| r));
     let imports_unresolved = resolved.is_err();
-    let modules = resolved.map(|r| r.modules).unwrap_or_default();
+    let (mut modules, sources) = resolved.map(|r| (r.modules, r.sources)).unwrap_or_default();
     let canon = canonicalize::canonicalize_program(prog, modules.iter().map(|(n, p, _, s)| (n.as_str(), p, *s)));
     let mut checker = Checker::from_env(canon.env);
     checker.imports_unresolved = imports_unresolved;
     checker.set_source(file, source);
     checker.diagnostics = canon.diagnostics;
     almide::resolve::refresh_module_toplets(&mut checker, &modules);
-    checker.infer_program(prog)
+    for (name, mod_prog, _, _) in &modules {
+        if almide::stdlib::is_stdlib_module(name) { continue; }
+        let Some((path, text)) = sources.get(name) else { continue };
+        let short = name.rsplit('.').next().unwrap_or(name).to_string();
+        for (f, p, sp) in almide::check::lend_only_byte_params(mod_prog, text) {
+            checker.foreign_span_params.insert((short.clone(), f, p), (path.clone(), sp));
+        }
+    }
+    let mut diagnostics = checker.infer_program(prog);
+    let mut module_diags = Vec::new();
+    for (name, mod_prog, pkg_id, _) in &mut modules {
+        if almide::stdlib::is_stdlib_module(name) { continue; }
+        let saved_self = checker.env.self_module_name;
+        if let Some(pid) = pkg_id.as_ref() {
+            checker.env.self_module_name = Some(sym(&pid.name));
+        }
+        crate::compile_driver::infer_module_capturing(&mut checker, name, mod_prog, &sources, &mut module_diags);
+        checker.env.self_module_name = saved_self;
+    }
+    for (path, _, diags) in module_diags {
+        for mut d in diags {
+            if d.file.is_none() { d.file = Some(path.clone()); }
+            diagnostics.push(d);
+        }
+    }
+    (diagnostics, imports_unresolved)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -231,7 +257,7 @@ fn brokenness(diagnostics: &[Diagnostic], parse_errors: usize) -> Brokenness {
 }
 
 fn brokenness_of(file: &str, source: &str) -> Brokenness {
-    let (diagnostics, parse_errors) = collect_diagnostics(file, source);
+    let (diagnostics, parse_errors, _) = collect_diagnostics(file, source);
     brokenness(&diagnostics, parse_errors)
 }
 
@@ -341,23 +367,94 @@ fn drop_emptied_line(before: &str, after: String, line: usize) -> String {
     out
 }
 
-fn run_fix_engine(file: &str, source: &str) -> (String, Vec<FixItJson>) {
+enum FixTarget {
+    Entry,
+    Sibling(std::path::PathBuf),
+    Elsewhere,
+}
+
+fn project_root(entry: &str) -> Option<std::path::PathBuf> {
+    match almide::project::manifest_for_entry(entry) {
+        Some(m) => m.parent().map(std::path::Path::to_path_buf),
+        None => std::path::Path::new(entry).canonicalize().ok()?.parent().map(std::path::Path::to_path_buf),
+    }
+}
+
+fn fix_target(entry: &str, entry_canon: Option<&std::path::Path>, root: Option<&std::path::Path>, d: &Diagnostic) -> FixTarget {
+    let Some(f) = d.file.as_deref() else { return FixTarget::Entry };
+    if f == entry { return FixTarget::Entry; }
+    let Ok(c) = std::path::Path::new(f).canonicalize() else { return FixTarget::Elsewhere };
+    if Some(c.as_path()) == entry_canon { return FixTarget::Entry; }
+    match root {
+        Some(r) if c.starts_with(r) && c.extension().is_some_and(|e| e == "almd") => FixTarget::Sibling(c),
+        _ => FixTarget::Elsewhere,
+    }
+}
+
+fn run_fix_engine(file: &str, source: &str, keep_siblings: bool) -> (String, Vec<FixItJson>, Vec<std::path::PathBuf>) {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    let entry_canon = std::path::Path::new(file).canonicalize().ok();
+    let root = project_root(file);
     let mut working = source.to_string();
     let mut applied: Vec<FixItJson> = Vec::new();
-    let (mut diagnostics, parse_errors) = collect_diagnostics(file, &working);
+    let mut original: BTreeMap<PathBuf, String> = BTreeMap::new();
+    let mut current: BTreeMap<PathBuf, String> = BTreeMap::new();
+    let (mut diagnostics, parse_errors, unresolved_at_start) = collect_diagnostics(file, &working);
     let mut broken = brokenness(&diagnostics, parse_errors);
+    let mut best = (broken, working.clone(), applied.len(), current.clone());
     for _ in 0..MAX_FIX_ROUNDS {
-        let (candidate, round) = apply_batch(&working, &diagnostics);
-        if round.is_empty() { break; }
-        let (next_diagnostics, next_parse_errors) = collect_diagnostics(file, &candidate);
+        let mut for_entry: Vec<Diagnostic> = Vec::new();
+        let mut for_sibling: BTreeMap<PathBuf, Vec<Diagnostic>> = BTreeMap::new();
+        for d in &diagnostics {
+            match fix_target(file, entry_canon.as_deref(), root.as_deref(), d) {
+                FixTarget::Entry => for_entry.push(d.clone()),
+                FixTarget::Sibling(p) => for_sibling.entry(p).or_default().push(d.clone()),
+                FixTarget::Elsewhere => {}
+            }
+        }
+        let (candidate, round) = apply_batch(&working, &for_entry);
+        let mut sibling_edits: Vec<(PathBuf, String)> = Vec::new();
+        for (path, ds) in &for_sibling {
+            let Some(text) = current.get(path).cloned().or_else(|| std::fs::read_to_string(path).ok()) else { continue };
+            let (next, edits) = apply_batch(&text, ds);
+            if edits.is_empty() || next == text { continue; }
+            original.entry(path.clone()).or_insert_with(|| text.clone());
+            sibling_edits.push((path.clone(), next));
+        }
+        if round.is_empty() && sibling_edits.is_empty() { break; }
+        let before_round = current.clone();
+        for (path, text) in &sibling_edits {
+            if std::fs::write(path, text).is_err() { continue; }
+            current.insert(path.clone(), text.clone());
+        }
+        let (next_diagnostics, next_parse_errors, next_unresolved) = collect_diagnostics(file, &candidate);
         let next_broken = brokenness(&next_diagnostics, next_parse_errors);
-        if next_broken > broken { break; }
+        let lost_imports = next_unresolved && !unresolved_at_start;
+        if next_parse_errors > 0 || lost_imports {
+            for (path, _) in &sibling_edits {
+                let back = before_round.get(path).or_else(|| original.get(path));
+                if let Some(t) = back { let _ = std::fs::write(path, t); }
+            }
+            break;
+        }
         working = candidate;
         applied.extend(round);
         diagnostics = next_diagnostics;
         broken = next_broken;
+        if broken <= best.0 {
+            best = (broken, working.clone(), applied.len(), current.clone());
+        }
     }
-    (working, applied)
+    let (_, best_working, kept, best_siblings) = best;
+    applied.truncate(kept);
+    let mut changed = Vec::new();
+    for (path, before) in &original {
+        let end = if keep_siblings { best_siblings.get(path).unwrap_or(before) } else { before };
+        let _ = std::fs::write(path, end);
+        if end != before { changed.push(path.clone()); }
+    }
+    (best_working, applied, changed)
 }
 
 fn dependency_names() -> (Vec<String>, std::collections::HashMap<String, String>) {
@@ -419,7 +516,12 @@ pub fn cmd_fix(file: &str, dry_run: bool, json: bool) {
         almide::regroup::Migration::Unchanged => (disk_source, 0),
     };
 
-    let (source_text, applied) = run_fix_engine(file, &disk_source);
+    let (source_text, applied, siblings) = run_fix_engine(file, &disk_source, !dry_run);
+    if !json {
+        for p in &siblings {
+            err(&format!("{}: applied machine-applicable fix-its reported while checking {}", p.display(), file));
+        }
+    }
 
     let (mut working, mut import_messages, mut operator_count) = apply_ast_family(file, &source_text);
     if !stage_preserves_meaning(file, &source_text, &working) {
@@ -688,7 +790,10 @@ fn collect_residual_fixes(file: &str, source: &str) -> (Vec<ManualDiag>, Vec<Fix
         Ok(p) => p,
         Err(_) => return (Vec::new(), Vec::new()),
     };
-    let diagnostics = infer_entry(file, source, &mut prog);
+    let entry_canon = std::path::Path::new(file).canonicalize().ok();
+    let diagnostics: Vec<Diagnostic> = infer_entry(file, source, &mut prog).0.into_iter()
+        .filter(|d| matches!(fix_target(file, entry_canon.as_deref(), None, d), FixTarget::Entry))
+        .collect();
 
     let residual: Vec<&Diagnostic> = diagnostics.iter()
         .chain(parser.errors.iter())

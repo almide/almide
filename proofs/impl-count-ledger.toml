@@ -3,7 +3,7 @@
 # definitions in crates/almide-wasm/src, `<mod>.<fn>[_shape]` rows in
 # self_host_registry.rs), re-derived by scripts/lib/impl-count-enumerate.py.
 # Gated by tools/almide-gates impl-count: a total may not grow without its row.
-# holes = 804  implementations = 1650
+# holes = 789  implementations = 1621
 [[hole]]
 module   = "base64"
 name     = "encode"
@@ -32,111 +32,6 @@ native   = 1
 emitter  = 0
 selfhost = 1
 total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_f32_be"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_f32_le"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_f64_be"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_f64_le"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_i16_be"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_i16_le"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_i32_be"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_i32_le"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_i64_be"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_i64_le"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_u16_be"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_u16_le"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_u32_be"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_u32_le"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "bytes"
-name     = "append_u8"
-native   = 1
-emitter  = 0
-selfhost = 0
-total    = 1
 [[hole]]
 module   = "bytes"
 name     = "__chunks"

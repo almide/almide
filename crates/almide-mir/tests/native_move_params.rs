@@ -51,10 +51,34 @@ fn a_slot_that_starts_at_a_literal_is_read_as_the_slot() {
     assert!(!rust.contains(".prepend(\"\")"), "the slot is read as its first literal:\n{rust}");
 }
 
-const WRITE_BACK: &str = "fn emit(mut out: Bytes, s: String) -> Unit = {\n  for b in bytes.to_list(bytes.from_string(s)) {\n    bytes.push(out, b)\n  }\n}\n\
-     fn escape(mut out: Bytes, n: Int) -> Unit = {\n  var k = 0\n  while k < n {\n    match k % 3 {\n      0 => emit(out, \"&amp;\"),\n      1 => emit(out, \"&lt;\"),\n      _ => bytes.push(out, 65),\n    }\n    k = k + 1\n  }\n}\n\
-     fn build(n: Int) -> Bytes = {\n  var out = bytes.zeros(0)\n  var i = 0\n  while i < n {\n    escape(out, i)\n    emit(out, \"!\")\n    i = i + 1\n  }\n  out\n}\n\
-     fn main() -> Unit = println(bytes.to_string_lossy(build(4)))\n";
+const WRITE_BACK: &str = "fn emit(mut out: Buf, s: String) -> Unit = {
+  for b in bytes.to_list(bytes.from_string(s)) {
+    bytes.push(out, b)
+  }
+}
+fn escape(mut out: Buf, n: Int) -> Unit = {
+  var k = 0
+  while k < n {
+    match k % 3 {
+      0 => emit(out, \"&amp;\"),
+      1 => emit(out, \"&lt;\"),
+      _ => bytes.push(out, 65),
+    }
+    k = k + 1
+  }
+}
+fn build(n: Int) -> Bytes = {
+  var out = bytes.buf(0)
+  var i = 0
+  while i < n {
+    escape(out, i)
+    emit(out, \"!\")
+    i = i + 1
+  }
+  bytes.freeze(out)
+}
+fn main() -> Unit = println(bytes.to_string_lossy(build(4)))
+";
 
 fn body<'a>(rust: &'a str, f: &str) -> &'a str {
     let at = rust.find(&format!("fn almd_{f}(")).unwrap_or_else(|| panic!("no `{f}`:\n{rust}"));

@@ -1,0 +1,7 @@
+fn word(s: Span) -> Int = bytes.get_int(s, 0, U32Le)
+
+fn main() -> Unit = {
+  var r = bytes.reader(bytes.zeros(8))
+  let s = bytes.need(r, 4)
+  println("${word(s)}")
+}

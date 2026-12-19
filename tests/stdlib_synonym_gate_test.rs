@@ -7,12 +7,9 @@ const SYNONYM_VOCABULARIES: &[&[&str]] = &[&["len", "length", "size"]];
 
 const NOT_SURFACE: &[&str] = &["prim"];
 
-const ALLOWED: &[(&str, &str, &str)] = &[
-    ("bytes", "get_u8", "byte-width matrix: the u8 read cell, the same byte `get` reads"),
-    ("bytes", "append_i8", "byte-width matrix: the i8 append cell, the same low byte `push` appends"),
-];
+const ALLOWED: &[(&str, &str, &str)] = &[];
 
-const ALLOWED_CEILING: usize = 2;
+const ALLOWED_CEILING: usize = 0;
 
 struct SurfaceFn {
     name: String,
@@ -135,6 +132,7 @@ fn surface_modules() -> Vec<&'static str> {
 }
 
 #[test]
+#[allow(clippy::absurd_extreme_comparisons)]
 fn every_alias_class_has_one_live_spelling() {
     let allowed: BTreeSet<(&str, &str)> = ALLOWED.iter().map(|(m, f, _)| (*m, *f)).collect();
     let mut violations = Vec::new();

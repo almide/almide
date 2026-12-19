@@ -19,14 +19,14 @@
 // Every case prints the byte list AND the length, because the header write
 // is only visible through the length field.
 fn cw(s: Int, e: Int, d: Int) -> String = {
-  var b = bytes.from_list([
+  var b = bytes.thaw(bytes.from_list([
     1,
     2,
     3,
     4,
     5,
     6
-  ])
+  ]))
   bytes.copy_within(b, s, e, d)
   "cw(${s}, ${e}, ${d}) len=${bytes.len(b)} ${bytes.to_list(b)}"
 }
@@ -70,12 +70,12 @@ fn main() -> Unit = {
   println(cw(2, hi, 0))
   println(cw(0, 4294967296, 1))
   // ── the one-byte and empty buffers ──
-  var one = bytes.from_list([9])
+  var one = bytes.thaw(bytes.from_list([9]))
   bytes.copy_within(one, 0, 1, -1)
   bytes.copy_within(one, 0, 1, 1)
   bytes.copy_within(one, 0, 1, 0)
   println("one len=${bytes.len(one)} ${bytes.to_list(one)}")
-  var empty = bytes.zeros(0)
+  var empty = bytes.buf(0)
   bytes.copy_within(empty, 0, 1, 0)
   bytes.copy_within(empty, 0, 0, -1)
   println("empty len=${bytes.len(empty)} ${bytes.to_list(empty)}")

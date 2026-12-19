@@ -36,7 +36,7 @@ test "bytes.repeat aborts past the shared ceiling" {
 }
 
 test "bytes.clear" {
-  var b = bytes.from_list([1, 2, 3])
+  var b = bytes.thaw(bytes.from_list([1, 2, 3]))
   bytes.clear(b)
   assert_eq(bytes.len(b), 0)
 }

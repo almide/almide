@@ -15,22 +15,22 @@
 // native's aliasing hoist) and the length extremes, because a guard that sat
 // on only one of the two branches would pass the first half.
 fn self_copy(doff: Int, soff: Int, n: Int) -> String = {
-  var b = bytes.from_list([
+  var b = bytes.thaw(bytes.from_list([
     10,
     20,
     30,
     40,
     50,
     60
-  ])
-  bytes.copy_from(b, b, doff, soff, n)
+  ]))
+  bytes.copy_from(b, bytes.copy(b), doff, soff, n)
   "self(${doff}, ${soff}, ${n}) len=${bytes.len(b)} ${bytes.to_list(b)}"
 }
 
 fn main() -> Unit = {
-  var a = bytes.zeros(8)
-  var o = bytes.zeros(8)
-  bytes.put_u8(o, 3, 42)
+  var a = bytes.buf(8)
+  var o = bytes.buf(8)
+  bytes.put_int(o, 3, 42, U8)
   bytes.copy_from(a, o, 0, 3, -128)
   println("negative len: ${bytes.get(a, 0) ?? -1}")
   bytes.copy_from(a, o, -1, 3, 1)
@@ -42,7 +42,7 @@ fn main() -> Unit = {
   bytes.copy_from(a, o, 6, 3, 100)
   println("clamped run: ${bytes.get(a, 6) ?? -1} ${bytes.get(a, 7) ?? -1}")
   let lo = -9223372036854775807 - 1
-  var z = bytes.zeros(8)
+  var z = bytes.buf(8)
   bytes.copy_from(z, o, 0, 3, 0)
   bytes.copy_from(z, o, 0, 3, -1)
   bytes.copy_from(z, o, 0, 3, lo)

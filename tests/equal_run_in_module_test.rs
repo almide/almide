@@ -43,8 +43,9 @@ const MAIN: &str = "import self.scan\n\
     fn main() -> Unit = {\n\
       let a = bytes.from_list(list.map(0..<40, (i) => i % 7))\n\
       for cut in [0, 1, 7, 8, 9, 15, 16, 17, 31, 39] {\n\
-        var b = bytes.from_list(list.map(0..<40, (i) => i % 7))\n\
-        b[cut] = 9\n\
+        var w = bytes.thaw(bytes.from_list(list.map(0..<40, (i) => i % 7)))\n\
+        w[cut] = 9\n\
+        let b = bytes.freeze(w)\n\
         println(\"${cut} ${scan.same(a, b, 40)} ${here(a, b, 40)} ${scan.same(a, b, cut)} ${scan.same(a, b, 33)}\")\n\
       }\n\
       println(\"${scan.same(a, a, 40)} ${here(a, a, 40)} ${scan.same(a, a, 0)}\")\n\

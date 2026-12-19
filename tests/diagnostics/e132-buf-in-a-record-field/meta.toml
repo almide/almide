@@ -1,0 +1,2 @@
+expects_code = "E132"
+expects_error = "can only be lent to a call, handed over, or returned"

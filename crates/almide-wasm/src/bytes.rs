@@ -439,6 +439,9 @@ impl Emitter<'_> {
         args: &[IrExpr],
         tail: bool,
     ) -> ArmResult {
+        if copies_block(func) {
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::BlockCopy);
+        }
         if let Some(read) = func.strip_prefix("__").and_then(|f| f.strip_suffix(READ_OR_SUFFIX)) {
             return self.lower_bytes_read_or(read, args);
         }
@@ -671,4 +674,8 @@ impl Emitter<'_> {
         }
         Ok(None)
     }
+}
+
+fn copies_block(func: &str) -> bool {
+    matches!(func, "thaw" | "copy" | "to_bytes")
 }

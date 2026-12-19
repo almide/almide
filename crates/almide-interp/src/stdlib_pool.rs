@@ -159,7 +159,7 @@ fn lower_registry_source(source: &str, module: Option<&str>) -> Option<Vec<IrFun
         let canon =
             canonicalize::canonicalize_program_in(&prog, std::iter::empty(), module.as_deref());
         let mut checker = Checker::from_env(canon.env);
-        let diags = checker.infer_program(&mut prog);
+        let diags = checker.infer_program_of_module(&mut prog, module.as_deref());
         if diags.iter().any(|d| d.level == almide_frontend::diagnostic::Level::Error) {
             return None;
         }

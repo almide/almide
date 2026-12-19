@@ -370,6 +370,9 @@ impl Checker {
 
     fn unify_structural(&mut self, a: &Ty, b: &Ty) -> bool {
         if *a == Ty::Unknown || *b == Ty::Unknown { return true; }
+        if matches!((a, b), (Ty::Buf | Ty::Span, Ty::Bytes) | (Ty::Bytes, Ty::Buf | Ty::Span) | (Ty::Buf, Ty::Span) | (Ty::Span, Ty::Buf)) {
+            return self.in_byte_owner_module();
+        }
         if let Some(out) = self.unify_type_parameter(a, b) { return out; }
         if let Some(out) = self.unify_composite(a, b) { return out; }
         if let Some(out) = self.unify_record_like(a, b) { return out; }
@@ -836,4 +839,12 @@ fn match_arm_unit_leak(exp_str: &str) -> Option<String> {
         //   }}",
         t = exp_str
     ))
+}
+
+impl Checker {
+    pub(crate) fn in_byte_owner_module(&self) -> bool {
+        let Some(owner) = Ty::Buf.stdlib_module() else { return false };
+        let here = self.current_module_prefix.as_deref().or(self.stdlib_source_module.as_deref());
+        here == Some(owner)
+    }
 }

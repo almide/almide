@@ -42,7 +42,7 @@ fn check(source: &str, expected: &str) {
 
 fn long_row(setup: &str, write: &str, read: &str) -> String {
     format!(
-        "type R = {{ xs: List[Int], n: Int }}\n\ntype Deep = {{ r: R, name: String }}\n\ntype Buf = {{ b: Bytes, n: Int }}\n\n\
+        "type R = {{ xs: List[Int], n: Int }}\n\ntype Deep = {{ r: R, name: String }}\n\n\
          effect fn main() -> Unit = {{\n  let row = list.repeat(0, 1000000)\n  {setup}\n  for k in 0..<200000 {{\n    {write}\n  }}\n  println(\"${{{read}}}\")\n}}\n"
     )
 }
@@ -66,8 +66,8 @@ fn a_write_through_an_index_and_fields_does_not_copy_the_list() {
 }
 
 #[test]
-fn a_write_into_bytes_through_a_field_does_not_copy_them() {
-    check(&long_row("var r = Buf { b: bytes.zeros(1000000), n: list.len(row) }", "r.b[k] = k % 7", "r.b[199999]"), "2\n");
+fn a_write_into_a_buffer_does_not_copy_it() {
+    check(&long_row("var b = bytes.buf(list.len(row))", "b[k] = k % 7", "b[199999]"), "2\n");
 }
 
 const TAKEN_OUT_BY_HAND: &str = r#"type P = { n: Int, tags: List[String] }

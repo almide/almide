@@ -241,6 +241,7 @@ crates/almide-mir/src/pipeline_native_bundled.rs	lower_module	distribution	origi
 crates/almide-types/src/lib.rs	types_source	distribution	embedded type source by stem
 crates/almide-wasm/src/package_keys.rs	is_compiler_namespace	distribution	namespaces the compiler resolves without a package module
 src/cli/check.rs	resolve_and_typecheck_for_check	distribution	skip source-less stdlib modules
+src/cli/fix.rs	infer_entry	distribution	skip stdlib modules: almide fix checks and rewrites only the project's own modules
 src/cli/compile.rs	parse_and_typecheck_for_compile	distribution	in_bundled_module = bundled_module.is_some(): origin marking feeding stdlib_authority
 src/cli/compile.rs	resolve_module_to_file	distribution	in_bundled_module = bundled_module.is_some(): origin marking feeding stdlib_authority
 src/cli/wasm_compile.rs	lower_one_wasm_module	distribution	skip source-less stdlib modules

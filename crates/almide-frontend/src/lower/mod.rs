@@ -16,6 +16,8 @@ mod auto_try;
 mod declared_repr;
 mod secret_eq;
 mod effect_slot_sweep;
+pub(crate) mod buf_erase;
+mod span_cut;
 mod ir_signatures;
 pub mod place_guard;
 pub use ir_signatures::{entry_fn_ir_signatures, stdlib_fn_ir_signatures};
@@ -71,6 +73,9 @@ pub struct LowerCtx<'a> {
     /// — a shape the checker rejects as E041 since ADR-0008, so it is now
     /// recovery-only (#2182).
     pub annotated_result_vars: std::collections::HashSet<VarId>,
+    /// A span cut from bytes and bound by a `let` (#5509): the variable holds
+    /// where the span starts; the bytes it was cut from, and its length.
+    pub(crate) span_cuts: HashMap<VarId, (VarId, i64)>,
     /// Functions synthesized during expression lowering (fan.bounded outlining).
     pub synthesized_fns: Vec<almide_ir::IrFunction>,
     /// Declared-repr walkers being synthesized (`declared_repr.rs`, #4107):
@@ -112,6 +117,7 @@ impl<'a> LowerCtx<'a> {
             stmt_pos: false,
             tail_pos: false,
             annotated_result_vars: std::collections::HashSet::new(),
+            span_cuts: HashMap::new(),
             synthesized_fns: Vec::new(),
             declared_repr_pending: Vec::new(),
             bounded_counter: 0,
@@ -287,6 +293,7 @@ fn lower_program_with_prefix(prog: &ast::Program, env: &TypeEnv, type_map: &Type
     let mut program = build_ir_program(ctx, functions, top_lets, type_decls, env);
     finalize_ir_program(&mut program, env, &annotated_result_vars);
     normalize_effect_fn_types(&mut program);
+    buf_erase::erase_program(&mut program);
 
     program
 }

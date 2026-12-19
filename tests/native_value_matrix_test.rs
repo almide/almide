@@ -384,15 +384,15 @@ fn main() -> Unit = {
         (
             "byte_words",
             r#"
-fn size(b: Bytes) -> Int = bytes.len(b)
+fn size(b: Span) -> Int = bytes.len(b)
 fn main() -> Unit = {
- var b = bytes.zeros(8)
- bytes.put_u32_le(b, 0, 0x11223344)
- bytes.put_u16_be(b, 4, 0x5566)
+ var b = bytes.buf(8)
+ bytes.put_int(b, 0, 0x11223344, U32Le)
+ bytes.put_int(b, 4, 0x5566, U16Be)
  println(int.to_string(size(b)))
- println(int.to_string(bytes.get_u32_le(b, 0) ?? -1))
- println(int.to_string(bytes.get_u16_be(b, 4) ?? -1))
- println(int.to_string(bytes.get_u32_le(b, 8) ?? -1))
+ println(int.to_string(bytes.try_get_int(b, 0, U32Le) ?? -1))
+ println(int.to_string(bytes.try_get_int(b, 4, U16Be) ?? -1))
+ println(int.to_string(bytes.try_get_int(b, 8, U32Le) ?? -1))
 }
 "#,
         ),

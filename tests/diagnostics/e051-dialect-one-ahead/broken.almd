@@ -1,3 +1,3 @@
-@dialect(20)
+@dialect(21)
 
 fn main() -> Unit = println("hi")

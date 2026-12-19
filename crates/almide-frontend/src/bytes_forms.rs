@@ -1,0 +1,113 @@
+pub(crate) const INT_FORMS: [(&str, &str); 12] = [
+    ("U8", "u8"), ("I8", "i8"),
+    ("U16Le", "u16_le"), ("U16Be", "u16_be"), ("I16Le", "i16_le"), ("I16Be", "i16_be"),
+    ("U32Le", "u32_le"), ("U32Be", "u32_be"), ("I32Le", "i32_le"), ("I32Be", "i32_be"),
+    ("I64Le", "i64_le"), ("I64Be", "i64_be"),
+];
+
+pub(crate) const FLOAT_FORMS: [(&str, &str); 6] = [
+    ("F16Le", "f16_le"), ("F16Be", "f16_be"), ("F32Le", "f32_le"), ("F32Be", "f32_be"),
+    ("F64Le", "f64_le"), ("F64Be", "f64_be"),
+];
+
+pub(crate) fn form_fn(name: &str) -> Option<(&'static str, bool, bool)> {
+    Some(match name {
+        "get_int" => ("get", false, false),
+        "get_float" => ("get", true, false),
+        "next_int" => ("next", false, false),
+        "next_float" => ("next", true, false),
+        "put_int" => ("put", false, false),
+        "put_float" => ("put", true, false),
+        "append_int" => ("append", false, false),
+        "append_float" => ("append", true, false),
+        "get_int_array" => ("get", false, true),
+        "get_float_array" => ("get", true, true),
+        "read_int" => ("read_next", false, false),
+        "read_float" => ("read_next", true, false),
+        "try_get_int" => ("try_get", false, false),
+        "try_get_float" => ("try_get", true, false),
+        "try_get_int_array" => ("try_get", false, true),
+        "try_get_float_array" => ("try_get", true, true),
+        _ => return None,
+    })
+}
+
+pub(crate) fn form_suffix(ctor: &str, float: bool, array: bool) -> Option<&'static str> {
+    let ctor = ctor.rsplit('.').next().unwrap_or(ctor);
+    let forms: &[(&str, &str)] = if float { &FLOAT_FORMS } else { &INT_FORMS };
+    let (_, suffix) = forms.iter().find(|(c, _)| *c == ctor)?;
+    if array && matches!(*suffix, "u8" | "i8") {
+        return None;
+    }
+    Some(suffix)
+}
+
+pub(crate) fn specialized(name: &str, ctor: &str) -> Option<String> {
+    let (verb, float, array) = form_fn(name)?;
+    let suffix = form_suffix(ctor, float, array)?;
+    Some(if array { format!("{verb}_{suffix}_array") } else { format!("{verb}_{suffix}") })
+}
+
+pub(crate) fn folded(name: &str) -> Option<(String, &'static str)> {
+    let (verb, rest) = name.split_once('_')?;
+    if !matches!(verb, "get" | "next" | "put" | "append") {
+        return None;
+    }
+    let (suffix, array) = match rest.strip_suffix("_array") {
+        Some(s) if verb == "get" => (s, true),
+        Some(_) => return None,
+        None => (rest, false),
+    };
+    let (ctor, float) = INT_FORMS.iter().find(|(_, s)| *s == suffix).map(|(c, _)| (*c, false))
+        .or_else(|| FLOAT_FORMS.iter().find(|(_, s)| *s == suffix).map(|(c, _)| (*c, true)))?;
+    if array && matches!(suffix, "u8" | "i8") {
+        return None;
+    }
+    let kind = if float { "float" } else { "int" };
+    let verb = if verb == "get" { "try_get" } else { verb };
+    Some((if array { format!("{verb}_{kind}_array") } else { format!("{verb}_{kind}") }, ctor))
+}
+
+pub(crate) const LIST_SHAPED: [(&str, bool); 33] = [
+    ("all", false), ("any", false), ("count", false), ("dedup", true), ("drop_while", true),
+    ("enumerate", false), ("filter", true), ("filter_map", false), ("find", false),
+    ("find_index", false), ("find_map", false), ("fold", false), ("group_by", false),
+    ("intersperse", true), ("max", false), ("max_by", false), ("max_with", false), ("min", false),
+    ("min_by", false), ("min_with", false), ("partition", false), ("product", false),
+    ("reduce", false), ("scan", false), ("sort", false), ("sort_by", false), ("sort_with", false),
+    ("sum", false), ("take_while", true), ("unique", true), ("unique_by", true), ("zip", false),
+    ("zip_with", false),
+];
+
+pub(crate) fn reads_from_back(name: &str) -> bool {
+    matches!(name, "max_by" | "max_with")
+}
+
+pub(crate) fn list_shaped(name: &str) -> Option<bool> {
+    LIST_SHAPED.iter().find(|(n, _)| *n == name).map(|(_, b)| *b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_width_name_folds_to_a_form_and_back() {
+        for verb in ["get", "next", "put", "append"] {
+            for (ctor, suffix) in INT_FORMS.iter().chain(FLOAT_FORMS.iter()) {
+                let old = format!("{verb}_{suffix}");
+                let (new, form) = folded(&old).expect(&old);
+                assert_eq!(form, *ctor);
+                let now = if verb == "get" { format!("try_{old}") } else { old.clone() };
+                assert_eq!(specialized(&new, form).as_deref(), Some(now.as_str()));
+            }
+        }
+        assert_eq!(folded("get_u32_le_array"), Some(("try_get_int_array".to_string(), "U32Le")));
+        assert_eq!(specialized("get_int_array", "U32Le").as_deref(), Some("get_u32_le_array"));
+        assert_eq!(folded("get_u8_array"), None);
+        assert_eq!(specialized("get_int_array", "U8"), None);
+        assert_eq!(specialized("get_int", "F64Le"), None);
+        assert_eq!(specialized("get_float", "bytes.F64Le").as_deref(), Some("get_f64_le"));
+        assert_eq!(folded("get_bool"), None);
+    }
+}

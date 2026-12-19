@@ -57,7 +57,7 @@ fn next(mut n: Int) -> Int = {
   n * 10
 }
 
-fn grow(mut b: Bytes, mut s: String, mut xs: List[Int], mut x: Float, mut on: Bool) -> Unit = {
+fn grow(mut b: Buf, mut s: String, mut xs: List[Int], mut x: Float, mut on: Bool) -> Unit = {
   bytes.push(b, 7)
   s = s + "!"
   list.push(xs, 3)
@@ -96,7 +96,7 @@ var x = 1.0
 
 var on = false
 
-var b: Bytes = bytes.new()
+var b: Buf = bytes.new_buf()
 
 var s = "a"
 

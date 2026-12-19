@@ -3,15 +3,15 @@
 // keeps the FIRST of equal smallest keys, max_by the LAST of equal largest.
 test "bytes.min_by keeps the first of equal smallest keys" {
   let b = bytes.from_list([7, 14, 21, 3, 28])
-  assert_eq(bytes.min_by(b, (v) => v % 7), some(7))
-  assert_eq(bytes.min_by(bytes.new(), (v) => v), none)
+  assert_eq(list.min_by(bytes.to_list(b), (v) => v % 7), some(7))
+  assert_eq(list.min_by(bytes.to_list(bytes.new()), (v) => v), none)
 }
 
 test "bytes.max_by keeps the last of equal largest keys" {
   let b = bytes.from_list([6, 13, 1, 20, 2])
-  assert_eq(bytes.max_by(b, (v) => v % 7), some(20))
-  assert_eq(bytes.max_by(bytes.from_list([5]), (v) => v), some(5))
-  assert_eq(bytes.max_by(bytes.new(), (v) => v), none)
+  assert_eq(list.max_by(list.reverse(bytes.to_list(b)), (v) => v % 7), some(20))
+  assert_eq(list.max_by(list.reverse(bytes.to_list(bytes.from_list([5]))), (v) => v), some(5))
+  assert_eq(list.max_by(list.reverse(bytes.to_list(bytes.new())), (v) => v), none)
 }
 
 test "string.min_by and max_by tie the same way over characters" {

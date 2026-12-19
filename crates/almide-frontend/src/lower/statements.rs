@@ -332,6 +332,9 @@ fn lower_bind(
     mutability: Mutability,
     span: Option<ast::Span>,
 ) -> IrStmtKind {
+    if let Some(cut) = super::span_cut::lower_cut_bind(ctx, name, value, mutability, span) {
+        return cut;
+    }
     let ir_val = lower_expr(ctx, value);
     bind_lowered(ctx, name, ty, ir_val, mutability, span)
 }

@@ -2,9 +2,9 @@ use std::process::Command;
 
 const PROBE: &str = r#"fn main() -> Unit = {
   println("before")
-  var b = bytes.zeros(2143289344)
-  bytes.append_f64_le(b, 1.5)
-  bytes.append_f32_le(b, 1.5)
+  var b = bytes.buf(2143289344)
+  bytes.append_float(b, 1.5, F64Le)
+  bytes.append_float(b, 1.5, F32Le)
   println("unreachable ${bytes.len(b)}")
 }
 "#;

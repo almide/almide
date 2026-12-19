@@ -14,6 +14,9 @@ pub(super) struct CallArgs<'a> {
 
 pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<'_>, ty: Ty, span: Option<ast::Span>) -> IrExpr {
     let CallArgs { args, named_args, type_args } = call;
+    if let Some(read) = super::span_cut::lower_cut_read(ctx, callee, args, span) {
+        return read;
+    }
     if let Some(converted) = lower_call_json_convenience(ctx, callee, args, type_args, ty.clone(), span) {
         return converted;
     }
@@ -46,6 +49,10 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
                 *func = sym("map");
             }
         }
+    }
+    specialize_byte_form(ctx, &mut target, &mut ir_args);
+    if let Some(fresh) = thaw_of_fresh(&target, &mut ir_args) {
+        return fresh;
     }
     rewrite_crossmodule_ufcs(ctx, &mut target, &mut ir_args);
     rewrite_local_ufcs(ctx, &mut target, &mut ir_args);
@@ -558,3 +565,30 @@ include!("calls_testing_assert.rs");
 include!("calls_abort_site.rs");
 include!("calls_caller_package.rs");
 include!("calls_spread_record.rs");
+
+pub(super) fn specialize_byte_form(ctx: &LowerCtx, target: &mut CallTarget, args: &mut Vec<IrExpr>) {
+    let CallTarget::Module { module, func, def_id } = target else { return };
+    if module.as_str() != "bytes" || crate::bytes_forms::form_fn(func.as_str()).is_none() {
+        return;
+    }
+    let Some(IrExpr { kind: IrExprKind::Call { target: CallTarget::Named { name }, args: ctor_args, .. }, .. }) = args.last() else { return };
+    if !ctor_args.is_empty() {
+        return;
+    }
+    let Some(new) = crate::bytes_forms::specialized(func.as_str(), name.as_str()) else { return };
+    args.pop();
+    *def_id = ctx.def_map.get(&sym(&format!("bytes.{new}"))).copied();
+    *func = sym(&new);
+}
+
+pub(super) fn thaw_of_fresh(target: &CallTarget, args: &mut Vec<IrExpr>) -> Option<IrExpr> {
+    let CallTarget::Module { module, func, .. } = target else { return None };
+    if module.as_str() != "bytes" || func.as_str() != "thaw" || args.len() != 1 {
+        return None;
+    }
+    let IrExprKind::Call { target: CallTarget::Module { module: m, func: f, .. }, .. } = &args[0].kind else { return None };
+    if m.as_str() != "bytes" || !matches!(f.as_str(), "slice" | "zeros" | "from_list") {
+        return None;
+    }
+    args.pop()
+}

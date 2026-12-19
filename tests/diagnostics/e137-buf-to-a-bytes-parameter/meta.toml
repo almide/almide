@@ -1,0 +1,2 @@
+expects_code = "E137"
+expects_error = "is lent where Bytes is kept"

@@ -29,7 +29,7 @@ fn run_counted(src: &str) -> (String, u64) {
 
 fn program(ret_ty: &str, ret: &str, bind: &str, calls: u32) -> String {
     format!(
-        "fn fill(mut out: Bytes, n: Int) -> {ret_ty} = {{
+        "fn fill(mut out: Buf, n: Int) -> {ret_ty} = {{
   var k = 0
   while k < n {{
     bytes.push(out, 7)
@@ -39,7 +39,7 @@ fn program(ret_ty: &str, ret: &str, bind: &str, calls: u32) -> String {
 }}
 
 effect fn main() -> Unit = {{
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   var acc = 0
   var i = 0
   while i < {calls} {{

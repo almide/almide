@@ -1,7 +1,7 @@
 // @contract: C-213, C-342
 fn fresh(n: Int) -> Bytes = bytes.from_list(list.map(0..<n, (i) => (i * 7 + 3) % 251))
 
-fn sum(b: Bytes) -> Int = {
+fn sum(b: Span) -> Int = {
   var h = 1469598103934665603
   for i in 0..<bytes.len(b) {
     h = int.wrap_mul(int.bxor(h, b[i]), 1099511628211)
@@ -10,210 +10,210 @@ fn sum(b: Bytes) -> Int = {
 }
 
 fn from_1(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 1)
   sum(out)
 }
 
 fn within_1(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 1, d)
   sum(b)
 }
 
 fn within_flipped_1(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 1 + s, d)
   sum(b)
 }
 
 fn from_2(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 2)
   sum(out)
 }
 
 fn within_2(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 2, d)
   sum(b)
 }
 
 fn within_flipped_2(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 2 + s, d)
   sum(b)
 }
 
 fn from_3(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 3)
   sum(out)
 }
 
 fn within_3(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 3, d)
   sum(b)
 }
 
 fn within_flipped_3(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 3 + s, d)
   sum(b)
 }
 
 fn from_4(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 4)
   sum(out)
 }
 
 fn within_4(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 4, d)
   sum(b)
 }
 
 fn within_flipped_4(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 4 + s, d)
   sum(b)
 }
 
 fn from_5(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 5)
   sum(out)
 }
 
 fn within_5(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 5, d)
   sum(b)
 }
 
 fn within_flipped_5(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 5 + s, d)
   sum(b)
 }
 
 fn from_7(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 7)
   sum(out)
 }
 
 fn within_7(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 7, d)
   sum(b)
 }
 
 fn within_flipped_7(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 7 + s, d)
   sum(b)
 }
 
 fn from_8(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 8)
   sum(out)
 }
 
 fn within_8(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 8, d)
   sum(b)
 }
 
 fn within_flipped_8(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 8 + s, d)
   sum(b)
 }
 
 fn from_9(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 9)
   sum(out)
 }
 
 fn within_9(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 9, d)
   sum(b)
 }
 
 fn within_flipped_9(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 9 + s, d)
   sum(b)
 }
 
 fn from_15(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 15)
   sum(out)
 }
 
 fn within_15(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 15, d)
   sum(b)
 }
 
 fn within_flipped_15(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 15 + s, d)
   sum(b)
 }
 
 fn from_16(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 16)
   sum(out)
 }
 
 fn within_16(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 16, d)
   sum(b)
 }
 
 fn within_flipped_16(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 16 + s, d)
   sum(b)
 }
 
 fn from_17(size: Int, d: Int, s: Int) -> Int = {
-  var out = bytes.zeros(size)
+  var out = bytes.buf(size)
   let src = fresh(size)
   bytes.copy_from(out, src, d, s, 17)
   sum(out)
 }
 
 fn within_17(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, s + 17, d)
   sum(b)
 }
 
 fn within_flipped_17(size: Int, s: Int, d: Int) -> Int = {
-  var b = fresh(size)
+  var b = bytes.thaw(fresh(size))
   bytes.copy_within(b, s, 17 + s, d)
   sum(b)
 }
@@ -293,16 +293,16 @@ fn main() -> Unit = {
     }
     println("${size} ${acc}")
   }
-  var one = fresh(24)
+  var one = bytes.thaw(fresh(24))
   bytes.copy_within(one, 0, 16, 4)
   println("${bytes.to_list(one)}")
-  var two = fresh(24)
+  var two = bytes.thaw(fresh(24))
   bytes.copy_within(two, 8, 8 + 16, 0)
   println("${bytes.to_list(two)}")
-  var three = bytes.zeros(20)
+  var three = bytes.buf(20)
   bytes.copy_from(three, fresh(20), 3, 4, 16)
   println("${bytes.to_list(three)}")
-  var four = bytes.zeros(20)
+  var four = bytes.buf(20)
   bytes.copy_from(four, fresh(20), 5, 4, 16)
   println("${bytes.to_list(four)}")
 }
