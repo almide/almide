@@ -2311,8 +2311,9 @@ def World.genericsOk (W : World) : Bool :=
       | none => false
     | none => true) &&
   decide ((W.protos.filterMap (·.of)).Nodup) &&
-  W.decls.zipIdx.all fun (_, k) =>
-    decide (((W.impls.filter (·.decl = k)).filterMap fun i => (W.protos[i.proto]?.bind (·.of)).map (·.1)).Nodup)
+  (W.decls.zipIdx.all fun (_, k) =>
+    decide (((W.impls.filter (·.decl = k)).filterMap fun i => (W.protos[i.proto]?.bind (·.of)).map (·.1)).Nodup)) &&
+  W.fns.all fun g => g.protos.all fun ps => decide ((ps.filterMap fun p => (W.protos[p]?.bind (·.of)).map (·.1)).Nodup)
 
 def ImplsOk (W : World) : Prop := W.protosOk = true ∧ ∀ i ∈ W.impls, W.implOk i = true
 
