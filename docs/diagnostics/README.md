@@ -124,6 +124,7 @@ equal to the set of codes the compiler emits.
 | [E129](E129.md) | a native fn's declaration names no capability kind or no parameter |
 | [E130](E130.md) | a native fn's declaration is not in effect yet |
 | [E131](E131.md) | an index its value does not take, or an assignment through a slot that may be absent |
+| [E132](E132.md) | an unfinished hole `_` or `todo(...)` (warning) |
 | [E420](E420.md) | Function visibility violation |
 
 Retired codes: **E039** (the result.collect/collect_map deprecation window — the fns are removed, `result.partition` is the substance) and **E040** (the json.*/value.* alias deprecation window) each fired
