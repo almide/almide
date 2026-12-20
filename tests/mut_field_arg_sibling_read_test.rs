@@ -46,6 +46,7 @@ fn mutators() -> Vec<Mutator> {
             let Some(close) = after.rfind(") ->") else { continue };
             let params = split_params(&after[..close]);
             if module == "bytes" && !params[0].ends_with(": Buf") { continue; }
+            if params[1..].iter().any(|p| p.trim_start().starts_with("mut ")) { continue; }
             let rest_types: Vec<String> = params[1..]
                 .iter()
                 .map(|p| p.split_once(':').map_or(p.as_str(), |(_, ty)| ty).trim().to_string())
