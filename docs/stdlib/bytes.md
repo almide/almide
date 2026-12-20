@@ -13,9 +13,17 @@ what a function costs follows from its declaration.
 
 A function that only reads takes `Span`: it accepts `Bytes`, a `Buf` or a
 `Span` without a copy. The writers take `mut b: Buf`. `bytes.buf(n)` and
-`bytes.new_buf()` make a buffer, `bytes.thaw(x)` copies `Bytes` into one,
+`bytes.new_buf()` make a buffer, `bytes.thaw(x)` turns `Bytes` into one,
 `bytes.freeze(b)` turns a buffer into `Bytes` without a copy, and
-`bytes.to_bytes(b)` copies it. The rules a `Buf` follows are E132–E137, and a
+`bytes.to_bytes(b)` copies it. `bytes.thaw(x)` takes x's block when x dies
+at the call and nothing else holds it, and copies it otherwise, so a buffer
+kept in a map is moved out, written and moved back with no copy:
+
+```almide
+var m = bytes.thaw(taken(MEMORY, pid))  // the map's reference was removed first
+bytes.put_int(m, at, v, U32Le)
+MEMORY[pid] = bytes.freeze(m)
+``` The rules a `Buf` follows are E132–E137, and a
 span cut from bytes E140, in the
 [diagnostics](../diagnostics/README.md).
 
@@ -340,7 +348,10 @@ bytes.new_buf() -> Buf
 // @since unreleased
 bytes.freeze(own b: Buf) -> Bytes
 
-// A buffer holding a copy of x's bytes, for writing in place.
+// A buffer with x's bytes, for writing in place. When x dies at the call
+// (a call's answer, or a variable not used again) and nothing else holds
+// its block, the buffer is that block and nothing is copied; otherwise it
+// is a copy.
 // @since unreleased
 bytes.thaw(x: Bytes) -> Buf
 

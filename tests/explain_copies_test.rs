@@ -53,12 +53,11 @@ fn every_place_is_listed_on_request_and_none_without_the_flag() {
 }
 
 #[test]
-fn a_thaw_is_listed_at_its_call() {
+fn a_thaw_that_may_take_its_block_is_listed_as_shared_only() {
     let src = "fn extend(b: Bytes, x: Int) -> Bytes = {\n  var out = bytes.thaw(b)\n  bytes.push(out, x)\n  bytes.freeze(out)\n}\n\neffect fn main() -> Unit = {\n  let b = extend(bytes.from_list([1]), 2)\n  println(\"${bytes.len(b)}\")\n}\n";
     let (ok, stderr) = build_src(src, "--explain-copies");
     assert!(ok, "{stderr}");
-    assert!(
-        stderr.lines().any(|l| l.contains("src/main.almd:2:") && l.contains("in extend: copies a whole block into a new one")),
-        "{stderr}"
-    );
+    assert!(!stderr.contains("in extend: copies a whole block into a new one"), "{stderr}");
+    assert!(stderr.contains("copies a whole block only if it is shared when it runs"), "{stderr}");
+    assert!(stderr.lines().any(|l| l.trim_start().starts_with("1  extend")), "{stderr}");
 }

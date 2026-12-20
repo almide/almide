@@ -471,8 +471,9 @@ what a function costs follows from its declaration alone.
 | `Buf` | a buffer with one owner | never | in place, with no check and no copy |
 | `Span` | a lent, read-only view | lent only | never |
 
-- A `Buf` is made by `bytes.buf(n)`, `bytes.new_buf()`, `bytes.thaw(x)` (a copy
-  of x) or `bytes.copy(b)`; it becomes `Bytes` by `bytes.freeze(b)` (no copy)
+- A `Buf` is made by `bytes.buf(n)`, `bytes.new_buf()`, `bytes.thaw(x)` (x's
+  block when x dies at the call and nothing else holds it, a copy otherwise)
+  or `bytes.copy(b)`; it becomes `Bytes` by `bytes.freeze(b)` (no copy)
   or `bytes.to_bytes(b)` (a copy). The writers (`put_*`, `append_*`, `push`,
   `fill`, `copy_from`, `b[i] = v`, …) take `mut b: Buf`; a `Bytes` written in
   place is E136.

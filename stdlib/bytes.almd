@@ -1010,10 +1010,17 @@ fn new_buf() -> Buf = bytes.zeros(0)
 
 /// b's bytes as a value that can be shared; copies nothing. b cannot be
 /// used afterwards.
-fn freeze(own b: Buf) -> Bytes = b
+@intrinsic("almide_rt_bytes_freeze")
+@reuse(b)
+fn freeze(own b: Buf) -> Bytes = _
 
-/// A buffer holding a copy of x's bytes, for writing in place.
-fn thaw(x: Bytes) -> Buf = fresh(x)
+/// A buffer with x's bytes, for writing in place. When x dies at the call
+/// (a call's answer, or a variable not used again) and nothing else holds
+/// its block, the buffer is that block and nothing is copied; otherwise it
+/// is a copy.
+@intrinsic("almide_rt_bytes_thaw")
+@reuse(x)
+fn thaw(x: Bytes) -> Buf = _
 
 /// A second buffer holding a copy of b's bytes.
 fn copy(b: Buf) -> Buf = fresh(b)

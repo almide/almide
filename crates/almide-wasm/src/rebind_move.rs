@@ -120,12 +120,30 @@ impl Survey {
     }
 }
 
+/// The variable `bytes.thaw(v)` or `bytes.freeze(v)` reads: the block is
+/// taken when `v` dies there.
+fn thawed(e: &IrExpr) -> Option<VarId> {
+    let IrExprKind::Call { target: almide_ir::CallTarget::Module { module, func, .. }, args, .. } = &e.kind else {
+        return None;
+    };
+    if module.as_str() != "bytes" || !matches!(func.as_str(), "thaw" | "freeze") {
+        return None;
+    }
+    match args.as_slice() {
+        [IrExpr { kind: IrExprKind::Var { id }, .. }] => Some(*id),
+        _ => None,
+    }
+}
+
 impl IrVisitor for Survey {
     fn visit_expr(&mut self, e: &IrExpr) {
         match &e.kind {
             IrExprKind::Match { subject, .. } => self.view(subject),
             IrExprKind::ForIn { iterable, .. } => self.view(iterable),
             _ => {}
+        }
+        if let Some(id) = thawed(e) {
+            self.sources.insert(id);
         }
         walk_expr(self, e);
     }
@@ -310,6 +328,13 @@ impl<F: FnMut(&IrExpr, Mutability)> IrVisitor for Liveness<'_, F> {
             }
             None => HashSet::new(),
         };
+        if let Some(id) = thawed(e)
+            && self.tracked.contains(&id)
+            && !live.contains(&id)
+            && let IrExprKind::Call { args, .. } = &e.kind
+        {
+            (self.found)(&args[0], Mutability::Let);
+        }
         self.expr(e, live);
     }
     fn visit_pattern(&mut self, _: &IrPattern) {}

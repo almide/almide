@@ -165,7 +165,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `bytes.buf(n: Int) -> Buf` — A buffer of n zero bytes for writing in place; empty if n <= 0.
 - `bytes.new_buf() -> Buf` — An empty buffer for writing in place.
 - `bytes.freeze(own b: Buf) -> Bytes` — b's bytes as a value that can be shared; copies nothing.
-- `bytes.thaw(x: Bytes) -> Buf` — A buffer holding a copy of x's bytes, for writing in place.
+- `bytes.thaw(x: Bytes) -> Buf` — A buffer with x's bytes, for writing in place.
 - `bytes.copy(b: Buf) -> Buf` — A second buffer holding a copy of b's bytes.
 - `bytes.to_bytes(b: Span) -> Bytes` — A copy of the bytes lent as a value: of a Buf, which stays usable, or of a Span.
 - `bytes.chunk(b: Bytes, n: Int) -> List[Bytes]` — n-byte pieces in order, the last may be short; n <= 0 aborts.
