@@ -118,7 +118,10 @@
 #   Buf) and for the zlib, io and process functions whose bodies moved to Buf with it. The rows
 #   of the functions it removed are gone. Their stamps were voided by the change, not re-earned:
 #   each is to be re-inspected against the five criteria, and the ceiling falls as each is stamped.
-# uninspected_ceiling = "84"
+# History: 2026-12-20 (owner ruling, #5566): ceiling 84 -> 85 for bytes.swap, which moves a
+#   buffer out of a `mut` parameter without a copy. It is to be inspected against the five
+#   criteria, and the ceiling falls when it is stamped.
+# uninspected_ceiling = "85"
 
 [[fn]]
 name = "args.option"
@@ -13985,6 +13988,12 @@ status = "uninspected"
 [[fn]]
 name = "bytes.strip_suffix"
 sig = "(b: Bytes, suffix: Bytes) -> Option[Bytes]"
+class = "pure"
+status = "uninspected"
+
+[[fn]]
+name = "bytes.swap"
+sig = "(a: Buf, b: Buf) -> Unit"
 class = "pure"
 status = "uninspected"
 
