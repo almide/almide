@@ -46,6 +46,22 @@ def dataOf (ds : List Decl) (S : Scope) (k : Nat) (a b : Ty) : Ty :=
     | 1 => .data k .int .unit
     | _ => .data k .int .int
 
+partial def Ty.norm (ds : List Decl) : Ty → Ty
+  | .opt a => .opt (a.norm ds)
+  | .res a => .res (a.norm ds)
+  | .list a => .list (a.norm ds)
+  | .set a => .set (a.norm ds)
+  | .pair a b => .pair (a.norm ds) (b.norm ds)
+  | .fn a b => .fn (a.norm ds) (b.norm ds)
+  | .dict a b => .dict (a.norm ds) (b.norm ds)
+  | .fn2 a b c => .fn2 (a.norm ds) (b.norm ds) (c.norm ds)
+  | .data k a b =>
+    let n := (ds[k]?.map (·.vars)).getD 0
+    .data k (if n ≥ 1 then a.norm ds else .unit) (if n ≥ 2 then b.norm ds else .unit)
+  | t => t
+
+def another (ds : List Decl) (t u : Ty) : Ty := if u.norm ds = t.norm ds then t else u
+
 structure Env where
   world : World
   sigs : List Fn := []
@@ -280,7 +296,7 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
       if (← below 3) ≠ 0 then return .letE false none (.prop e) (← sub (⟨.fixed, u⟩ :: Γ) t)
     | _, _ => pure ()
     return .letE false (some s) e (← sub (⟨.fixed, s⟩ :: Γ) t)
-  let t ← if ← slip "value-of-another-type" 25 then genTy E 1 else pure t
+  let t ← if ← slip "value-of-another-type" 25 then pure (another E.world.decls t (← genTy E 1)) else pure t
   let cells := slotsOf Γ (·.mode = .cell)
   let target : G (Option Nat) := do
     let cells ← if ← slip "assign-to-let" 3 then pure (List.range Γ.length) else pure cells
@@ -295,7 +311,7 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
   | 34 | 35 | 36 => genMeth E n Γ t
   | 32 | 33 =>
     let a ← genTy E 1
-    let z ← if ← slip "fold-starts-from-another-type" 3 then genTy E 1 else pure t
+    let z ← if ← slip "fold-starts-from-another-type" 3 then pure (another E.world.decls t (← genTy E 1)) else pure t
     match E.scope.ret, (← below 2) with
     | some (.res _), 0 =>
       return .prop (.tryFold (← sub Γ (.list a)) (← sub Γ z) (← genTryOver E n Γ [t, a] t))
