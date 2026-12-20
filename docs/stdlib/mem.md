@@ -8,6 +8,12 @@ start at 0 and carry no header. A `Mem` is owned like a `Buf`: it is lent to
 the calls that read or write it, and is never copied, captured, stored in a
 record or a list, or passed to a generic parameter.
 
+A `Mem` may also live in a module-level `var` (`var FRAMES: Mem =
+mem.reserve(16)`), read and written from any function of the module. Such a
+`Mem` is lent only to the `mem` functions, `mem.get_int(FRAMES, at, I64Le)`:
+lending it to any other function is E132, so no function reaches it under a
+second name.
+
 A program reserves its `Mem` once, in whole pages of 64 KiB, up to 65536
 pages (4 GiB). A second `mem.reserve` stops the program.
 

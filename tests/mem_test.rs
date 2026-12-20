@@ -158,3 +158,19 @@ fn a_mem_is_owned_like_a_buf_and_is_not_bytes() {
         assert!(!o.status.success() && text(&o).contains(code), "{name}: {}", text(&o));
     }
 }
+
+#[test]
+fn a_module_level_mem_is_written_and_read_in_order_by_the_mem_functions_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = "import mem\n\nvar FRAMES: Mem = mem.reserve(1)\n\nfn put(at: Int, v: Int) -> Unit = mem.put_int(FRAMES, at, v, I64Le)\n\nfn before() -> Int = {\n  var s = 0\n  for i in 0..<4 {\n    put(0, i + 10)\n    s = s + mem.get_int(FRAMES, 0, I64Le)\n  }\n  s\n}\n\nfn after() -> Int = {\n  var s = 0\n  var i = 0\n  while i < 4 {\n    s = s + mem.get_int(FRAMES, 8, I64Le)\n    put(8, i + 10)\n    i = i + 1\n  }\n  s\n}\n\neffect fn main() -> Unit = println(\"${before()} ${after()}\")\n";
+    let f = write(dir.path(), "frames.almd", src);
+    let f = f.to_str().unwrap();
+    for args in [vec!["run", f], vec!["run", f, "--target", "wasm", FLAG]] {
+        let o = run(dir.path(), &args);
+        assert!(o.status.success(), "{args:?}: {}", text(&o));
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "46 33\n", "{args:?}");
+    }
+    let lent = write(dir.path(), "lent.almd", "import mem\n\nvar FRAMES: Mem = mem.reserve(1)\n\nfn both(mut m: Mem) -> Int = {\n  mem.put_int(m, 0, 7, U8)\n  mem.get_int(FRAMES, 0, U8)\n}\n\neffect fn main() -> Unit = println(int.to_string(both(FRAMES)))\n");
+    let o = run(dir.path(), &["check", lent.to_str().unwrap()]);
+    assert!(!o.status.success() && text(&o).contains("the module-level Mem `FRAMES` is lent here to a function that is not a `mem` function"), "{}", text(&o));
+}

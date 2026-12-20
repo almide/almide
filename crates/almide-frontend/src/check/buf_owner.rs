@@ -56,7 +56,7 @@ impl Checker {
             let mut locals: HashSet<Sym> = params.iter().map(|p| p.name).collect();
             collect_binders(body, &mut locals);
             let lent: HashSet<Sym> = params.iter().filter(|p| !p.is_own).map(|p| p.name).collect();
-            let mut walk = Walk { ck: self, locals: &locals, lent: &lent, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false, body, loops: 0 };
+            let mut walk = Walk { ck: self, locals: &locals, lent: &lent, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false, mem_callee: false, body, loops: 0 };
             walk.expr(body, Use::HandOver);
             let found = std::mem::take(&mut walk.found);
             for (code, msg, hint, at, fix) in found {
@@ -94,6 +94,10 @@ impl Checker {
 
     fn is_buf(&self, e: &Expr) -> bool {
         self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Buf | Ty::Mem)))
+    }
+
+    fn is_mem(&self, e: &Expr) -> bool {
+        self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Mem)))
     }
 
     fn is_span(&self, e: &Expr) -> bool {
@@ -172,6 +176,10 @@ fn buf_inside(t: &Ty) -> bool {
     t.children().into_iter().any(crate::lower::buf_erase::has_buf)
 }
 
+fn is_mem_module_call(callee: &Expr) -> bool {
+    matches!(&callee.kind, ExprKind::Member { object, .. } if matches!(&object.kind, ExprKind::Ident { name } if Some(name.as_str()) == Ty::Mem.stdlib_module()))
+}
+
 fn unparen(e: &Expr) -> &Expr {
     match &e.kind {
         ExprKind::Paren { expr } => unparen(expr),
@@ -226,6 +234,7 @@ struct Walk<'a> {
     found: Vec<Found>,
     seen: HashSet<(u32, u32, &'static str)>,
     eager_call: bool,
+    mem_callee: bool,
     body: &'a Expr,
     loops: usize,
 }
@@ -291,7 +300,7 @@ impl Walk<'_> {
         let mut own: HashSet<Sym> = params.iter().map(|p| p.name).collect();
         collect_binders(body, &mut own);
         let none = HashSet::new();
-        let mut inner = Walk { ck: self.ck, locals: &own, lent: &none, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false, body, loops: 0 };
+        let mut inner = Walk { ck: self.ck, locals: &own, lent: &none, moved: HashMap::new(), found: Vec::new(), seen: HashSet::new(), eager_call: false, mem_callee: false, body, loops: 0 };
         inner.expr(body, Use::HandOver);
         for (code, msg, hint, at, fix) in inner.found {
             let fix = fix.map(|(_, f)| f);
@@ -341,6 +350,7 @@ impl Walk<'_> {
     fn args<'e>(&mut self, args: impl Iterator<Item = &'e Expr>) {
         let mut direct: Vec<(&Expr, Sym, Use)> = Vec::new();
         let eager = std::mem::replace(&mut self.eager_call, false);
+        let mem_callee = std::mem::replace(&mut self.mem_callee, false);
         for a in args {
             let a = unparen(a);
             if let ExprKind::Ident { name } = &a.kind
@@ -353,6 +363,17 @@ impl Walk<'_> {
                 self.expr(a, Use::HandOver);
             } else {
                 self.expr(a, Use::Plain);
+            }
+        }
+        for (a, name, _) in &direct {
+            if !mem_callee && !self.locals.contains(name) && self.ck.is_mem(a) {
+                self.report(
+                    "E132",
+                    format!("the module-level Mem `{name}` is lent here to a function that is not a `mem` function"),
+                    format!("a module-level Mem is read and written only by the `mem` functions, so no function can reach it under a second name; call `mem.*` on `{name}` where it is used, or keep the Mem in a local and lend that"),
+                    a.span,
+                    None,
+                );
             }
         }
         let strong = |u: &Use| matches!(u, Use::HandOver | Use::Lend(Some(ArgMode::Mut)));
@@ -495,10 +516,12 @@ impl Walk<'_> {
             ExprKind::Call { callee, args, named_args, .. } => {
                 match &callee.kind {
                     ExprKind::Member { object, .. } if self.ck.is_buf(object) => {
+                        self.mem_callee = self.ck.is_mem(object);
                         self.args(std::iter::once(object.as_ref()).chain(args.iter()).chain(named_args.iter().map(|(_, a)| a)));
                     }
                     ExprKind::Ident { .. } | ExprKind::Member { .. } | ExprKind::TypeName { .. } => {
                         self.eager_call = runs_closures_in_place(callee);
+                        self.mem_callee = is_mem_module_call(callee);
                         self.args(args.iter().chain(named_args.iter().map(|(_, a)| a)));
                     }
                     _ => {
@@ -511,6 +534,7 @@ impl Walk<'_> {
                 match &right.kind {
                     ExprKind::Call { callee, args, named_args, .. } => {
                         self.eager_call = runs_closures_in_place(callee);
+                        self.mem_callee = is_mem_module_call(callee);
                         self.args(std::iter::once(left.as_ref()).chain(args.iter()).chain(named_args.iter().map(|(_, a)| a)));
                     }
                     _ => self.args(std::iter::once(left.as_ref())),
