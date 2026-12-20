@@ -52,6 +52,7 @@ structure Env where
   scope : Scope := {}
   vars : Nat := 0
   again : List (Nat × Nat × Bool) := []
+  below : Nat := 1000000
 
 partial def genTy (E : Env) (n : Nat) : G Ty := do
   let base ← pick [.int, .int, .bool, .str]
@@ -512,7 +513,7 @@ partial def genMeth (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
   let ds := W.decls
   let sub := genExpr E (n - 1)
   let sigs := W.protos.zipIdx.flatMap fun (P, p) => P.meths.zipIdx.filterMap fun ((as, r), m) =>
-    if r = t ∧ W.fitsIn E.vars E.vars p then some (p, m, as) else none
+    if r = t ∧ p < E.below ∧ W.fitsIn E.vars E.vars p then some (p, m, as) else none
   if sigs = [] then genLeaf W Γ t
   else
     let (p, m, as) ← pick sigs
@@ -795,16 +796,23 @@ def genImpls (W : World) : G World := do
         if bases.contains g then continue
         bases := bases ++ [g]
       let flags := (List.range 2).map fun i => decide (i ≥ d.vars)
-      let bare : World := { decls := W.decls, fns := [] }
       let mut fs : List Nat := []
       for (as, r) in P.meths do
         let params := Ty.data k (.tv 0) (.tv 1) :: as
-        let E : Env := { world := bare, scope := ⟨some r, flags, flags, []⟩, vars := 0 }
-        let body ← genExpr E 3 (fixed params) r
         fs := fs ++ [W.fns.length]
-        W := { W with fns := W.fns ++ [{ vars := d.vars, eq := flags, key := flags, params := params, ret := r, body := body }] }
+        W := { W with fns := W.fns ++ [{ vars := d.vars, eq := flags, key := flags, params := params, ret := r, body := .unit }] }
       W := { W with impls := W.impls ++ [⟨k, p, fs⟩] }
-  return W
+  let mut fns := W.fns
+  for i in W.impls do
+    let flags := (List.range 2).map fun j => decide (j ≥ ((W.decls[i.decl]?.map (·.vars)).getD 0))
+    for f in i.fns do
+      let g := W.fns.getD f default
+      let calls := (← below 2) == 0
+      let world : World := if calls then { W with fns := [] } else { decls := W.decls, fns := [] }
+      let E : Env := { world := world, scope := ⟨some g.ret, flags, flags, []⟩, vars := 0, below := i.proto }
+      let body ← genExpr E 3 (fixed g.params) g.ret
+      fns := fns.set f { g with body := body }
+  return { W with fns := fns }
 
 def genProg : G Prog := do
   let mut ds : List Decl := []
