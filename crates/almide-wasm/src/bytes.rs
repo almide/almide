@@ -167,10 +167,10 @@ impl Emitter<'_> {
     /// (`$cow` finds one reference and copies nothing), else a copy. A block in the
     /// data segment is always copied, so the buffer is never static.
     fn lower_bytes_thaw(&mut self, x: &IrExpr) -> ArmResult {
-        let reused = self.owned_reuse_source(x, &[], Some(BYTES))?.is_some();
-        if !reused {
+        if self.owned_reuse_source(x, &[], Some(BYTES))?.is_none() {
             self.lower_arg(x, Some(BYTES), ArgMode::Borrow)?;
             self.f.instructions().call(F_BLOCK_COPY);
+            return Ok(Some(Lowered::owned(BYTES)));
         }
         let bh = self.hold_i32()?;
         self.f.instructions().local_set(bh);
@@ -181,10 +181,8 @@ impl Emitter<'_> {
         i.end();
         i.local_get(bh);
         let _ = i;
-        if reused {
-            crate::copy_sites::unlisted(from, self.f.byte_len());
-            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::ThawShared);
-        }
+        crate::copy_sites::unlisted(from, self.f.byte_len());
+        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::ThawShared);
         self.release_i32();
         Ok(Some(Lowered::owned(BYTES)))
     }
