@@ -57,7 +57,7 @@ pub(crate) fn mark_chain_element_binders(chain: &mut IrExpr, loops: &mut LoopMar
             loops.infer.insert(v);
         }
     }
-    if let IterCollector::Count { lambda } = collector && let Some(v) = deref_rebinding(lambda, &binders) {
+    if let IterCollector::Count { lambda } | IterCollector::Find { lambda } = collector && let Some(v) = deref_rebinding(lambda, &binders) {
         loops.infer.insert(v);
     }
 }
