@@ -523,7 +523,7 @@ partial def genMeth (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
         pure (if wrong ∨ t.meets W E.scope .tv p then some t else none)
       else if wrong then do
         let others := (List.range ds.length).filter fun k => (W.impl k p).isNone
-        let bare := (List.range E.vars).filter fun j => !(Ty.tv j).meets W E.scope .tv p
+        let bare := (List.range E.vars).filter fun j => !((E.scope.protos.getD j []).any fun q => W.serves q p)
         let mut found : List Ty := [.int, .str] ++ bare.map .tv
         for k in others do
           found := found ++ [dataOf ds E.scope k (← genTy E 0) (← genTy E 0)]
