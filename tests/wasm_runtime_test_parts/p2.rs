@@ -337,14 +337,15 @@ fn wasm_reader_closure_observes_writer_closure() {
 
 #[test]
 fn wasm_bytes_mutable_capture_through_closure() {
-    assert_cross_target_effect_main(
+    assert_refused(
         "effect fn main() -> Unit = {\n\
-         \x20 var buf: Bytes = bytes.zeros(0)\n\
+         \x20 var buf = bytes.buf(0)\n\
          \x20 let f = () => { bytes.push(buf, 65) }\n\
          \x20 f()\n\
          \x20 f()\n\
          \x20 println(int.to_string(bytes.len(buf)))\n\
          }\n",
+        "E132",
     );
 }
 

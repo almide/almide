@@ -78,6 +78,7 @@ impl Drop for DebugLinesGuard {
 
 /// The source path of a linked module (the route knows it; the IR does not).
 pub fn note_unit_file(module: &str, path: &str) {
+    crate::copy_sites::note_unit_file(module, path);
     if on() {
         FILES.with(|f| f.borrow_mut().insert(module.to_string(), path.to_string()));
     }
@@ -132,6 +133,7 @@ fn with_frame(f: impl FnOnce(&mut Frame)) {
 }
 
 pub(crate) fn enter(off: usize, span: Option<Span>) {
+    crate::copy_sites::enter(span);
     with_frame(|fr| {
         fr.stack.push(span.filter(|s| s.line > 0).map(|s| (s.line as u32, s.col as u32)));
         let at = fr.current();
@@ -140,6 +142,7 @@ pub(crate) fn enter(off: usize, span: Option<Span>) {
 }
 
 pub(crate) fn leave(off: usize) {
+    crate::copy_sites::leave();
     with_frame(|fr| {
         fr.stack.pop();
         let at = fr.current();

@@ -1,0 +1,2 @@
+expects_code = "E134"
+expects_error = "holds a Buf or a Span"

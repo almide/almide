@@ -266,6 +266,11 @@ impl<'a> Observe<'a> {
                 if self.stdlib.contains(&name) && (obs || e.ty == almide::types::Ty::Unit) {
                     self.called.insert(name);
                 }
+                if e.ty == almide::types::Ty::Unit
+                    && let Some(sp) = &e.span
+                {
+                    self.observed_lines.insert(sp.line);
+                }
                 recv.into_iter().chain(args.iter()).for_each(|a| self.expr(a, obs));
             }
             IrExprKind::FnRef { name } => {

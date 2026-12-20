@@ -96,15 +96,15 @@ effect fn main() -> Unit = {
 fn a_byte_view_param_reads_the_callers_buffer() {
     check(
         "inl_byte_view",
-        r#"fn room(b: Bytes, pos: Int, w: Int) -> Bool = pos >= 0 and pos <= bytes.len(b) - w
+        r#"fn room(b: Span, pos: Int, w: Int) -> Bool = pos >= 0 and pos <= bytes.len(b) - w
 
 effect fn main() -> Unit = {
-  var b = bytes.zeros(4)
+  var b = bytes.buf(4)
   println("${room(b, 0, 4)} ${room(b, 1, 4)} ${room(b, -1, 1)}")
   bytes.push(b, 7)
   println("${room(b, 1, 4)} ${bytes.len(b)}")
-  bytes.put_u16_le(b, 3, 513)
-  println("${bytes.get_u16_le(b, 3) ?? -1} ${bytes.get_u16_le(b, 4) ?? -1}")
+  bytes.put_int(b, 3, 513, U16Le)
+  println("${bytes.try_get_int(b, 3, U16Le) ?? -1} ${bytes.try_get_int(b, 4, U16Le) ?? -1}")
 }
 "#,
         "true false false\ntrue 5\n513 -1\n",

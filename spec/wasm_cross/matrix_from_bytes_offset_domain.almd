@@ -15,9 +15,9 @@ fn show(o: Matrix?) -> String = match o {
 }
 
 fn main() -> Unit = {
-  var f = bytes.zeros(8)
-  bytes.put_f32_le(f, 0, 1.5)
-  bytes.put_f32_le(f, 4, -2.0)
+  var f = bytes.buf(8)
+  bytes.put_float(f, 0, 1.5, F32Le)
+  bytes.put_float(f, 4, -2.0, F32Le)
   println("in bounds: ${show(matrix.from_bytes_f32_le(f, 0, 1, 2))}")
   println("tail fits: ${show(matrix.from_bytes_f32_le(f, 4, 1, 1))}")
   println("tail short: ${show(matrix.from_bytes_f32_le(f, 4, 1, 2))}")
@@ -26,8 +26,8 @@ fn main() -> Unit = {
   println("negative offset: ${show(matrix.from_bytes_f32_le(f, -1, 1, 2))}")
   println("half huge: ${show(matrix.from_bytes_f16_le(f, 9223372036854775806, 1, 2))}")
   println("half negative: ${show(matrix.from_bytes_f16_le(f, -2, 1, 1))}")
-  var g = bytes.zeros(16)
-  bytes.put_f64_le(g, 8, -0.75)
+  var g = bytes.buf(16)
+  bytes.put_float(g, 8, -0.75, F64Le)
   println("f64 fits: ${show(matrix.from_bytes_f64_le(g, 8, 1, 1))}")
   println("f64 short: ${show(matrix.from_bytes_f64_le(g, 9, 1, 1))}")
   println("f64 huge: ${show(matrix.from_bytes_f64_le(g, 9223372036854775800, 1, 1))}")

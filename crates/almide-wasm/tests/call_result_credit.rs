@@ -256,13 +256,13 @@ fn an_error_exit_releases_the_frame_like_the_ok_exit() {
 fn an_effect_call_releases_its_heap_argument_credit() {
     fn mut_param(n: u32, body: &str) -> String {
         format!(
-            r#"effect fn poke(mut b: Bytes, v: Int) -> Unit = bytes.put_u8(b, 0, v)
+            r#"effect fn poke(mut b: Buf, v: Int) -> Unit = bytes.put_int(b, 0, v, U8)
 
 effect fn width(b: Bytes) -> Int = ok(bytes.len(b))
 
 effect fn main() -> Unit = {{
   var total = 0
-  var held = bytes.zeros(64)
+  var held = bytes.buf(64)
   var i = 0
   while i < {n} {{
 {body}
@@ -276,7 +276,7 @@ effect fn main() -> Unit = {{
     flat_in(
         mut_param,
         "poke(fresh buffer)!",
-        "    var b = bytes.zeros(64)\n    poke(b, 7)!\n    total = total + (bytes.get(b, 0) ?? 0)",
+        "    var b = bytes.buf(64)\n    poke(b, 7)!\n    total = total + (bytes.get(b, 0) ?? 0)",
         "7000",
         "56000",
     );
@@ -333,9 +333,9 @@ effect fn main() -> Unit = {{
 fn append_heap(n: u32) -> (u64, String) {
     let src = format!(
         r#"effect fn main() -> Unit = {{
-  var b = bytes.zeros(0)
+  var b = bytes.buf(0)
   for i in 0..<{n} {{
-    bytes.append_u16_le(b, i)
+    bytes.append_int(b, i, U16Le)
   }}
   println("${{bytes.len(b)}}")
 }}

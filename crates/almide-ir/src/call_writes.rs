@@ -347,6 +347,68 @@ pub fn only_reads(e: &IrExpr) -> bool {
     s.0
 }
 
+fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
+    struct Scan<'r> {
+        roots: &'r HashSet<u32>,
+        found: bool,
+    }
+    impl IrVisitor for Scan<'_> {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            if self.found {
+                return;
+            }
+            let handed = match &e.kind {
+                IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
+                    if writes_no_variable(module.as_str(), func.as_str(), args)
+                        && !may_hold_bytes(&e.ty) =>
+                {
+                    false
+                }
+                IrExprKind::Call { args, .. } => args.iter().any(|a| mentions(a, self.roots)),
+                _ => false,
+            };
+            if handed {
+                self.found = true;
+            } else {
+                walk_expr(self, e)
+            }
+        }
+    }
+    let mut s = Scan { roots, found: false };
+    s.visit_expr(e);
+    s.found
+}
+
+fn may_hold_bytes(t: &almide_lang::types::Ty) -> bool {
+    use almide_lang::types::Ty;
+    match t {
+        Ty::Bytes | Ty::Buf | Ty::Span | Ty::TypeVar(_) | Ty::Named(..) | Ty::Fn { .. } => true,
+        _ => t.children().into_iter().any(may_hold_bytes),
+    }
+}
+
+fn mentions(e: &IrExpr, roots: &HashSet<u32>) -> bool {
+    struct Scan<'r> {
+        roots: &'r HashSet<u32>,
+        found: bool,
+    }
+    impl IrVisitor for Scan<'_> {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            if let IrExprKind::Var { id } = &e.kind {
+                if self.roots.contains(&id.0) {
+                    self.found = true;
+                }
+            }
+            if !self.found {
+                walk_expr(self, e)
+            }
+        }
+    }
+    let mut s = Scan { roots, found: false };
+    s.visit_expr(e);
+    s.found
+}
+
 fn writes_no_variable(module: &str, func: &str, args: &[IrExpr]) -> bool {
     runs_no_program_code(module, args) && crate::mut_args::stdlib_mut_positions(module, func).is_none()
 }
@@ -411,7 +473,9 @@ impl IrMutVisitor for Hoister<'_, '_> {
             .collect();
         let raise_reads_a_place = places.iter().any(|(_, r)| self.raise_reads.contains(r))
             && args.iter().enumerate().any(|(j, a)| !is_place(j) && can_raise(a));
-        if !raise_reads_a_place && !places.iter().any(|(_, r)| written.contains(&r.0)) {
+        let roots: HashSet<u32> = places.iter().map(|(_, r)| r.0).collect();
+        let calls_read_a_place = args.iter().enumerate().any(|(j, a)| !is_place(j) && calls_with(a, &roots));
+        if !raise_reads_a_place && !calls_read_a_place && !places.iter().any(|(_, r)| written.contains(&r.0)) {
             return;
         }
         let IrExprKind::Call { args, .. } = &mut e.kind else { return };

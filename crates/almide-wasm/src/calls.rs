@@ -307,7 +307,13 @@ impl Emitter<'_> {
                 }
                 Ok(ret)
             }
-            CallTarget::Module { .. } => self.lower_module_call(target, args, tail, ret_hint),
+            CallTarget::Module { .. } => {
+                crate::copy_sites::open_call();
+                let from = self.f.byte_len();
+                let out = self.lower_module_call(target, args, tail, ret_hint);
+                self.close_copy_call(from, out.as_ref().ok().copied().flatten());
+                out
+            }
             _ => unsup("call:computed-or-method"),
         }
     }
@@ -389,7 +395,7 @@ impl Emitter<'_> {
             return Ok(false);
         }
         let IrExprKind::Var { id } = &a.kind else {
-            self.make_mut_place_unique(a)?;
+            crate::copy_sites::as_reason(crate::copy_sites::Reason::FieldPathShared, || self.make_mut_place_unique(a))?;
             return Ok(false);
         };
         let Some((idx, ty, global)) = self.mut_var(id) else {
@@ -401,7 +407,7 @@ impl Emitter<'_> {
             self.witness_mut_rebind(*id, false);
             return Ok(true);
         }
-        self.emit_read_mut_var_cow(id, idx, ty, global)?;
+        crate::copy_sites::as_reason(crate::copy_sites::Reason::MutArgShared, || self.emit_read_mut_var_cow(id, idx, ty, global))?;
         Ok(true)
     }
 

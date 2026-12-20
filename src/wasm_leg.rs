@@ -884,8 +884,12 @@ pub fn check_bundled_module(checker: &mut crate::check::Checker, name: &str, mod
     checker.in_bundled_module = saved_bundled;
 }
 
+/// The errors a bundled module may not have. E132–E137 are the rules that
+/// keep a `Buf` with one owner and `Bytes` unwritten (#5509): the stdlib holds
+/// to them as user code does, since the code after the checker trusts them.
 pub fn bundled_fault(d: &crate::diagnostic::Diagnostic) -> bool {
-    d.level == crate::diagnostic::Level::Error && matches!(d.code, Some("E002" | "E003" | "E006" | "E029"))
+    d.level == crate::diagnostic::Level::Error
+        && matches!(d.code, Some("E002" | "E003" | "E006" | "E029" | "E132" | "E133" | "E134" | "E135" | "E136" | "E137"))
 }
 
 fn bundled_self_import(name: &str, prog: &mut crate::ast::Program) {

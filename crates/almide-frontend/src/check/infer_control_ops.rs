@@ -475,7 +475,7 @@ impl Checker {
                             self.constrain(args[0].clone(), index_ty, "key of this map index");
                             Ty::option(args[1].clone())
                         }
-                        Ty::Bytes => Ty::Int,
+                        Ty::Bytes | Ty::Buf | Ty::Span => Ty::Int,
                         Ty::String => {
                             self.emit(super::err(
                                 "cannot index a String with `[]`",

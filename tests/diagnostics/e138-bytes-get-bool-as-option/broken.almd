@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let b = bytes.from_list([1])
+  println("${bytes.get_bool(b, 3) ?? false}")
+}

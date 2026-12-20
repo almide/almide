@@ -114,6 +114,16 @@ string = false
 why = "a byte block; it is not read as UTF-8 until a validating producer (bytes.to_string, to_string_lossy) turns it into a String"
 
 [[leaf]]
+name = "Buf"
+string = false
+why = "a byte block written in place (#5509); it is not read as UTF-8 until bytes.freeze hands it back as Bytes and a validating producer turns that into a String"
+
+[[leaf]]
+name = "Span"
+string = false
+why = "a checked view of part of a byte block (#5509); reads through it give numbers, and it is not read as UTF-8 until a validating producer turns its bytes into a String"
+
+[[leaf]]
 name = "Int"
 string = false
 why = "scalar"
@@ -241,11 +251,6 @@ string = false
 why = "the closable handles, all Int handles"
 
 # ── fn rows: every public stdlib function that hands out a String ──
-
-[[fn]]
-id = "bytes.group_by"
-how = "construction"
-evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"
 
 [[fn]]
 id = "deque.dedup"

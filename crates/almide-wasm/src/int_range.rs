@@ -257,6 +257,7 @@ impl Emitter<'_> {
             }
         }
         self.end_floors_in(s);
+        self.end_cuts_in(s);
     }
 
     pub(crate) fn ranges_leave_stmt(&mut self, s: &IrStmt) {
@@ -276,6 +277,8 @@ impl Emitter<'_> {
         }
         self.end_floors_in(s);
         self.learn_floor(s);
+        self.end_cuts_in(s);
+        self.learn_cut(s);
     }
 
     pub(crate) fn ranges_leave_list(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) {
@@ -309,6 +312,7 @@ impl Emitter<'_> {
             }
         }
         self.drop_floors_of(stmts);
+        self.drop_cuts_of(stmts);
     }
 
     pub(crate) fn ranges_enter_loop(&mut self, cond: &IrExpr, body: &[IrStmt]) -> HashMap<VarId, Range> {

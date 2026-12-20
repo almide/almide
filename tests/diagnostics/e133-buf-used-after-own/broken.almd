@@ -1,0 +1,7 @@
+fn seal(own b: Buf) -> Bytes = bytes.freeze(b)
+
+fn main() -> Unit = {
+  var b = bytes.buf(2)
+  let v = seal(b)
+  println("${bytes.len(v)} ${bytes.len(b)}")
+}

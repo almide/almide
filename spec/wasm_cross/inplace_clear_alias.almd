@@ -14,7 +14,7 @@ fn wipe_list(mut xs: List[Int]) -> Unit = list.clear(xs)
 
 fn wipe_map(mut m: Map[String, Int]) -> Unit = map.clear(m)
 
-fn wipe_bytes(mut b: Bytes) -> Unit = bytes.clear(b)
+fn wipe_bytes(mut b: Buf) -> Unit = bytes.clear(b)
 
 fn wipe_text(mut s: String) -> Unit = string.clear(s)
 
@@ -24,8 +24,8 @@ fn main() -> Unit = {
   let ss = s
   string.clear(s)
   println("A.string=[" + s + "] [" + ss + "]")
-  var b = bytes.from_list([1, 2, 3])
-  let bb = b
+  var b = bytes.thaw(bytes.from_list([1, 2, 3]))
+  let bb = bytes.copy(b)
   bytes.clear(b)
   println("A.bytes=" + int.to_string(bytes.len(b)) + " " + int.to_string(bytes.len(bb)) + " " + int.to_string(bytes.get(bb, 2) ?? (0 - 1)))
   var xs = [1, 2, 3]
@@ -42,8 +42,8 @@ fn main() -> Unit = {
   s = "again"
   let s2 = s
   wipe_text(s)
-  b = bytes.from_list([4, 5])
-  let b2 = b
+  b = bytes.thaw(bytes.from_list([4, 5]))
+  let b2 = bytes.copy(b)
   wipe_bytes(b)
   xs = [4, 5]
   let xs2 = xs

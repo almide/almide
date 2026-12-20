@@ -13,7 +13,7 @@ fn push_xs(mut xs: List[Int], v: Int) -> Unit = {
   list.push(xs, v)
 }
 
-fn push_b(mut b: Bytes, v: Int) -> Unit = {
+fn push_b(mut b: Buf, v: Int) -> Unit = {
   bytes.push(b, v % 256)
 }
 
@@ -22,7 +22,7 @@ effect fn main() -> Unit = {
   for i in 0..<1000 {
     push_xs(xs, i)
   }
-  var b = bytes.zeros(0)
+  var b = bytes.buf(0)
   for i in 0..<1000 {
     push_b(b, i)
   }

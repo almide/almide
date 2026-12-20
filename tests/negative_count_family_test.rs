@@ -27,9 +27,9 @@ fn show_shape(p: (Int, Int)) -> String = int.to_string(p.0) + "x" + int.to_strin
 fn show_m(m: Matrix) -> String = show_shape(matrix.shape(m)) + " " + show_f(list.flat_map(matrix.to_lists(m), (r) => r))
 fn cap_list(n: Int) -> List[Int] = list.with_capacity(n) + [1]
 fn copy_from_probe(n: Int) -> Bytes = {
-  var b = bytes.zeros(3)
+  var b = bytes.buf(3)
   bytes.copy_from(b, bytes.from_list([7, 8, 9]), 0, 0, n)
-  b
+  bytes.freeze(b)
 }
 "#;
 

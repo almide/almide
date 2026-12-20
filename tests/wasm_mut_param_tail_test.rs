@@ -14,25 +14,25 @@ fn almide_bin() -> String {
 }
 
 const SRC: &str = r#"
-fn setf(mut b: Bytes, i: Int, v: Float) -> Unit = bytes.put_f32_le(b, i * 4, v)
+fn setf(mut b: Buf, i: Int, v: Float) -> Unit = bytes.put_float(b, i * 4, v, F32Le)
 
-fn setf_fwd(mut b: Bytes, i: Int, v: Float) -> Unit = setf(b, i, v)
+fn setf_fwd(mut b: Buf, i: Int, v: Float) -> Unit = setf(b, i, v)
 
-fn stamp(mut b: Bytes, o: Int, x: Int) -> Unit = {
-  bytes.put_u8(b, o, x)
-  bytes.put_u8(b, o + 1, x + 1)
+fn stamp(mut b: Buf, o: Int, x: Int) -> Unit = {
+  bytes.put_int(b, o, x, U8)
+  bytes.put_int(b, o + 1, x + 1, U8)
 }
 
-fn getf(b: Bytes, i: Int) -> Float = bytes.get_f32_le(b, i * 4) ?? 0.0
+fn getf(b: Span, i: Int) -> Float = bytes.try_get_float(b, i * 4, F32Le) ?? 0.0
 
 effect fn main() -> Unit = {
-  var b = bytes.zeros(16)
+  var b = bytes.buf(16)
   setf(b, 0, 1.0)
-  let old = b
+  let old = bytes.copy(b)
   setf(b, 0, 2.0)
   setf_fwd(b, 1, 3.0)
   stamp(b, 8, 5)
-  let kept = b
+  let kept = bytes.copy(b)
   for i in 0..<4 { setf(b, 3, float.from(i)) }
   println("${getf(old, 0)} ${getf(old, 1)} ${getf(b, 0)} ${getf(b, 1)} ${bytes.get(b, 9) ?? 0} ${getf(kept, 3)} ${getf(b, 3)} ${bytes.len(b)}")
 }
@@ -41,13 +41,13 @@ effect fn main() -> Unit = {
 const WANT: &str = "1 0 2 3 6 0 3 16\n";
 
 const SCALE: &str = r#"
-fn setf(mut b: Bytes, i: Int, v: Float) -> Unit = bytes.put_f32_le(b, i * 4, v)
+fn setf(mut b: Buf, i: Int, v: Float) -> Unit = bytes.put_float(b, i * 4, v, F32Le)
 
 effect fn main() -> Unit = {
   let n = 200000
-  var buf = bytes.zeros(20 * 1024 * 1024)
+  var buf = bytes.buf(20 * 1024 * 1024)
   for i in 0..<n { setf(buf, i, float.from(i % 7)) }
-  println("${bytes.get_f32_le(buf, (n - 1) * 4) ?? 0.0} ${bytes.get_f32_le(buf, 6 * 4) ?? 0.0}")
+  println("${bytes.try_get_float(buf, (n - 1) * 4, F32Le) ?? 0.0} ${bytes.try_get_float(buf, 6 * 4, F32Le) ?? 0.0}")
 }
 "#;
 

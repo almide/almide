@@ -690,6 +690,23 @@ fn a_flag_judged_store_against_a_hoisted_count_is_accepted() -> Result<(), Strin
 }
 
 #[test]
+fn a_store_judged_only_when_the_block_is_shared_is_accepted() -> Result<(), String> {
+    let body = "local.get 0 i32.load offset=4 i64.extend_i32_u i64.const 8 i64.div_u local.set 4
+      (block (loop
+        local.get 1 local.get 4 i64.ge_u (if (then i32.const 0 drop unreachable))
+        local.get 0 i32.const 64 i32.ge_u local.get 0 i32.load offset=0 i32.const 1 i32.gt_u i32.and
+        (if (then local.get 0 call $alloc local.set 0))
+        local.get 0 local.set 3
+        local.get 3 local.get 1 i32.wrap_i64 i32.const 8 i32.mul i32.add i64.const 5 i64.store offset=12
+        local.get 1 i64.const 1 i64.add local.set 1
+        br 0))";
+    let r = bounds_judged(body, "c0 w0", "1:12 1:38", &[26])?;
+    assert_eq!(r.bounds_operands, 1);
+    assert!(bounds(body, "c0 w0", "1:12 1:38").unwrap_err().contains("handed"));
+    Ok(())
+}
+
+#[test]
 fn an_index_the_model_does_not_open_compares_by_its_instruction() -> Result<(), String> {
     let body = "local.get 1 i64.const 3 i64.rem_s local.tee 2
       local.get 0 i32.load offset=4 i32.const 8 i32.div_u i64.extend_i32_u

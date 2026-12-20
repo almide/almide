@@ -1,0 +1,2 @@
+expects_code = "E137"
+expects_error = "is the result of a fn that returns Bytes"

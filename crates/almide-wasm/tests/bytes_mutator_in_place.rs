@@ -17,7 +17,7 @@ const SHAPES: &[(&str, &str, &str)] = &[
         "copy_within on a var",
         "bytes.copy_within(b, 0, 2, 1)",
         r#"effect fn main() -> Unit = {
-  var b = bytes.repeat(bytes.from_list([7, 9]), 2048)
+  var b = bytes.thaw(bytes.repeat(bytes.from_list([7, 9]), 2048))
   for i in 0..<100 {
     {M}
   }
@@ -29,7 +29,7 @@ const SHAPES: &[(&str, &str, &str)] = &[
         "an empty copy_within range",
         "bytes.copy_within(b, 3, 3, 0)",
         r#"effect fn main() -> Unit = {
-  var b = bytes.repeat(bytes.from_list([7, 9]), 2048)
+  var b = bytes.thaw(bytes.repeat(bytes.from_list([7, 9]), 2048))
   for i in 0..<100 {
     {M}
   }
@@ -40,31 +40,36 @@ const SHAPES: &[(&str, &str, &str)] = &[
     (
         "copy_within on a mut param through a self tail call",
         "bytes.copy_within(b, 0, 2, 1)",
-        r#"fn go(mut b: Bytes, n: Int) -> Bytes =
+        r#"fn go(own a: Buf, n: Int) -> Buf = {
+  var b = a
   if n == 0 then b
   else {
     {M}
     go(b, n - 1)
   }
+}
 
 effect fn main() -> Unit = {
-  var b = bytes.repeat(bytes.from_list([7, 9]), 2048)
+  let b = bytes.thaw(bytes.repeat(bytes.from_list([7, 9]), 2048))
   let r = go(b, 100)
   println("${bytes.len(r)}")
 }
 "#,
     ),
     (
-        "copy_within on a fold accumulator",
+        "copy_within on an accumulator handed over and back",
         "bytes.copy_within(b, 0, 2, 1)",
-        r#"fn step(acc: Bytes, x: Int) -> Bytes = {
+        r#"fn step(own acc: Buf, x: Int) -> Buf = {
   var b = acc
   {M}
   b
 }
 
 effect fn main() -> Unit = {
-  let r = list.fold(list.range(0, 100), bytes.repeat(bytes.from_list([5]), 4096), (acc, x) => step(acc, x))
+  var r = bytes.thaw(bytes.repeat(bytes.from_list([5]), 4096))
+  for x in list.range(0, 100) {
+    r = step(r, x)
+  }
   println("${bytes.len(r)}")
 }
 "#,
@@ -73,7 +78,7 @@ effect fn main() -> Unit = {
         "fill on a var",
         "bytes.fill(b, 3)",
         r#"effect fn main() -> Unit = {
-  var b = bytes.repeat(bytes.from_list([7]), 4096)
+  var b = bytes.thaw(bytes.repeat(bytes.from_list([7]), 4096))
   for i in 0..<100 {
     {M}
   }
@@ -85,7 +90,7 @@ effect fn main() -> Unit = {
         "clear then push on a var",
         "bytes.clear(b)\n    bytes.push(b, 1)",
         r#"effect fn main() -> Unit = {
-  var b = bytes.repeat(bytes.from_list([7]), 16)
+  var b = bytes.thaw(bytes.repeat(bytes.from_list([7]), 16))
   for i in 0..<100 {
     {M}
   }
@@ -100,7 +105,7 @@ fn a_unique_receiver_is_mutated_in_place() {
     let mut failures = Vec::new();
     for (name, mutator, src) in SHAPES {
         let (_, a, b) = counted(&src.replace("{M}", mutator));
-        let (_, ca, cb) = counted(&src.replace("{M}", "bytes.put_u8(b, 0, 1)"));
+        let (_, ca, cb) = counted(&src.replace("{M}", "bytes.put_int(b, 0, 1, U8)"));
         if (a, b) != (ca, cb) {
             failures.push(format!(
                 "{name}: {a} allocs / {b} bytes, against {ca} allocs / {cb} bytes for set_u8 in its place \
@@ -111,26 +116,26 @@ fn a_unique_receiver_is_mutated_in_place() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-const ALIASING: &str = r#"fn touch(mut b: Bytes) -> Unit = {
+const ALIASING: &str = r#"fn touch(mut b: Buf) -> Unit = {
   bytes.copy_within(b, 1, 3, 0)
 }
 
 effect fn main() -> Unit = {
-  var c = bytes.from_list([1, 2, 3, 4, 5, 6])
-  let alias = c
+  var c = bytes.thaw(bytes.from_list([1, 2, 3, 4, 5, 6]))
+  let alias = bytes.copy(c)
   bytes.copy_within(c, 0, 3, 2)
   bytes.copy_within(c, 0, 1, 5)
   println("${bytes.to_list(alias)} ${bytes.to_list(c)}")
-  var d = c
+  var d = bytes.thaw(bytes.to_bytes(c))
   bytes.fill(d, 9)
   println("${bytes.to_list(c)} ${bytes.to_list(d)}")
-  var e = d
+  var e = bytes.thaw(bytes.to_bytes(d))
   bytes.clear(e)
   println("${bytes.to_list(d)} ${bytes.len(e)}")
-  var g = c
+  var g = bytes.copy(c)
   touch(g)
   println("${bytes.to_list(c)} ${bytes.to_list(g)}")
-  var h = bytes.from_list([1, 2, 3, 4, 5, 6])
+  var h = bytes.thaw(bytes.from_list([1, 2, 3, 4, 5, 6]))
   bytes.copy_within(h, 0, 2, -1)
   bytes.copy_within(h, 4, 2, 0)
   bytes.copy_within(h, -3, 2, 0)

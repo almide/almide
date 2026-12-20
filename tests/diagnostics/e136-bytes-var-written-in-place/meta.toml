@@ -1,0 +1,2 @@
+expects_code = "E136"
+expects_error = "is Bytes, which cannot be written in place"
