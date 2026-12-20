@@ -121,7 +121,11 @@
 # History: 2026-12-20 (owner ruling, #5566): ceiling 84 -> 85 for bytes.swap, which moves a
 #   buffer out of a `mut` parameter without a copy. It is to be inspected against the five
 #   criteria, and the ceiling falls when it is stamped.
-# uninspected_ceiling = "85"
+# History: 2026-12-21 (owner ruling, #5509 stage 4): ceiling 85 -> 98 for the 13 public functions of
+#   the new mem module. Their wasm lowering reads and writes memory 1, outside the certificate, so the
+#   inspection harness has to build with --allow-incomplete-verification before it can stamp them; the
+#   ceiling falls as each is stamped.
+# uninspected_ceiling = "98"
 
 [[fn]]
 name = "args.option"
@@ -4126,6 +4130,97 @@ parity = "PASS: seed 1115001, 200 programs; 200 program(s) call it, 156 of them 
 complexity = "PASS: no size parameter — constant-size arguments only (the plain call is the parity campaign's)"
 alloc = "PASS: call live=0"
 diamond = "PASS: direct = via left = via right on both legs (1 line(s) each)"
+[[fn]]
+name = "mem.copy_from"
+sig = "(m: Mem, at: Int, src: Span) -> Unit"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.copy_into"
+sig = "(m: Mem, at: Int, dst: Buf, dst_at: Int, n: Int) -> Unit"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.copy_to"
+sig = "(m: Mem, at: Int, n: Int) -> Buf"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.copy_within"
+sig = "(m: Mem, from: Int, to: Int, n: Int) -> Unit"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.discard"
+sig = "(m: Mem, at: Int, n: Int) -> Unit"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.get_int"
+sig = "(m: Mem, at: Int, form: IntForm) -> Int"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.grow"
+sig = "(m: Mem, pages: Int) -> Bool"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.len"
+sig = "(m: Mem) -> Int"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.max_pages"
+sig = "() -> Int"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.page_size"
+sig = "() -> Int"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.put_int"
+sig = "(m: Mem, at: Int, v: Int, form: IntForm) -> Unit"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.reserve"
+sig = "(pages: Int) -> Mem"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
+[[fn]]
+name = "mem.try_get_int"
+sig = "(m: Mem, at: Int, form: IntForm) -> Option[Int]"
+class = "pure"
+status = "uninspected"
+blocked = "new with the mem module (#5509 stage 4); its wasm lowering reads and writes memory 1, outside the certificate, which the inspection harness does not build without --allow-incomplete-verification yet"
+
 [[fn]]
 name = "net.tcp_accept"
 sig = "effect (listener: TcpListener) -> TcpStream ! String"
