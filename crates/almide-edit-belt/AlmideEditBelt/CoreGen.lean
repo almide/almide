@@ -412,8 +412,8 @@ partial def genExpr (E : Env) (n : Nat) (Γ : Ctx) (t : Ty) : G Expr := do
     | .unit => return .unit
     | .int =>
       if (← below 5) = 0 then return .len (← sub Γ (.list (← genAnyTy E 1)))
-      if (← below 5) = 0 then
-        if ← slip "key-without-equality" 2 then
+      if (← below 3) = 0 then
+        if ← slip "key-without-equality" 1 then
           let bad ← pick [.fn .int .int, .dict .int .int, .pair .int (.dict .int .int), dataOf ds E.scope 0 (.dict .int .int) .int]
           let bad := if bad.keyOk ds E.scope then .dict .int .int else bad
           return .un .size (.un .build (.cons (.pair (← genLeaf W Γ bad) (.int 1)) (.nil (.pair bad .int))))
