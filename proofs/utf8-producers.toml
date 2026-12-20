@@ -119,6 +119,11 @@ string = false
 why = "a byte block written in place (#5509); it is not read as UTF-8 until bytes.freeze hands it back as Bytes and a validating producer turns that into a String"
 
 [[leaf]]
+name = "Mem"
+string = false
+why = "the program's large memory (#5509 stage 4), read and written as integers in place; its bytes reach a String only through a Buf (mem.copy_to / mem.copy_into) and a validating producer"
+
+[[leaf]]
 name = "Span"
 string = false
 why = "a checked view of part of a byte block (#5509); reads through it give numbers, and it is not read as UTF-8 until a validating producer turns its bytes into a String"

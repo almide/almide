@@ -194,6 +194,7 @@ NAMED_CANDIDATES = {
     # Bytes 2.0 (#5509): a Buf is made by bytes.buf; a Span parameter lends a
     # Bytes; the form of a width read or write is written at the call.
     "Buf": ["bytes.buf(8)"],
+    "Mem": ["mem.reserve(1)"],
     "Span": ["bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8])"],
     "Reader": ["bytes.reader(bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8]))"],
     "IntForm": ["U16Le", "U8"],
@@ -461,6 +462,8 @@ def classify_at(f, args, tv):
                 continue
             any_native = True
             rc, out = run([ALMIDE, "build", tf.name, "--target", "wasm", "-o", tf.name + ".wasm"])
+            if rc != 0 and only_second_memory_incomplete(out):
+                rc, out = run([ALMIDE, "build", tf.name, "--target", "wasm", "-o", tf.name + ".wasm", "--allow-incomplete-verification"])
             if rc == 0:
                 return ("PARITY", ""), True
             if first_gap is None:
@@ -474,6 +477,16 @@ def classify_at(f, args, tv):
     if any_native:
         return ("GAP", first_gap or "wasm build failed"), True
     return ("UNPROBEABLE", "no candidate shape builds natively"), any_checked
+
+
+def only_second_memory_incomplete(out: str) -> bool:
+    """A refusal whose sole cause is an INCOMPLETE certificate in which every
+    uncertified function declines for the program's second memory (a `Mem`,
+    #5509 stage 4): the flag build serves it."""
+    if "certificate INCOMPLETE" not in out:
+        return False
+    reasons = [l.split(": ", 1)[1].strip() for l in out.splitlines() if l.strip().startswith("UNCERTIFIED") and ": " in l]
+    return bool(reasons) and all(r == "mem:second-memory" for r in reasons)
 
 
 def ci_slice(fns):

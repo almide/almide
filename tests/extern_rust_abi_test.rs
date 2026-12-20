@@ -130,6 +130,7 @@ fn covering_rows(ty: &Ty) -> Result<&'static [&'static str], &'static str> {
         Ty::Bytes => Ok(&["bytes", "two", "ret_bytes"]),
         Ty::Buf => Ok(&["mut_bytes"]),
         Ty::Span => Err("a Span is lent within Almide only; an extern fn takes Bytes or a Buf"),
+        Ty::Mem => Err("a Mem is read and written through the mem module only; an extern fn takes Bytes or a Buf"),
         Ty::Matrix => Ok(&["matrix", "ret_matrix"]),
         Ty::Applied(id, _) => match id {
             TypeConstructorId::List => Ok(&["list", "list_str", "mut_list"]),
