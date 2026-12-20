@@ -120,8 +120,6 @@ impl Survey {
     }
 }
 
-/// The variable `bytes.thaw(v)` or `bytes.freeze(v)` reads: the block is
-/// taken when `v` dies there.
 fn thawed(e: &IrExpr) -> Option<VarId> {
     let IrExprKind::Call { target: almide_ir::CallTarget::Module { module, func, .. }, args, .. } = &e.kind else {
         return None;

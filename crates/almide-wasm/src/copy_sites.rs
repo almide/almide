@@ -182,8 +182,6 @@ pub(crate) fn open_call() {
     }
 }
 
-/// Leave the code at `from..to` out of the enclosing call's reading: a copy
-/// there is listed by the arm that emitted it, with its own reason.
 pub(crate) fn unlisted(from: usize, to: usize) {
     if on() {
         CALLS.with(|c| {

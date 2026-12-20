@@ -1,15 +1,8 @@
-//! `bytes.thaw(x)` takes x's block when x dies at the call and nothing else
-//! holds it, and copies it otherwise; `bytes.freeze(b)` never copies (#5566,
-//! the cost table of #5509). A buffer kept in a map is moved out, written in
-//! place and moved back with no copy, on native and on wasm alike.
-
 use std::process::Command;
 
 const BLOCK: u64 = 1 << 20;
 const ROUNDS: u64 = 64;
 
-/// A 1 MiB block kept in a map, moved out, written and moved back 64 times.
-/// `share` keeps a second reference to the block across the thaw.
 fn program(share: bool) -> String {
     let take = if share {
         "    let seen = taken(1)\n    var m = bytes.thaw(seen)\n    if bytes.len(seen) == 0 then println(\"empty\")\n"
@@ -70,7 +63,6 @@ fn run(src: &str, wasm: bool) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), stderr)
 }
 
-/// Bytes allocated on wasm; the peak live heap on native.
 fn measured(stderr: &str, wasm: bool) -> u64 {
     let (tag, key) = if wasm { ("__ALMD_WASM_ALLOC", "bytes=") } else { ("__ALMD_ALLOC", "peak=") };
     let line = stderr.lines().find(|l| l.starts_with(tag)).unwrap_or_else(|| panic!("no {tag}: {stderr}"));
@@ -123,8 +115,6 @@ fn explain_copies_lists_a_taking_thaw_as_shared_only() {
     assert!(stderr.contains("only if it is shared"), "{stderr}");
 }
 
-/// `bytes.swap` moves a buffer out of a `mut` parameter, which cannot be
-/// handed over, and copies nothing.
 const SWAP: &str = "var SPARE: List[Bytes] = []
 
 fn widened(mut m: Buf, need: Int) -> Unit =

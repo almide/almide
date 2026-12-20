@@ -163,9 +163,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(BYTES)))
     }
 
-    /// `bytes.thaw(x)`: x's own block when x dies here and nothing else holds it
-    /// (`$cow` finds one reference and copies nothing), else a copy. A block in the
-    /// data segment is always copied, so the buffer is never static.
     fn lower_bytes_thaw(&mut self, x: &IrExpr) -> ArmResult {
         if self.owned_reuse_source(x, &[], Some(BYTES))?.is_none() {
             self.lower_arg(x, Some(BYTES), ArgMode::Borrow)?;
@@ -187,8 +184,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(BYTES)))
     }
 
-    /// `bytes.freeze(b)`: b's block, moved out of b when b dies here, else
-    /// shared with it. Never a copy.
     fn lower_bytes_freeze(&mut self, b: &IrExpr) -> ArmResult {
         if self.owned_reuse_source(b, &[], Some(BYTES))?.is_none() {
             self.lower_arg(b, Some(BYTES), ArgMode::Retain)?;
