@@ -53,7 +53,11 @@ fn render_iter_chain(ctx: &RenderContext, source: &IrExpr, consume: bool, steps:
             );
         }
     }
-    render_iter_collector(ctx, &chain, collector)
+    let collected = render_iter_collector(ctx, &chain, collector);
+    if by_ref && matches!(collector, IterCollector::Find { .. }) {
+        return format!("{collected}.cloned()");
+    }
+    collected
 }
 
 fn steps_keep_length(steps: &[IterStep]) -> bool {

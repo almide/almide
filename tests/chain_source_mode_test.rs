@@ -24,6 +24,8 @@ fn kept(ws: List[String]) -> Int = ws |> list.filter((w) => string.len(w) > 1) |
 
 fn has(ws: List[String], t: String) -> Bool = ws |> list.any((w) => w == t)
 
+fn first_long(ws: List[String]) -> String = list.find(ws, (w) => string.len(w) > 1) ?? "-"
+
 fn loop_len(ws: List[String]) -> Int = {
   var n = 0
   for w in ws { n = n + string.len(w) }
@@ -43,6 +45,7 @@ fn main() -> Unit = {
   println(int.to_string(list.sum(lens(ws)) + list.sum(via(ws)) + kept(ws) + loop_len(ws)))
   println(list.join(interp(ws), "") + list.join(long(ws), "") + joined(ws))
   println(if has(ws, "c") and not has(ws, "d") then "true" else "false")
+  println(first_long(ws) + first_long(["x"]))
 }
 "#;
 
@@ -88,6 +91,9 @@ fn a_chain_source_is_borrowed_unless_a_step_needs_the_element_owned() {
     assert!(!s.contains("clone"), "{s}");
     let s = fn_sig_and_body(&rust, "has");
     assert!(s.starts_with("pub fn has(ws: &[AlmideString], t: &str)") && s.contains("(ws).iter().any(") && s.contains("w.as_str()"), "{s}");
+    let s = fn_sig_and_body(&rust, "first_long");
+    assert!(s.starts_with("pub fn first_long(ws: &[AlmideString])") && s.contains("(ws).iter().find(") && s.contains("}).cloned()"), "{s}");
+    assert_eq!(s.matches("clone").count(), 1, "find clones only the element it returns:\n{s}");
 
     for (name, sig) in [
         ("shouted", "pub fn shouted(ws: AlmideList<AlmideString>)"),
@@ -106,6 +112,6 @@ fn a_chain_source_is_borrowed_unless_a_step_needs_the_element_owned() {
     for target in ["rust", "wasm"] {
         let run = Command::new(almide_bin()).args(["run", file.to_str().unwrap(), "--target", target]).output().unwrap();
         assert!(run.status.success(), "{target}: {}", String::from_utf8_lossy(&run.stderr));
-        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "12\nab!,c!ab,c\n10\n<ab><c>ababc\ntrue", "{target}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "12\nab!,c!ab,c\n10\n<ab><c>ababc\ntrue\nab-", "{target}");
     }
 }
