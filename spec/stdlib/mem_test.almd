@@ -1,0 +1,25 @@
+import mem
+
+test "a Mem reads back what it wrote" {
+  assert_eq(mem.page_size(), 65536)
+  assert_eq(mem.max_pages(), 65536)
+  var m = mem.reserve(1)
+  assert_eq(mem.len(m), 65536)
+  mem.put_int(m, 16, -5, I32Le)
+  assert_eq(mem.get_int(m, 16, I32Le), -5)
+  assert_eq(mem.get_int(m, 16, U32Le), 4294967291)
+  assert_eq(mem.try_get_int(m, 65535, U16Le), none)
+  assert_eq(mem.try_get_int(m, 65535, U8), some(0))
+  mem.copy_within(m, 16, 32, 4)
+  assert_eq(mem.get_int(m, 32, I32Le), -5)
+  mem.discard(m, 32, 4)
+  assert_eq(mem.get_int(m, 32, I32Le), 0)
+  mem.copy_from(m, 100, bytes.from_list([1, 2, 3]))
+  assert_eq(bytes.to_list(mem.copy_to(m, 100, 3)), [1, 2, 3])
+  var b = bytes.buf(4)
+  mem.copy_into(m, 101, b, 1, 2)
+  assert_eq(bytes.to_list(b), [0, 2, 3, 0])
+  assert_eq(mem.grow(m, 1), true)
+  assert_eq(mem.len(m), 131072)
+  assert_eq(mem.grow(m, 70000), false)
+}
