@@ -121,7 +121,7 @@ Gates: tests/raw_ptr_surface_test.rs (signature-derived: no user-reachable stdli
 ## Amendment (2026-10-29): Regions at the host boundary
 
 The epoch-15 migration left about 30 downstream repos red, because a Region could not
-be exchanged with a host. The JS drivers of about 20 fizz repos and the nendo-ceangal-web
+be exchanged with a host. The JS drivers of about 20 fizz repos and the nendo and Almide UI web
 pool asked an export for a buffer address, wrote into it, and called the next export;
 ptcg-abc and bindgen's scaffolding pass a C buffer into an `@export(c)` fn. The owner
 answered each gap on 2026-10-29. The binding requirement is answer 5: the inbound host
@@ -303,7 +303,7 @@ never writable, even when the parent is. It mints no new provenance and does no 
 arithmetic: a Region carries the offset of its view in its block (`off`, 0 for
 every mint), `read` / `write` add it after their own bounds check, and an
 `@extern` is handed `base + off`. It removes the
-per-frame outbound sub-range copies in nendo and ceangal, because a slice handed to an
+per-frame outbound sub-range copies in nendo and Almide UI, because a slice handed to an
 `@extern` is a sub-range with no copy. C-062 is amended to state it.
 
 ### A4. Zero-copy inbound host data

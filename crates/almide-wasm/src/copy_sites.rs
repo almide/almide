@@ -12,6 +12,7 @@ pub(crate) enum Reason {
     MutArgReachable,
     FieldPathShared,
     BlockCopy,
+    ThawShared,
     Concat,
     Slice,
 }
@@ -21,6 +22,7 @@ impl Reason {
         matches!(
             self,
             Reason::WriteShared | Reason::WriteSharedOncePerLoop | Reason::WriteSharedHoisted | Reason::MutArgShared | Reason::FieldPathShared
+                | Reason::ThawShared
         )
     }
 
@@ -33,6 +35,7 @@ impl Reason {
             Reason::MutArgReachable => "a `mut` argument is always copied before the call: the callee can also reach it through a global",
             Reason::FieldPathShared => "a write through a field copies each shared record or buffer on the path",
             Reason::BlockCopy => "copies a whole block into a new one",
+            Reason::ThawShared => "takes the block when nothing else holds it, copies it when it is shared",
             Reason::Concat => "builds a new block from both sides",
             Reason::Slice => "copies the range into a new block",
         }
@@ -176,6 +179,16 @@ fn push(space: u32, reason: Reason) {
 pub(crate) fn open_call() {
     if on() {
         CALLS.with(|c| c.borrow_mut().push(Vec::new()));
+    }
+}
+
+pub(crate) fn unlisted(from: usize, to: usize) {
+    if on() {
+        CALLS.with(|c| {
+            if let Some(outer) = c.borrow_mut().last_mut() {
+                outer.push((from, to));
+            }
+        });
     }
 }
 

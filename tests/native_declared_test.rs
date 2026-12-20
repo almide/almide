@@ -147,3 +147,46 @@ fn a_computed_place_outside_the_list_is_refused_at_run_time_on_native() {
     assert!(!text.lines().any(|l| l == "6"), "the place outside the list was read:\n{text}");
     assert!(text.contains("[permissions] fs.read"), "{text}");
 }
+
+const GUEST_HOST: &str = "pub fn run_guest(n: i64) -> i64 {\n    n\n}\n";
+
+fn a_wasm_entry_beside_a_reviewed_wasm_extern(extra: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    std::fs::write(
+        d.join("almide.toml"),
+        format!("[package]\nname = \"pages\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\", \"Wasm\"{extra}]\nnative = [\".\"]\n"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(d.join("src")).unwrap();
+    std::fs::create_dir_all(d.join("native")).unwrap();
+    std::fs::write(d.join("native/host.rs"), GUEST_HOST).unwrap();
+    std::fs::write(
+        d.join("src/main.almd"),
+        "@extern(rs, \"crate::host\", \"run_guest\")\n@category(\"Wasm\")\nfn run_guest(n: Int) -> Int\n\n\
+         effect fn main() -> Unit = {\n  println(int.to_string(run_guest(7)))\n}\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("src/page.almd"), "effect fn main() -> Unit = println(\"a page\")\n").unwrap();
+    review(d);
+    dir
+}
+
+#[test]
+fn a_kind_another_entry_reaches_through_a_reviewed_extern_is_not_unused() {
+    let dir = a_wasm_entry_beside_a_reviewed_wasm_extern("");
+    let (ok, text) = almide(dir.path(), &["entry-reach", "src/main.almd"]);
+    assert!(ok && text.lines().any(|l| l == "program kind . Wasm"), "the other entry's reach names its declared kind:\n{text}");
+    let (ok, text) = almide(dir.path(), &["build", "src/page.almd", "--target", "wasm", "-o", "page.wasm"]);
+    assert!(ok, "the entry that does not reach Wasm builds:\n{text}");
+    let (ok, text) = almide(dir.path(), &["build", "src/main.almd", "-o", "main"]);
+    assert!(ok, "the entry that reaches Wasm builds:\n{text}");
+}
+
+#[test]
+fn a_kind_no_entry_reaches_is_still_unused() {
+    let dir = a_wasm_entry_beside_a_reviewed_wasm_extern(", \"Time\"");
+    let (ok, text) = almide(dir.path(), &["build", "src/page.almd", "--target", "wasm", "-o", "page.wasm"]);
+    assert!(!ok && text.contains("Time is in [permissions].allow and nothing the program reaches uses it"), "{text}");
+    assert!(!text.contains("Wasm is in [permissions].allow"), "{text}");
+}

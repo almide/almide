@@ -52,7 +52,7 @@ fn params(sig: &str) -> Option<(String, Vec<String>)> {
     }
     let names = out
         .iter()
-        .map(|p| p.split(':').next().unwrap_or("").trim().to_string())
+        .map(|p| p.split(':').next().unwrap_or("").split_whitespace().last().unwrap_or("").to_string())
         .collect();
     Some((name, names))
 }

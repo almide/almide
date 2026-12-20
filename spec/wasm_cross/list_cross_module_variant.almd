@@ -3,7 +3,7 @@
 // byte-identically on both targets (#875/#881). A FLAT variant element
 // (all-scalar payloads — `Circle(Float)`) frees with a per-element rc_dec
 // (the CtorFlat class); the same literal in a heap-result `if` ARM (`if n
-// <= 0 then [] else [leaf(n)]` — ceangal's kids_of) routes through the
+// <= 0 then [] else [leaf(n)]` — Almide UI's kids_of) routes through the
 // bind-position record-list builder, with the EMPTY arm materialized as the
 // zero-length block of the same layout.
 type Figure = | Circle(Float) | Rect(Float, Float)

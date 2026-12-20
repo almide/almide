@@ -771,13 +771,14 @@ impl Checker {
 
     fn check_structural_protocol_bound(&mut self, name: &str, sig: &crate::types::FnSig, tv_name: Sym, proto_names: &[Sym], concrete_ty: &Ty, bindings: &HashMap<Sym, Ty>) {
         let concrete = resolve_ty(concrete_ty, &self.uf);
-        if !matches!(concrete, Ty::Applied(..) | Ty::Tuple(_) | Ty::Fn { .. }) {
+        if !matches!(concrete, Ty::Applied(..) | Ty::Tuple(_) | Ty::Fn { .. })
+            || matches!(concrete, Ty::Applied(almide_lang::types::TypeConstructorId::UserDefined(_), _)) {
             return;
         }
         for proto in proto_names {
-            let non_derivable_builtin = crate::canonicalize::protocols::builtin_protocol(proto.as_str())
-                .is_some_and(|p| !p.derivable);
-            if !non_derivable_builtin || !self.env.protocols.contains_key(proto) {
+            let derivable_builtin = crate::canonicalize::protocols::builtin_protocol(proto.as_str())
+                .is_some_and(|p| p.derivable);
+            if derivable_builtin || !self.env.protocols.contains_key(proto) {
                 continue;
             }
             let applied = self.display_applied_bound(sig, tv_name, *proto, bindings);
@@ -1064,6 +1065,8 @@ impl Checker {
                 ) {
                     let full = format!("{}.{}", module, suggestion);
                     (format!("Did you mean `{}`?", full), Some(full), None)
+                } else if let Some(hint) = crate::stdlib::same_name_elsewhere_hint(module, func) {
+                    (hint, None, None)
                 } else {
                     (format!("No function '{}' in module '{}'. See docs/CHEATSHEET.md for available functions", func, module), None, None)
                 }

@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn a_crate_name_is_an_identifier_whatever_the_package_is_called() {
-        assert_eq!(sanitize_crate_name("ceangal"), "ceangal");
+        assert_eq!(sanitize_crate_name("almide_ui"), "almide_ui");
         assert_eq!(sanitize_crate_name("my-lib"), "my_lib");
         assert_eq!(sanitize_crate_name("out/libx.dylib"), "out_libx_dylib");
         assert_eq!(sanitize_crate_name("3d"), "almide_3d");

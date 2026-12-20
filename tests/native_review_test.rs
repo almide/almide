@@ -232,3 +232,32 @@ fn a_path_attribute_under_native_is_refused() {
     let (ok, text) = check(dir.path());
     assert!(!ok && text.contains("error[E128]") && text.contains("`#[path]`"), "{text}");
 }
+
+#[test]
+fn an_include_renamed_by_use_is_refused() {
+    let dir = reviewed();
+    std::fs::write(dir.path().join("src/outside.rs"), "pub fn f(p: *const u8) -> u8 { unsafe { *p } }\n").unwrap();
+    edit(dir.path(), "native/host.rs", |t| format!("{t}use std::include as s;\ns!(\"../src/outside.rs\");\n"));
+    let (ok, text) = check(dir.path());
+    assert!(!ok && text.contains("error[E128]") && text.contains("`include` is named here other than as a direct call"), "{text}");
+}
+
+#[test]
+fn an_unsafe_in_a_source_included_under_another_extension_is_a_site() {
+    let dir = reviewed();
+    std::fs::write(dir.path().join("native/forged.inc"), "pub fn forged(p: *const u8) -> u8 { unsafe { *p } }\n").unwrap();
+    edit(dir.path(), "native/host.rs", |t| format!("{t}include!(\"forged.inc\");\n"));
+    let (ok, text) = check(dir.path());
+    assert!(!ok && text.contains("the unsafe at native/forged.inc:1 has no [[unsafe]] row"), "{text}");
+}
+
+#[test]
+fn a_source_included_under_another_extension_is_hashed_as_source() {
+    let dir = reviewed_with(|root| {
+        std::fs::write(root.join("native/part.inc"), "pub fn part() -> i64 { 1 }\n").unwrap();
+        edit(root, "native/host.rs", |t| format!("{t}include!(\"part.inc\");\n"));
+    });
+    edit(dir.path(), "native/part.inc", crlf);
+    let (ok, text) = check(dir.path());
+    assert!(ok, "{text}");
+}

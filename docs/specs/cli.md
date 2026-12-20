@@ -1,6 +1,6 @@
 # CLI Specification
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-20
 
 ## Overview
 
@@ -1127,7 +1127,7 @@ almide add bindgen                      # github.com/almide/almide-bindgen(パ�
 almide add almide/almide-bindgen        # 同上(パッケージ名 bindgen)
 almide add user/repo@v0.1.0 --trust github.com/user   # github.com/almide 以外の所有者は --trust が要る
 almide add --git https://example.com/team/repo.git --tag v1.0 --trust example.com/team mylib
-almide add almide-graphics/ceangal2@v0.1.0 --subdir ceangal --trust almide-graphics  # サブディレクトリのパッケージ
+almide add almide/almide-ui@v0.1.0 --subdir almide_ui  # サブディレクトリのパッケージ
 almide add user/repo --dry-run          # 解決・信頼判定・存在確認だけを表示し、何も書かない
 ```
 
@@ -1286,7 +1286,7 @@ almide deps
 #   version: 0.1.0
 #   capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, KV, Net.fetch, Net.listen, Proc, Rand, Time
 #   native code: native/natval.rs; @extern fn `number` (src/mod.almd:2) (granted by [permissions].native)
-# ceangal = https://github.com/almide-graphics/ceangal2 (v0.1.0) subdir ceangal
+# almide_ui = https://github.com/almide/almide-ui (v0.1.0) subdir almide_ui
 #   ...
 ```
 
@@ -1302,8 +1302,8 @@ looked up; an unknown NAME is `Dependency 'NAME' not found in almide.toml`.
 ```bash
 almide deps --path bindgen
 # ~/.almide/cache/trees/<sum>/src
-almide deps --path ceangal     # subdir 依存: 共有 tree 内のパッケージディレクトリ
-# ~/.almide/cache/trees/<sum>/ceangal/src
+almide deps --path almide_ui     # subdir 依存: 共有 tree 内のパッケージディレクトリ
+# ~/.almide/cache/trees/<sum>/almide_ui/src
 almide deps --path bindgen --json
 # {"schema_version":1,"ok":true,"diagnostics":[],"result":{"name":"bindgen","path":"/abs/dir"}}
 ```

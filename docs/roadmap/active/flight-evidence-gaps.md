@@ -226,7 +226,7 @@ cron・LaunchAgents・org 内スクリプトは全て白。置換後の mtime �
 `~/.local/{bin,almide}` と**本リポの target/release のみ**（別 checkout・worktree・
 キャッシュは存在しない）。よって全ての置換は本リポの `make install` 経由であり、
 犯人は**同一 working copy を共有する並行セッション**（同時期の frontend/codegen 5
-ファイル M 状態、org への新リポ ceangal 追加とも整合）。古い 0.27.13 が現れたのは
+ファイル M 状態、org への新リポ（現在の Almide UI）追加とも整合）。古い 0.27.13 が現れたのは
 並行セッションが別ブランチ/コミットをビルドしていた時間帯。対策は既設の刻印
 （誤バイナリでの証拠採取は構造的に不可能）で完結しており、プロセス名の現行犯記録用に
 watcher（/tmp/almide-binwatch.log）を常駐させた。

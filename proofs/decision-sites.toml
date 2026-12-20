@@ -460,7 +460,7 @@ novel = "tests/decision_batch1a_test.rs::novel_the_nearest_manifest_above_a_fres
 control_test = "tests/decision_batch1a_test.rs::novel_the_nearest_manifest_above_a_fresh_entry_governs_it"
 control_patch = "proofs/decision-controls/perm.manifest-lookup.patch"
 probe = "tests/decision-probes/perm.manifest-lookup"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 
 [[site]]
@@ -2500,7 +2500,7 @@ note = "#4835 fixed in fdd8fa4af4 (bugs-final): private cache base + register_ge
 novel = "tests/decision_deps_novel_test.rs::novel_a_manifest_planted_above_the_temp_dir_governs_no_generated_entry"
 control_test = "tests/decision_deps_novel_test.rs::novel_a_manifest_planted_above_the_temp_dir_governs_no_generated_entry"
 control_patch = "proofs/decision-controls/manifest.temp-entry-walkup.patch"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 
 [[site]]
@@ -2686,7 +2686,7 @@ novel = "tests/decision_batch1a_test.rs::novel_a_fresh_capability_name_is_refuse
 control_test = "tests/decision_batch1a_test.rs::novel_a_fresh_capability_name_is_refused_on_every_route"
 control_patch = "proofs/decision-controls/manifest.allow-vocabulary.patch"
 probe = "tests/decision-probes/perm.allow-vocabulary"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 
 [[site]]
@@ -3077,7 +3077,7 @@ novel = "tests/decision_deps_novel_test.rs::novel_two_origins_declaring_one_fres
 control_patch = "proofs/decision-controls/deps.mvs-identity.patch"
 control_test = "tests/decision_deps_novel_test.rs::novel_two_origins_declaring_one_fresh_name_are_refused"
 probe = "tests/decision-probes/deps.mvs-identity"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 control_extra = "proofs/decision-controls/deps.mvs-identity.local-shadow.patch"
 control_extra_test = "tests/decision_deps_novel_test.rs::novel_a_fresh_name_meaning_a_local_module_and_a_dependency_is_refused"
 stamp = "e2769aa9dc 2026-11-24"
@@ -3134,7 +3134,7 @@ control_patch = "proofs/decision-controls/deps.graph-budget.patch"
 probe = "tests/decision-probes/deps.graph-budget"
 control_extra = "proofs/decision-controls/deps.graph-budget.count.patch"
 control_extra_test = "tests/decision_novel_test.rs::novel_a_fresh_dependency_chain_past_the_depth_budget_is_refused"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 control_extra_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (the count assertion, tests/decision_novel_test.rs:305)"
 
@@ -4473,12 +4473,12 @@ unknown_note = "any epoch above CURRENT_DIALECT reads Ahead (dialect.rs:40), on 
 routes = { check = "runs: the shared front end (canonicalize), not driven by a probe", check_json = "runs: the shared front end (canonicalize), not driven by a probe", check_effects = "runs: the shared front end (canonicalize), not driven by a probe", run = "runs: the shared front end (canonicalize), not driven by a probe", build = "runs: the shared front end (canonicalize), not driven by a probe", test = "runs: the shared front end (canonicalize), not driven by a probe", bench = "runs: the shared front end (canonicalize), not driven by a probe", native = "runs: the shared front end (canonicalize), not driven by a probe", wasm = "runs: the shared front end (canonicalize), not driven by a probe", wasi = "runs: the shared front end (canonicalize), not driven by a probe", component = "runs: the shared front end (canonicalize), not driven by a probe", lsp = "runs (observed 2026-11-24 on decision-sites e2769aa9dc, route matrix ds-2: the editor reports E051 inside and outside the project)", mcp = "runs: the shared front end (canonicalize), not driven by a probe", emit = "runs: the shared front end (canonicalize), not driven by a probe" }
 tests = ["tests/diagnostics/e051-dialect-ahead"]
 issues = []
-note = "dialect_check.rs:27-63. Version compatibility, kept as verification. neuter: line 34 `standing(Some(stamp.epoch))` -> filter(e <= CURRENT_DIALECT)."
+note = "dialect_check.rs:14-48. Version compatibility, kept as verification. neuter: line 20 `standing(Some(stamp.epoch))` -> filter(e <= CURRENT_DIALECT)."
 novel = "tests/decision_novel_test.rs::novel_a_fresh_future_dialect_stamp_is_refused"
 control_test = "tests/decision_novel_test.rs::novel_a_fresh_future_dialect_stamp_is_refused"
 control_patch = "proofs/decision-controls/verify.e051-dialect-ahead.patch"
 probe = "tests/decision-probes/verify.e051-dialect-ahead"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 
 [[site]]

@@ -1013,7 +1013,6 @@ bytes.count_matches
 bytes.drop
 bytes.f16_be_at
 bytes.first
-bytes.freeze
 bytes.fresh
 bytes.get_bool
 bytes.get_f16_be
@@ -1139,7 +1138,6 @@ bytes.strip_prefix
 bytes.strip_suffix
 bytes.take
 bytes.take_end
-bytes.thaw
 bytes.to_bytes
 bytes.try_get_bool
 bytes.try_get_f16_be

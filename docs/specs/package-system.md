@@ -246,8 +246,8 @@ A repository can hold several packages, each in its own directory with its own
 
 ```toml
 [dependencies]
-ceangal = { git = "https://github.com/almide-graphics/ceangal2", tag = "v0.1.0", subdir = "ceangal" }
-snaidhm = { git = "https://github.com/almide-graphics/ceangal2", tag = "v0.1.0", subdir = "snaidhm" }
+almide_ui = { git = "https://github.com/almide/almide-ui", tag = "v0.1.0", subdir = "almide_ui" }
+snaidhm = { git = "https://github.com/almide/almide-ui", tag = "v0.1.0", subdir = "snaidhm" }
 ```
 
 The package is named explicitly rather than found by scanning the repository
@@ -271,10 +271,10 @@ reader of `almide.toml` sees it without fetching.
   repository does hold (up to two levels down):
 
 ```text
-error: almide.toml:6: dependency `ceangal` names subdir `snaidhm`, whose package is `snaidhm`
-  hint: the dependency key is the import name and must be the package's name — rename the key to `snaidhm`, or point `subdir` at the package `ceangal`
-error: almide.toml:6: subdir `pkgs/ceangal` of dependency `ceangal` does not exist in https://… at v0.1.0
-  hint: the packages in this repository are `ceangal`, `snaidhm` — point `subdir` at one
+error: almide.toml:6: dependency `almide_ui` names subdir `snaidhm`, whose package is `snaidhm`
+  hint: the dependency key is the import name and must be the package's name — rename the key to `snaidhm`, or point `subdir` at the package `almide_ui`
+error: almide.toml:6: subdir `pkgs/almide_ui` of dependency `almide_ui` does not exist in https://… at v0.1.0
+  hint: the packages in this repository are `almide_ui`, `snaidhm` — point `subdir` at one
 ```
 
   A git dependency WITHOUT `subdir` whose repository root is no package (no
@@ -290,7 +290,7 @@ error: almide.toml:6: subdir `pkgs/ceangal` of dependency `ceangal` does not exi
   its package directory within it. Older layouts (`.sources/`,
   `.repos/.src-<hash>`, name-keyed) are not read (see §6.5).
 - **CLI.** `almide add <repo>[@<tag>] --subdir <dir>` names the package after
-  the subdir's last component (`--subdir pkgs/ceangal` → `ceangal`); with
+  the subdir's last component (`--subdir pkgs/almide_ui` → `almide_ui`); with
   `--git <url>` the first argument is the name. `add` fetches and checks the
   package BEFORE it writes `almide.toml`, so a wrong `subdir` leaves the
   manifest as it was. `almide deps` prints `… (<ref>) subdir <dir>`, and
@@ -842,7 +842,7 @@ through `HTTPS_PROXY` and `SSL_CERT_FILE`.
 
 bindgen = { git = "https://github.com/almide/almide-bindgen", ref = "v0.1.0", commit = "a629eded8d20…", sum = "h1:…" }
 json = { git = "https://github.com/almide/json", ref = "v2.0.0", commit = "b8f3a1…", sum = "h1:…" }
-ceangal = { git = "https://github.com/almide-graphics/ceangal2", ref = "v0.1.0", commit = "c41d…", sum = "h1:…", subdir = "ceangal" }
+almide_ui = { git = "https://github.com/almide/almide-ui", ref = "v0.1.0", commit = "c41d…", sum = "h1:…", subdir = "almide_ui" }
 ```
 
 Every field is typed on read (§6.5): `git` through the source grammar

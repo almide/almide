@@ -3,7 +3,9 @@
 pub const REUSE: &[Reuse] = &[
     Reuse { module: "bytes", func: "__append", param: 0, arity: 2, intrinsic: "almide_rt_bytes_append_fresh", owned_twin: Some("almide_rt_bytes_append_fresh_owned"), appends: true },
     Reuse { module: "bytes", func: "drop_end", param: 0, arity: 2, intrinsic: "almide_rt_bytes_drop_end", owned_twin: Some("almide_rt_bytes_drop_end_owned"), appends: false },
+    Reuse { module: "bytes", func: "freeze", param: 0, arity: 1, intrinsic: "almide_rt_bytes_freeze", owned_twin: Some("almide_rt_bytes_freeze_owned"), appends: false },
     Reuse { module: "bytes", func: "set", param: 0, arity: 3, intrinsic: "almide_rt_bytes_set", owned_twin: Some("almide_rt_bytes_set_owned"), appends: false },
+    Reuse { module: "bytes", func: "thaw", param: 0, arity: 1, intrinsic: "almide_rt_bytes_thaw", owned_twin: Some("almide_rt_bytes_thaw_owned"), appends: false },
     Reuse { module: "list", func: "drop", param: 0, arity: 2, intrinsic: "almide_rt_list_drop", owned_twin: Some("almide_rt_list_drop_owned"), appends: false },
     Reuse { module: "list", func: "drop_end", param: 0, arity: 2, intrinsic: "almide_rt_list_drop_end", owned_twin: Some("almide_rt_list_drop_end_owned"), appends: false },
     Reuse { module: "list", func: "drop_while", param: 0, arity: 2, intrinsic: "almide_rt_list_drop_while", owned_twin: Some("almide_rt_list_drop_while_owned"), appends: false },
