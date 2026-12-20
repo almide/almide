@@ -205,7 +205,7 @@ impl Checker {
                                 .filter(|a| a.len() == proto_def.generics.len())
                                 .unwrap_or_else(|| vec![Ty::Unknown; proto_def.generics.len()]);
                             let bindings: HashMap<Sym, Ty> = proto_def.generics.iter().copied().zip(args).collect();
-                            let ret = crate::types::substitute(&self.substitute_self_in_ty(&method_sig.ret, obj_concrete), &bindings);
+                            let ret = self.substitute_self_in_ty(&crate::types::substitute(&method_sig.ret, &bindings), obj_concrete);
                             let wanted = method_sig.params.len().saturating_sub(1);
                             if arg_tys.len() != wanted {
                                 self.emit(super::err(
@@ -213,7 +213,7 @@ impl Checker {
                                     "Check the number of arguments", format!("method call .{}()", field)).with_code("E004"));
                             }
                             for ((pname, pty), aty) in method_sig.params.iter().skip(1).zip(arg_tys.iter()) {
-                                let expected = crate::types::substitute(&self.substitute_self_in_ty(pty, obj_concrete), &bindings);
+                                let expected = self.substitute_self_in_ty(&crate::types::substitute(pty, &bindings), obj_concrete);
                                 if expected.contains_unknown() { continue; }
                                 self.constrain(expected, aty.clone(), format!("argument '{}' of {}.{}", pname, proto_name, field));
                             }
