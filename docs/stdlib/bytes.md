@@ -164,7 +164,7 @@ or `ffi.write` may fill.
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (85 functions)
+## Signature index (86 functions)
 
 ```
 // Truncates b to length 0 in place.
@@ -354,6 +354,12 @@ bytes.freeze(own b: Buf) -> Bytes
 // is a copy.
 // @since unreleased
 bytes.thaw(x: Bytes) -> Buf
+
+// Exchanges the blocks of a and b; copies nothing. Moves a buffer out of a
+// place that lends it, such as a `mut` parameter, leaving another in its
+// place.
+// @since unreleased
+bytes.swap(mut a: Buf, mut b: Buf) -> Unit
 
 // A second buffer holding a copy of b's bytes.
 // @since unreleased

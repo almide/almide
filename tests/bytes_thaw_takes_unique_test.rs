@@ -122,3 +122,46 @@ fn explain_copies_lists_a_taking_thaw_as_shared_only() {
     assert!(stderr.contains("no place in this program always copies a whole block"), "{stderr}");
     assert!(stderr.contains("only if it is shared"), "{stderr}");
 }
+
+/// `bytes.swap` moves a buffer out of a `mut` parameter, which cannot be
+/// handed over, and copies nothing.
+const SWAP: &str = "var SPARE: List[Bytes] = []
+
+fn widened(mut m: Buf, need: Int) -> Unit =
+  if need > bytes.len(m) then {
+    var wide = bytes.buf(need)
+    bytes.copy_from(wide, m, 0, 0, bytes.len(m))
+    bytes.swap(m, wide)
+    bytes.put_int(wide, 0, 0, U8)
+    SPARE = SPARE + [bytes.freeze(wide)]
+  } else ()
+
+fn reloaded(mut m: Buf, need: Int) -> Unit = {
+  var out = bytes.new_buf()
+  bytes.swap(m, out)
+  m = bytes.thaw(roomy(bytes.freeze(out), need))
+}
+
+fn roomy(m: Bytes, need: Int) -> Bytes = if bytes.len(m) >= need then m else bytes.zeros(need)
+
+effect fn main() -> Unit = {
+  var m = bytes.buf(1048576)
+  bytes.put_int(m, 5, 7, U8)
+  for i in 0..<32 {
+    reloaded(m, 1048576)
+    bytes.put_int(m, i, i, U8)
+  }
+  widened(m, 2097152)
+  println(\"${bytes.len(m)} ${bytes.get_int(m, 5, U8)} ${bytes.get_int(m, 31, U8)} ${list.len(SPARE)} ${bytes.len(SPARE[0])} ${bytes.get_int(SPARE[0], 0, U8)}\")
+}
+";
+
+#[test]
+fn a_buffer_swapped_out_of_a_mut_parameter_is_not_copied() {
+    for wasm in [false, true] {
+        let (stdout, stderr) = run(SWAP, wasm);
+        assert_eq!(stdout, "2097152 5 31 1 1048576 0\n", "wasm={wasm}");
+        let got = measured(&stderr, wasm);
+        assert!(got < 3 * BLOCK + BLOCK / 2, "wasm={wasm}: {got} bytes for a 1 MiB and a 2 MiB block: {stderr}");
+    }
+}

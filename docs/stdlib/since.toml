@@ -122,6 +122,7 @@
 "bytes.starts_with" = "<=0.13.4"
 "bytes.strip_prefix" = "unreleased"
 "bytes.strip_suffix" = "unreleased"
+"bytes.swap" = "unreleased"
 "bytes.take" = "unreleased"
 "bytes.take_end" = "unreleased"
 "bytes.thaw" = "unreleased"

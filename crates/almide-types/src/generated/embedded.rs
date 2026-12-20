@@ -2016,6 +2016,15 @@ fn freeze(own b: Buf) -> Bytes = _
 @reuse(x)
 fn thaw(x: Bytes) -> Buf = _
 
+/// Exchanges the blocks of a and b; copies nothing. Moves a buffer out of a
+/// place that lends it, such as a `mut` parameter, leaving another in its
+/// place.
+fn swap(mut a: Buf, mut b: Buf) -> Unit = {
+  let t = a
+  a = b
+  b = t
+}
+
 /// A second buffer holding a copy of b's bytes.
 fn copy(b: Buf) -> Buf = fresh(b)
 

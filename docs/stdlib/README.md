@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 54 stdlib modules, 1258 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 54 stdlib modules, 1259 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -12,7 +12,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [base64](#base64) | 4 | 0 |
 | [bigint](#bigint) | 24 | 1 |
 | [bool](#bool) | 3 | 0 |
-| [bytes](#bytes) | 85 | 3 |
+| [bytes](#bytes) | 86 | 3 |
 | [compute](#compute) | 7 | 0 |
 | [datetime](#datetime) | 18 | 0 |
 | [deque](#deque) | 60 | 0 |
@@ -166,6 +166,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `bytes.new_buf() -> Buf` — An empty buffer for writing in place.
 - `bytes.freeze(own b: Buf) -> Bytes` — b's bytes as a value that can be shared; copies nothing.
 - `bytes.thaw(x: Bytes) -> Buf` — A buffer with x's bytes, for writing in place.
+- `bytes.swap(mut a: Buf, mut b: Buf) -> Unit` — Exchanges the blocks of a and b; copies nothing.
 - `bytes.copy(b: Buf) -> Buf` — A second buffer holding a copy of b's bytes.
 - `bytes.to_bytes(b: Span) -> Bytes` — A copy of the bytes lent as a value: of a Buf, which stays usable, or of a Span.
 - `bytes.chunk(b: Bytes, n: Int) -> List[Bytes]` — n-byte pieces in order, the last may be short; n <= 0 aborts.

@@ -1,0 +1,32 @@
+test "swap exchanges two buffers" {
+  var a = bytes.thaw(bytes.from_list([1, 2, 3]))
+  var b = bytes.new_buf()
+  bytes.swap(a, b)
+  assert_eq(bytes.len(a), 0)
+  assert_eq(bytes.to_list(b), [1, 2, 3])
+  bytes.push(a, 9)
+  bytes.put_int(b, 0, 7, U8)
+  assert_eq(bytes.to_list(a), [9])
+  assert_eq(bytes.to_list(b), [7, 2, 3])
+}
+
+fn taken_out(mut m: Buf) -> Bytes = {
+  var out = bytes.new_buf()
+  bytes.swap(m, out)
+  bytes.freeze(out)
+}
+
+test "swap moves a buffer out of a mut parameter" {
+  var m = bytes.thaw(bytes.from_list([4, 5]))
+  let got = taken_out(m)
+  assert_eq(bytes.to_list(got), [4, 5])
+  assert_eq(bytes.len(m), 0)
+}
+
+test "thaw of a value still held elsewhere leaves that value alone" {
+  let kept = bytes.from_list([1, 2])
+  var b = bytes.thaw(kept)
+  bytes.put_int(b, 0, 9, U8)
+  assert_eq(bytes.to_list(kept), [1, 2])
+  assert_eq(bytes.to_list(bytes.freeze(b)), [9, 2])
+}
