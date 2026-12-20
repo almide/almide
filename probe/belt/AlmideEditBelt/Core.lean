@@ -480,6 +480,63 @@ theorem meets_conforms {W : World} {S : Scope} {θ σ : Nat → Ty} {p : Nat} {t
     congr 1; funext x; simp [sub_sub]
   | _ => simp [Ty.meets] at h
 
+def selfIx : Nat := 9
+
+def selfAt (s : Ty) (j : Nat) : Ty := if j = selfIx then s else .tv j
+
+def instS (ts : List Ty) (j : Nat) : Ty := if j = selfIx then .tv selfIx else inst ts j
+
+def Ty.closedS : Ty → Bool
+  | .tv i => i == selfIx
+  | .opt a | .res a | .list a | .set a => a.closedS
+  | .pair a b | .fn a b | .dict a b | .data _ a b => a.closedS && b.closedS
+  | .fn2 a b c => a.closedS && b.closedS && c.closedS
+  | _ => true
+
+theorem sub_ext {σ τ : Nat → Ty} (t : Ty) (h : ∀ i, t.mentions i = true → σ i = τ i) : t.sub σ = t.sub τ := by
+  induction t with
+  | tv j => exact h j (by simp [Ty.mentions])
+  | opt a ih | res a ih | list a ih | set a ih =>
+    simp only [Ty.sub]; rw [ih fun i hi => h i (by simpa [Ty.mentions] using hi)]
+  | pair a b iha ihb | fn a b iha ihb | dict a b iha ihb | data _ a b iha ihb =>
+    simp only [Ty.sub]
+    rw [iha fun i hi => h i (by simp [Ty.mentions, hi]), ihb fun i hi => h i (by simp [Ty.mentions, hi])]
+  | fn2 a b c iha ihb ihc =>
+    simp only [Ty.sub]
+    rw [iha fun i hi => h i (by simp [Ty.mentions, hi]), ihb fun i hi => h i (by simp [Ty.mentions, hi]),
+      ihc fun i hi => h i (by simp [Ty.mentions, hi])]
+  | _ => rfl
+
+theorem closedS_mentions {i : Nat} : ∀ {t : Ty}, t.closedS = true → t.mentions i = true → i = selfIx := by
+  intro t
+  induction t with
+  | tv j =>
+    intro h1 h2
+    simp only [Ty.closedS, Ty.mentions, beq_iff_eq, decide_eq_true_eq] at h1 h2
+    exact h2.trans h1
+  | opt a ih | res a ih | list a ih | set a ih => intro h1 h2; exact ih h1 h2
+  | pair a b iha ihb | fn a b iha ihb | dict a b iha ihb | data _ a b iha ihb =>
+    intro h1 h2
+    simp only [Ty.closedS, Ty.mentions, Bool.and_eq_true, Bool.or_eq_true] at h1 h2
+    rcases h2 with h2 | h2
+    · exact iha h1.1 h2
+    · exact ihb h1.2 h2
+  | fn2 a b c iha ihb ihc =>
+    intro h1 h2
+    simp only [Ty.closedS, Ty.mentions, Bool.and_eq_true, Bool.or_eq_true] at h1 h2
+    rcases h2 with (h2 | h2) | h2
+    · exact iha h1.1.1 h2
+    · exact ihb h1.1.2 h2
+    · exact ihc h1.2 h2
+  | _ => intro _ h2; simp [Ty.mentions] at h2
+
+theorem closedS_ext {σ τ : Nat → Ty} {t : Ty} (h : t.closedS = true) (he : σ selfIx = τ selfIx) : t.sub σ = t.sub τ :=
+  sub_ext t fun i hi => by rw [closedS_mentions h hi]; exact he
+
+theorem closed_mentions {i : Nat} : ∀ {t : Ty}, t.closed = true → t.mentions i = false := by
+  intro t
+  induction t <;> simp_all [Ty.closed, Ty.mentions]
+
 def selfTy (as : List Ty) (t : Ty) : Ty :=
   if as.isEmpty then t else match t with | .pair s _ => s | _ => .unit
 
@@ -1003,7 +1060,8 @@ def check (W : World) (S : Scope) (Γ : Ctx) : Expr → Option Ty
   | .meth p m e =>
     match W.sig p m, check W S Γ e with
     | some (as, r), some t =>
-      if t = payload (selfTy as t :: as) ∧ (selfTy as t).meets W S .tv p = true then some r else none
+      if t = payload (selfTy as t :: as.map (·.sub (selfAt (selfTy as t)))) ∧ (selfTy as t).meets W S .tv p = true then
+        some (r.sub (selfAt (selfTy as t))) else none
     | _, _ => none
   | .nil t => some (.list t)
   | .cons a b =>
@@ -2339,20 +2397,22 @@ def World.declOk (W : World) (k : Nat) (d : Decl) : Bool :=
   (!d.isRecord || decide (d.cases.length = 1)) && d.cases.all (·.all (Ty.eqOk anyVar)) && d.key == W.keyed k d
 
 def World.protosOk (W : World) : Bool :=
-  W.protos.all fun P => P.of.isSome || P.meths.all fun (as, r) => as.all Ty.closed && r.closed
+  W.protos.all fun P => P.of.isSome || P.meths.all fun (as, r) => as.all Ty.closedS && r.closedS
 
 def World.implOk (W : World) (i : Impl) : Bool :=
   match W.decls[i.decl]?, W.protos[i.proto]? with
   | some _, some P =>
-    (P.meths.all fun (as, r) => as.all Ty.closed && r.closed) && ((P.of.map (·.2)).getD []).all Ty.closed &&
+    (P.meths.all fun (as, r) => as.all Ty.closedS && r.closedS) && ((P.of.map (·.2)).getD []).all Ty.closed &&
     decide (i.fns.length = P.meths.length) && (i.fns.zip P.meths).all fun (f, (as, r)) =>
       match W.fns[f]? with
-      | some g => decide (g.params = .data i.decl (.tv 0) (.tv 1) :: as) && decide (g.ret = r) && g.protos.all (·.isEmpty)
+      | some g =>
+        decide (g.params = .data i.decl (.tv 0) (.tv 1) :: as.map (·.sub (selfAt (.data i.decl (.tv 0) (.tv 1))))) &&
+          decide (g.ret = r.sub (selfAt (.data i.decl (.tv 0) (.tv 1)))) && g.protos.all (·.isEmpty)
       | none => false
   | _, _ => false
 
 def Ty.within (n : Nat) : Ty → Bool
-  | .tv i => decide (i < n)
+  | .tv i => decide (i < n) || i == selfIx
   | .opt a | .res a | .list a | .set a => a.within n
   | .pair a b | .fn a b | .dict a b | .data _ a b => a.within n && b.within n
   | .fn2 a b c => a.within n && b.within n && c.within n
@@ -2361,8 +2421,8 @@ def Ty.within (n : Nat) : Ty → Bool
 def World.appliedOk (W : World) (P : Proto) : Bool :=
   match P.of with
   | some (g, ts) => match W.generics[g]? with
-    | some G => decide (ts.length = G.vars) &&
-        decide (P.meths = G.meths.map fun (as, r) => (as.map (·.sub (inst ts)), r.sub (inst ts)))
+    | some G => decide (ts.length = G.vars) && ts.all (fun t => !t.mentions selfIx) &&
+        decide (P.meths = G.meths.map fun (as, r) => (as.map (·.sub (instS ts)), r.sub (instS ts)))
     | none => false
   | none => true
 
@@ -2404,10 +2464,11 @@ theorem impl_mem {W : World} {k p : Nat} {i : Impl} (hk : W.impl k p = some i) :
   exact ⟨List.mem_of_find?_eq_some hk, hpred.1, hpred.2⟩
 
 theorem impl_ok_parts {W : World} (hi : ImplsOk W) {i : Impl} (hmem : i ∈ W.impls) :
-    ∃ P, W.protos[i.proto]? = some P ∧ (P.meths.all fun (as, r) => as.all Ty.closed && r.closed) = true ∧
+    ∃ P, W.protos[i.proto]? = some P ∧ (P.meths.all fun (as, r) => as.all Ty.closedS && r.closedS) = true ∧
       ((P.of.map (·.2)).getD []).all Ty.closed = true ∧ i.fns.length = P.meths.length ∧
       ∀ f as r, (f, (as, r)) ∈ i.fns.zip P.meths → ∃ g, W.fns[f]? = some g ∧
-        g.params = .data i.decl (.tv 0) (.tv 1) :: as ∧ g.ret = r ∧ g.protos.all (·.isEmpty) = true := by
+        g.params = .data i.decl (.tv 0) (.tv 1) :: as.map (·.sub (selfAt (.data i.decl (.tv 0) (.tv 1)))) ∧
+        g.ret = r.sub (selfAt (.data i.decl (.tv 0) (.tv 1))) ∧ g.protos.all (·.isEmpty) = true := by
   have hok := hi.2.1 i hmem
   simp only [World.implOk] at hok
   split at hok
@@ -2430,7 +2491,7 @@ theorem args_closed {W : World} (hi : ImplsOk W) : ArgsClosed W := by
   simpa [World.argsOf, hP] using ha
 
 theorem impl_sig_closed {W : World} (hi : ImplsOk W) {k p m : Nat} {as : List Ty} {r : Ty} {i : Impl}
-    (hk : W.impl k p = some i) (hs : W.sig i.proto m = some (as, r)) : as.all Ty.closed = true ∧ r.closed = true := by
+    (hk : W.impl k p = some i) (hs : W.sig i.proto m = some (as, r)) : as.all Ty.closedS = true ∧ r.closedS = true := by
   obtain ⟨P, hP, hc, -⟩ := impl_ok_parts hi (impl_mem hk).1
   simp only [World.sig, hP, Option.bind_some] at hs
   have := List.all_eq_true.mp hc (as, r) (List.mem_of_getElem? hs)
@@ -2438,8 +2499,9 @@ theorem impl_sig_closed {W : World} (hi : ImplsOk W) {k p m : Nat} {as : List Ty
 
 theorem impl_lookup {W : World} (hi : ImplsOk W) {k p m : Nat} {as : List Ty} {r : Ty} {i : Impl}
     (hk : W.impl k p = some i) (hs : W.sig i.proto m = some (as, r)) :
-    ∃ f g, i.fns[m]? = some f ∧ W.fns[f]? = some g ∧ g.params = .data k (.tv 0) (.tv 1) :: as ∧ g.ret = r ∧
-      g.protos.all (·.isEmpty) = true := by
+    ∃ f g, i.fns[m]? = some f ∧ W.fns[f]? = some g ∧
+      g.params = .data k (.tv 0) (.tv 1) :: as.map (·.sub (selfAt (.data k (.tv 0) (.tv 1)))) ∧
+      g.ret = r.sub (selfAt (.data k (.tv 0) (.tv 1))) ∧ g.protos.all (·.isEmpty) = true := by
   obtain ⟨hmem, rfl, -⟩ := impl_mem hk
   obtain ⟨P, hP, -, -, hlen, hall⟩ := impl_ok_parts hi hmem
   simp only [World.sig, hP, Option.bind_some] at hs
@@ -2454,9 +2516,23 @@ theorem inst_map (σ : Nat → Ty) (ts : List Ty) : inst (ts.map (·.sub σ)) = 
   simp only [inst, List.getD_eq_getElem?_getD, List.getElem?_map]
   cases ts[j]? <;> rfl
 
+theorem inst_closed {ts : List Ty} (h : ts.all Ty.closed = true) (j : Nat) : (inst ts j).closed = true := by
+  simp only [inst, List.getD_eq_getElem?_getD]
+  cases hj : ts[j]? with
+  | none => rfl
+  | some t => exact List.all_eq_true.mp h t (List.mem_of_getElem? hj)
+
+theorem inst_noSelf {ts : List Ty} (h : ts.all (fun t => !t.mentions selfIx) = true) (j : Nat) :
+    (inst ts j).mentions selfIx = false := by
+  simp only [inst, List.getD_eq_getElem?_getD]
+  cases hj : ts[j]? with
+  | none => rfl
+  | some t => simpa using List.all_eq_true.mp h t (List.mem_of_getElem? hj)
+
 theorem applied_meths {W : World} (hi : ImplsOk W) {p : Nat} {P : Proto} {g : Nat} {ts : List Ty}
     (hP : W.protos[p]? = some P) (hof : P.of = some (g, ts)) :
-    ∃ G, W.generics[g]? = some G ∧ P.meths = G.meths.map fun (as, r) => (as.map (·.sub (inst ts)), r.sub (inst ts)) := by
+    ∃ G, W.generics[g]? = some G ∧ ts.all (fun t => !t.mentions selfIx) = true ∧
+      P.meths = G.meths.map fun (as, r) => (as.map (·.sub (instS ts)), r.sub (instS ts)) := by
   have hg := hi.2.2
   simp only [World.genericsOk, Bool.and_eq_true] at hg
   have := List.all_eq_true.mp hg.1.1.1.2 P (List.mem_of_getElem? hP)
@@ -2464,7 +2540,7 @@ theorem applied_meths {W : World} (hi : ImplsOk W) {p : Nat} {P : Proto} {g : Na
   split at this
   · rename_i G hG
     simp only [Bool.and_eq_true, decide_eq_true_eq] at this
-    exact ⟨G, hG, this.2⟩
+    exact ⟨G, hG, this.1.2, this.2⟩
   · simp at this
 
 theorem base_some {W : World} {p g : Nat} (h : W.base p = some g) :
@@ -2473,10 +2549,36 @@ theorem base_some {W : World} {p g : Nat} (h : W.base p = some g) :
   obtain ⟨⟨g', ts⟩, ⟨P, hP, hof⟩, rfl⟩ := h
   exact ⟨P, hP, by simp [World.argsOf, hP, hof]⟩
 
+theorem self_plain {σ : Nat → Ty} {s x : Ty} (h : x.closedS = true) :
+    (x.sub (selfAt s)).sub σ = x.sub (selfAt (s.sub σ)) := by
+  rw [sub_sub]
+  exact closedS_ext h (by simp [selfAt])
+
+theorem self_applied {σ : Nat → Ty} {s a0 : Ty} {ts : List Ty} (hn : ts.all (fun t => !t.mentions selfIx) = true)
+    (hc : (ts.map (·.sub σ)).all Ty.closed = true) :
+    ((a0.sub (instS ts)).sub (selfAt s)).sub σ = (a0.sub (instS (ts.map (·.sub σ)))).sub (selfAt (s.sub σ)) := by
+  rw [sub_sub, sub_sub, sub_sub]
+  congr 1
+  funext j
+  by_cases hj : j = selfIx
+  · subst hj; simp [instS, selfAt, Ty.sub]
+  · simp only [instS, hj, if_false]
+    have hcl : ((inst ts j).sub σ).closed = true := by
+      rw [← congrFun (inst_map σ ts) j]; exact inst_closed hc j
+    rw [congrFun (inst_map σ ts) j, closed_sub hcl]
+    exact sub_ext _ fun i hi => by
+      have : i ≠ selfIx := by
+        intro e; subst e; rw [inst_noSelf hn j] at hi; exact absurd hi (by simp)
+      simp [selfAt, this, Ty.sub]
+
 theorem sig_agree {W : World} (hi : ImplsOk W) {k p m : Nat} {σ : Nat → Ty} {as : List Ty} {r : Ty} {i : Impl}
     (hk : W.impl k p = some i) (ha : W.argsOf i.proto = (W.argsOf p).map (·.sub σ))
-    (hs : W.sig p m = some (as, r)) : W.sig i.proto m = some (as.map (·.sub σ), r.sub σ) := by
+    (hs : W.sig p m = some (as, r)) :
+    ∃ as' r', W.sig i.proto m = some (as', r') ∧ ∀ s,
+      (as.map (·.sub (selfAt s))).map (·.sub σ) = as'.map (·.sub (selfAt (s.sub σ))) ∧
+      (r.sub (selfAt s)).sub σ = r'.sub (selfAt (s.sub σ)) := by
   obtain ⟨-, -, hsv⟩ := impl_mem hk
+  have hac := args_closed hi k p i hk
   unfold World.serves at hsv
   cases hb : W.base p with
   | none =>
@@ -2490,28 +2592,33 @@ theorem sig_agree {W : World} (hi : ImplsOk W) {k p m : Nat} {σ : Nat → Ty} {
     simp only [hn, Option.isSome_none, Bool.false_or] at this
     have hc := List.all_eq_true.mp this (as, r) (List.mem_of_getElem? hm)
     simp only [Bool.and_eq_true] at hc
-    simp [World.sig, hP, hm, closed_map hc.1, closed_sub hc.2]
+    refine ⟨as, r, by simp [World.sig, hP, hm], fun s => ⟨?_, self_plain hc.2⟩⟩
+    rw [List.map_map]
+    exact List.map_congr_left fun x hx => self_plain (List.all_eq_true.mp hc.1 x hx)
   | some g =>
     rw [hb] at hsv; simp only [beq_iff_eq] at hsv
     obtain ⟨P, hP, hof⟩ := base_some hb
     obtain ⟨Q, hQ, hqf⟩ := base_some hsv
-    obtain ⟨G, hG, hPm⟩ := applied_meths hi hP hof
-    obtain ⟨G', hG', hQm⟩ := applied_meths hi hQ hqf
+    obtain ⟨G, hG, hn, hPm⟩ := applied_meths hi hP hof
+    obtain ⟨G', hG', -, hQm⟩ := applied_meths hi hQ hqf
     rw [hG] at hG'; cases hG'
-    simp only [World.sig, Option.bind_eq_some_iff] at hs ⊢
+    simp only [World.sig, Option.bind_eq_some_iff] at hs
     obtain ⟨P', hP', hm⟩ := hs
     rw [hP] at hP'; cases hP'
-    refine ⟨Q, hQ, ?_⟩
     rw [hPm, List.getElem?_map, Option.map_eq_some_iff] at hm
     obtain ⟨⟨as0, r0⟩, hm0, he⟩ := hm
     simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
-    rw [hQm, List.getElem?_map, hm0, ha]
-    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, List.map_map]
-    have := inst_map σ (W.argsOf p)
-    constructor
-    · congr 1; funext x; simp only [Function.comp_def, sub_sub]; rw [this]
-    · rw [sub_sub, this]
+    rw [ha] at hac
+    refine ⟨as0.map (·.sub (instS ((W.argsOf p).map (·.sub σ)))), r0.sub (instS ((W.argsOf p).map (·.sub σ))), ?_, fun s => ⟨?_, self_applied hn hac⟩⟩
+    · simp [World.sig, hQ, hQm, hm0, ha]
+    · simp only [List.map_map]
+      exact List.map_congr_left fun x _ => self_applied hn hac
+
+theorem self_args {k : Nat} {a' b' x : Ty} (h : x.closedS = true) :
+    (x.sub (selfAt (.data k (.tv 0) (.tv 1)))).sub (args a' b') = x.sub (selfAt (.data k a' b')) := by
+  rw [sub_sub]
+  exact closedS_ext h (by simp [selfAt, Ty.sub, args])
 
 structure Sound (W : World) (n : Nat) : Prop where
   eval : ∀ (S : Scope) (σ : Nat → Ty) (Γ : Ctx) (Ψ : Store) (h : Heap) (env : Val) (e : Expr) (t : Ty),
@@ -2934,15 +3041,25 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) (hi : Im
           have hconf := meets_conforms (args_closed hi) hmeet hm
           simp only [Ty.sub] at hconf
           rw [ht, ← payload_sub, List.map_cons] at hv
-          generalize (selfTy as u).sub σ = s at hv hconf
-          cases s <;> simp only [Ty.conforms] at hconf <;> try exact hconf.elim
+          generalize hS : selfTy as u = s at hv hconf ⊢
+          cases hσ : s.sub σ <;> rw [hσ] at hconf <;> simp only [Ty.conforms] at hconf <;> try exact hconf.elim
           rename_i k a' b'
           obtain ⟨i, hk, hargs⟩ := hconf
-          have hsig' := sig_agree hi hk hargs hsig
+          obtain ⟨as', r', hsig', hall⟩ := sig_agree hi hk hargs hsig
+          obtain ⟨ha1, hr1⟩ := hall s
+          rw [hσ] at ha1 hr1
+          rw [hσ, ha1] at hv
           obtain ⟨hac, hrc⟩ := impl_sig_closed hi hk hsig'
           obtain ⟨f, g, hf', hg, hpar, hret, hpro⟩ := impl_lookup hi hk hsig'
+          have hm' : as'.map ((·.sub (args a' b')) ∘ (·.sub (selfAt (.data k (.tv 0) (.tv 1))))) =
+              as'.map (·.sub (selfAt (.data k a' b'))) :=
+            List.map_congr_left fun x hx => self_args (List.all_eq_true.mp hac x hx)
+          have hrr := self_args (k := k) (a' := a') (b' := b') hrc
+          have hemp : as'.isEmpty = as.isEmpty := by
+            have := congrArg List.isEmpty ha1; simpa using this.symm
           have hself := self_fits hv
-          have hsame : selfVal (as.map (·.sub σ)) v = selfVal as v := by simp [selfVal]
+          have hsame : selfVal (as'.map (·.sub (selfAt (.data k a' b')))) v = selfVal as v := by
+            simp [selfVal, hemp]
           rw [hsame] at hself
           generalize hsv : selfVal as v = sv at hself
           cases sv <;> simp only [fits] at hself <;> try exact hself.elim
@@ -2952,7 +3069,8 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) (hi : Im
           have hbody := hf f g hg
           simp only [fnOk, decide_eq_true_eq] at hbody
           have hv' : fits W Ψ1 v (.ty (payload (g.params.map (·.sub (args a' b'))))) := by
-            rw [hpar]; simpa [Ty.sub, args, closed_map hac] using hv
+            rw [hpar, List.map_cons, List.map_map]
+            rw [hm']; simpa [Ty.sub, args] using hv
           have binds := spread_ok hv'
           simp only [List.length_map] at binds
           have hmg : Meets W ⟨some g.ret, g.eq, g.key, g.protos⟩ (args a' b') := by
@@ -2969,7 +3087,8 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) (hi : Im
             have := env_push (Γ := []) (env := .nil) (Ψ := Ψ1) (W := W) (by simp only [fits]) binds.size binds.each
             simpa [Ctx.inst, fixed, Slot.inst, Function.comp_def] using this)
           simp only [Option.map_some] at this
-          rw [hret, closed_sub hrc] at this
+          rw [hret, hrr] at this
+          rw [hr1]
           exact this.returned
         · simp at hc
       · simp at hc
