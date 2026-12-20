@@ -30806,16 +30806,16 @@ fn __read_i64_le(m: Mem, at: Int) -> Int = _
 @intrinsic("almide_rt_mem_read_i64_be")
 fn __read_i64_be(m: Mem, at: Int) -> Int = _
 
-@intrinsic("almide_rt_mem_copy_within")
+@intrinsic("almide_rt_mem___copy_within")
 fn __copy_within(mut m: Mem, from: Int, to: Int, n: Int) -> Unit = _
 
 @intrinsic("almide_rt_mem_zero")
 fn __zero(mut m: Mem, at: Int, n: Int) -> Unit = _
 
-@intrinsic("almide_rt_mem_copy_from")
+@intrinsic("almide_rt_mem___copy_from")
 fn __copy_from(mut m: Mem, at: Int, src: Span) -> Unit = _
 
-@intrinsic("almide_rt_mem_copy_into")
+@intrinsic("almide_rt_mem___copy_into")
 fn __copy_into(m: Mem, at: Int, mut dst: Buf, dst_at: Int, n: Int) -> Unit = _
 
 local fn fits(m: Mem, at: Int, n: Int) -> Bool = n >= 0 and at >= 0 and at <= mem.len(m) - n

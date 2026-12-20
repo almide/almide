@@ -56,7 +56,7 @@ pub fn almide_rt_mem_set_32_le(m: &mut AlmideList<u8>, at: i64, v: i64) { let p 
 pub fn almide_rt_mem_set_32_be(m: &mut AlmideList<u8>, at: i64, v: i64) { let p = at as usize; m[p..p + 4].copy_from_slice(&(v as u32).to_be_bytes()); }
 pub fn almide_rt_mem_set_64_le(m: &mut AlmideList<u8>, at: i64, v: i64) { let p = at as usize; m[p..p + 8].copy_from_slice(&(v as u64).to_le_bytes()); }
 pub fn almide_rt_mem_set_64_be(m: &mut AlmideList<u8>, at: i64, v: i64) { let p = at as usize; m[p..p + 8].copy_from_slice(&(v as u64).to_be_bytes()); }
-pub fn almide_rt_mem_copy_within(m: &mut AlmideList<u8>, from: i64, to: i64, n: i64) {
+pub fn almide_rt_mem___copy_within(m: &mut AlmideList<u8>, from: i64, to: i64, n: i64) {
     let (f, t, n) = (from as usize, to as usize, n as usize);
     m.copy_within(f..f + n, t);
 }
@@ -64,11 +64,11 @@ pub fn almide_rt_mem_zero(m: &mut AlmideList<u8>, at: i64, n: i64) {
     let (a, n) = (at as usize, n as usize);
     m[a..a + n].fill(0);
 }
-pub fn almide_rt_mem_copy_from(m: &mut AlmideList<u8>, at: i64, src: &[u8]) {
+pub fn almide_rt_mem___copy_from(m: &mut AlmideList<u8>, at: i64, src: &[u8]) {
     let a = at as usize;
     m[a..a + src.len()].copy_from_slice(src);
 }
-pub fn almide_rt_mem_copy_into(m: &AlmideList<u8>, at: i64, dst: &mut AlmideList<u8>, dst_at: i64, n: i64) {
+pub fn almide_rt_mem___copy_into(m: &AlmideList<u8>, at: i64, dst: &mut AlmideList<u8>, dst_at: i64, n: i64) {
     let (a, d, n) = (at as usize, dst_at as usize, n as usize);
     dst[d..d + n].copy_from_slice(&m[a..a + n]);
 }
