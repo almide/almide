@@ -289,7 +289,7 @@ impl Checker {
         if !reported.is_empty() {
             self.diagnostics.retain(|d| {
                 let same_line = d.line.is_some_and(|l| reported.contains(&l));
-                !(same_line && matches!(d.code, Some("E420") | Some("E002") | Some("E001") | Some("E005") | Some("E034")))
+                !(same_line && matches!(d.code, Some("E420") | Some("E002") | Some("E001") | Some("E005") | Some("E034") | Some("E037")))
             });
         }
         for (code, msg, hint, at, fix) in found {
