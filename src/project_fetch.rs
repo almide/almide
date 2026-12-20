@@ -1177,8 +1177,8 @@ pub fn resolve_package_spec(spec: &str) -> (String, String, Option<String>) {
 /// when `--tag` is absent.
 ///
 /// With `--subdir` (#3381) the spec names the REPOSITORY, so the package
-/// name defaults to the subdir's last component (`--subdir pkgs/ceangal` →
-/// `ceangal`) rather than the repository's name. With `--git` the first
+/// name defaults to the subdir's last component (`--subdir pkgs/almide_ui` →
+/// `almide_ui`) rather than the repository's name. With `--git` the first
 /// argument is the name, as before.
 pub fn resolve_add_target(pkg: String, git: Option<String>, tag: Option<String>, subdir: Option<&str>) -> (String, String, Option<String>) {
     if let Some(git_url) = git {
@@ -1493,12 +1493,12 @@ mod tests {
     #[test]
     fn add_subdir_names_the_package_after_the_subdir() {
         let (name, git, tag) =
-            resolve_add_target("almide-graphics/ceangal2@v0.1.0".into(), None, None, Some("pkgs/ceangal"));
-        assert_eq!(name, "ceangal");
-        assert_eq!(git, "https://github.com/almide-graphics/ceangal2");
+            resolve_add_target("almide/almide-ui@v0.1.0".into(), None, None, Some("pkgs/almide_ui"));
+        assert_eq!(name, "almide_ui");
+        assert_eq!(git, "https://github.com/almide/almide-ui");
         assert_eq!(tag.as_deref(), Some("v0.1.0"));
-        let (name, _, _) = resolve_add_target("cg".into(), Some("https://example.org/r/cg".into()), None, Some("ceangal"));
-        assert_eq!(name, "cg");
+        let (name, _, _) = resolve_add_target("ui".into(), Some("https://example.org/r/ui".into()), None, Some("almide_ui"));
+        assert_eq!(name, "ui");
     }
 
     #[test]
@@ -1545,7 +1545,7 @@ mod tests {
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join("almide.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n")).unwrap();
         };
-        pkg("ceangal", "ceangal");
+        pkg("almide_ui", "almide_ui");
         pkg("snaidhm", "snaidhm");
         std::fs::create_dir_all(root.join("docs")).unwrap();
         let with = |name: &str, sub: Option<&str>| Dependency {
@@ -1554,20 +1554,20 @@ mod tests {
             ..dep(name, "https://github.com/almide/repo", Some("v0.1.0"))
         };
 
-        assert_eq!(package_dir_in(&with("ceangal", Some("ceangal")), &root).unwrap(), root.join("ceangal"));
+        assert_eq!(package_dir_in(&with("almide_ui", Some("almide_ui")), &root).unwrap(), root.join("almide_ui"));
 
-        let missing = package_dir_in(&with("ceangal", Some("nope")), &root).unwrap_err();
+        let missing = package_dir_in(&with("almide_ui", Some("nope")), &root).unwrap_err();
         assert!(missing.starts_with("almide.toml:7: subdir `nope`"), "{missing}");
-        assert!(missing.contains("does not exist") && missing.contains("`ceangal`, `snaidhm`"), "{missing}");
+        assert!(missing.contains("does not exist") && missing.contains("`almide_ui`, `snaidhm`"), "{missing}");
 
         let no_manifest = package_dir_in(&with("docs", Some("docs")), &root).unwrap_err();
         assert!(no_manifest.contains("has no almide.toml"), "{no_manifest}");
 
-        let mismatch = package_dir_in(&with("ceangal", Some("snaidhm")), &root).unwrap_err();
+        let mismatch = package_dir_in(&with("almide_ui", Some("snaidhm")), &root).unwrap_err();
         assert!(mismatch.contains("whose package is `snaidhm`") && mismatch.contains("rename the key to `snaidhm`"), "{mismatch}");
 
-        let root_only = package_dir_in(&with("ceangal", None), &root).unwrap_err();
-        assert!(root_only.contains("needs a `subdir`") && root_only.contains("`subdir = \"ceangal\"`"), "{root_only}");
+        let root_only = package_dir_in(&with("almide_ui", None), &root).unwrap_err();
+        assert!(root_only.contains("needs a `subdir`") && root_only.contains("`subdir = \"almide_ui\"`"), "{root_only}");
 
         #[cfg(unix)]
         {

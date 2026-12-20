@@ -2,7 +2,7 @@
 // program and each module number VarIds privately from 0, and a RECORD
 // toplet never enters the env (only scalar literals fold), so one shared env
 // let constfleet's folded literals (linked first) stand in for palette2's
-// same-numbered `_white`/`_black` refs inside `_default` — ceangal's scroll
+// same-numbered `_white`/`_black` refs inside `_default` — Almide UI's scroll
 // `BOUNCING = 2` / `FRICTION = 0.035` replacing view's `_transparent` /
 // `_white` Colors: a silent wrong value dependent on module link order.
 import constfleet

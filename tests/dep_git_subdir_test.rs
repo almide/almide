@@ -11,7 +11,7 @@ fn host() -> &'static git_host::GitHost {
 
 fn url_for(repo: &Path) -> String {
     let tag = repo.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let url = format!("https://github.com/almide/ceangal2-{}", tag.rsplit('-').nth(1).unwrap_or("x"));
+    let url = format!("https://github.com/almide/almide-ui-{}", tag.rsplit('-').nth(1).unwrap_or("x"));
     host().serve(&url, repo);
     url
 }
@@ -47,7 +47,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 fn commit_monorepo(repo: &Path) -> String {
     std::fs::create_dir_all(repo).expect("mkdir");
     git(repo, &["init", "-q", "-b", "main"]);
-    for pkg in ["ceangal", "snaidhm"] {
+    for pkg in ["almide_ui", "snaidhm"] {
         let dir = repo.join(pkg).join("src");
         std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::write(
@@ -102,8 +102,8 @@ fn scratch(tag: &str) -> PathBuf {
     root
 }
 
-const MAIN_BOTH: &str = "import io\nimport ceangal\nimport snaidhm\n\n\
-     effect fn main() -> Unit = {\n  io.print(ceangal.hello() + snaidhm.hello())\n}\n";
+const MAIN_BOTH: &str = "import io\nimport almide_ui\nimport snaidhm\n\n\
+     effect fn main() -> Unit = {\n  io.print(almide_ui.hello() + snaidhm.hello())\n}\n";
 
 #[test]
 fn two_subdir_packages_of_one_repository_resolve_lock_and_share_a_clone() {
@@ -113,10 +113,10 @@ fn two_subdir_packages_of_one_repository_resolve_lock_and_share_a_clone() {
     }
     let root = scratch("ok");
     let home = root.join("home");
-    let repo = root.join("ceangal2");
+    let repo = root.join("almide-ui");
     let commit = commit_monorepo(&repo);
     let proj = root.join("proj");
-    write_project(&proj, &[dep("ceangal", &repo, "ceangal"), dep("snaidhm", &repo, "./snaidhm/")], MAIN_BOTH);
+    write_project(&proj, &[dep("almide_ui", &repo, "almide_ui"), dep("snaidhm", &repo, "./snaidhm/")], MAIN_BOTH);
 
     let out = almide(&proj, &home, &["check", "src/main.almd"]);
     assert!(out.status.success(), "check should succeed:\n{}", stderr(&out));
@@ -126,7 +126,7 @@ fn two_subdir_packages_of_one_repository_resolve_lock_and_share_a_clone() {
 
     let lock = almide::project::parse_lock_file(&proj.join("almide.lock")).expect("lock");
     assert_eq!(lock.len(), 2, "{lock:?}");
-    for (name, sub) in [("ceangal", "ceangal"), ("snaidhm", "snaidhm")] {
+    for (name, sub) in [("almide_ui", "almide_ui"), ("snaidhm", "snaidhm")] {
         let e = lock.iter().find(|l| l.name == name).unwrap_or_else(|| panic!("no {name} entry: {lock:?}"));
         assert_eq!(e.subdir.as_deref(), Some(sub));
         assert_eq!(e.commit.as_str(), commit);
@@ -145,7 +145,7 @@ fn two_subdir_packages_of_one_repository_resolve_lock_and_share_a_clone() {
     assert!(Path::new(&printed).join("mod.almd").is_file(), "{printed}");
 
     let out = almide(&proj, &home, &["deps"]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("(v0.1.0) subdir ceangal"), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("(v0.1.0) subdir almide_ui"), "{}", String::from_utf8_lossy(&out.stdout));
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -158,10 +158,10 @@ fn a_subdir_that_is_not_this_package_is_refused_with_what_was_found() {
     }
     let root = scratch("bad");
     let home = root.join("home");
-    let repo = root.join("ceangal2");
+    let repo = root.join("almide-ui");
     commit_monorepo(&repo);
     let proj = root.join("proj");
-    let main_one = "import io\nimport ceangal\n\neffect fn main() -> Unit = {\n  io.print(ceangal.hello())\n}\n";
+    let main_one = "import io\nimport almide_ui\n\neffect fn main() -> Unit = {\n  io.print(almide_ui.hello())\n}\n";
     let check = |deps: &[String]| {
         write_project(&proj, deps, main_one);
         let out = almide(&proj, &home, &["check", "src/main.almd"]);
@@ -169,24 +169,24 @@ fn a_subdir_that_is_not_this_package_is_refused_with_what_was_found() {
         stderr(&out)
     };
 
-    let e = check(&[dep("ceangal", &repo, "snaidhm")]);
-    assert!(e.contains("almide.toml:6: dependency `ceangal` names subdir `snaidhm`, whose package is `snaidhm`"), "{e}");
+    let e = check(&[dep("almide_ui", &repo, "snaidhm")]);
+    assert!(e.contains("almide.toml:6: dependency `almide_ui` names subdir `snaidhm`, whose package is `snaidhm`"), "{e}");
     assert!(e.contains("rename the key to `snaidhm`"), "{e}");
 
-    let e = check(&[dep("ceangal", &repo, "pkgs/ceangal")]);
-    assert!(e.contains("subdir `pkgs/ceangal` of dependency `ceangal` does not exist"), "{e}");
-    assert!(e.contains("`ceangal`, `snaidhm`"), "{e}");
+    let e = check(&[dep("almide_ui", &repo, "pkgs/almide_ui")]);
+    assert!(e.contains("subdir `pkgs/almide_ui` of dependency `almide_ui` does not exist"), "{e}");
+    assert!(e.contains("`almide_ui`, `snaidhm`"), "{e}");
 
-    let e = check(&[format!("ceangal = {{ git = \"{}\", tag = \"v0.1.0\" }}", url_for(&repo))]);
-    assert!(e.contains("needs a `subdir`") && e.contains("`subdir = \"ceangal\"`"), "{e}");
+    let e = check(&[format!("almide_ui = {{ git = \"{}\", tag = \"v0.1.0\" }}", url_for(&repo))]);
+    assert!(e.contains("needs a `subdir`") && e.contains("`subdir = \"almide_ui\"`"), "{e}");
 
-    let e = check(&[dep("ceangal", &repo, "../ceangal")]);
-    assert!(e.contains("almide.toml:6: invalid `subdir = \"../ceangal\"`") && e.contains("`..` is not allowed"), "{e}");
-    let e = check(&[dep("ceangal", &repo, "/abs")]);
+    let e = check(&[dep("almide_ui", &repo, "../almide_ui")]);
+    assert!(e.contains("almide.toml:6: invalid `subdir = \"../almide_ui\"`") && e.contains("`..` is not allowed"), "{e}");
+    let e = check(&[dep("almide_ui", &repo, "/abs")]);
     assert!(e.contains("it is an absolute path"), "{e}");
-    let e = check(&["ceangal = { path = \"../ceangal2\", subdir = \"ceangal\" }".to_string()]);
+    let e = check(&["almide_ui = { path = \"../almide-ui\", subdir = \"almide_ui\" }".to_string()]);
     assert!(e.contains("`subdir` applies to git dependencies only"), "{e}");
-    assert!(e.contains("write `path = \"../ceangal2/ceangal\"`"), "{e}");
+    assert!(e.contains("write `path = \"../almide-ui/almide_ui\"`"), "{e}");
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -199,7 +199,7 @@ fn add_with_subdir_writes_the_entry_only_after_the_package_resolves() {
     }
     let root = scratch("add");
     let home = root.join("home");
-    let repo = root.join("ceangal2");
+    let repo = root.join("almide-ui");
     commit_monorepo(&repo);
     let proj = root.join("proj");
     std::fs::create_dir_all(&proj).expect("mkdir");
@@ -207,15 +207,15 @@ fn add_with_subdir_writes_the_entry_only_after_the_package_resolves() {
     std::fs::write(proj.join("almide.toml"), manifest).expect("write");
     let url = url_for(&repo);
 
-    let out = almide(&proj, &home, &["add", "cg", "--git", &url, "--tag", "v0.1.0", "--subdir", "ceangal"]);
+    let out = almide(&proj, &home, &["add", "ui", "--git", &url, "--tag", "v0.1.0", "--subdir", "almide_ui"]);
     assert!(!out.status.success());
-    assert!(stderr(&out).contains("whose package is `ceangal`"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("whose package is `almide_ui`"), "{}", stderr(&out));
     assert_eq!(std::fs::read_to_string(proj.join("almide.toml")).unwrap(), manifest);
 
-    let out = almide(&proj, &home, &["add", "ceangal", "--git", &url, "--tag", "v0.1.0", "--subdir", "ceangal/"]);
+    let out = almide(&proj, &home, &["add", "almide_ui", "--git", &url, "--tag", "v0.1.0", "--subdir", "almide_ui/"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let written = std::fs::read_to_string(proj.join("almide.toml")).unwrap();
-    assert!(written.contains(&format!("ceangal = {{ git = \"{url}\", tag = \"v0.1.0\", subdir = \"ceangal\" }}")), "{written}");
+    assert!(written.contains(&format!("almide_ui = {{ git = \"{url}\", tag = \"v0.1.0\", subdir = \"almide_ui\" }}")), "{written}");
 
     let _ = std::fs::remove_dir_all(&root);
 }

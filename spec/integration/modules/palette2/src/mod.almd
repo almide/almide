@@ -1,7 +1,7 @@
 // Toplets whose inits REFERENCE this module's own RECORD toplets. The record
 // referents never enter the const-fold env (only scalar literals do), so
 // under the shared-env bug the stale SAME-NUMBERED constfleet literals stood
-// in for `_white`/`_black` inside `_default` — ceangal's scroll
+// in for `_white`/`_black` inside `_default` — Almide UI's scroll
 // `BOUNCING`/`FRICTION` replacing view's `_transparent`/`_white` Colors.
 type Color = { r: Float }
 

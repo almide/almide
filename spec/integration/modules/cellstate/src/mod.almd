@@ -1,4 +1,4 @@
-// A reactive-cell module (ceangal's cell.almd shape, #881): a generic record
+// A reactive-cell module (Almide UI's cell.almd shape, #881): a generic record
 // wrapper whose `update` returns a SPREAD record with a CLOSURE-CALL
 // override (`{ ...c, _val: f(c._val) }`) — the wasm renderer lowers the
 // override through the Computed-callee closure dispatch, and the ANF hoist

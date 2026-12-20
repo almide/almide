@@ -16,7 +16,7 @@
 - [x] [#757](https://github.com/almide/almide/issues/757) nested variant-tag panic — 根治: #610 box 書き換えの `matches!` guard が非 boxed の inner tag/リテラルを `_` に消していた。guard_shape 再帰で全 refutable 制約を保持。C-070 拡張 + `nested_variant_tag_box.almd`（全量ゲート実行中）
 - [x] [#753](https://github.com/almide/almide/issues/753) debug-profile ANF trap — 現 develop で再現せず（0.29 サイクルの lowering 修正で解消）。両 fixture を debug バイナリで検証しクローズ。debug-only の postcondition 実行は設計どおり（pass.rs に文書化済み）
 - [x] [#783](https://github.com/almide/almide/issues/783) name-pinning 再発 — 根治: repair が `map_children` ベースで ForIn/While body（`Vec<IrStmt>`）内の Bind ty を素通ししていた。canonical `IrMutVisitor` に書き換えて checker と同じ走査族に統一（enumeration drift クラスごと解消）。gate の where_ に位置粒度も追加
-- [x] [#784](https://github.com/almide/almide/issues/784) 匿名 record フィールドの Unknown — 真因は**無注釈の負リテラル module 定数**のシードが Unknown（`infer_literal_type` に Unary 枝が無い）。修正で ceangal suite がコンパイル通過（残りは #433 系 cell と個別テスト失敗）。回帰: cross_module_let_test に2本追加
+- [x] [#784](https://github.com/almide/almide/issues/784) 匿名 record フィールドの Unknown — 真因は**無注釈の負リテラル module 定数**のシードが Unknown（`infer_literal_type` に Unary 枝が無い）。修正で Almide UI suite がコンパイル通過（残りは #433 系 cell と個別テスト失敗）。回帰: cross_module_let_test に2本追加
 - [ ] [#785](https://github.com/almide/almide/issues/785) 呼び出し初期化の module 定数も Unknown leak — refresh 経路（check_decl の top_lets 再登録）が読者を救えていない。ここが本丸の契約
 
 ## 戦略級（次の大玉）
@@ -30,13 +30,13 @@
 - [~] [#566](https://github.com/almide/almide/issues/566) カバレッジ ratchet — **機構出荷**: `proofs/coverage.sh` に baseline 比較（TOTAL line % は下がったら FAIL、`--update` で引き上げのみ）+ nightly CI job（fuzz-nightly.yml の coverage-ratchet）。残り: baseline のシード（フルゲート後に coverage.sh 実行）と MC/DC（flight 圏 #566 本体）
 - [~] [#781](https://github.com/almide/almide/issues/781) cog>100 burndown — **ワースト1本目完了**: `list_heap_call_name`（cog 324）を per-module router + 7 helpers に分解、wall-list byte 一致で検証。残り14本は台帳のワースト順で継続
 
-## ceangal suite burndown（#783→#784→UFCS→record-order で 3/6 まで前進）
+## Almide UI suite burndown（#783→#784→UFCS→record-order で 3/6 まで前進）
 
 - [x] cross-module UFCS が qualified 型名で解決不能（`count.get()` E001）— checker/lowering 両方の defining-module 導出が bare 名前提の suffix スキャンだった。qualified 名は `rsplit_once('.')` で直接導出
 - [x] 匿名 record の field 順序で E005 — `Ty::compatible` の Record×Record が位置 zip 比較（solver は by-name で非対称だった）。by-name セット比較に統一。`mix({ g: .., r: .. })` の単一ファイル穴も同時に解消
 - [x] [#787](https://github.com/almide/almide/issues/787) ScratchAllocator overflow — minimal tier 8/4/4 化で解消（two-pass hwm emit は endgame として据え置き）
-- [x] [#788](https://github.com/almide/almide/issues/788) mono の2層バグ修正 — ①自由変数（module global）の alpha-rename ②qualified/bare Named の unify 失敗（`cell.get` 未特殊化 — 記録されていた #433 系 cell.get クラスの正体）。`ALMIDE_MONO_DEBUG` 計装 in-tree、回帰 cell 追加。**ceangal 4/6**（朝の 0/6 から）
-- diff_bench の `view.box` E002 は ceangal 側の stale bench（view API 改名に未追従）— コンパイラバグではない
+- [x] [#788](https://github.com/almide/almide/issues/788) mono の2層バグ修正 — ①自由変数（module global）の alpha-rename ②qualified/bare Named の unify 失敗（`cell.get` 未特殊化 — 記録されていた #433 系 cell.get クラスの正体）。`ALMIDE_MONO_DEBUG` 計装 in-tree、回帰 cell 追加。**Almide UI 4/6**（朝の 0/6 から）
+- diff_bench の `view.box` E002 は Almide UI 側の stale bench（view API 改名に未追従）— コンパイラバグではない
 
 ## 発信（ユーザー手番）
 
