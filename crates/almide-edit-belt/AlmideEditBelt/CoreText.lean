@@ -54,7 +54,7 @@ def Ty.text (N : Names) : Ty → String
   | .fn2 a b c => s!"({a.text N}, {b.text N}) -> {c.text N}"
   | .dict k v => s!"Map[{k.text N}, {v.text N}]"
   | .set k => s!"Set[{k.text N}]"
-  | .tv i => varName i
+  | .tv i => if i = selfIx then "Self" else varName i
 
 def Names.generic (N : Names) (g : Nat) : String := s!"{N.pre.toUpper}G{g}"
 
@@ -231,7 +231,7 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
     let tys := ((N.world.sig p m).map (·.1)).getD []
     match e.split (tys.length + 1) with
     | recv :: rest =>
-      let args := rest.zipIdx.map fun (a, i) => a.text N Γ (tys[i]?)
+      let args := rest.zipIdx.map fun (a, i) => a.text N Γ ((tys[i]?).filter fun t => !t.mentions selfIx)
       s!"({recv.text N Γ none}).{N.meth p m}({commas args})"
     | [] => "unbound"
   | .nil t => if want = some (.list t) then "[]" else ascribed N (.list t) "[]"
