@@ -260,16 +260,16 @@ pub fn module_functions_current(module: &str) -> Vec<&'static str> {
         .collect()
 }
 
-pub fn same_name_elsewhere(func: &str, except: &str) -> Vec<(&'static str, FnSig)> {
-    let mut seen = std::collections::BTreeSet::new();
-    BUNDLED_MODULES.iter().chain(STDLIB_MODULES.iter()).copied()
-        .filter(|m| *m != except && seen.insert(*m))
+fn same_name_elsewhere(func: &str, except: &str) -> Vec<(&'static str, FnSig)> {
+    almide_lang::stdlib_info::MODULE_DESCRIPTIONS.iter()
+        .map(|(m, _)| *m)
+        .filter(|m| *m != except)
         .filter(|m| module_functions_current(m).contains(&func))
         .filter_map(|m| lookup_sig(m, func).map(|sig| (m, sig)))
         .collect()
 }
 
-pub fn same_name_elsewhere_hint(module: &str, func: &str) -> Option<String> {
+pub(crate) fn same_name_elsewhere_hint(module: &str, func: &str) -> Option<String> {
     let found = same_name_elsewhere(func, module);
     if found.is_empty() {
         return None;
