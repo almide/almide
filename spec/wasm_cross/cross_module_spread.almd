@@ -1,10 +1,10 @@
 // @contract: C-046
 // RED test: cross-module spread record with diamond dependency + test pipes.
-// Reproduces ceangal-anime func validation failure.
+// Reproduces an animation package's func validation failure.
 // Trigger: tween.almd test blocks use pipe chains on spread-heavy record type,
 // AND stagger.almd shares the same easing import, causing monomorphizer to
 // generate broken lifted functions.
-// This test uses the exact ceangal-anime pattern via the test package at
+// This test uses the exact animation-package pattern via the test package at
 // /tmp/spread_exact/. Since we can't import external packages in spec tests,
 // we inline the minimal reproduction here.
 // NOTE: This test will FAIL (RED) until the spread codegen / pipe + test

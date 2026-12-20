@@ -43,12 +43,12 @@ fn hostile_ref_round_trips() {
             unchecked: false,
         },
         LockedDep {
-            name: "ceangal".into(),
-            git: src("https://github.com/almide-graphics/ceangal2"),
+            name: "almide_ui".into(),
+            git: src("https://github.com/almide/almide-ui"),
             ref_name: "v0.1.0".into(),
             commit: cid("cccc3333"),
             sum: Some(almide::package_tree::TreeSum::of(std::iter::once(("a", [7u8; 32])))),
-            subdir: Some("pkgs/ceangal".into()),
+            subdir: Some("pkgs/almide_ui".into()),
             unchecked: false,
         },
     ];

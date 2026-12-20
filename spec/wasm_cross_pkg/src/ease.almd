@@ -1,4 +1,4 @@
-// ceangal-anime easing — Robert Penner's easing functions
+// Animation package easing — Robert Penner's easing functions
 //
 // All functions: (t: Float) -> Float where t ∈ [0, 1]
 // Adapted from anime.js v4 / https://robertpenner.com/easing/

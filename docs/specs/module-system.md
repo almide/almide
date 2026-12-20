@@ -1,6 +1,6 @@
 # Module System Specification
 
-> Last updated: 2026-12-07. Verified by `tests/root_module_identity_test.rs`, `tests/host_import_authority_test.rs`, `spec/integration/modules/` (25 tests + 4 error tests), `spec/wasm_cross/stdlib_type_shadow.almd`, `tests/module_shadow_member_test.rs`, `tests/extern_rust_abi_test.rs` and `tests/diagnostics/e090-*`.
+> Last updated: 2026-12-20. Verified by `tests/root_module_identity_test.rs`, `tests/host_import_authority_test.rs`, `spec/integration/modules/` (25 tests + 4 error tests), `spec/wasm_cross/stdlib_type_shadow.almd`, `tests/module_shadow_member_test.rs`, `tests/extern_rust_abi_test.rs` and `tests/diagnostics/e090-*`.
 
 ---
 
@@ -522,7 +522,7 @@ version = "0.1.0"
 bindgen = { git = "https://github.com/almide/almide-bindgen.git", tag = "v0.1.0" }
 json = { git = "https://github.com/almide/json.git", tag = "v2.0.0" }
 # 複数パッケージを持つリポジトリの 1 つ(#3381): subdir でディレクトリを指定
-ceangal = { git = "https://github.com/almide-graphics/ceangal2", tag = "v0.1.0", subdir = "ceangal" }
+almide_ui = { git = "https://github.com/almide/almide-ui", tag = "v0.1.0", subdir = "almide_ui" }
 ```
 
 `subdir` の検証・lock・キャッシュ共有の規則は [package-system.md §6.1](./package-system.md)。

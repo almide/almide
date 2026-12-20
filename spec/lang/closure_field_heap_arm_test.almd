@@ -1,5 +1,5 @@
 // A record's closure field called as a heap-result `if` arm
-// (`if refresh then vw.value() else cached(id)`, the ceangal a11y pass): the
+// (`if refresh then vw.value() else cached(id)`, the Almide UI a11y pass): the
 // same value as binding the field first and calling the binding.
 type Widget = { key: String, value: () -> String }
 

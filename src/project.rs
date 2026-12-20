@@ -742,7 +742,7 @@ fn dependency_from(
 /// additionally refuses a subdir that resolves outside the clone through a
 /// symlink.
 pub fn normalize_subdir(raw: &str) -> Result<String, String> {
-    let hint_rel = "  hint: write the package directory relative to the repository root, like `subdir = \"pkgs/ceangal\"`";
+    let hint_rel = "  hint: write the package directory relative to the repository root, like `subdir = \"pkgs/almide_ui\"`";
     if raw.trim().is_empty() {
         return Err("it is empty\n  hint: name the package directory, or delete `subdir` when the repository root is the package".to_string());
     }

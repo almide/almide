@@ -37,7 +37,7 @@ reached wall=0 but have not yet been byte-verified — exactly where a silent mi
 | repo | resolved (renders) | lowers | real walls | native-FFI | classify status | top wall reason |
 |------|--------------------|-------:|-----------:|-----------:|-----------------|-----------------|
 | `homullus` | 🔴 4/11 — frontend: type errors: [\"check() expects 3 argument(s) but got 2\" | 77 | 6 | 4 | 🔴 6 +1 xmod, 4 native-FFI excl | REAL heap-result X outside the executable subset cannot  |
-| `ceangal` | 🔴 8/10 — [render_program] Unsupported("parse error: error: Expect | 250 | 5 | 0 | 🔴 5 | REAL use of unbound var VarId(N) |
+| `almide-ui` (under its earlier name) | 🔴 8/10 — [render_program] Unsupported("parse error: error: Expect | 250 | 5 | 0 | 🔴 5 | REAL use of unbound var VarId(N) |
 | `toml` | 🔴 0/1 —   parse_octal: Unsupported("guard-else early return cann | 55 | 3 | 0 | 🔴 3 | REAL guard-else early return cannot be faithfully lowere |
 | `porta` | 🔴 10/18 —   dedup_env: Unsupported("while body with a heap-accumul | 165 | 2 | 24 | 🔴 2 +2 xmod, 24 native-FFI excl | NATIVE-FFI heap move-out from <other> (only a bound var, |
 | `almide-dojo` | 🔴 5/7 —   compile_and_test: Unsupported("heap-result X outside t | 84 | 2 | 1 | 🔴 2, 1 native-FFI excl | REAL heap-result X outside the executable subset cannot  |
