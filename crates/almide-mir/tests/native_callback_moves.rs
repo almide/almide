@@ -162,7 +162,7 @@ fn a_small_helper_is_inlined_and_a_loop_or_a_recursion_is_not() {
 #[test]
 fn a_buffer_cleared_in_its_slot_is_refilled() {
     let (rust, _) = certified(
-        "import bytes\n\nfn main() -> Unit = {\n  var buf = bytes.zeros(8)\n  var n = 0\n  for i in 0..<9 {\n    bytes.clear(buf)\n    bytes.push(buf, i)\n    n = n + bytes.len(buf)\n  }\n  println(int.to_string(n))\n}\n",
+        "import bytes\n\nfn main() -> Unit = {\n  var buf = bytes.buf(8)\n  var n = 0\n  for i in 0..<9 {\n    bytes.clear(buf)\n    bytes.push(buf, i)\n    n = n + bytes.len(buf)\n  }\n  println(int.to_string(n))\n}\n",
     );
     let main = &rust[rust.find("fn main() {").expect("main")..];
     assert_eq!(main.matches("almide_rt_bytes_zeros_into(&mut ").count(), 1, "the clear builds a fresh buffer:\n{main}");

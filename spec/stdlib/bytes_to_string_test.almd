@@ -16,9 +16,9 @@ test "to_string round-trip with UTF-8" {
 }
 
 test "to_string fails on invalid UTF-8" {
-  var b = bytes.new()
-  bytes.append_u8(b, 0xFF)
-  bytes.append_u8(b, 0xFE)
+  var b = bytes.new_buf()
+  bytes.append_int(b, 0xFF, U8)
+  bytes.append_int(b, 0xFE, U8)
   match bytes.to_string(b) {
     ok(_) => assert(false),
     err(_) => assert(true),
@@ -26,12 +26,12 @@ test "to_string fails on invalid UTF-8" {
 }
 
 test "to_string_lossy replaces invalid bytes" {
-  var b = bytes.new()
-  bytes.append_u8(b, 0x68)
+  var b = bytes.new_buf()
+  bytes.append_int(b, 0x68, U8)
   // 'h'
-  bytes.append_u8(b, 0xFF)
+  bytes.append_int(b, 0xFF, U8)
   // invalid
-  bytes.append_u8(b, 0x69)
+  bytes.append_int(b, 0x69, U8)
   // 'i'
   let s = bytes.to_string_lossy(b)
   // Replacement char in UTF-8 is 3 bytes; total length depends on string.len semantics
@@ -50,8 +50,8 @@ test "is_valid_utf8 true for multibyte" {
 }
 
 test "is_valid_utf8 false on invalid sequences" {
-  var b = bytes.new()
-  bytes.append_u8(b, 0xFF)
+  var b = bytes.new_buf()
+  bytes.append_int(b, 0xFF, U8)
   assert_eq(bytes.is_valid_utf8(b), false)
 }
 

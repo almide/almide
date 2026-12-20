@@ -975,6 +975,7 @@ fn fmt_decl_fn(out: &mut String, decl: &Decl, depth: usize) {
     out.push('(');
     comma_sep(out, params, |out, p| {
         if p.is_mut { out.push_str("mut "); }
+        if p.is_own { out.push_str("own "); }
         if is_bare_self_param(p) {
             out.push_str("self");
         } else {
@@ -1048,6 +1049,7 @@ fn fmt_decl_protocol(out: &mut String, decl: &Decl, depth: usize) {
         for (j, p) in m.params.iter().enumerate() {
             if j > 0 { params_str.push_str(", "); }
             if p.is_mut { params_str.push_str("mut "); }
+            if p.is_own { params_str.push_str("own "); }
             if is_bare_self_param(p) && !p.is_mut {
                 params_str.push_str("self");
             } else {

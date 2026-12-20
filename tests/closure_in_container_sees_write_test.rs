@@ -44,8 +44,6 @@ fn add_key(mut m: Map[String, Int]) -> Unit = {
   m["z"] = 1
 }
 
-fn add_byte(mut b: Bytes) -> Unit = bytes.push(b, 2)
-
 fn sum(fs: List[() -> Int]) -> Int = {
   var t = 0
   for f in fs {
@@ -85,7 +83,6 @@ const LOCALS: &[(&str, &str, &[&str])] = &[
     ("var x = Wrap { r: Rec { k: 1, xs: [] } }", "(x.r.k * 10 + list.len(x.r.xs))", &["add_list(x.r.xs)", "add_int(x.r.k)"]),
     ("var x: Map[String, Int] = [:]", "map.len(x)", &["x[\"q\"] = 1", "add_key(x)"]),
     ("var x: List[String] = [\"ab\"]", "string.len(x[0])", &["x[0] = x[0] + \"c\""]),
-    ("var x = bytes.new()", "bytes.len(x)", &["bytes.push(x, 1)", "add_byte(x)"]),
 ];
 
 fn program(set_up: &str, ask: &str) -> String {

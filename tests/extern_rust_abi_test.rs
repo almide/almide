@@ -127,7 +127,9 @@ fn covering_rows(ty: &Ty) -> Result<&'static [&'static str], &'static str> {
         Ty::Bool => Ok(&["bool"]),
         Ty::Unit => Ok(&["unit"]),
         Ty::String => Ok(&["string"]),
-        Ty::Bytes => Ok(&["bytes", "mut_bytes", "two", "ret_bytes"]),
+        Ty::Bytes => Ok(&["bytes", "two", "ret_bytes"]),
+        Ty::Buf => Ok(&["mut_bytes"]),
+        Ty::Span => Err("a Span is lent within Almide only; an extern fn takes Bytes or a Buf"),
         Ty::Matrix => Ok(&["matrix", "ret_matrix"]),
         Ty::Applied(id, _) => match id {
             TypeConstructorId::List => Ok(&["list", "list_str", "mut_list"]),
@@ -162,7 +164,7 @@ fn every_ty_variant() -> Vec<(Ty, &'static str)> {
         (Ty::Int, "Int"), (Ty::Int8, "Int8"), (Ty::Int16, "Int16"), (Ty::Int32, "Int32"), (Ty::Int64, "Int64"),
         (Ty::UInt8, "UInt8"), (Ty::UInt16, "UInt16"), (Ty::UInt32, "UInt32"), (Ty::UInt64, "UInt64"),
         (Ty::Float, "Float"), (Ty::Float32, "Float32"), (Ty::Float64, "Float64"),
-        (Ty::Bool, "Bool"), (Ty::Unit, "Unit"), (Ty::String, "String"), (Ty::Bytes, "Bytes"),
+        (Ty::Bool, "Bool"), (Ty::Unit, "Unit"), (Ty::String, "String"), (Ty::Bytes, "Bytes"), (Ty::Buf, "Buf"), (Ty::Span, "Span"),
         (Ty::Matrix, "Matrix"), (Ty::RawPtr, "Handle"),
         (Ty::Applied(TypeConstructorId::List, vec![Ty::Int].into()), "List[Int]"),
         (Ty::Applied(TypeConstructorId::Map, vec![Ty::String, Ty::Int].into()), "Map[String, Int]"),
@@ -180,7 +182,11 @@ fn every_ty_variant() -> Vec<(Ty, &'static str)> {
 #[test]
 fn every_parameter_type_names_rows_that_exist() {
     for (ty, spelling) in every_ty_variant() {
-        let rows = covering_rows(&ty).unwrap_or_else(|why| panic!("{spelling} is a parameter type: {why}"));
+        let rows = match covering_rows(&ty) {
+            Ok(rows) => rows,
+            Err(_) if matches!(ty, Ty::Span) => continue,
+            Err(why) => panic!("{spelling} is a parameter type: {why}"),
+        };
         for id in rows {
             assert!(ROWS.iter().any(|r| r.id == *id), "{spelling} names row `{id}`, which is not in ROWS");
         }

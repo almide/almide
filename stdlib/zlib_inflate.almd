@@ -254,7 +254,7 @@ else if sym == 17 then 3 else 4
 // before it is corrupt (RFC 1951 §3.2.5; zlib's "invalid distance too far
 // back"), never read as zeros — an earlier gzip member's bytes are not this
 // member's history either (#4268).
-fn zli_codes(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, base: Int, limit: Int, lencode: List[Int], distcode: List[Int]) -> (Int, Int, Int, Int) = {
+fn zli_codes(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Buf, base: Int, limit: Int, lencode: List[Int], distcode: List[Int]) -> (Int, Int, Int, Int) = {
   let lbase = zli_lbase()
   let lext = zli_lext()
   let dbase = zli_dbase()
@@ -394,7 +394,7 @@ fn zli_cl_order() -> List[Int] = [
 ]
 
 // (status, pos, buf, cnt)
-fn zli_dynamic(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, base: Int, limit: Int) -> (Int, Int, Int, Int) = {
+fn zli_dynamic(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Buf, base: Int, limit: Int) -> (Int, Int, Int, Int) = {
   let (nlit, p1, b1, c1) = zli_bits(pos, buf, cnt, inp, 5)
   let (ndist, p2, b2, c2) = zli_bits(p1, b1, c1, inp, 5)
   let (ncode, p3, b3, c3) = zli_bits(p2, b2, c2, inp, 4)
@@ -409,7 +409,7 @@ fn zli_dynamic(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, base: I
 
 // The code-length codes, then the literal/length and distance tables, then the
 // block's symbols.
-fn zli_dynamic_tables(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, base: Int, limit: Int, nlen: Int, ndis: Int, ncode: Int) -> (Int, Int, Int, Int) = {
+fn zli_dynamic_tables(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Buf, base: Int, limit: Int, nlen: Int, ndis: Int, ncode: Int) -> (Int, Int, Int, Int) = {
   let order = zli_cl_order()
   var p = pos
   var b = buf
@@ -455,7 +455,7 @@ fn zli_dynamic_tables(pos: Int, buf: Int, cnt: Int, inp: Bytes, mut out: Bytes, 
 }
 
 // (status, pos, 0, 0) — stored blocks are byte-aligned
-fn zli_stored(pos: Int, inp: Bytes, mut out: Bytes, limit: Int) -> (Int, Int, Int, Int) = {
+fn zli_stored(pos: Int, inp: Bytes, mut out: Buf, limit: Int) -> (Int, Int, Int, Int) = {
   let len = int.bor(bytes.get(inp, pos) ?? 0, int.bshl(bytes.get(inp, pos + 1) ?? 0, 8))
   let nlen = int.bor(bytes.get(inp, pos + 2) ?? 0, int.bshl(bytes.get(inp, pos + 3) ?? 0, 8))
   let start = pos + 4
@@ -480,7 +480,7 @@ fn zli_stored(pos: Int, inp: Bytes, mut out: Bytes, limit: Int) -> (Int, Int, In
 
 // Inflate one DEFLATE stream starting at byte `pos`, `out` held to `limit`
 // bytes; returns (status, pos of the first byte after it).
-fn zli_inflate_stream(pos: Int, inp: Bytes, mut out: Bytes, limit: Int) -> (Int, Int) = {
+fn zli_inflate_stream(pos: Int, inp: Bytes, mut out: Buf, limit: Int) -> (Int, Int) = {
   let flit = zli_fixed_lit()
   // All 32 fixed distance codes, 30 and 31 included: they are valid 5-bit
   // codes for invalid symbols (corrupt), not a code the decoder cannot finish
@@ -530,7 +530,7 @@ fn zli_crc_table() -> List[Int] = {
   t
 }
 
-fn zli_crc32_from(t: List[Int], b: Bytes, start: Int) -> Int = {
+fn zli_crc32_from(t: List[Int], b: Span, start: Int) -> Int = {
   var cc = 4294967295
   var i = start
   let n = bytes.len(b)
@@ -542,7 +542,7 @@ fn zli_crc32_from(t: List[Int], b: Bytes, start: Int) -> Int = {
 }
 
 // Adler-32 over b[start..) — s1/s2 mod 65521, (s2 << 16) | s1.
-fn zli_adler32_from(b: Bytes, start: Int) -> Int = {
+fn zli_adler32_from(b: Span, start: Int) -> Int = {
   var s1 = 1
   var s2 = 0
   var i = start
@@ -617,7 +617,7 @@ fn zli_header_end(t: List[Int], inp: Bytes, pos: Int) -> Int = {
 // mismatch, 8=output past `limit` (summed over the members). A gzip file has
 // at least one member, so zero bytes is an error (#2478); whatever follows a
 // member must be another member.
-fn zli_gunzip_members(inp: Bytes, mut out: Bytes, limit: Int) -> Int = {
+fn zli_gunzip_members(inp: Bytes, mut out: Buf, limit: Int) -> Int = {
   let t = zli_crc_table()
   var pos = 0
   var code = if bytes.len(inp) == 0 then 5 else 0
@@ -668,15 +668,15 @@ fn zli_check_limit(func: String, max_len: Int) -> Unit =
   else ()
 
 fn zli_gunzip(data: Bytes, limit: Int) -> Result[Bytes, String] = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   let code = zli_gunzip_members(data, out, limit)
-  if code == 0 then ok(out)
+  if code == 0 then ok(bytes.freeze(out))
   else if code == 8 then err(zli_exceeds(limit))
   else err("zlib.gunzip: ${zli_gunzip_error(code)}")
 }
 
 fn zli_inflate(data: Bytes, limit: Int) -> Result[Bytes, String] = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   let (status, after) = zli_inflate_stream(0, data, out, limit)
   // A raw DEFLATE stream is the whole input: a byte after its final block is
   // refused, as a byte after a gzip member is (#4268).
@@ -684,7 +684,7 @@ fn zli_inflate(data: Bytes, limit: Int) -> Result[Bytes, String] = {
   else if status == 0 - 2 then err("zlib.inflate: incomplete deflate stream")
   else if status != 0 then err("zlib.inflate: corrupt deflate stream")
   else if after < bytes.len(data) then err("zlib.inflate: trailing data after stream")
-  else ok(out)
+  else ok(bytes.freeze(out))
 }
 
 // A zlib header is CMF FLG: CM 8, CINFO <= 7, FCHECK making CMF*256+FLG a
@@ -698,7 +698,7 @@ fn zli_decompress(data: Bytes, limit: Int) -> Result[Bytes, String] = {
   else if int.band(cmf, 15) != 8 or int.bshr(cmf, 4) > 7 or (cmf * 256 + flg) % 31 != 0 then err("zlib.decompress: invalid zlib header")
   else if int.band(flg, 32) != 0 then err("zlib.decompress: preset dictionary unsupported")
   else {
-    var out = bytes.zeros(0)
+    var out = bytes.buf(0)
     let (status, after) = zli_inflate_stream(2, data, out, limit)
     let stored = int.bor(
       int.bshl(bytes.get(data, after) ?? 0, 24),
@@ -713,7 +713,7 @@ fn zli_decompress(data: Bytes, limit: Int) -> Result[Bytes, String] = {
     else if after + 4 > bytes.len(data) then err("zlib.decompress: unexpected end of file")
     else if zli_adler32_from(out, 0) != stored then err("zlib.decompress: adler32 mismatch")
     else if after + 4 < bytes.len(data) then err("zlib.decompress: trailing data after stream")
-    else ok(out)
+    else ok(bytes.freeze(out))
   }
 }
 

@@ -149,17 +149,17 @@ fn __process_child_pid_impl(h: Int) -> Int = match __proc_child_pid(int.to_strin
 // host runs native's core on them (process_core.rs); both functions are
 // declared @targets(native, embedded), so no stock artifact carries them.
 fn __proc_bytes_cell(b: Bytes) -> Bytes = {
-  var out = bytes.new()
-  bytes.append_i64_le(out, bytes.len(b))
+  var out = bytes.new_buf()
+  bytes.append_int(out, bytes.len(b), I64Le)
   out + b
 }
 
 fn __proc_text_cell(s: String) -> Bytes = __proc_bytes_cell(bytes.from_string(s))
 
 fn __proc_int_cell(n: Int) -> Bytes = {
-  var out = bytes.new()
-  bytes.append_i64_le(out, n)
-  __proc_bytes_cell(out)
+  var out = bytes.new_buf()
+  bytes.append_int(out, n, I64Le)
+  __proc_bytes_cell(bytes.freeze(out))
 }
 
 fn __proc_text_cells(xs: List[String]) -> Bytes = list.fold(
@@ -180,15 +180,20 @@ local effect fn __proc_spawn_detached(frame: Bytes) -> Result[Bytes, String] = _
 @implements("process.__os_output_bytes")
 effect fn __process_output_bytes_impl(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = {
   let f = __proc_output_bytes(__proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_bytes_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_int_cell(max) + __proc_text_cells(args))!
-  let n = bytes.get_i64_le(f, 16) ?? 0
-  ok((bytes.get_i64_le(f, 0) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(
+  let n = bytes.try_get_int(f, 16, I64Le) ?? 0
+  ok((bytes.try_get_int(f, 0, I64Le) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(
+    f,
+    24 + n,
+    bytes.len(f),
+  ), (bytes.try_get_int(
     f,
     8,
+    I64Le,
   ) ?? 0) != 0))
 }
 
 @implements("process.__os_spawn_detached")
 effect fn __process_spawn_detached_impl(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = {
   let f = __proc_spawn_detached(__proc_text_cell(log) + __proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_text_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_text_cells(args))!
-  ok(bytes.get_i64_le(f, 0) ?? -1)
+  ok(bytes.try_get_int(f, 0, I64Le) ?? -1)
 }

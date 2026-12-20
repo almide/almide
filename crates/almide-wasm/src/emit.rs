@@ -21,6 +21,9 @@ pub(crate) mod front_desugar;
 /// #1315: source lines of the emitted code, and their DWARF form.
 #[path = "debug_lines.rs"]
 pub mod debug_lines;
+/// #5509 stage 0: `--explain-copies`, the places a block may be copied.
+#[path = "copy_sites.rs"]
+pub mod copy_sites;
 
 /// Emit a core wasm module for `ir`, or say precisely why not yet.
 /// Two passes: the first loads the WHOLE linked registry graph (so
@@ -91,6 +94,7 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     if !bounded.bounded_fired {
         ship(bounded_pass);
         debug_lines::publish(&bounded.lines, ir);
+        crate::copy_sites::publish(ir);
         return Ok((bounded.bytes, bounded.ops));
     }
     mark(crate::witness::CHECKED_PASS);
@@ -103,6 +107,7 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
         checked
     };
     debug_lines::publish(&best.lines, ir);
+    crate::copy_sites::publish(ir);
     Ok((best.bytes, best.ops))
 }
 
@@ -236,6 +241,13 @@ fn emit_program_pass(
         runs_kept_closures,
         private_mut,
         frozen_globals: crate::program_tables::frozen_globals(ir),
+        unique_vars: std::iter::once(&ir.var_table)
+            .chain(ir.modules.iter().map(|m| &m.var_table))
+            .enumerate()
+            .flat_map(|(space, vt)| {
+                vt.entries.iter().enumerate().filter(|(_, v)| v.unique).map(move |(i, _)| (space as u32, VarId(i as u32)))
+            })
+            .collect(),
         ..FnWork::default()
     };
     work.deep_global_base.set(crate::deep_walk::global_base(global_decls.len()));
@@ -307,7 +319,10 @@ fn emit_program_pass(
                 param_owned: Some(table.infos[i].param_owned.clone()),
             };
             crate::decline_site::reset_pending();
-            let (lowered_fn, frame) = debug_lines::framed(|| lower_fn(&params, plan, &f.body, &[], &ctx, &mut pool));
+            let copy_name = qual.clone().unwrap_or_else(|| f.name.as_str().to_string());
+            let (lowered_fn, frame) = crate::copy_sites::framed(&copy_name, |r: &(Result<_, _>, _)| r.0.is_ok(), || {
+                debug_lines::framed(|| lower_fn(&params, plan, &f.body, &[], &ctx, &mut pool))
+            });
             match lowered_fn {
                 Ok(ok) => {
                     let name = qual.clone().unwrap_or_else(|| f.name.as_str().to_string());
@@ -370,7 +385,9 @@ fn emit_program_pass(
     let main_plan_for_init = main_plan.clone();
     let main_lambdas_from = work.lifted.borrow().len();
     crate::decline_site::reset_pending();
-    let (main_lowered, frame) = debug_lines::framed(|| lower_fn(&[], main_plan, main_body, &init_lets, &ctx, &mut pool));
+    let (main_lowered, frame) = crate::copy_sites::framed("main", |r: &(Result<_, _>, _)| r.0.is_ok(), || {
+        debug_lines::framed(|| lower_fn(&[], main_plan, main_body, &init_lets, &ctx, &mut pool))
+    });
     let (main_fn, mut main_calls) =
         main_lowered.inspect_err(|_| crate::decline_site::set(Some(crate::decline_site::take_main_site())))?;
     dbg.record(debug_lines::Body::Main, "main".into(), 0, &main_fn, frame);
@@ -409,7 +426,10 @@ fn emit_program_pass(
             };
             let children_from = work.lifted.borrow().len();
             crate::decline_site::reset_pending();
-            let (lowered_lambda, frame) = debug_lines::framed(|| lower_fn(&ll.params, plan, &ll.body, &[], &ctx, &mut pool));
+            let copy_name = ll.site_name.clone().map_or(lambda_name.clone(), |s| format!("{s}::{lambda_name}"));
+            let (lowered_lambda, frame) = crate::copy_sites::framed(&copy_name, |r: &(Result<_, _>, _)| r.0.is_ok(), || {
+                debug_lines::framed(|| lower_fn(&ll.params, plan, &ll.body, &[], &ctx, &mut pool))
+            });
             let (f, calls, err) = match lowered_lambda {
                 Ok((f, calls)) => {
                     let name = ll.site_name.clone().map_or(lambda_name.clone(), |s| format!("{s}::{lambda_name}"));

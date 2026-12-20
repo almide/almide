@@ -1,8 +1,8 @@
 // @contract: C-033, C-132
-fn mark(mut out: Bytes, n: Int) -> Unit = {
+fn mark(mut out: Buf, n: Int) -> Unit = {
   var i = 0
   while i < n {
-    if i % 2 == 0 then bytes.put_u8(out, i, i + 1)
+    if i % 2 == 0 then bytes.put_int(out, i, i + 1, U8)
     else ()
     if i % 3 == 0 then {
       out[i] = 9
@@ -11,20 +11,20 @@ fn mark(mut out: Bytes, n: Int) -> Unit = {
   }
 }
 
-fn maybe(mut out: Bytes, go: Bool) -> Int = {
+fn maybe(mut out: Buf, go: Bool) -> Int = {
   if go then {
-    bytes.put_u16_le(out, 0, 513)
-    bytes.put_u8(out, 2, 7)
+    bytes.put_int(out, 0, 513, U16Le)
+    bytes.put_int(out, 2, 7, U8)
   } else ()
   bytes.len(out)
 }
 
-fn spread(mut out: Bytes, src: Bytes, step: Int) -> Int = {
+fn spread(mut out: Buf, src: Bytes, step: Int) -> Int = {
   var at = 0
   var wrote = 0
   for k in 0..<bytes.len(src) {
     if at + 4 <= bytes.len(out) then {
-      bytes.put_u32_le(out, at, (bytes.get(src, k) ?? 0) * 16843009)
+      bytes.put_int(out, at, (bytes.get(src, k) ?? 0) * 16843009, U32Le)
       wrote = wrote + 1
     } else ()
     at = at + step
@@ -32,30 +32,30 @@ fn spread(mut out: Bytes, src: Bytes, step: Int) -> Int = {
   wrote
 }
 
-fn late(mut out: Bytes, stop: Int) -> Bytes = {
-  guard stop > 0 else out
+fn late(mut out: Buf, stop: Int) -> Bytes = {
+  guard stop > 0 else bytes.freeze(bytes.copy(out))
   var i = 0
   while i < stop {
-    bytes.put_u8(out, i, 40 + i)
+    bytes.put_int(out, i, 40 + i, U8)
     i = i + 1
   }
-  if stop > 2 then bytes.put_u8(out, 0, 99)
+  if stop > 2 then bytes.put_int(out, 0, 99, U8)
   else ()
-  out
+  bytes.freeze(bytes.copy(out))
 }
 
-fn snaps(mut out: Bytes, n: Int) -> List[Bytes] = {
+fn snaps(mut out: Buf, n: Int) -> List[Bytes] = {
   var kept: List[Bytes] = []
   var i = 0
   while i < n {
-    bytes.put_u8(out, i, i + 1)
-    kept = kept + [out]
+    bytes.put_int(out, i, i + 1, U8)
+    kept = kept + [bytes.to_bytes(out)]
     i = i + 1
   }
   kept
 }
 
-fn through(mut out: Bytes, n: Int) -> Int = {
+fn through(mut out: Buf, n: Int) -> Int = {
   var total = 0
   for i in 0..<n {
     if i % 2 == 1 then {
@@ -111,61 +111,61 @@ fn stripe(n: Int) -> List[List[Int]] = {
 }
 
 fn byte_pairs(n: Int) -> List[Bytes] = {
-  var b = bytes.zeros(7)
-  let kept = b
+  var b = bytes.buf(7)
+  let kept = bytes.copy(b)
   for i in 0..<n {
     b[i] = 50 + i
     b[i + 1] = 60 + i
-    bytes.put_u8(b, i + 2, 70 + i)
+    bytes.put_int(b, i + 2, 70 + i, U8)
   }
-  [kept, b]
+  [bytes.to_bytes(kept), bytes.to_bytes(b)]
 }
 
-effect fn poke(mut out: Bytes, n: Int) -> Unit = {
+effect fn poke(mut out: Buf, n: Int) -> Unit = {
   for i in 0..<n {
-    if i % 2 == 0 then bytes.put_u8(out, i, 70 + i)
+    if i % 2 == 0 then bytes.put_int(out, i, 70 + i, U8)
     else ()
-    if i == 1 then bytes.put_u8(out, i, 80)
+    if i == 1 then bytes.put_int(out, i, 80, U8)
     else ()
   }
 }
 
 effect fn main() -> Unit = {
-  var a = bytes.zeros(6)
-  let before = a
+  var a = bytes.buf(6)
+  let before = bytes.copy(a)
   mark(a, 6)
   println("${bytes.to_list(before)} ${bytes.to_list(a)}")
-  var c = bytes.zeros(3)
-  let d = c
+  var c = bytes.buf(3)
+  let d = bytes.copy(c)
   let n = maybe(c, false)
-  let e = c
+  let e = bytes.copy(c)
   let m = maybe(c, true)
   println("${bytes.to_list(d)} ${n} ${bytes.to_list(e)} ${m} ${bytes.to_list(c)}")
-  var f = bytes.zeros(10)
-  let g = f
+  var f = bytes.buf(10)
+  let g = bytes.copy(f)
   let w = spread(f, bytes.from_list([1, 2, 3, 4]), 3)
   println("${bytes.to_list(g)} ${w} ${bytes.to_list(f)}")
-  var h = bytes.zeros(4)
-  let kept = h
+  var h = bytes.buf(4)
+  let kept = bytes.copy(h)
   let r0 = late(h, 0)
   let r1 = late(h, 2)
-  let mid = h
+  let mid = bytes.copy(h)
   let r2 = late(h, 4)
-  bytes.put_u8(h, 3, 5)
+  bytes.put_int(h, 3, 5, U8)
   println("${bytes.to_list(kept)} ${bytes.to_list(r0)} ${bytes.to_list(r1)} ${bytes.to_list(mid)} ${bytes.to_list(r2)} ${bytes.to_list(h)}")
-  var s = bytes.zeros(3)
+  var s = bytes.buf(3)
   let shots = snaps(s, 3)
   println("${list.map(shots, (x) => bytes.to_list(x))} ${bytes.to_list(s)}")
-  var t = bytes.zeros(5)
-  let held = t
+  var t = bytes.buf(5)
+  let held = bytes.copy(t)
   let total = through(t, 5)
   println("${bytes.to_list(held)} ${total} ${bytes.to_list(t)}")
   var xs = [1, 2, 3, 4, 5]
   let ys = xs
   bump(xs, 5)
   println("${ys} ${xs}")
-  var p = bytes.zeros(4)
-  let q = p
+  var p = bytes.buf(4)
+  let q = bytes.copy(p)
   poke(p, 4)!
   println("${bytes.to_list(q)} ${bytes.to_list(p)}")
   var zs = [7, 8, 9]

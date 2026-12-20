@@ -9,9 +9,9 @@
 // (decompress(compress(x)) == x on every leg) and the container framing.
 // The `level` twins clamp and IGNORE the level (stored blocks have no dial).
 // Raw DEFLATE from stored blocks: <=65535-byte chunks, BFINAL on the last.
-fn zld_push_byte(mut out: Bytes, v: Int) -> Unit = bytes.push(out, int.band(v, 255))
+fn zld_push_byte(mut out: Buf, v: Int) -> Unit = bytes.push(out, int.band(v, 255))
 
-fn zld_stored_stream(data: Bytes, mut out: Bytes) -> Unit = {
+fn zld_stored_stream(data: Bytes, mut out: Buf) -> Unit = {
   let n = bytes.len(data)
   var pos = 0
   var done = false
@@ -33,7 +33,7 @@ fn zld_stored_stream(data: Bytes, mut out: Bytes) -> Unit = {
   }
 }
 
-fn zld_push_u16_le(mut out: Bytes, v: Int) -> Unit = {
+fn zld_push_u16_le(mut out: Buf, v: Int) -> Unit = {
   bytes.push(out, int.band(v, 255))
   bytes.push(out, int.band(int.bshr(v, 8), 255))
 }
@@ -81,9 +81,9 @@ fn zld_adler32(b: Bytes) -> Int = {
 
 // ── The stdlib entry points ──
 effect fn zlib_deflate(data: Bytes) -> Result[Bytes, String] = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   zld_stored_stream(data, out)
-  ok(out)
+  ok(bytes.freeze(out))
 }
 
 effect fn zlib_deflate_level(data: Bytes, level: Int) -> Result[Bytes, String] = {
@@ -92,7 +92,7 @@ effect fn zlib_deflate_level(data: Bytes, level: Int) -> Result[Bytes, String] =
 }
 
 effect fn zlib_compress(data: Bytes) -> Result[Bytes, String] = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   bytes.push(out, 120)
   bytes.push(out, 1)
   zld_stored_stream(data, out)
@@ -101,7 +101,7 @@ effect fn zlib_compress(data: Bytes) -> Result[Bytes, String] = {
   bytes.push(out, int.band(int.bshr(a, 16), 255))
   bytes.push(out, int.band(int.bshr(a, 8), 255))
   bytes.push(out, int.band(a, 255))
-  ok(out)
+  ok(bytes.freeze(out))
 }
 
 effect fn zlib_compress_level(data: Bytes, level: Int) -> Result[Bytes, String] = {
@@ -110,7 +110,7 @@ effect fn zlib_compress_level(data: Bytes, level: Int) -> Result[Bytes, String] 
 }
 
 effect fn zlib_gzip(data: Bytes) -> Result[Bytes, String] = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   bytes.push(out, 31)
   bytes.push(out, 139)
   bytes.push(out, 8)
@@ -132,5 +132,5 @@ effect fn zlib_gzip(data: Bytes) -> Result[Bytes, String] = {
   bytes.push(out, int.band(int.bshr(isize, 8), 255))
   bytes.push(out, int.band(int.bshr(isize, 16), 255))
   bytes.push(out, int.band(int.bshr(isize, 24), 255))
-  ok(out)
+  ok(bytes.freeze(out))
 }

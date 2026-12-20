@@ -6,6 +6,10 @@ impl Checker {
         if *lc == Ty::Bytes && *rc == Ty::Bytes {
             return Ty::Bytes;
         }
+        let bytes_like = |t: &Ty| matches!(t, Ty::Bytes | Ty::Buf | Ty::Span);
+        if bytes_like(lc) && bytes_like(rc) {
+            return Ty::Bytes;
+        }
         if *lc == Ty::Matrix || *rc == Ty::Matrix {
             return self.check_matrix_operands("+", lc, rc);
         }

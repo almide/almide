@@ -15,8 +15,8 @@ fn check(name: &str, src: &str, expected: &str) {
     }
 }
 
-const PUT: &str = r#"fn put(mut out: Bytes, at: Int, v: Int) -> Int = {
-  bytes.put_u16_le(out, at, v)
+const PUT: &str = r#"fn put(mut out: Buf, at: Int, v: Int) -> Int = {
+  bytes.put_int(out, at, v, U16Le)
   at + 2
 }
 "#;
@@ -28,12 +28,12 @@ fn with_put(rest: &str) -> String {
 fn writer_loop(calls: usize) -> String {
     with_put(&format!(
         r#"fn main() -> Unit = {{
-  var out = bytes.zeros(8192)
+  var out = bytes.buf(8192)
   var at = 0
   for i in 0..<{calls} {{
     at = put(out, at, i)
   }}
-  println("${{at}} ${{bytes.get_u16_le(out, 1998) ?? 0}}")
+  println("${{at}} ${{bytes.try_get_int(out, 1998, U16Le) ?? 0}}")
 }}
 "#
     ))
@@ -60,7 +60,7 @@ fn the_answer_feeds_the_next_call_in_both_loop_forms() {
         "answer_loops",
         &with_put(
             r#"fn main() -> Unit = {
-  var out = bytes.zeros(16)
+  var out = bytes.buf(16)
   var at = 0
   for i in 0..<6 {
     at = put(out, at, 257 * (i + 1))
@@ -87,9 +87,9 @@ fn float_and_bool_answers_ride_their_own_registers() {
   k * 2.0 + 0.5
 }
 
-fn set_if_room(mut b: Bytes, i: Int, v: Int) -> Bool = {
+fn set_if_room(mut b: Buf, i: Int, v: Int) -> Bool = {
   let fits = i < bytes.len(b)
-  if fits then bytes.put_u8(b, i, v) else ()
+  if fits then bytes.put_int(b, i, v, U8) else ()
   fits
 }
 
@@ -99,7 +99,7 @@ fn main() -> Unit = {
   for i in 0..<3 {
     m = m + grow(xs, m + 1.0)
   }
-  var b = bytes.zeros(3)
+  var b = bytes.buf(3)
   var hits = 0
   for i in 0..<5 {
     if set_if_room(b, i, 9 - i) then {
@@ -117,14 +117,14 @@ fn main() -> Unit = {
 fn a_guard_exit_answers_through_the_register() {
     check(
         "answer_guard",
-        r#"fn put_checked(mut out: Bytes, at: Int, v: Int) -> Int = {
+        r#"fn put_checked(mut out: Buf, at: Int, v: Int) -> Int = {
   guard at + 2 <= bytes.len(out) else 0 - 1
-  bytes.put_u16_le(out, at, v)
+  bytes.put_int(out, at, v, U16Le)
   at + 2
 }
 
 fn main() -> Unit = {
-  var out = bytes.zeros(4)
+  var out = bytes.buf(4)
   var at = 0
   var log: List[Int] = []
   for i in 0..<4 {
@@ -145,15 +145,15 @@ fn main() -> Unit = {
 fn a_recursive_answer_is_read_before_the_outer_one_is_stored() {
     check(
         "answer_recursion",
-        r#"fn fill(mut b: Bytes, i: Int) -> Int =
+        r#"fn fill(mut b: Buf, i: Int) -> Int =
   if i >= bytes.len(b) then 0
   else {
-    bytes.put_u8(b, i, i * 3)
+    bytes.put_int(b, i, i * 3, U8)
     1 + fill(b, i + 1)
   }
 
 fn main() -> Unit = {
-  var b = bytes.zeros(5)
+  var b = bytes.buf(5)
   let n = fill(b, 1)
   println("${n} ${bytes.to_list(b)}")
 }
@@ -168,8 +168,8 @@ fn two_answers_in_one_expression_do_not_overwrite_each_other() {
         "answer_nested",
         &with_put(
             r#"fn main() -> Unit = {
-  var a = bytes.zeros(8)
-  var b = bytes.zeros(8)
+  var a = bytes.buf(8)
+  var b = bytes.buf(8)
   let s = put(a, 0, 1) + put(b, 2, 2) * 10
   let n = put(a, put(b, 4, 7), 9)
   println("${s} ${n} ${bytes.to_list(a)} ${bytes.to_list(b)}")
@@ -185,10 +185,10 @@ fn a_forwarding_tail_call_answers_through_the_callees_register() {
     check_form(
         "answer_forward",
         &with_put(
-            r#"fn stamp(mut out: Bytes, at: Int) -> Int = put(out, at, 513)
+            r#"fn stamp(mut out: Buf, at: Int) -> Int = put(out, at, 513)
 
 fn main() -> Unit = {
-  var out = bytes.zeros(6)
+  var out = bytes.buf(6)
   var at = stamp(out, 0)
   at = put(out, at, 2)
   at = stamp(out, at)
@@ -208,8 +208,8 @@ fn an_alias_taken_before_the_calls_keeps_its_bytes() {
         "answer_alias",
         &with_put(
             r#"fn main() -> Unit = {
-  var out = bytes.zeros(4)
-  let snap = out
+  var out = bytes.buf(4)
+  let snap = bytes.copy(out)
   let at = put(out, 0, 258)
   let end = put(out, at, 772)
   println("${at} ${end} ${bytes.to_list(snap)} ${bytes.to_list(out)}")
@@ -221,33 +221,11 @@ fn an_alias_taken_before_the_calls_keeps_its_bytes() {
 }
 
 #[test]
-fn a_field_place_and_a_tuple_slot_place_write_back_before_the_read() {
-    check(
-        "answer_places",
-        &format!(
-            "type Holder = {{ buf: Bytes, n: Int }}\n\n{}",
-            with_put(
-                r#"fn main() -> Unit = {
-  var h = Holder { buf: bytes.zeros(4), n: 0 }
-  let r = put(h.buf, 0, 772)
-  h.n = r
-  var t = (bytes.zeros(4), 5)
-  let k = put(t.0, 2, 1029)
-  println("${h.n} ${bytes.to_list(h.buf)} ${k} ${bytes.to_list(t.0)} ${t.1}")
-}
-"#
-            )
-        ),
-        "2 [4, 3, 0, 0] 4 [0, 0, 5, 4] 5\n",
-    );
-}
-
-#[test]
 fn a_module_level_buffer_and_the_register_stay_apart() {
     check(
         "answer_global",
         &format!(
-            "var store = bytes.zeros(6)\n\n{}",
+            "var store = bytes.buf(6)\n\n{}",
             with_put(
                 r#"fn main() -> Unit = {
   let a = put(store, 0, 3)
@@ -272,7 +250,7 @@ fn unpack(p: (Int, Bytes)) -> Int = {
 }
 
 fn drive(n: Int) -> Int = {
-  var out = bytes.zeros(n * 2)
+  var out = bytes.buf(n * 2)
   var at = 0
   for i in 0..<n {
     at = put(out, at, i)
@@ -280,13 +258,13 @@ fn drive(n: Int) -> Int = {
   at
 }
 
-local fn hidden(mut out: Bytes, at: Int) -> Int = {
-  bytes.put_u8(out, at, 7)
+local fn hidden(mut out: Buf, at: Int) -> Int = {
+  bytes.put_int(out, at, 7, U8)
   at + 1
 }
 
 fn drive_hidden(n: Int) -> Int = {
-  var out = bytes.zeros(n)
+  var out = bytes.buf(n)
   var at = 0
   for i in 0..<n {
     at = hidden(out, at)
@@ -364,9 +342,9 @@ fn a_site_as_the_argument_of_a_site_on_the_same_buffer() {
         "answer_same_buffer",
         &with_put(
             r#"fn main() -> Unit = {
-  var a = bytes.zeros(8)
+  var a = bytes.buf(8)
   let n = put(a, put(a, 0, 257), 514)
-  var b = bytes.zeros(4)
+  var b = bytes.buf(4)
   put(b, 0, 9)
   let m = put(b, 2, 10)
   println("${n} ${bytes.to_list(a)} ${m} ${bytes.to_list(b)}")
@@ -384,13 +362,13 @@ fn a_float_answer_built_over_an_int_answer() {
     check_form(
         "answer_two_registers",
         &with_put(
-            r#"fn mean_after(mut out: Bytes, at: Int, v: Int) -> Float = {
+            r#"fn mean_after(mut out: Buf, at: Int, v: Int) -> Float = {
   let next = put(out, at, v)
   float.from(next + v) / 2.0
 }
 
 fn main() -> Unit = {
-  var c = bytes.zeros(8)
+  var c = bytes.buf(8)
   let f = mean_after(c, 0, 300) + float.from(put(c, 4, 7))
   println("${f} ${bytes.to_list(c)}")
 }
@@ -431,16 +409,16 @@ fn main() -> Unit = {
 fn two_recursive_sites_with_a_store_between() {
     check_form(
         "answer_double_recursion",
-        r#"fn zig(mut b: Bytes, i: Int) -> Int =
+        r#"fn zig(mut b: Buf, i: Int) -> Int =
   if i >= bytes.len(b) then 0
   else {
     let before = zig(b, i + 2)
-    bytes.put_u8(b, i, before + 1)
+    bytes.put_int(b, i, before + 1, U8)
     before + zig(b, i + 3) + 1
   }
 
 fn main() -> Unit = {
-  var z = bytes.zeros(7)
+  var z = bytes.buf(7)
   let total = zig(z, 0)
   println("${total} ${bytes.to_list(z)}")
 }
@@ -452,36 +430,15 @@ fn main() -> Unit = {
 }
 
 #[test]
-fn a_place_two_fields_deep_in_a_module_level_record() {
-    check_form(
-        "answer_nested_global_place",
-        &format!(
-            "type Inner = {{ buf: Bytes, k: Int }}\ntype Outer = {{ inner: Inner, tag: Int }}\n\n\
-             var shelf = Outer {{ inner: Inner {{ buf: bytes.zeros(6), k: 1 }}, tag: 0 }}\n\n{}",
-            with_put(
-                r#"fn main() -> Unit = {
-  let s = put(shelf.inner.buf, 2, 1029)
-  println("${s} ${bytes.to_list(shelf.inner.buf)} ${shelf.inner.k} ${shelf.tag}")
-}
-"#
-            )
-        ),
-        "4 [0, 0, 5, 4, 0, 0] 1 0\n",
-        1,
-        1,
-    );
-}
-
-#[test]
 fn sites_inside_a_closure_and_after_it() {
     check_form(
         "answer_closure_sites",
         &with_put(
             r#"fn main() -> Unit = {
-  var q = bytes.zeros(12)
+  var q = bytes.buf(12)
   var cursor = 0
   let sums = [3, 4, 5] |> list.map((v) => {
-    var scratch = bytes.zeros(4)
+    var scratch = bytes.buf(4)
     put(scratch, 0, v) + v
   })
   cursor = put(q, cursor, list.sum(sums))
@@ -500,10 +457,10 @@ fn each_arm_of_a_branch_answers_through_the_register() {
     check_form(
         "answer_branch_arm",
         &with_put(
-            r#"fn pick(mut out: Bytes, c: Bool) -> Int = if c then put(out, 0, 5) else 0 - 7
+            r#"fn pick(mut out: Buf, c: Bool) -> Int = if c then put(out, 0, 5) else 0 - 7
 
 fn main() -> Unit = {
-  var p = bytes.zeros(4)
+  var p = bytes.buf(4)
   let y = pick(p, true) + pick(p, false)
   let at = put(p, 2, 6)
   println("${y} ${at} ${bytes.to_list(p)}")

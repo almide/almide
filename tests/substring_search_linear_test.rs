@@ -52,7 +52,7 @@ fn bytes_sort_with_src(n: usize) -> String {
     let h = n / 2;
     format!(
         r#"fn main() -> Unit = {{
-  let r = bytes.sort_with(bytes.from_string(string.repeat("ab", {h})), (a, b) => b - a)
+  let r = list.sort_with(bytes.to_list(bytes.from_string(string.repeat("ab", {h}))), (a, b) => b - a)
   println("${{list.len(r)}} ${{list.first(r) ?? 0}} ${{list.last(r) ?? 0}} ${{list.get(r, {h} - 1) ?? 0}} ${{list.get(r, {h}) ?? 0}}")
 }}
 "#

@@ -11,7 +11,7 @@
 // returning leak a megabyte-sized drift instead of an invisible one.
 import bytes
 
-effect fn poke(mut b: Bytes, v: Int) -> Unit = bytes.put_u8(b, 0, v)
+effect fn poke(mut b: Buf, v: Int) -> Unit = bytes.put_int(b, 0, v, U8)
 
 effect fn width(b: Bytes) -> Int = ok(bytes.len(b))
 
@@ -21,7 +21,7 @@ effect fn main() -> Unit = {
   var fresh = 0
   var i = 0
   while i < 2000 {
-    var b = bytes.zeros(1024)
+    var b = bytes.buf(1024)
     poke(b, int.band(i, 255))!
     fresh = fresh + (bytes.get(b, 0) ?? 0)
     i = i + 1
@@ -29,7 +29,7 @@ effect fn main() -> Unit = {
   println("fresh=${fresh}")
   // ONE long-lived buffer: the count that used to grow by one per call, with
   // nothing but the count to show for it.
-  var held = bytes.zeros(64)
+  var held = bytes.buf(64)
   var j = 0
   while j < 2000 {
     poke(held, int.band(j, 127))!

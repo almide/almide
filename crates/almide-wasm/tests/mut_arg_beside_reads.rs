@@ -26,13 +26,13 @@ fn never_copies(name: &str, src: &str, buffers: u64) {
     assert!(bytes < (buffers + 1) * BUFFER, "{name}: {bytes} heap bytes for {buffers} buffers of {BUFFER} bytes: a call copied one");
 }
 
-const LEN_BESIDE: &str = r#"fn push(mut m: Bytes, at: Int, b: Bytes) -> Int = {
+const LEN_BESIDE: &str = r#"fn push(mut m: Buf, at: Int, b: Bytes) -> Int = {
   let s = at - bytes.len(b)
   bytes.copy_from(m, b, s, 0, bytes.len(b))
   s
 }
 
-fn prep(mut m: Bytes, args: List[Bytes]) -> Int = {
+fn prep(mut m: Buf, args: List[Bytes]) -> Int = {
   var at = push(m, bytes.len(m) - 64, bytes.from_string("exe"))
   for a in args {
     at = push(m, at, a)
@@ -41,12 +41,12 @@ fn prep(mut m: Bytes, args: List[Bytes]) -> Int = {
 }
 
 fn main() -> Unit = {
-  var m = bytes.zeros(1048576)
+  var m = bytes.buf(1048576)
   var s = 0
   for i in 0..<40 {
     s = s + prep(m, [bytes.from_string("ab")])
   }
-  println("${s} ${bytes.get_u8(m, 1048512 - 5) ?? 0}")
+  println("${s} ${bytes.try_get_int(m, 1048512 - 5, U8) ?? 0}")
 }
 "#;
 
@@ -57,19 +57,19 @@ fn a_length_read_beside_the_buffer_lends_it_to_the_call() {
 
 #[test]
 fn a_length_read_after_the_buffer_sees_it_before_the_call_writes() {
-    let src = r#"fn grow(mut m: Bytes, before: Int, again: Int) -> Int = {
+    let src = r#"fn grow(mut m: Buf, before: Int, again: Int) -> Int = {
   bytes.push(m, 7)
   bytes.push(m, 8)
   before * 1000 + again * 10 + bytes.len(m)
 }
 
 fn main() -> Unit = {
-  var m = bytes.zeros(1048576)
+  var m = bytes.buf(1048576)
   var s = 0
   for i in 0..<20 {
     s = grow(m, bytes.len(m) - 1048576, bytes.len(m) % 7)
   }
-  println("${s} ${bytes.len(m)} ${bytes.get_u8(m, 1048576) ?? 0} ${bytes.get_u8(m, bytes.len(m) - 1) ?? 0}")
+  println("${s} ${bytes.len(m)} ${bytes.try_get_int(m, 1048576, U8) ?? 0} ${bytes.try_get_int(m, bytes.len(m) - 1, U8) ?? 0}")
 }
 "#;
     never_copies("len_after", src, 3);
@@ -77,17 +77,17 @@ fn main() -> Unit = {
 
 #[test]
 fn a_view_of_the_buffer_beside_it_still_holds_its_own_copy() {
-    let src = r#"fn swap(mut m: Bytes, old: Bytes) -> Int = {
-  bytes.put_u8(m, 0, 9)
-  (bytes.get_u8(old, 0) ?? 0) * 10 + (bytes.get_u8(m, 0) ?? 0)
+    let src = r#"fn swap(mut m: Buf, old: Bytes) -> Int = {
+  bytes.put_int(m, 0, 9, U8)
+  (bytes.try_get_int(old, 0, U8) ?? 0) * 10 + (bytes.try_get_int(m, 0, U8) ?? 0)
 }
 
 fn keep(m: Bytes) -> Bytes = m
 
 fn main() -> Unit = {
-  var m = bytes.zeros(64)
-  let r = swap(m, keep(m))
-  println("${r} ${bytes.get_u8(m, 0) ?? 0}")
+  var m = bytes.buf(64)
+  let r = swap(m, keep(bytes.to_bytes(m)))
+  println("${r} ${bytes.try_get_int(m, 0, U8) ?? 0}")
 }
 "#;
     heap_bytes("view_beside", src);
@@ -97,12 +97,12 @@ fn main() -> Unit = {
 fn a_bang_elsewhere_in_the_callee_never_copies_the_buffer() {
     let src = r#"effect fn shut(k: Int) -> Result[Unit, String] = if k > 1000 then err("x") else ok(())
 
-fn poke(mut m: Bytes, at: Int) -> Int = {
-  bytes.put_u32_le(m, at, 7)
+fn poke(mut m: Buf, at: Int) -> Int = {
+  bytes.put_int(m, at, 7, U32Le)
   at
 }
 
-effect fn answer(mut m: Bytes, nr: Int) -> Int = match nr {
+effect fn answer(mut m: Buf, nr: Int) -> Int = match nr {
   1 => poke(m, 64),
   57 => {
     shut(nr)!
@@ -112,12 +112,12 @@ effect fn answer(mut m: Bytes, nr: Int) -> Int = match nr {
 }
 
 effect fn main() -> Unit = {
-  var m = bytes.zeros(1048576)
+  var m = bytes.buf(1048576)
   var s = 0
   for i in 0..<40 {
     s = s + answer(m, 1)!
   }
-  println("${s} ${bytes.get_u32_le(m, 64) ?? 0}")
+  println("${s} ${bytes.try_get_int(m, 64, U32Le) ?? 0}")
 }
 "#;
     never_copies("bang_elsewhere", src, 1);

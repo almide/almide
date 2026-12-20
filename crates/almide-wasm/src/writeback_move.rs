@@ -1,4 +1,4 @@
-use almide_ir::visit::{walk_expr, IrVisitor};
+use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrStmt, IrStmtKind, VarId};
 
 use crate::emitter::Emitter;
@@ -89,6 +89,33 @@ pub(crate) enum Emptied {
 mod move_in_site;
 use move_in_site::{move_in_site, MoveIn, Place, Subject};
 
+pub(crate) fn once_bound(body: &IrExpr) -> std::collections::HashSet<VarId> {
+    struct Count(std::collections::HashMap<VarId, (u32, bool)>);
+    impl IrVisitor for Count {
+        fn visit_stmt(&mut self, s: &IrStmt) {
+            match &s.kind {
+                IrStmtKind::Bind { var, .. } => self.0.entry(*var).or_default().0 += 1,
+                IrStmtKind::Assign { var, .. } => self.0.entry(*var).or_default().1 = true,
+                IrStmtKind::BindDestructure { .. } | IrStmtKind::FieldAssign { .. } | IrStmtKind::IndexAssign { .. } => {}
+                _ => {}
+            }
+            walk_stmt(self, s);
+        }
+    }
+    let mut c = Count(Default::default());
+    c.visit_expr(body);
+    c.0.into_iter().filter(|(_, (binds, assigned))| *binds == 1 && !assigned).map(|(v, _)| v).collect()
+}
+
+fn is_one_call(s: &IrStmt) -> bool {
+    let value = match &s.kind {
+        IrStmtKind::Bind { value, .. } | IrStmtKind::Assign { value, .. } => value,
+        IrStmtKind::Expr { expr } => expr,
+        _ => return false,
+    };
+    matches!(value.kind, IrExprKind::Call { .. })
+}
+
 pub(crate) fn movable_temp(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<VarId> {
     let value = match &stmts.get(i)?.kind {
         IrStmtKind::Assign { value, .. } | IrStmtKind::FieldAssign { value, .. } => value,
@@ -133,6 +160,7 @@ impl Emitter<'_> {
         mut lower: impl FnMut(&mut Self, &IrStmt) -> Result<(), crate::EmitError>,
     ) -> Result<(), crate::EmitError> {
         let mut settle: Option<MoveIn> = None;
+        self.known_empty.clear();
         let outer = self.moves.move_in.take();
         let outer_judged = self.judged_global;
         let scope = crate::carrier_release::ListScope::open();
@@ -147,14 +175,29 @@ impl Emitter<'_> {
             self.moves = BlockMoves { temp: movable_temp(stmts, tail, i), move_in: MoveIn::joined(site, &outer) };
             self.ranges_enter_stmt(s);
             self.release_dead_binds_before_carrier(s);
+            self.nulled_by_call.clear();
+            self.bind_into_null = self.null_temp_bind(stmts, tail, i);
+            let owed_before = self.owed_empty.clone();
             lower(self, s)?;
+            for t in owed_before {
+                if self.owed_empty.contains(&t) {
+                    let value = IrExpr { kind: IrExprKind::Var { id: t }, ty: almide_types::types::Ty::Unit, span: None, def_id: None };
+                    self.settle_owed_empty(None, &value);
+                }
+            }
+            if let Some(t) = self.bind_into_null.take() {
+                self.owed_empty.push(t);
+            }
+            let nulled = std::mem::take(&mut self.nulled_by_call);
             scope.bound(s);
             self.ranges_leave_stmt(s);
             self.moves = BlockMoves::default();
             if settle.as_ref().is_some_and(|m| m.last == i) {
                 self.settle_subject(settle.take().and_then(|m| m.subject));
             }
+            self.known_empty = if is_one_call(s) { nulled.into_iter().collect() } else { Default::default() };
         }
+        self.known_empty.clear();
         self.judged_global = outer_judged;
         self.moves.move_in = outer;
         self.ranges_leave_list(stmts, tail);
@@ -393,13 +436,48 @@ impl Emitter<'_> {
         Ok(Some(emptied))
     }
 
+    fn null_temp_bind(&self, stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<VarId> {
+        let IrStmtKind::Bind { var, value, .. } = &stmts.get(i)?.kind else { return None };
+        if !matches!(value.kind, IrExprKind::Call { .. }) || movable_temp(stmts, tail, i + 1) != Some(*var) {
+            return None;
+        }
+        if !self.once_bound.contains(var) || self.cells.contains(var) {
+            return None;
+        }
+        let &(idx, ty) = self.locals.get(var)?;
+        let alone = self.locals.values().filter(|&&(j, _)| j == idx).count() == 1;
+        (alone && idx >= self.rc_param_ceiling && self.rc_droppable(ty)).then_some(*var)
+    }
+
+    pub(crate) fn settle_owed_empty(&mut self, moved: Option<u32>, value: &IrExpr) {
+        let IrExprKind::Var { id } = &value.kind else { return };
+        let Some(k) = self.owed_empty.iter().position(|t| t == id) else { return };
+        self.owed_empty.remove(k);
+        if moved.is_some() {
+            return;
+        }
+        let Some(&(idx, ty)) = self.locals.get(id) else { return };
+        let dec = self.dec_fn_of(ty);
+        self.f.instructions().local_get(idx).call(dec).i32_const(0).local_set(idx);
+        if let Some(w) = self.witness.as_mut() {
+            if !w.dec_local(idx) {
+                w.poison();
+            }
+            w.empty_local(idx);
+        }
+    }
+
     pub(crate) fn empty_moved_in(&mut self, emptied: &[Emptied]) -> Result<(), crate::EmitError> {
+        self.nulled_by_call.clear();
         for e in emptied {
             match *e {
                 Emptied::Var(id, idx, ty) => {
                     self.f.instructions().i32_const(0);
                     self.emit_store_var(id, idx, ty)?;
                     self.witness_move_and_empty(id, false);
+                    if !self.cells.contains(&id) {
+                        self.nulled_by_call.push(idx);
+                    }
                 }
                 Emptied::Global(id, gidx) => {
                     self.f.instructions().i32_const(0).global_set(gidx);

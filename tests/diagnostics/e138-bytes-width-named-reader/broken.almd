@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let b = bytes.from_list([1, 0, 0, 0])
+  println("${bytes.get_u32_le(b, 0) ?? 0}")
+}

@@ -464,6 +464,8 @@ fn fn_sig_format_params() {
         protocol_bounds: std::collections::HashMap::new(),
         protocol_bound_args: std::collections::HashMap::new(),
         mut_params: vec![],
+        own_params: vec![],
+        native_body: false,
     };
     assert_eq!(sig.format_params(), "a: Int, b: String");
 }
@@ -479,6 +481,8 @@ fn fn_sig_format_params_empty() {
         protocol_bounds: std::collections::HashMap::new(),
         protocol_bound_args: std::collections::HashMap::new(),
         mut_params: vec![],
+        own_params: vec![],
+        native_body: false,
     };
     assert_eq!(sig.format_params(), "");
 }

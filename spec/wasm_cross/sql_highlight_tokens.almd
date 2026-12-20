@@ -249,13 +249,13 @@ fn token(src: List[Int], i: Int) -> (Int, String) = {
   }
 }
 
-fn emit_str(mut out: Bytes, s: String) -> Unit = {
+fn emit_str(mut out: Buf, s: String) -> Unit = {
   for b in bytes.to_list(bytes.from_string(s)) {
     bytes.push(out, b)
   }
 }
 
-fn emit_escaped(mut out: Bytes, src: List[Int], i: Int, j: Int) -> Unit = {
+fn emit_escaped(mut out: Buf, src: List[Int], i: Int, j: Int) -> Unit = {
   var k = i
   while k < j {
     let b = src[k]
@@ -270,7 +270,7 @@ fn emit_escaped(mut out: Bytes, src: List[Int], i: Int, j: Int) -> Unit = {
   }
 }
 
-fn highlight(src: List[Int], mut out: Bytes) -> Unit = {
+fn highlight(src: List[Int], mut out: Buf) -> Unit = {
   let n = list.len(src)
   var i = 0
   while i < n {
@@ -289,7 +289,7 @@ fn highlight(src: List[Int], mut out: Bytes) -> Unit = {
 let sample = "SELECT name, COUNT(*) AS n FROM users u JOIN orders o ON u.id = o.uid\nWHERE u.email LIKE '%@example.com' AND o.total > 99.5 AND note = 'a&b <c> \"d\"'\nGROUP BY name HAVING n >= 2 ORDER BY n DESC LIMIT 10; -- trailing comment\n/* block\ncomment */ UPDATE t SET x = x''y'' WHERE k ISNULL;\n"
 
 fn main() -> Unit = {
-  var out = bytes.zeros(0)
+  var out = bytes.buf(0)
   highlight(bytes.to_list(bytes.from_string(sample)), out)
   println(bytes.to_string_lossy(out))
 }

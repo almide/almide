@@ -4,7 +4,7 @@
 // own body, held to its logged events like any frame, has a release event
 // with no release call.
 effect fn main() -> Unit = {
-  var b = bytes.zeros(0)
+  var b = bytes.buf(0)
   var i = 0
   while i < 40 {
     bytes.push(b, i)

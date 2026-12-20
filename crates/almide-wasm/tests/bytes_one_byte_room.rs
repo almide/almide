@@ -20,7 +20,7 @@ fn every_position_outside_the_buffer_reads_as_outside() {
   let spots = [low, 0 - 4294967296, 0 - 1, 0, 2, 3, 4294967296, 4294967298, 9223372036854775807]
   for p in spots {
     let got = bytes.get(b, p) ?? (0 - 1)
-    let named = bytes.get_u8(b, p) ?? (0 - 1)
+    let named = bytes.try_get_int(b, p, U8) ?? (0 - 1)
     let void = bytes.get(empty, p) ?? (0 - 1)
     b = bytes.set(b, p, 7)
     println("${p}: ${got} ${named} ${void} ${bytes.to_list(b)}")
@@ -49,7 +49,7 @@ fn the_aborting_ops_abort_at_every_position_outside() {
     let program = |op: &str, p: &str| {
         format!(
             r#"fn main() -> Unit = {{
-  var b = bytes.from_list([10, 20, 30])
+  var b = bytes.thaw(bytes.from_list([10, 20, 30]))
   let p = {p}
   {op}
   println("${{bytes.to_list(b)}}")
@@ -57,7 +57,7 @@ fn the_aborting_ops_abort_at_every_position_outside() {
 "#
         )
     };
-    let ops = [("read", "let x = b[p]\n  println(\"${x}\")"), ("store", "b[p] = 9"), ("writer", "bytes.put_u8(b, p, 9)")];
+    let ops = [("read", "let x = b[p]\n  println(\"${x}\")"), ("store", "b[p] = 9"), ("writer", "bytes.put_int(b, p, 9, U8)")];
     for (what, op) in ops {
         for p in ["0 - 1", "3", "4294967297", "0 - 4294967295", "9223372036854775807"] {
             let (exit, out, oracle_exit, oracle_out) = run("one_byte_abort", &program(op, p));
@@ -75,7 +75,7 @@ fn a_hoisted_length_never_goes_stale() {
     let (exit, out, oracle_exit, oracle_out) = run(
         "one_byte_hoist_push",
         r#"fn main() -> Unit = {
-  var b = bytes.from_list([1, 2, 3])
+  var b = bytes.thaw(bytes.from_list([1, 2, 3]))
   var acc = 0
   var i = 0
   while i < 5 {
@@ -83,7 +83,7 @@ fn a_hoisted_length_never_goes_stale() {
     acc = acc + b[i]
     i = i + 1
   }
-  var c = bytes.from_list([5, 6, 7])
+  var c = bytes.thaw(bytes.from_list([5, 6, 7]))
   for k in 0..<3 {
     c[k] = c[2 - k] + 1
   }

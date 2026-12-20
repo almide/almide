@@ -10,7 +10,7 @@
 // The CALL SITE is where the copy belongs: an argument in a `mut`-parameter
 // position is a mutation of this frame's var (the C-132 move-mode rewrite hands
 // the buffer back to be stored here), so the site reads it through the same
-// rc-gated `$cow` a direct `bytes.put_u8(b, …)` here would — a shared block
+// rc-gated `$cow` a direct `bytes.put_int(b, …, U8)` here would — a shared block
 // copies and the var is repointed at the unique copy, an UNALIASED buffer costs
 // nothing. Judging it inside the CALLEE instead cannot work: the argument's own
 // credit makes rc >= 2 there on the effect-call convention, so every call would
@@ -27,13 +27,13 @@
 //     half of this fix starts.
 //   - an alias of the parameter created INSIDE the callee, and an argument
 //     whose place is a record FIELD.
-fn set_bytes(mut b: Bytes) -> Unit = bytes.put_u8(b, 1, 9)
+fn set_bytes(mut b: Buf) -> Unit = bytes.put_int(b, 1, 9, U8)
 
-fn grow_bytes(mut b: Bytes) -> Unit = bytes.push(b, 7)
+fn grow_bytes(mut b: Buf) -> Unit = bytes.push(b, 7)
 
-fn append_bytes(mut b: Bytes) -> Unit = bytes.append_u16_le(b, 258)
+fn append_bytes(mut b: Buf) -> Unit = bytes.append_int(b, 258, U16Le)
 
-fn count_after(mut b: Bytes) -> Int = {
+fn count_after(mut b: Buf) -> Int = {
   bytes.push(b, 3)
   bytes.len(b)
 }
@@ -64,28 +64,28 @@ fn render(m: Map[String, Int]) -> String = {
 
 fn main() -> Unit = {
   // ── A. bytes: the alias bound before the call keeps its bytes ──
-  var b = bytes.from_list([1, 2, 3])
-  let held = b
+  var b = bytes.thaw(bytes.from_list([1, 2, 3]))
+  let held = bytes.copy(b)
   set_bytes(b)
   println("A.b=" + "${bytes.to_list(b)}" + " held=" + "${bytes.to_list(held)}")
-  var g = bytes.from_list([1, 2])
-  let held_g = g
+  var g = bytes.thaw(bytes.from_list([1, 2]))
+  let held_g = bytes.copy(g)
   grow_bytes(g)
   println("A.g=" + "${bytes.to_list(g)}" + " held_g=" + "${bytes.to_list(held_g)}")
-  var a = bytes.from_list([1, 2])
-  let held_a = a
+  var a = bytes.thaw(bytes.from_list([1, 2]))
+  let held_a = bytes.copy(a)
   append_bytes(a)
   println("A.a=" + "${bytes.to_list(a)}" + " held_a=" + "${bytes.to_list(held_a)}")
   // A value-returning callee takes the same copy through its tuple write-back.
-  var v = bytes.from_list([1, 2])
-  let held_v = v
+  var v = bytes.thaw(bytes.from_list([1, 2]))
+  let held_v = bytes.copy(v)
   let n = count_after(v)
   println("A.n=" + int.to_string(n) + " v=" + "${bytes.to_list(v)}" + " held_v=" + "${bytes.to_list(held_v)}")
   // ── B. an alias bound AFTER the call sees that write and no later one ──
-  var after_b = bytes.from_list([1, 2, 3])
+  var after_b = bytes.thaw(bytes.from_list([1, 2, 3]))
   set_bytes(after_b)
-  let after = after_b
-  bytes.put_u8(after_b, 2, 6)
+  let after = bytes.copy(after_b)
+  bytes.put_int(after_b, 2, 6, U8)
   println("B.b=" + "${bytes.to_list(after_b)}" + " after=" + "${bytes.to_list(after)}")
   // ── List ──
   var xs = [1, 2, 3]
@@ -127,7 +127,7 @@ fn main() -> Unit = {
   // ── the copy is rc-gated: an UNALIASED buffer is still written in place,
   // so a build loop through a `mut` parameter stays linear ──
   var acc: List[Int] = []
-  var buf = bytes.zeros(0)
+  var buf = bytes.buf(0)
   for i in 0..<4000 {
     push_list_at(acc, i)
     grow_bytes(buf)

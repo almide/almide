@@ -20,7 +20,7 @@ fn mk(i: Int) -> Pt = Pt { x: i, tag: "t" + int.to_string(i) }
 fn stem_or(name: String, full: Bool) -> String = if full then name else path.stem(name)
 
 fn prefixed_strings(b: Bytes, pos: Int, count: Int) -> List[String] = if count <= 0 then []
-else match bytes.next_u32_le(b, pos) {
+else match bytes.next_int(b, pos, U32Le) {
   (some(n), p) => match bytes.next_bytes(b, p, n) {
     (some(x), q) => [bytes.to_string_lossy(x)] + prefixed_strings(b, q, count - 1),
     (none, _) => [],

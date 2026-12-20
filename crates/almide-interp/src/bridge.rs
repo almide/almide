@@ -146,7 +146,9 @@ fn bytes_fn(func: &str, args: &[Value]) -> Option<Flow> {
                 .collect();
             Flow::val(Value::str(String::from_utf8_lossy(&octets?).into_owned()))
         }
-        "zeros" => {
+        "freeze" | "thaw" | "copy" | "to_bytes" => Flow::val(args.first()?.clone()),
+        "new_buf" => Flow::val(Value::list(Vec::new())),
+        "zeros" | "buf" => {
             let n = as_int(args.first())?.max(0) as usize;
             let mut v: Vec<Value> = Vec::new();
             if v.try_reserve_exact(n).is_err() {

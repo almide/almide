@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let b = bytes.from_list([1, 2, 3])
+  println("${bytes.to_list(bytes.from_list(list.filter(bytes.to_list(b), (x) => x > 1)))}")
+}
