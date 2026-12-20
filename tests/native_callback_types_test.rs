@@ -78,7 +78,7 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("span", "(l: &almide_rt_cb_Line) -> i64"),
     ("line", "(a: &almide_rt_cb_Point, b: &almide_rt_cb_Point) -> almide_rt_cb_Line"),
     ("points", "(n: i64) -> Vec<almide_rt_cb_Point>"),
-    ("find", "(ps: Vec<almide_rt_cb_Point>, x: i64) -> Option<almide_rt_cb_Point>"),
+    ("find", "(ps: &[almide_rt_cb_Point], x: i64) -> Option<almide_rt_cb_Point>"),
     ("opt_x", "(p: Option<almide_rt_cb_Point>) -> i64"),
     ("checked", "(x: i64) -> Result<almide_rt_cb_Point, AlmideString>"),
     ("res_x", "(r: Result<almide_rt_cb_Point, AlmideString>) -> i64"),
@@ -121,7 +121,7 @@ pub fn run_all() -> String {
     let l = almide_rt_cb_0v0_line(&p, &q);
     out.push(format!("{}{}", l.tags.len(), almide_rt_cb_0v0_span(&l)));
     let ps = almide_rt_cb_0v0_points(3);
-    out.push(format!("{}{:?}", ps.len(), almide_rt_cb_0v0_find(ps.clone(), 2).map(|p| p.label.to_string())));
+    out.push(format!("{}{:?}", ps.len(), almide_rt_cb_0v0_find(&ps, 2).map(|p| p.label.to_string())));
     out.push(format!("{}{}", almide_rt_cb_0v0_opt_x(Some(p.clone())), almide_rt_cb_0v0_opt_x(None)));
     out.push(format!("{:?}{:?}", almide_rt_cb_0v0_checked(4).map(|p| p.x), almide_rt_cb_0v0_checked(-4).map(|p| p.x).map_err(|e| e.to_string())));
     out.push(format!("{}{}", almide_rt_cb_0v0_res_x(Ok(q.clone())), almide_rt_cb_0v0_res_x(Err(s("four")))));
