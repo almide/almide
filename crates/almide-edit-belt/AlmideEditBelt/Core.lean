@@ -70,8 +70,8 @@ structure Decl where
 deriving Inhabited
 
 def Ty.keyOk (ds : List Decl) (S : Scope) : Ty → Bool
-  | .fn _ _ | .fn2 _ _ _ | .dict _ _ | .set _ => false
-  | .opt t | .res t | .list t => t.keyOk ds S
+  | .fn _ _ | .fn2 _ _ _ | .dict _ _ => false
+  | .opt t | .res t | .list t | .set t => t.keyOk ds S
   | .pair a b => a.keyOk ds S && b.keyOk ds S
   | .data k a b => ((ds[k]?.map (·.key)).getD false) && a.keyOk ds S && b.keyOk ds S
   | .tv i => S.key.getD i false
