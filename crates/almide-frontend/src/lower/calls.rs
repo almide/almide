@@ -568,7 +568,8 @@ include!("calls_spread_record.rs");
 
 pub(super) fn specialize_byte_form(ctx: &LowerCtx, target: &mut CallTarget, args: &mut Vec<IrExpr>) {
     let CallTarget::Module { module, func, def_id } = target else { return };
-    if module.as_str() != "bytes" || crate::bytes_forms::form_fn(func.as_str()).is_none() {
+    let owner = module.as_str();
+    if !matches!(owner, "bytes" | "mem") || crate::bytes_forms::form_fn(func.as_str()).is_none() {
         return;
     }
     let Some(IrExpr { kind: IrExprKind::Call { target: CallTarget::Named { name }, args: ctor_args, .. }, .. }) = args.last() else { return };
@@ -576,8 +577,12 @@ pub(super) fn specialize_byte_form(ctx: &LowerCtx, target: &mut CallTarget, args
         return;
     }
     let Some(new) = crate::bytes_forms::specialized(func.as_str(), name.as_str()) else { return };
+    let specialized = ctx.def_map.get(&sym(&format!("{owner}.{new}"))).copied();
+    if owner != "bytes" && specialized.is_none() {
+        return;
+    }
     args.pop();
-    *def_id = ctx.def_map.get(&sym(&format!("bytes.{new}"))).copied();
+    *def_id = specialized;
     *func = sym(&new);
 }
 

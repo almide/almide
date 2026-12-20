@@ -610,6 +610,7 @@ mod heap_classification_pin {
             (Ty::Bytes, false),
             (Ty::Buf, false),
             (Ty::Span, false),
+            (Ty::Mem, false),
             (Ty::Matrix, false),
             (Ty::Tuple(vec![Ty::Int, Ty::Bool].into()), false),
             (Ty::OpenRecord { fields: vec![(sym("x"), Ty::Int)] }, false),
@@ -630,7 +631,7 @@ mod heap_classification_pin {
                 Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8
                 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64 | Ty::Float | Ty::Float32
                 | Ty::Float64 | Ty::Bool | Ty::Unit | Ty::Never | Ty::RawPtr
-                | Ty::Bytes | Ty::Buf | Ty::Span | Ty::Matrix | Ty::Tuple(..) | Ty::OpenRecord { .. }
+                | Ty::Bytes | Ty::Buf | Ty::Span | Ty::Mem | Ty::Matrix | Ty::Tuple(..) | Ty::OpenRecord { .. }
                 | Ty::Variant { .. } | Ty::Union(..) | Ty::TypeVar(..)
                 | Ty::ConstParam { .. } | Ty::ConstValue { .. } | Ty::String
                 | Ty::Applied(..) | Ty::Record { .. } | Ty::Named(..)

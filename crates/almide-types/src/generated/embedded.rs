@@ -30727,6 +30727,324 @@ fn __matrix_f16_codes(rows: List[List[Float]]) -> List[Int] = rows |> list.flat_
 @implements("matrix.to_bytes_f16_le")
 fn __matrix_to_bytes_f16_le(m: Matrix) -> Bytes = bytes.from_list(__matrix_f16_codes(matrix.to_lists(m)))
 "#;
+pub const SRC_MEM: &str = r#"
+
+/// Bytes in one page: the unit `reserve` and `grow` count in.
+fn page_size() -> Int = 65536
+
+/// The most pages a Mem can hold: 4 GiB.
+fn max_pages() -> Int = 65536
+
+/// The program's Mem, pages * 64 KiB of zero bytes. A program reserves it
+/// once: a second call, or pages outside 1..=max_pages(), stops.
+@intrinsic("almide_rt_mem_reserve")
+fn reserve(pages: Int) -> Mem = _
+
+/// The length of m in bytes, a whole number of pages.
+@intrinsic("almide_rt_mem_len")
+fn len(m: Mem) -> Int = _
+
+/// Adds pages zero pages to the end of m; false, leaving m as it was, when
+/// pages is negative or m would pass max_pages().
+@intrinsic("almide_rt_mem_grow")
+fn grow(mut m: Mem, pages: Int) -> Bool = _
+
+@intrinsic("almide_rt_mem_set_8")
+fn __set_8(mut m: Mem, at: Int, v: Int) -> Unit = _
+
+@intrinsic("almide_rt_mem_set_16_le")
+fn __set_16_le(mut m: Mem, at: Int, v: Int) -> Unit = _
+
+@intrinsic("almide_rt_mem_set_16_be")
+fn __set_16_be(mut m: Mem, at: Int, v: Int) -> Unit = _
+
+@intrinsic("almide_rt_mem_set_32_le")
+fn __set_32_le(mut m: Mem, at: Int, v: Int) -> Unit = _
+
+@intrinsic("almide_rt_mem_set_32_be")
+fn __set_32_be(mut m: Mem, at: Int, v: Int) -> Unit = _
+
+@intrinsic("almide_rt_mem_set_64_le")
+fn __set_64_le(mut m: Mem, at: Int, v: Int) -> Unit = _
+
+@intrinsic("almide_rt_mem_set_64_be")
+fn __set_64_be(mut m: Mem, at: Int, v: Int) -> Unit = _
+
+@intrinsic("almide_rt_mem_read_u8")
+fn __read_u8(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_i8")
+fn __read_i8(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_u16_le")
+fn __read_u16_le(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_u16_be")
+fn __read_u16_be(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_i16_le")
+fn __read_i16_le(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_i16_be")
+fn __read_i16_be(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_u32_le")
+fn __read_u32_le(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_u32_be")
+fn __read_u32_be(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_i32_le")
+fn __read_i32_le(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_i32_be")
+fn __read_i32_be(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_i64_le")
+fn __read_i64_le(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_read_i64_be")
+fn __read_i64_be(m: Mem, at: Int) -> Int = _
+
+@intrinsic("almide_rt_mem_copy_within")
+fn __copy_within(mut m: Mem, from: Int, to: Int, n: Int) -> Unit = _
+
+@intrinsic("almide_rt_mem_zero")
+fn __zero(mut m: Mem, at: Int, n: Int) -> Unit = _
+
+@intrinsic("almide_rt_mem_copy_from")
+fn __copy_from(mut m: Mem, at: Int, src: Span) -> Unit = _
+
+@intrinsic("almide_rt_mem_copy_into")
+fn __copy_into(m: Mem, at: Int, mut dst: Buf, dst_at: Int, n: Int) -> Unit = _
+
+local fn fits(m: Mem, at: Int, n: Int) -> Bool = n >= 0 and at >= 0 and at <= mem.len(m) - n
+
+local fn out_of_range(name: String, m: Mem, at: Int, n: Int) -> Never = panic("mem.${name}: ${n}-byte access at ${at} is out of range for length ${mem.len(m)}")
+
+mod fn try_get_u8(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 1) then some(mem.__read_u8(m, at))
+  else none
+
+mod fn get_u8(m: Mem, at: Int) -> Int =
+  if fits(m, at, 1) then mem.__read_u8(m, at)
+  else out_of_range("get_int(.., U8)", m, at, 1)
+
+mod fn put_u8(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 1) then mem.__set_8(m, at, v)
+  else out_of_range("put_int(.., U8)", m, at, 1)
+
+mod fn try_get_i8(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 1) then some(mem.__read_i8(m, at))
+  else none
+
+mod fn get_i8(m: Mem, at: Int) -> Int =
+  if fits(m, at, 1) then mem.__read_i8(m, at)
+  else out_of_range("get_int(.., I8)", m, at, 1)
+
+mod fn put_i8(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 1) then mem.__set_8(m, at, v)
+  else out_of_range("put_int(.., I8)", m, at, 1)
+
+mod fn try_get_u16_le(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 2) then some(mem.__read_u16_le(m, at))
+  else none
+
+mod fn get_u16_le(m: Mem, at: Int) -> Int =
+  if fits(m, at, 2) then mem.__read_u16_le(m, at)
+  else out_of_range("get_int(.., U16Le)", m, at, 2)
+
+mod fn put_u16_le(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 2) then mem.__set_16_le(m, at, v)
+  else out_of_range("put_int(.., U16Le)", m, at, 2)
+
+mod fn try_get_u16_be(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 2) then some(mem.__read_u16_be(m, at))
+  else none
+
+mod fn get_u16_be(m: Mem, at: Int) -> Int =
+  if fits(m, at, 2) then mem.__read_u16_be(m, at)
+  else out_of_range("get_int(.., U16Be)", m, at, 2)
+
+mod fn put_u16_be(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 2) then mem.__set_16_be(m, at, v)
+  else out_of_range("put_int(.., U16Be)", m, at, 2)
+
+mod fn try_get_i16_le(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 2) then some(mem.__read_i16_le(m, at))
+  else none
+
+mod fn get_i16_le(m: Mem, at: Int) -> Int =
+  if fits(m, at, 2) then mem.__read_i16_le(m, at)
+  else out_of_range("get_int(.., I16Le)", m, at, 2)
+
+mod fn put_i16_le(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 2) then mem.__set_16_le(m, at, v)
+  else out_of_range("put_int(.., I16Le)", m, at, 2)
+
+mod fn try_get_i16_be(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 2) then some(mem.__read_i16_be(m, at))
+  else none
+
+mod fn get_i16_be(m: Mem, at: Int) -> Int =
+  if fits(m, at, 2) then mem.__read_i16_be(m, at)
+  else out_of_range("get_int(.., I16Be)", m, at, 2)
+
+mod fn put_i16_be(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 2) then mem.__set_16_be(m, at, v)
+  else out_of_range("put_int(.., I16Be)", m, at, 2)
+
+mod fn try_get_u32_le(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 4) then some(mem.__read_u32_le(m, at))
+  else none
+
+mod fn get_u32_le(m: Mem, at: Int) -> Int =
+  if fits(m, at, 4) then mem.__read_u32_le(m, at)
+  else out_of_range("get_int(.., U32Le)", m, at, 4)
+
+mod fn put_u32_le(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 4) then mem.__set_32_le(m, at, v)
+  else out_of_range("put_int(.., U32Le)", m, at, 4)
+
+mod fn try_get_u32_be(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 4) then some(mem.__read_u32_be(m, at))
+  else none
+
+mod fn get_u32_be(m: Mem, at: Int) -> Int =
+  if fits(m, at, 4) then mem.__read_u32_be(m, at)
+  else out_of_range("get_int(.., U32Be)", m, at, 4)
+
+mod fn put_u32_be(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 4) then mem.__set_32_be(m, at, v)
+  else out_of_range("put_int(.., U32Be)", m, at, 4)
+
+mod fn try_get_i32_le(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 4) then some(mem.__read_i32_le(m, at))
+  else none
+
+mod fn get_i32_le(m: Mem, at: Int) -> Int =
+  if fits(m, at, 4) then mem.__read_i32_le(m, at)
+  else out_of_range("get_int(.., I32Le)", m, at, 4)
+
+mod fn put_i32_le(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 4) then mem.__set_32_le(m, at, v)
+  else out_of_range("put_int(.., I32Le)", m, at, 4)
+
+mod fn try_get_i32_be(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 4) then some(mem.__read_i32_be(m, at))
+  else none
+
+mod fn get_i32_be(m: Mem, at: Int) -> Int =
+  if fits(m, at, 4) then mem.__read_i32_be(m, at)
+  else out_of_range("get_int(.., I32Be)", m, at, 4)
+
+mod fn put_i32_be(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 4) then mem.__set_32_be(m, at, v)
+  else out_of_range("put_int(.., I32Be)", m, at, 4)
+
+mod fn try_get_i64_le(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 8) then some(mem.__read_i64_le(m, at))
+  else none
+
+mod fn get_i64_le(m: Mem, at: Int) -> Int =
+  if fits(m, at, 8) then mem.__read_i64_le(m, at)
+  else out_of_range("get_int(.., I64Le)", m, at, 8)
+
+mod fn put_i64_le(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 8) then mem.__set_64_le(m, at, v)
+  else out_of_range("put_int(.., I64Le)", m, at, 8)
+
+mod fn try_get_i64_be(m: Mem, at: Int) -> Int? =
+  if fits(m, at, 8) then some(mem.__read_i64_be(m, at))
+  else none
+
+mod fn get_i64_be(m: Mem, at: Int) -> Int =
+  if fits(m, at, 8) then mem.__read_i64_be(m, at)
+  else out_of_range("get_int(.., I64Be)", m, at, 8)
+
+mod fn put_i64_be(mut m: Mem, at: Int, v: Int) -> Unit =
+  if fits(m, at, 8) then mem.__set_64_be(m, at, v)
+  else out_of_range("put_int(.., I64Be)", m, at, 8)
+
+/// The integer in form at at; none unless it fits. To stop outside m instead, get_int.
+fn try_get_int(m: Mem, at: Int, form: IntForm) -> Int? = match form {
+  U8 => try_get_u8(m, at),
+  I8 => try_get_i8(m, at),
+  U16Le => try_get_u16_le(m, at),
+  U16Be => try_get_u16_be(m, at),
+  I16Le => try_get_i16_le(m, at),
+  I16Be => try_get_i16_be(m, at),
+  U32Le => try_get_u32_le(m, at),
+  U32Be => try_get_u32_be(m, at),
+  I32Le => try_get_i32_le(m, at),
+  I32Be => try_get_i32_be(m, at),
+  I64Le => try_get_i64_le(m, at),
+  I64Be => try_get_i64_be(m, at),
+}
+
+/// The integer in form at at; a window outside 0..len(m) stops.
+fn get_int(m: Mem, at: Int, form: IntForm) -> Int = match form {
+  U8 => get_u8(m, at),
+  I8 => get_i8(m, at),
+  U16Le => get_u16_le(m, at),
+  U16Be => get_u16_be(m, at),
+  I16Le => get_i16_le(m, at),
+  I16Be => get_i16_be(m, at),
+  U32Le => get_u32_le(m, at),
+  U32Be => get_u32_be(m, at),
+  I32Le => get_i32_le(m, at),
+  I32Be => get_i32_be(m, at),
+  I64Le => get_i64_le(m, at),
+  I64Be => get_i64_be(m, at),
+}
+
+/// Writes v in form at at, in place; a window outside 0..len(m) stops.
+fn put_int(mut m: Mem, at: Int, v: Int, form: IntForm) -> Unit = match form {
+  U8 => put_u8(m, at, v),
+  I8 => put_i8(m, at, v),
+  U16Le => put_u16_le(m, at, v),
+  U16Be => put_u16_be(m, at, v),
+  I16Le => put_i16_le(m, at, v),
+  I16Be => put_i16_be(m, at, v),
+  U32Le => put_u32_le(m, at, v),
+  U32Be => put_u32_be(m, at, v),
+  I32Le => put_i32_le(m, at, v),
+  I32Be => put_i32_be(m, at, v),
+  I64Le => put_i64_le(m, at, v),
+  I64Be => put_i64_be(m, at, v),
+}
+
+/// Copies the n bytes at from to to, in place; the two windows may overlap.
+/// A window outside 0..len(m) stops.
+fn copy_within(mut m: Mem, from: Int, to: Int, n: Int) -> Unit =
+  if fits(m, from, n) and fits(m, to, n) then mem.__copy_within(m, from, to, n)
+  else out_of_range("copy_within", m, if fits(m, from, n) then to else from, n)
+
+/// Sets the n bytes at at to zero, and lets the system take back the pages
+/// they cover where it can. A window outside 0..len(m) stops.
+fn discard(mut m: Mem, at: Int, n: Int) -> Unit =
+  if fits(m, at, n) then mem.__zero(m, at, n)
+  else out_of_range("discard", m, at, n)
+
+/// Copies the bytes of src into m at at; a window outside 0..len(m) stops.
+fn copy_from(mut m: Mem, at: Int, src: Span) -> Unit =
+  if fits(m, at, bytes.len(src)) then mem.__copy_from(m, at, src)
+  else out_of_range("copy_from", m, at, bytes.len(src))
+
+/// Copies the n bytes at at into dst at dst_at, in place; a window outside
+/// 0..len(m) or outside 0..len(dst) stops.
+fn copy_into(m: Mem, at: Int, mut dst: Buf, dst_at: Int, n: Int) -> Unit =
+  if not fits(m, at, n) then out_of_range("copy_into", m, at, n)
+  else if dst_at < 0 or dst_at > bytes.len(dst) - n then panic("mem.copy_into: ${n}-byte write at ${dst_at} is out of range for a Buf of length ${bytes.len(dst)}")
+  else mem.__copy_into(m, at, dst, dst_at, n)
+
+/// A new Buf holding the n bytes at at; a window outside 0..len(m) stops.
+fn copy_to(m: Mem, at: Int, n: Int) -> Buf = {
+  var b = bytes.buf(n)
+  copy_into(m, at, b, 0, n)
+  b
+}
+"#;
 pub const SRC_NET: &str = r#"
 
 
@@ -49571,6 +49889,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "matrix_ext" => Some(SRC_MATRIX_EXT),
         "matrix_fused" => Some(SRC_MATRIX_FUSED),
         "matrix_shape" => Some(SRC_MATRIX_SHAPE),
+        "mem" => Some(SRC_MEM),
         "net" => Some(SRC_NET),
         "net_wasm" => Some(SRC_NET_WASM),
         "option" => Some(SRC_OPTION),

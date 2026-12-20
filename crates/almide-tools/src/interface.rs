@@ -572,7 +572,7 @@ impl ExtractCtx {
             if self.spelling.aliases.contains(name.as_str()) {
                 return TypeRef::Named { name: name.to_string(), args: Vec::new() };
             }
-            if matches!(name.as_str(), "Buf" | "Span") && matches!(ty, Ty::Bytes) {
+            if matches!(name.as_str(), "Buf" | "Span" | "Mem") && matches!(ty, Ty::Bytes) {
                 return TypeRef::Named { name: name.to_string(), args: Vec::new() };
             }
         }

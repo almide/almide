@@ -93,7 +93,7 @@ impl Checker {
     }
 
     fn is_buf(&self, e: &Expr) -> bool {
-        self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Buf)))
+        self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Buf | Ty::Mem)))
     }
 
     fn is_span(&self, e: &Expr) -> bool {
@@ -144,7 +144,7 @@ impl Checker {
                 }
                 Decl::Type { name, ty, span, .. } => {
                     let t = self.resolve_type_expr(ty);
-                    if matches!(t, Ty::Buf | Ty::Span) || buf_inside(&t) {
+                    if matches!(t, Ty::Buf | Ty::Span | Ty::Mem) || buf_inside(&t) {
                         found.push((*span, format!("type '{name}' holds a Buf or a Span")));
                     }
                 }
@@ -955,7 +955,7 @@ impl Checker {
                 }
             });
             for (name, ty) in self.env.scopes.first().into_iter().flatten() {
-                if self.head_is(ty, |h| matches!(h, Ty::Buf)) {
+                if self.head_is(ty, |h| matches!(h, Ty::Buf | Ty::Mem)) {
                     bufs.insert(*name);
                 }
             }

@@ -112,6 +112,7 @@ mod imports;
 mod param_borrow;
 mod borrow_need;
 mod bytes_rw;
+mod mem;
 mod bytes_decl;
 mod equal_run;
 mod bytes_in_place;

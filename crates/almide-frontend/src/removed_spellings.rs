@@ -303,7 +303,8 @@ mod tests {
         assert!(lookup("matrix.gelu").is_some());
         assert!(matches!(lookup("testing.assert_throws").map(|r| &r.fate), Some(Fate::Rewritten { .. })));
         assert!(lookup("matrix.gelu").is_some_and(|r| r.epoch == 14));
-        assert!(removed_module_hint("mem").is_some());
+        assert!(removed_module_hint("mem").is_none(), "`mem` is a module again (#5509 stage 4); its epoch-14 calls keep their own hints");
+        assert!(matches!(lookup("mem.save").map(|r| &r.fate), Some(Fate::Deleted { .. })));
         assert!(removed_module_hint("matrix").is_none());
         assert!(removed_module_hint("bytes").is_none());
     }

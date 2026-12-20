@@ -4,7 +4,7 @@ use crate::types::Ty;
 
 pub(crate) fn has_buf(ty: &Ty) -> bool {
     fn walk<'t>(ty: &'t Ty, seen: &mut std::collections::HashSet<*const Ty>) -> bool {
-        matches!(ty, Ty::Buf | Ty::Span)
+        matches!(ty, Ty::Buf | Ty::Span | Ty::Mem)
             || ty.children().into_iter().any(|c| seen.insert(c as *const Ty) && walk(c, seen))
     }
     walk(ty, &mut std::collections::HashSet::new())
@@ -13,7 +13,7 @@ pub(crate) fn has_buf(ty: &Ty) -> bool {
 fn erase(ty: &mut Ty) {
     fn go(ty: &Ty) -> Ty {
         match ty {
-            Ty::Buf | Ty::Span => Ty::Bytes,
+            Ty::Buf | Ty::Span | Ty::Mem => Ty::Bytes,
             other => other.map_children(&go),
         }
     }

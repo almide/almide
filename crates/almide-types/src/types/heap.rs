@@ -31,6 +31,7 @@ pub fn is_heap_ty(ty: &Ty) -> bool {
         | Ty::Bytes
         | Ty::Buf
         | Ty::Span
+        | Ty::Mem
         | Ty::Matrix
         | Ty::Applied(..)
         | Ty::Record { .. }

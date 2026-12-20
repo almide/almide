@@ -115,6 +115,7 @@ NOMINAL = {
     # Bytes 2.0 (#5509): a Buf is made by `bytes.buf` (zeroed, owned); a
     # parameter that takes a Span lends a Bytes, so a Bytes value is one.
     "Buf": ("bytes.buf(4)", "bytes.buf", None),
+    "Mem": ("mem.reserve(1)", "mem.reserve", "mem"),
     "Span": ("bytes.zeros(4)", "bytes.zeros", None),
     # A width form: an array read has no one-byte form (U8, the first case,
     # is refused there by E139), so a two-byte form serves every caller.
@@ -673,7 +674,28 @@ def run_serve_probe(prog: str, src: str, tmp: str, env: dict):
             p.communicate()
 
 
+SECOND_MEMORY_DECLINE = "mem:second-memory"
+
+
+def only_second_memory_incomplete(r) -> bool:
+    """A refusal whose sole cause is an INCOMPLETE certificate in which every
+    uncertified function declines for the program's second memory (a `Mem`,
+    #5509 stage 4): the flag build serves it."""
+    text = r.stderr + r.stdout
+    if "certificate INCOMPLETE" not in text:
+        return False
+    reasons = [l.split(": ", 1)[1].strip() for l in text.splitlines() if l.strip().startswith("UNCERTIFIED") and ": " in l]
+    return bool(reasons) and all(x == SECOND_MEMORY_DECLINE for x in reasons)
+
+
 def run_probe(prog: str, leg: str, tmp: str, env: dict):
+    r = run_probe_once(prog, leg, tmp, env, [])
+    if r.returncode != 0 and only_second_memory_incomplete(r):
+        r = run_probe_once(prog, leg, tmp, env, ["--allow-incomplete-verification"])
+    return r
+
+
+def run_probe_once(prog: str, leg: str, tmp: str, env: dict, flags: list):
     src = os.path.join(tmp, "probe.almd")
     with open(src, "w") as fh:
         fh.write(prog)
@@ -681,13 +703,13 @@ def run_probe(prog: str, leg: str, tmp: str, env: dict):
         return run_serve_probe(prog, src, tmp, env)
     if leg == "embedded":
         return subprocess.run(
-            [ALMIDE, "run", src, "--target", "wasm"],
+            [ALMIDE, "run", src, "--target", "wasm", *flags],
             capture_output=True, text=True, env=env, cwd=tmp,
             stdin=subprocess.DEVNULL, timeout=120,
         )
     out = os.path.join(tmp, "probe.wasm")
     r = subprocess.run(
-        [ALMIDE, "build", src, "--target", "wasm", "-o", out],
+        [ALMIDE, "build", src, "--target", "wasm", "-o", out, *flags],
         capture_output=True, text=True, env=env, cwd=tmp,
     )
     # A host capability (#2589, ADR-0025): the build succeeds, but the stock

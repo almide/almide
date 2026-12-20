@@ -326,6 +326,9 @@ impl Emitter<'_> {
             CallTarget::Module { module, func, .. } if module.as_str() == "bytes" => {
                 self.lower_bytes_call(func.as_str(), args, tail)
             }
+            CallTarget::Module { module, func, .. } if module.as_str() == "mem" => {
+                self.lower_mem_call(func.as_str(), args, tail, target, ret_hint)
+            }
             CallTarget::Module { module, func, .. }
                 if module.as_str() == "string" && func.as_str() == "split" && args.len() == 2 =>
             {

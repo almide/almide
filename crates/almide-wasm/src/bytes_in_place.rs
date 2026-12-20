@@ -4,7 +4,7 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    fn bytes_in_place(
+    pub(crate) fn bytes_in_place(
         &mut self,
         what: &str,
         b: &IrExpr,

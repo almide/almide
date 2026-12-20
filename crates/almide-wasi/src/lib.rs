@@ -159,6 +159,9 @@ pub struct Parsed<'a> {
     /// baked by the structural emitter) — carried through the transform,
     /// widened by the PARK_SPAN pages this shim appends.
     pub old_mem_max: Option<u64>,
+    /// The memories after the first (the program's `Mem`, #5509 stage 4),
+    /// carried through unchanged.
+    pub more_memories: Vec<MemoryType>,
     pub parsed_globals: Vec<(GlobalType, Option<i32>, Option<i64>, Option<u64>)>,
     pub global_count: u32,
     pub heap_global: Option<u32>,
@@ -232,6 +235,7 @@ pub fn parse_module(bytes: &[u8]) -> anyhow::Result<Parsed<'_>> {
         tables: TableSection::new(),
         old_mem_min: 0,
         old_mem_max: None,
+        more_memories: Vec::new(),
         parsed_globals: Vec::new(),
         global_count: 0,
         heap_global: None,
@@ -277,10 +281,20 @@ pub fn parse_module(bytes: &[u8]) -> anyhow::Result<Parsed<'_>> {
                 }
             }
             Payload::MemorySection(r) => {
-                for m in r {
+                for (k, m) in r.into_iter().enumerate() {
                     let m = m?;
-                    p.old_mem_min = m.initial;
-                    p.old_mem_max = m.maximum;
+                    if k == 0 {
+                        p.old_mem_min = m.initial;
+                        p.old_mem_max = m.maximum;
+                    } else {
+                        p.more_memories.push(MemoryType {
+                            minimum: m.initial,
+                            maximum: m.maximum,
+                            memory64: m.memory64,
+                            shared: m.shared,
+                            page_size_log2: m.page_size_log2,
+                        });
+                    }
                 }
             }
             Payload::GlobalSection(r) => {
@@ -355,6 +369,7 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         tables,
         old_mem_min,
         old_mem_max,
+        more_memories,
         parsed_globals,
         global_count,
         heap_global,
@@ -491,6 +506,9 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         shared: false,
         page_size_log2: None,
     });
+    for m in more_memories {
+        memories.memory(m);
+    }
 
     globals.global(
         GlobalType { val_type: ValType::I32, mutable: true, shared: false },

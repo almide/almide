@@ -182,7 +182,7 @@ fn floor_ret_simple(name: &str) -> Option<FloorRet> {
         "Bool" => Some(FloorRet::Bool),
         "Float" => Some(FloorRet::Float),
         "String" => Some(FloorRet::Str),
-        "Bytes" | "Buf" => Some(FloorRet::Bytes),
+        "Bytes" | "Buf" | "Mem" => Some(FloorRet::Bytes),
         "Matrix" => Some(FloorRet::Matrix),
         "Handle" => Some(FloorRet::Runtime(crate::native_runtime_types::FFI_BLOCK)),
         n if n == VALUE_TYPE => Some(FloorRet::Value),

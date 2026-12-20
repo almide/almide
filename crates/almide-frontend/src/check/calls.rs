@@ -642,7 +642,7 @@ impl Checker {
             }
             let site = ArgSite { fn_name: name, param_name: pname };
             let lent = Ty::Bytes;
-            if matches!(pty, Ty::TypeVar(_)) && matches!(resolve_ty(aty, &self.uf), Ty::Buf | Ty::Span) && !self.in_byte_owner_module() {
+            if matches!(pty, Ty::TypeVar(_)) && matches!(resolve_ty(aty, &self.uf), Ty::Buf | Ty::Span | Ty::Mem) && !self.in_byte_owner_module() {
                 self.buf_generic_lends.push(self.arg_spans.get(i).copied().flatten());
             }
             let aty = if self.lends_buf_for_reading(name, sig, i, pty, aty) {

@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 54 stdlib modules, 1259 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 55 stdlib modules, 1272 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -40,6 +40,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [map](#map) | 37 | 0 |
 | [math](#math) | 27 | 0 |
 | [matrix](#matrix) | 27 | 0 |
+| [mem](#mem) | 13 | 0 |
 | [net](#net) | 20 | 3 |
 | [option](#option) | 14 | 0 |
 | [path](#path) | 11 | 0 |
@@ -1030,6 +1031,24 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `matrix.row_dot(m: Matrix, r: Int, vec: List[Float]) -> Float   (deprecated — use matrix.dot_row)` — Alias of matrix.dot_row.
 - `matrix.zip_with(a: Matrix, b: Matrix, f: (Float, Float) -> Float) -> Matrix` — f over each pair of same-position elements; a shape mismatch aborts.
 - `matrix.concat_rows(xs: List[Matrix]) -> Matrix` — Rows of every matrix, top to bottom; empty members skipped, a width mismatch aborts.
+
+## mem
+
+[mem.md](mem.md)
+
+- `mem.page_size() -> Int` — Bytes in one page: the unit `reserve` and `grow` count in.
+- `mem.max_pages() -> Int` — The most pages a Mem can hold: 4 GiB.
+- `mem.reserve(pages: Int) -> Mem` — The program's Mem, pages * 64 KiB of zero bytes.
+- `mem.len(m: Mem) -> Int` — The length of m in bytes, a whole number of pages.
+- `mem.grow(mut m: Mem, pages: Int) -> Bool` — Adds pages zero pages to the end of m; false, leaving m as it was, when pages is negative or m would pass max_pages().
+- `mem.try_get_int(m: Mem, at: Int, form: IntForm) -> Option[Int]` — The integer in form at at; none unless it fits.
+- `mem.get_int(m: Mem, at: Int, form: IntForm) -> Int` — The integer in form at at; a window outside 0..len(m) stops.
+- `mem.put_int(mut m: Mem, at: Int, v: Int, form: IntForm) -> Unit` — Writes v in form at at, in place; a window outside 0..len(m) stops.
+- `mem.copy_within(mut m: Mem, from: Int, to: Int, n: Int) -> Unit` — Copies the n bytes at from to to, in place; the two windows may overlap.
+- `mem.discard(mut m: Mem, at: Int, n: Int) -> Unit` — Sets the n bytes at at to zero, and lets the system take back the pages they cover where it can.
+- `mem.copy_from(mut m: Mem, at: Int, src: Span) -> Unit` — Copies the bytes of src into m at at; a window outside 0..len(m) stops.
+- `mem.copy_into(m: Mem, at: Int, mut dst: Buf, dst_at: Int, n: Int) -> Unit` — Copies the n bytes at at into dst at dst_at, in place; a window outside 0..len(m) or outside 0..len(dst) stops.
+- `mem.copy_to(m: Mem, at: Int, n: Int) -> Buf` — A new Buf holding the n bytes at at; a window outside 0..len(m) stops.
 
 ## net
 

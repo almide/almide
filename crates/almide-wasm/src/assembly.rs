@@ -256,6 +256,15 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         shared: false,
         page_size_log2: None,
     });
+    if work.mem_used.get() {
+        memories.memory(MemoryType {
+            minimum: 0,
+            maximum: Some(crate::mem::MEM_MAX_PAGES),
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+    }
 
     let mut globals = GlobalSection::new();
     globals.global(
@@ -360,6 +369,9 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
 
     let mut exports = ExportSection::new();
     exports.export("memory", ExportKind::Memory, 0);
+    if work.mem_used.get() {
+        exports.export(crate::mem::MEM_EXPORT, ExportKind::Memory, crate::mem::MEM_INDEX);
+    }
     exports.export("main", ExportKind::Func, main_index);
     exports.export("__heap", ExportKind::Global, G_HEAP);
     if work.region_used.get() {

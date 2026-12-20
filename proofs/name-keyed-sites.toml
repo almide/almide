@@ -1345,3 +1345,9 @@ id = "crates/almide-wasm/src/bytes.rs::copies_block::or-pattern"
 class = "justified"
 names = 2
 why = "Which Bytes 2.0 conversions (#5509) hand back a new block, so `almide build --explain-copies` lists the copy at the call that asks for it. The set is fixed by the design of Bytes and Buf (copy and to_bytes always copy; freeze never does; thaw copies only a shared block and is listed by its own arm, #5566), and only this report reads it."
+
+[[site]]
+id = "crates/almide-wasm-run/src/wasi_p3_fs_service.rs::plan::or-pattern"
+class = "justified"
+names = 2
+why = "The names are the imports of the WASI 0.3 file-system shim module (`shim.fs_call`, `shim.await`, `shim.alloc`, `shim.reserve`), not stdlib functions: the row appeared when `mem.reserve` (#5509 stage 4) made `reserve` a stdlib name as well."

@@ -382,7 +382,7 @@ fn calls_with(e: &IrExpr, roots: &HashSet<u32>) -> bool {
 fn may_hold_bytes(t: &almide_lang::types::Ty) -> bool {
     use almide_lang::types::Ty;
     match t {
-        Ty::Bytes | Ty::Buf | Ty::Span | Ty::TypeVar(_) | Ty::Named(..) | Ty::Fn { .. } => true,
+        Ty::Bytes | Ty::Buf | Ty::Span | Ty::Mem | Ty::TypeVar(_) | Ty::Named(..) | Ty::Fn { .. } => true,
         _ => t.children().into_iter().any(may_hold_bytes),
     }
 }

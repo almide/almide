@@ -152,6 +152,7 @@ pub(crate) struct FnWork {
     pub(crate) frozen_globals: std::collections::HashSet<crate::GVar>,
     pub(crate) unique_vars: std::collections::HashSet<(u32, almide_ir::VarId)>,
     pub(crate) region_used: std::cell::Cell<bool>,
+    pub(crate) mem_used: std::cell::Cell<bool>,
     pub(crate) meter_reads_pending: std::cell::Cell<u32>,
     pub(crate) meter_reads: std::cell::RefCell<HashMap<String, u32>>,
     pub(crate) deep_global_base: std::cell::Cell<u32>,
