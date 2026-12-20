@@ -1043,6 +1043,8 @@ impl Checker {
                 ) {
                     let full = format!("{}.{}", module, suggestion);
                     (format!("Did you mean `{}`?", full), Some(full), None)
+                } else if let Some(hint) = crate::stdlib::same_name_elsewhere_hint(module, func) {
+                    (hint, None, None)
                 } else {
                     (format!("No function '{}' in module '{}'. See docs/CHEATSHEET.md for available functions", func, module), None, None)
                 }

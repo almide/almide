@@ -260,6 +260,31 @@ pub fn module_functions_current(module: &str) -> Vec<&'static str> {
         .collect()
 }
 
+pub fn same_name_elsewhere(func: &str, except: &str) -> Vec<(&'static str, FnSig)> {
+    let mut seen = std::collections::BTreeSet::new();
+    BUNDLED_MODULES.iter().chain(STDLIB_MODULES.iter()).copied()
+        .filter(|m| *m != except && seen.insert(*m))
+        .filter(|m| module_functions_current(m).contains(&func))
+        .filter_map(|m| lookup_sig(m, func).map(|sig| (m, sig)))
+        .collect()
+}
+
+pub fn same_name_elsewhere_hint(module: &str, func: &str) -> Option<String> {
+    let found = same_name_elsewhere(func, module);
+    if found.is_empty() {
+        return None;
+    }
+    let shown: Vec<String> = found.iter().map(|(m, sig)| {
+        let params: Vec<String> = sig.params.iter().map(|(n, t)| format!("{}: {}", n, t.display())).collect();
+        format!("`{}.{}({}) -> {}`", m, func, params.join(", "), sig.ret.display())
+    }).collect();
+    Some(format!(
+        "No function '{func}' in module '{module}'. The same name is {}: {}. Call it only if the argument types match; otherwise write it with the functions `{module}` has",
+        if found.len() == 1 { "in another module" } else { "in other modules" },
+        shown.join(", ")
+    ))
+}
+
 /// Look up a stdlib function's type signature. Since the Stdlib
 /// Declarative Unification arc landed, every stdlib module is
 /// `@inline_rust`-bundled `.almd`, so the lookup delegates straight
@@ -275,6 +300,14 @@ fn lookup_bundled_sig(module: &str, func: &str) -> Option<FnSig> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_function_names_the_module_that_has_it() {
+        let hint = same_name_elsewhere_hint("list", "transpose").expect("matrix.transpose exists");
+        assert!(hint.contains("`matrix.transpose(m: Matrix) -> Matrix`"), "{hint}");
+        assert!(same_name_elsewhere_hint("list", "no_such_function_anywhere").is_none());
+        assert!(same_name_elsewhere("len", "list").iter().all(|(m, _)| *m != "list"));
+    }
 
     #[test]
     fn alias_table_has_no_duplicate_keys() {
