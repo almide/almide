@@ -585,7 +585,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.2",
  "shlex",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3766,9 +3766,9 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasi-preview1-component-adapter-provider"
-version = "51.0.1"
+version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a9727307af907eb1102f5ffe7390a59f9491f67a01750fdba0f52408df14308"
+checksum = "d2bb068d87c3dd26a52c08f02a33313f2a8409357b22cce5b9c907d99414c9ad"
 
 [[package]]
 name = "wasm-bindgen"
