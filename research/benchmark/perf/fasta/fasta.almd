@@ -2,7 +2,8 @@
 // Generate DNA sequences using repeat and weighted random selection.
 // Usage: almide run fasta.almd -- 25000000
 //
-// Uses Bytes type for zero-copy I/O and buffer reuse.
+// Reuses one Buf for each line and hands io.write a copy of it: io.write
+// passes its bytes to a Write implementation, which may keep them.
 
 import env
 import int
@@ -61,7 +62,7 @@ effect fn main() -> Unit = {
   let newline = 10
 
   // Reusable buffer
-  var buf = bytes.zeros(64)
+  var buf = bytes.buf(64)
 
   // ONE: repeat ALU
   io.write(io.stdout()!, bytes.from_string(">ONE Homo sapiens alu\n"))!
@@ -77,7 +78,7 @@ effect fn main() -> Unit = {
       i = i + 1
     }
     bytes.push(buf, newline)
-    io.write(io.stdout()!, buf)!
+    io.write(io.stdout()!, bytes.to_bytes(buf))!
     remaining = remaining - line_len
   }
 
@@ -95,7 +96,7 @@ effect fn main() -> Unit = {
       i = i + 1
     }
     bytes.push(buf, newline)
-    io.write(io.stdout()!, buf)!
+    io.write(io.stdout()!, bytes.to_bytes(buf))!
     remaining = remaining - line_len
   }
 
@@ -113,7 +114,7 @@ effect fn main() -> Unit = {
       i = i + 1
     }
     bytes.push(buf, newline)
-    io.write(io.stdout()!, buf)!
+    io.write(io.stdout()!, bytes.to_bytes(buf))!
     remaining = remaining - line_len
   }
 }

@@ -397,6 +397,7 @@ fn prepare_checked_ir(
     if native_bodies {
         crate::native_unbound_externs::prune_unreached(&mut ir);
         ir = native_bundled::flatten(ir, &user_modules)?;
+        erase_freeze(&mut ir);
         crate::native_region::expand(&mut ir)?;
     } else {
         resolve_user_module_calls_round2(&mut ir);
@@ -529,5 +530,31 @@ impl SlotHeldGlobalsGuard {
 impl Drop for SlotHeldGlobalsGuard {
     fn drop(&mut self) {
         SLOT_HELD_GLOBALS.with(|c| c.set(self.0));
+    }
+}
+
+fn erase_freeze(ir: &mut almide_ir::IrProgram) {
+    use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
+    use almide_ir::{CallTarget, IrExprKind};
+    struct Erase;
+    impl IrMutVisitor for Erase {
+        fn visit_expr_mut(&mut self, e: &mut almide_ir::IrExpr) {
+            walk_expr_mut(self, e);
+            let IrExprKind::Call { target, args, .. } = &mut e.kind else { return };
+            let freeze = match target {
+                CallTarget::Module { module, func, .. } => module.as_str() == "bytes" && func.as_str() == "freeze",
+                CallTarget::Named { name } => name.as_str() == "bytes.freeze",
+                _ => false,
+            };
+            if !freeze || args.len() != 1 {
+                return;
+            }
+            let arg = args.pop().expect("one argument");
+            let ty = e.ty.clone();
+            *e = almide_ir::IrExpr { ty, ..arg };
+        }
+    }
+    for f in ir.functions.iter_mut().chain(ir.modules.iter_mut().flat_map(|m| m.functions.iter_mut())) {
+        Erase.visit_expr_mut(&mut f.body);
     }
 }

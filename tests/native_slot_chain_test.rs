@@ -1,34 +1,34 @@
 use std::process::Command;
 
-const BUFFER: &str = r#"var buf = bytes.zeros(64)
+const BUFFER: &str = r#"var buf = bytes.buf(64)
 var seen = 0
 
 fn peek() -> Int = bytes.len(buf) + seen
 
 // Six writes in a row: one run.
 fn fill(o: Int, x: Float) -> Unit = {
-  bytes.put_f32_le(buf, o, x)
-  bytes.put_f32_le(buf, o + 4, x * 2.0)
-  bytes.put_f32_le(buf, o + 8, x * 3.0)
-  bytes.put_u8(buf, o + 12, 7)
-  bytes.put_u8(buf, o + 13, 9)
-  bytes.put_f32_le(buf, o + 16, 0.5 - x)
+  bytes.put_float(buf, o, x, F32Le)
+  bytes.put_float(buf, o + 4, x * 2.0, F32Le)
+  bytes.put_float(buf, o + 8, x * 3.0, F32Le)
+  bytes.put_int(buf, o + 12, 7, U8)
+  bytes.put_int(buf, o + 13, 9, U8)
+  bytes.put_float(buf, o + 16, 0.5 - x, F32Le)
 }
 
 // A call that reads the buffer between two writes: two runs.
 fn split(o: Int) -> Unit = {
-  bytes.put_u8(buf, o, 1)
+  bytes.put_int(buf, o, 1, U8)
   seen = seen + peek()
-  bytes.put_u8(buf, o + 1, 2)
+  bytes.put_int(buf, o + 1, 2, U8)
 }
 
 effect fn main() -> Unit = {
-  let before = buf
+  let before = bytes.copy(buf)
   for i in 0..<3 { fill(i * 20, float.from(i) + 0.25) }
   split(62)
   var sum = 0
   for i in 0..<64 { sum = sum + (bytes.get(buf, i) ?? 0) * (i + 1) }
-  let first = bytes.get_f32_le(buf, 4) ?? -1.0
+  let first = bytes.try_get_float(buf, 4, F32Le) ?? -1.0
   println("${sum} ${first} ${seen} ${bytes.len(before)} ${bytes.get(before, 12) ?? -1} ${bytes.get(buf, 12) ?? -1}")
 }
 "#;

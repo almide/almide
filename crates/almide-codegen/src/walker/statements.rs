@@ -210,6 +210,13 @@ fn render_bind_value_str(ctx: &RenderContext, ty: &Ty, value: &IrExpr) -> String
         IrExprKind::Lambda { params, body, .. } if has_typed(params) => annotate_bind_lambda(ctx, params, body),
         IrExprKind::Borrow { expr: inner, mutable: false, .. } => match &inner.kind {
             IrExprKind::Lambda { params, body, .. } => format!("&{}", super::expressions::render_lambda_with(ctx, params, body, true, true)),
+            IrExprKind::Block { stmts, expr: Some(tail) } => match &tail.kind {
+                IrExprKind::Lambda { params, body, .. } if has_typed(params) => {
+                    let stmts_s = stmts.iter().map(|s| render_stmt(ctx, s)).collect::<Vec<_>>().join("\n");
+                    format!("&{{\n{}\n{}\n}}", stmts_s, annotate_bind_lambda(ctx, params, body))
+                }
+                _ => render_expr(ctx, value),
+            },
             _ => render_expr(ctx, value),
         },
         IrExprKind::Block { stmts, expr: Some(tail) }

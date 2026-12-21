@@ -179,6 +179,7 @@ impl Emitter<'_> {
         if !reaches {
             return Ok(());
         }
+        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::MutArgReachable);
         path.reverse();
         if path.is_empty() {
             if !self.rc_droppable(ty) || matches!(ty, SliceTy::Fn(_)) {

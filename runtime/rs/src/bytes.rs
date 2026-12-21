@@ -23,6 +23,10 @@ pub fn almide_rt_bytes_set(b: &AlmideList<u8>, i: i64, val: i64) -> AlmideList<u
 pub fn almide_rt_bytes_set_owned(b: impl Into<AlmideList<u8>>, i: i64, val: i64) -> AlmideList<u8> { let mut b = b.into(); if (i as usize) < b.len() { b[i as usize] = val as u8; } b }
 pub fn almide_rt_bytes_drop_end(b: &AlmideList<u8>, n: i64) -> AlmideList<u8> { let k = (n.max(0) as u64).min(b.len() as u64) as usize; AlmideList::from(&b[..b.len() - k]) }
 pub fn almide_rt_bytes_drop_end_owned(b: impl Into<AlmideList<u8>>, n: i64) -> AlmideList<u8> { let mut b = b.into(); let k = (n.max(0) as u64).min(b.len() as u64) as usize; let end = b.len() - k; b.truncate(end); b }
+pub fn almide_rt_bytes_freeze(b: &AlmideList<u8>) -> AlmideList<u8> { b.clone() }
+pub fn almide_rt_bytes_freeze_owned(b: impl Into<AlmideList<u8>>) -> AlmideList<u8> { b.into() }
+pub fn almide_rt_bytes_thaw(b: &AlmideList<u8>) -> AlmideList<u8> { AlmideList::from(&b[..]) }
+pub fn almide_rt_bytes_thaw_owned(b: impl Into<AlmideList<u8>>) -> AlmideList<u8> { let mut b = b.into(); b.make_mut(); b }
 pub fn almide_rt_bytes_slice(b: &AlmideList<u8>, start: i64, end: i64) -> AlmideList<u8> {
     let s = (start.max(0) as usize).min(b.len());
     let e = (end.max(0) as usize).min(b.len());

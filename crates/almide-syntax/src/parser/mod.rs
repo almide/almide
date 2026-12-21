@@ -7,6 +7,7 @@ mod diagnostics;
 mod entry;
 mod fn_decls;
 mod guard_let;
+mod let_in_expr;
 mod expressions;
 mod fan;
 pub use fan::{keyword_reads_as_member_head, renamed_fan_head_text};

@@ -122,6 +122,46 @@ pub(super) fn reader_body(f: &IrFunction, fns: &HashSet<String>, module: &str, d
     Some(body)
 }
 
+pub(super) fn strict_reader_body(f: &IrFunction, fns: &HashSet<String>, module: &str, decls: &[IrFunction]) -> Option<IrExpr> {
+    if !is_scalar(&f.ret_ty) || f.ret_ty == Ty::Unit || f.ret_ty == Ty::Never {
+        return None;
+    }
+    let [b, pos] = f.params.as_slice() else { return None };
+    if b.is_mut || pos.is_mut || !is_byte_view(&b.ty) || pos.ty != Ty::Int {
+        return None;
+    }
+    let body = match &f.body.kind {
+        IrExprKind::Block { stmts, expr: Some(tail) } if stmts.is_empty() => tail,
+        _ => &f.body,
+    };
+    let IrExprKind::If { cond, then, else_ } = &body.kind else { return None };
+    if then.ty != f.ret_ty || !never_returns(else_) {
+        return None;
+    }
+    let IrExprKind::Call { args: stop_args, .. } = &else_.kind else { return None };
+    let params = [b.var, pos.var];
+    let mut stop = 1;
+    for a in stop_args {
+        stop += match &a.kind {
+            IrExprKind::Var { id } if params.contains(id) => 1,
+            IrExprKind::LitStr { .. } => 1,
+            _ if is_scalar(&a.ty) => admissible_size(a, fns)?,
+            _ => return None,
+        };
+    }
+    if admissible_size(cond, fns)? + admissible_size(then, fns)? + stop > WRITER_MAX {
+        return None;
+    }
+    let mut body = IrExpr {
+        kind: IrExprKind::If { cond: Box::new(room_guard(cond, decls)), then: then.clone(), else_: else_.clone() },
+        ty: f.ret_ty.clone(),
+        span: body.span,
+        def_id: None,
+    };
+    Respell(module).visit_expr_mut(&mut body);
+    Some(body)
+}
+
 type SomeBind = Option<(almide_ir::VarId, Ty)>;
 
 enum Use {

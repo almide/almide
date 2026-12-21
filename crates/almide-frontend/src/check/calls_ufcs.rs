@@ -200,18 +200,22 @@ impl Checker {
                     if let Some(proto_def) = self.env.protocols.get(proto_name).cloned() {
                         if let Some(method_sig) = proto_def.methods.iter().find(|m| m.name == *field) {
                             self.last_mut_params = method_sig.mut_params.clone();
-                            let mut ret = self.substitute_self_in_ty(&method_sig.ret, obj_concrete);
-                            if !proto_def.generics.is_empty() {
-                                let args = self.env.generic_protocol_bound_args.get(&(*tv, *proto_name)).cloned()
-                                    .filter(|a| a.len() == proto_def.generics.len())
-                                    .unwrap_or_else(|| vec![Ty::Unknown; proto_def.generics.len()]);
-                                let bindings: HashMap<Sym, Ty> = proto_def.generics.iter().copied().zip(args).collect();
-                                ret = crate::types::substitute(&ret, &bindings);
-                                for ((pname, pty), aty) in method_sig.params.iter().skip(1).zip(arg_tys.iter()) {
-                                    let expected = crate::types::substitute(&self.substitute_self_in_ty(pty, obj_concrete), &bindings);
-                                    if expected.contains_unknown() { continue; }
-                                    self.constrain(expected, aty.clone(), format!("argument '{}' of {}.{}", pname, proto_name, field));
-                                }
+                            self.last_own_params = vec![];
+                            let args = self.env.generic_protocol_bound_args.get(&(*tv, *proto_name)).cloned()
+                                .filter(|a| a.len() == proto_def.generics.len())
+                                .unwrap_or_else(|| vec![Ty::Unknown; proto_def.generics.len()]);
+                            let bindings: HashMap<Sym, Ty> = proto_def.generics.iter().copied().zip(args).collect();
+                            let ret = self.substitute_self_in_ty(&crate::types::substitute(&method_sig.ret, &bindings), obj_concrete);
+                            let wanted = method_sig.params.len().saturating_sub(1);
+                            if arg_tys.len() != wanted {
+                                self.emit(super::err(
+                                    format!("{}.{}() expects {} argument(s) but got {}", proto_name, field, wanted, arg_tys.len()),
+                                    "Check the number of arguments", format!("method call .{}()", field)).with_code("E004"));
+                            }
+                            for ((pname, pty), aty) in method_sig.params.iter().skip(1).zip(arg_tys.iter()) {
+                                let expected = self.substitute_self_in_ty(&crate::types::substitute(pty, &bindings), obj_concrete);
+                                if expected.contains_unknown() { continue; }
+                                self.constrain(expected, aty.clone(), format!("argument '{}' of {}.{}", pname, proto_name, field));
                             }
                             if method_sig.is_effect {
                                 self.check_effect_isolation_via_bound(&format!("{}.{}", proto_name, field));

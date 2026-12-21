@@ -27,20 +27,20 @@ fn drop_key(mut m: Map[String, Int], k: String) -> Unit = {
   m = map.remove(m, k)
 }
 
-fn grow(mut b: Bytes, n: Int) -> Unit = {
+fn grow(mut b: Buf, n: Int) -> Unit = {
   for i in 0..<n {
     bytes.push(b, i)
   }
 }
 
-fn stamp(mut b: Bytes) -> Unit = {
-  bytes.append_u32_be(b, 258)
-  bytes.append_u8(b, 7)
+fn stamp(mut b: Buf) -> Unit = {
+  bytes.append_int(b, 258, U32Be)
+  bytes.append_int(b, 7, U8)
 }
 
 fn show_list(xs: List[String]) -> String = "[" + list.join(xs, ",") + "]"
 
-fn show_bytes(b: Bytes) -> String = "${bytes.to_list(b)}"
+fn show_bytes(b: Span) -> String = "${bytes.to_list(b)}"
 
 fn show_map(m: Map[String, Int]) -> String = map.keys(m) |> list.map((k) => k + "=" + int.to_string(map.get(m, k) ?? 0)) |> list.join(",")
 
@@ -83,7 +83,7 @@ effect fn main() -> Unit = {
   println("m=" + show_map(m))
   // Bytes: every window writer on a local, the growth push and the writers
   // through `mut` params, and a captured var.
-  var b = bytes.zeros(4)
+  var b = bytes.buf(4)
   bytes.fill(b, 3)
   bytes.push(b, 513)
   bytes.copy_within(b, 0, 2, 3)
@@ -94,9 +94,9 @@ effect fn main() -> Unit = {
   grow(b, 20)
   stamp(b)
   println("b.len=" + int.to_string(bytes.len(b)) + " tail=" + int.to_string(bytes.get(b, 24) ?? -1))
-  var c = bytes.zeros(3)
-  let cw = () => bytes.copy_within(c, 0, 1, 1)
-  cw()
+  var c = bytes.buf(3)
+  // A closure cannot capture a Buf (E132, #5509): the write is made here.
+  bytes.copy_within(c, 0, 1, 1)
   println("c=" + show_bytes(c))
   // A module-level var takes the same write-back.
   for i in 0..<3 {

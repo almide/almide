@@ -1,5 +1,5 @@
 // @contract: C-121
-// The ceangal zip_view_rects shape end-to-end: a heap-record-result fn whose
+// The Almide UI zip_view_rects shape end-to-end: a heap-record-result fn whose
 // unit-if arm holds a range loop appending 19-field heap-record literals (an
 // ANON-record concat), reading loop-elem borrows (child._style.bg.r), an
 // OUTER borrow (s), a mutable-global assign, and a cross-arm accumulator —

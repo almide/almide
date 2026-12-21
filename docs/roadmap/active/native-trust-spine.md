@@ -40,7 +40,7 @@
       EXACT v0 oracle expression, so C-016/C-019/C-020 discipline carries over)
       — plus `almide run --verified` native wiring (`compile_to_binary_with`).
 - [x] **Rung 4 — SCALAR LISTS, SHIPPED via the shared-MIR ops (2026-07-15, the
-      ceangal/module-var workstream built it as planned)**: three target-neutral
+      Almide UI/module-var workstream built it as planned)**: three target-neutral
       ops — `Op::ListLit { dst, elems }` / `ListGetScalar { dst, list, idx }` /
       `ListSetScalar { list, idx, val }` — replace the inline `Alloc{DynList}` +
       `Handle`/`ElemAddr`/`Load|Store` prim sequences ONE-FOR-ONE at their three
@@ -65,7 +65,7 @@
       target-neutral list ops (e.g. `Op::ListLit`/`ListGet`/`ListLen`/`ListSet`)
       that render_wasm lowers to EXACTLY today's prim sequences (byte-identity
       guarded by the existing gates) and the native leg maps to `Vec` ops. This
-      touches the same `lower/binds*` bricks the ceangal/module-var workstream
+      touches the same `lower/binds*` bricks the Almide UI/module-var workstream
       is actively editing — do it WITH that workstream, not alongside it.
 - [ ] Rung 5: records/variants (native structs/enums), closures.
       **Records slab SHIPPED (2026-07-15 late)**: scalar-record literals lower
@@ -122,10 +122,10 @@
       byte-identical** (the sweep caught one real divergence — `rt_chk_mod`
       said "modulo by zero" where the v0/wasm C-002 oracle says "division by
       zero" — fixed pre-flip). The ORG native column: **0/61 org src files
-      render** (yaml/sha1/toml/svg/rsa/base64/bigint/aes/ceangal/almai/
+      render** (yaml/sha1/toml/svg/rsa/base64/bigint/aes/Almide UI/almai/
       homullus/porta) — the subset (scalar core + the four rung-5 slabs) does
       not yet reach org-grade code; first blockers by probe: `Bytes` params
-      (sha1/base64/aes), multi-module + top-lets (ceangal/porta/homullus),
+      (sha1/base64/aes), multi-module + top-lets (Almide UI/porta/homullus),
       Map/String-heavy stdlib surfaces. Honest wall → v0 everywhere, so the
       flip ships zero behavior change outside the verified subset. NEXT
       measurement tool: a per-FUNCTION native classifier (the wasm

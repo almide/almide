@@ -38,28 +38,28 @@ fn show_f(label: String, r: (Float?, Int)) -> String = {
 
 fn row(b: Bytes, pos: Int) -> String = {
   [
-    show_i("u8", bytes.next_u8(b, pos)),
-    show_i("u16le", bytes.next_u16_le(b, pos)),
-    show_i("u16be", bytes.next_u16_be(b, pos)),
-    show_i("i16le", bytes.next_i16_le(b, pos)),
-    show_i("i16be", bytes.next_i16_be(b, pos)),
-    show_i("u32le", bytes.next_u32_le(b, pos)),
-    show_i("u32be", bytes.next_u32_be(b, pos)),
-    show_i("i32le", bytes.next_i32_le(b, pos)),
-    show_i("i32be", bytes.next_i32_be(b, pos)),
-    show_i("i64le", bytes.next_i64_le(b, pos)),
-    show_i("i64be", bytes.next_i64_be(b, pos)),
-    show_f("f16le", bytes.next_f16_le(b, pos)),
-    show_f("f32le", bytes.next_f32_le(b, pos)),
-    show_f("f32be", bytes.next_f32_be(b, pos)),
-    show_f("f64le", bytes.next_f64_le(b, pos)),
-    show_f("f64be", bytes.next_f64_be(b, pos))
+    show_i("u8", bytes.next_int(b, pos, U8)),
+    show_i("u16le", bytes.next_int(b, pos, U16Le)),
+    show_i("u16be", bytes.next_int(b, pos, U16Be)),
+    show_i("i16le", bytes.next_int(b, pos, I16Le)),
+    show_i("i16be", bytes.next_int(b, pos, I16Be)),
+    show_i("u32le", bytes.next_int(b, pos, U32Le)),
+    show_i("u32be", bytes.next_int(b, pos, U32Be)),
+    show_i("i32le", bytes.next_int(b, pos, I32Le)),
+    show_i("i32be", bytes.next_int(b, pos, I32Be)),
+    show_i("i64le", bytes.next_int(b, pos, I64Le)),
+    show_i("i64be", bytes.next_int(b, pos, I64Be)),
+    show_f("f16le", bytes.next_float(b, pos, F16Le)),
+    show_f("f32le", bytes.next_float(b, pos, F32Le)),
+    show_f("f32be", bytes.next_float(b, pos, F32Be)),
+    show_f("f64le", bytes.next_float(b, pos, F64Le)),
+    show_f("f64be", bytes.next_float(b, pos, F64Be))
   ] |> list.join(" ")
 }
 
 // The length-prefixed string cursor, composed from the checked reads: a u32 BE
 // length and that many bytes, `(pos, none)` unless both fit.
-fn string_be_at(b: Bytes, pos: Int) -> (Int, String?) = match bytes.next_u32_be(b, pos) {
+fn string_be_at(b: Bytes, pos: Int) -> (Int, String?) = match bytes.next_int(b, pos, U32Be) {
   (some(n), p) => match bytes.next_bytes(b, p, n) {
     (some(x), q) => (q, some(bytes.to_string_lossy(x))),
     (none, _) => (pos, none),

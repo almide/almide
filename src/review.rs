@@ -340,22 +340,36 @@ impl Facts {
     fn read(pkg: &Package) -> Facts {
         let mut sources = Vec::new();
         let native = native_files(&pkg.root);
-        let native_tree = native.as_ref().map_err(String::clone).and_then(|files| tree_sum(files));
-        let (mut sites, mut refused) = (Vec::new(), Vec::new());
-        for (rel, path) in native.as_deref().unwrap_or_default() {
-            if !rel.ends_with(".rs") {
-                continue;
-            }
+        let (mut sites, mut refused, mut embedded) = (Vec::new(), Vec::new(), Vec::new());
+        let files = native.as_deref().unwrap_or_default();
+        let mut scanned: Vec<usize> = (0..files.len()).filter(|&k| files[k].0.ends_with(".rs")).collect();
+        let mut next = 0;
+        while let Some(&k) = scanned.get(next) {
+            next += 1;
+            let (rel, path) = &files[k];
             match std::fs::read_to_string(path) {
                 Ok(text) => {
                     let scan = crate::review_unsafe::scan(rel, &text);
                     sites.extend(scan.sites);
                     refused.extend(scan.refused);
+                    embedded.extend(scan.embedded);
+                    for reached in scan.included {
+                        match files.iter().position(|(r, _)| *r == reached) {
+                            Some(found) if !scanned.contains(&found) => scanned.push(found),
+                            Some(_) => {}
+                            None => refused.push(format!(
+                                "{rel}: `include!(\"{reached}\")` names no file under native/, so its sites cannot be read"
+                            )),
+                        }
+                    }
                 }
                 Err(e) => refused.push(format!("{rel} cannot be read as text ({e}), so its sites cannot be read")),
             }
         }
         sites.sort();
+        let read_as_source: Vec<String> =
+            scanned.iter().map(|&k| files[k].0.clone()).filter(|rel| !embedded.contains(rel)).collect();
+        let native_tree = native.as_ref().map_err(String::clone).and_then(|files| tree_sum(files, &read_as_source));
         let mut fns = Vec::new();
         match almd_files(&pkg.root) {
             Ok(files) => {
@@ -496,11 +510,17 @@ fn native_files(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(out)
 }
 
-fn tree_sum(files: &[(String, PathBuf)]) -> Result<String, String> {
+fn lf_line_endings(bytes: &[u8]) -> Vec<u8> {
+    let crlf = |i: usize| bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n');
+    (0..bytes.len()).filter(|&i| !crlf(i)).map(|i| bytes[i]).collect()
+}
+
+fn tree_sum(files: &[(String, PathBuf)], read_as_source: &[String]) -> Result<String, String> {
     let mut lines = Vec::new();
     for (rel, path) in files {
         let bytes = std::fs::read(path).map_err(|e| format!("{rel} cannot be read: {e}"))?;
-        lines.push((rel.as_str(), sha256(&bytes)));
+        let source = read_as_source.contains(rel);
+        lines.push((rel.as_str(), if source { sha256(&lf_line_endings(&bytes)) } else { sha256(&bytes) }));
     }
     Ok(TreeSum::of(lines.into_iter()).to_string())
 }

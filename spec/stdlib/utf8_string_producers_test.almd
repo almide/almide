@@ -356,7 +356,10 @@ test "equality-keyed containers hand back the caller's valid Strings" {
   let all = adversary()
   let n = list.len(all)
   let d = deque.from_list(all + all)
-  let by_byte = bytes.group_by(bytes.from_list(list.range(0, n)), (i) => list.get(all, i % n) ?? "")
+  let by_byte = list.group_by(
+    bytes.to_list(bytes.from_list(list.range(0, n))),
+    (i) => list.get(all, i % n) ?? "",
+  )
   let by_deque = deque.group_by(d, (t) => t)
   let by_set = set.group_by(set.from_list(all), (t) => t)
   let by_map = map.group_by(map.from_list(list.enumerate(all)), ((_, t)) => t)

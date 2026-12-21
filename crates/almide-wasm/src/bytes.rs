@@ -163,6 +163,34 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(BYTES)))
     }
 
+    fn lower_bytes_thaw(&mut self, x: &IrExpr) -> ArmResult {
+        if self.owned_reuse_source(x, &[], Some(BYTES))?.is_none() {
+            self.lower_arg(x, Some(BYTES), ArgMode::Borrow)?;
+            self.f.instructions().call(F_BLOCK_COPY);
+            return Ok(Some(Lowered::owned(BYTES)));
+        }
+        let bh = self.hold_i32()?;
+        self.f.instructions().local_set(bh);
+        let from = self.f.byte_len();
+        let mut i = self.f.instructions();
+        i.local_get(bh).global_get(G_LINE_END).i32_lt_u().if_(BlockType::Empty);
+        i.local_get(bh).call(F_BLOCK_COPY).local_set(bh);
+        i.end();
+        i.local_get(bh);
+        let _ = i;
+        crate::copy_sites::unlisted(from, self.f.byte_len());
+        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::ThawShared);
+        self.release_i32();
+        Ok(Some(Lowered::owned(BYTES)))
+    }
+
+    fn lower_bytes_freeze(&mut self, b: &IrExpr) -> ArmResult {
+        if self.owned_reuse_source(b, &[], Some(BYTES))?.is_none() {
+            self.lower_arg(b, Some(BYTES), ArgMode::Retain)?;
+        }
+        Ok(Some(Lowered::owned(BYTES)))
+    }
+
     fn lower_bytes_drop_end(&mut self, b: &IrExpr, n: &IrExpr) -> ArmResult {
         if self.owned_reuse_source(b, &[n], Some(BYTES))?.is_none() {
             self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
@@ -439,6 +467,9 @@ impl Emitter<'_> {
         args: &[IrExpr],
         tail: bool,
     ) -> ArmResult {
+        if copies_block(func) {
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::BlockCopy);
+        }
         if let Some(read) = func.strip_prefix("__").and_then(|f| f.strip_suffix(READ_OR_SUFFIX)) {
             return self.lower_bytes_read_or(read, args);
         }
@@ -472,6 +503,8 @@ impl Emitter<'_> {
             (crate::equal_run::BYTES_SAME8, [a, i, b, j]) => self.lower_bytes_same8(a, i, b, j),
             ("fill", [b, v]) => self.lower_bytes_fill(b, v),
             ("drop_end", [b, n]) => self.lower_bytes_drop_end(b, n),
+            ("thaw", [x]) => self.lower_bytes_thaw(x),
+            ("freeze", [b]) => self.lower_bytes_freeze(b),
             ("clear", [b]) => self.lower_bytes_clear(b),
             ("push", [b, v]) | ("append_u8", [b, v]) => self.lower_bytes_push(b, v),
             ("pad_start" | "pad_end", [b, target, v]) => {
@@ -671,4 +704,8 @@ impl Emitter<'_> {
         }
         Ok(None)
     }
+}
+
+fn copies_block(func: &str) -> bool {
+    matches!(func, "copy" | "to_bytes")
 }

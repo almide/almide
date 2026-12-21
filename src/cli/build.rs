@@ -31,6 +31,8 @@ pub struct BuildArgs<'a> {
     pub host: Option<&'a str>,
     /// `--debug` (#1315): DWARF line tables in the wasm output.
     pub debug: bool,
+    /// `--explain-copies` (#5509): list the places a block may be copied.
+    pub explain_copies: Option<&'a str>,
 }
 
 fn reject_removed_target(target: Option<&str>) {
@@ -166,7 +168,7 @@ fn cmd_build_native(rs_code: &str, output: &str, use_release: bool, native_deps:
 pub fn cmd_build(args: BuildArgs) {
     let BuildArgs {
         file, output, target, release, fast, target_cpu, print_release_rustflags, unchecked_index: _unchecked_index,
-        no_check, repr_c, cdylib, emit_unverified, verified, native_verified, wasm_opt, component, heap_cap, host, debug,
+        no_check, repr_c, cdylib, emit_unverified, verified, native_verified, wasm_opt, component, heap_cap, host, debug, explain_copies,
     } = args;
     reject_removed_target(target);
     super::phase_lap("cli");
@@ -195,10 +197,18 @@ pub fn cmd_build(args: BuildArgs) {
     if is_wasm_direct {
         let _cap = heap_cap.map(almide_wasm::heap_cap::HeapCapGuard::set);
         let _lines = debug.then(|| debug_build_guard(component, wasm_opt));
+        let _copies = explain_copies.map(|_| almide_wasm::copy_sites::ExplainCopiesGuard::set());
         super::build_wasm::cmd_build_wasm_direct(&super::build_wasm::WasmBuild {
             file, output, allow_unverified: emit_unverified, verified, wasm_opt, component, host,
         });
+        if let Some(how) = explain_copies {
+            super::explain_copies::report(file, how == "all");
+        }
         return;
+    }
+    if explain_copies.is_some() {
+        err("error: --explain-copies is a wasm option: `almide build app.almd --target wasm --explain-copies`");
+        std::process::exit(2);
     }
     if debug {
         err("error: --debug is a wasm option (DWARF line tables): `almide build app.almd --target wasm --debug`");
@@ -570,7 +580,7 @@ mod tests {
 
     #[test]
     fn a_crate_name_is_an_identifier_whatever_the_package_is_called() {
-        assert_eq!(sanitize_crate_name("ceangal"), "ceangal");
+        assert_eq!(sanitize_crate_name("almide_ui"), "almide_ui");
         assert_eq!(sanitize_crate_name("my-lib"), "my_lib");
         assert_eq!(sanitize_crate_name("out/libx.dylib"), "out_libx_dylib");
         assert_eq!(sanitize_crate_name("3d"), "almide_3d");

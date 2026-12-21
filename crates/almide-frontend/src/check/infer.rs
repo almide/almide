@@ -57,6 +57,7 @@ impl Checker {
         let outer_expect = std::mem::replace(&mut self.expr_expect, expect);
         let frame = self.enter_isolation_frame(expr);
         let ity = self.infer_expr_inner(expr);
+        let ity = self.keep_bytes_in_literal(expr, ity);
         let ity = self.within_type_budget(ity, expr.span);
         self.report_type_budget_hit(expr.span);
         self.leave_isolation_frame(expr, &ity, frame);
@@ -137,7 +138,7 @@ impl Checker {
                 } else {
                     let field_tys: Vec<(Sym, Ty)> = fields.iter().map(|f| {
                         let ty = self.type_map.get(&f.value.id).map(|it| super::types::resolve_ty_keeping_literals(it, &self.uf)).unwrap_or(Ty::Unknown);
-                        (sym(&f.name), ty)
+                        (sym(&f.name), self.kept_as_bytes(ty))
                     }).collect();
                     let id = self.uf.fresh_record_literal(Ty::Record { fields: field_tys });
                     Ty::TypeVar(sym(&format!("?{}", id)))
@@ -425,4 +426,41 @@ fn dead_spelling<'a>(module: &str, name: &'a str) -> Option<DeadSpelling<'a>> {
         (m, _) => format!("{m}.{core}(.., (x) => f(x)!)!"),
     };
     Some(DeadSpelling { core, internal, had_try_twin, rewrite })
+}
+
+impl Checker {
+    /// A `Buf` or a `Span` put into a list, a tuple, a record or an option
+    /// is reported where it is put (`buf_owner`, E132), with the copy or the
+    /// freeze that keeps the program's meaning. The literal itself is typed
+    /// as holding `Bytes`, the type that rewrite gives it, so the one mistake
+    /// is not reported again at every place the value flows to (#5509).
+    pub(super) fn kept_as_bytes(&self, ty: Ty) -> Ty {
+        if self.in_byte_owner_module() {
+            return ty;
+        }
+        match super::resolve_ty(&ty, &self.uf) {
+            Ty::Buf | Ty::Span => Ty::Bytes,
+            _ => ty,
+        }
+    }
+
+    fn keep_bytes_in_literal(&self, expr: &ast::Expr, ity: Ty) -> Ty {
+        if self.in_byte_owner_module() {
+            return ity;
+        }
+        let elem_buf = |e: &ast::Expr| self.type_map.get(&e.id).is_some_and(|t| matches!(super::resolve_ty(t, &self.uf), Ty::Buf | Ty::Span));
+        let holds = match &expr.kind {
+            ExprKind::List { elements } | ExprKind::Tuple { elements } => elements.iter().any(elem_buf),
+            ExprKind::Some { expr: x } | ExprKind::Ok { expr: x } | ExprKind::Err { expr: x } => elem_buf(x),
+            _ => false,
+        };
+        if !holds {
+            return ity;
+        }
+        match super::resolve_ty(&ity, &self.uf) {
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.kept_as_bytes(t.clone())).collect::<Vec<_>>().into()),
+            Ty::Applied(id, args) => Ty::Applied(id, args.iter().map(|t| self.kept_as_bytes(t.clone())).collect::<Vec<_>>().into()),
+            other => other,
+        }
+    }
 }

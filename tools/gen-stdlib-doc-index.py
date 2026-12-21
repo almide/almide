@@ -114,7 +114,7 @@ def render_ty(t: dict) -> str:
 
 
 def signature(module: str, f: dict) -> str:
-    params = ", ".join(f"{'mut ' if p.get('mut') else ''}{p['name']}: {render_ty(p['type'])}" for p in f.get("params", []))
+    params = ", ".join(f"{'mut ' if p.get('mut') else ''}{'own ' if p.get('own') else ''}{p['name']}: {render_ty(p['type'])}" for p in f.get("params", []))
     eff = "effect " if f.get("effect") else ""
     # #1735: a deprecated fn carries its steer inline, so the generated
     # index and the E052 warning tell one story.

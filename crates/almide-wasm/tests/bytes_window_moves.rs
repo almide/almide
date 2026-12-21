@@ -2,14 +2,14 @@ mod harness;
 use harness::run_wasm;
 
 const PROGRAM: &str = r#"fn pattern(n: Int, k: Int) -> Bytes = {
-  var b = bytes.zeros(n)
+  var b = bytes.buf(n)
   for i in 0..<n {
-    bytes.put_u8(b, i, (i * 7 + k) % 251)
+    bytes.put_int(b, i, (i * 7 + k) % 251, U8)
   }
-  b
+  bytes.freeze(b)
 }
 
-fn fold(h: Int, b: Bytes) -> Int = {
+fn fold(h: Int, b: Span) -> Int = {
   var acc = (h * 31 + bytes.len(b)) % 1000000007
   for i in 0..<bytes.len(b) {
     acc = (acc * 31 + b[i]) % 1000000007
@@ -21,7 +21,7 @@ fn from_disjoint(n: Int) -> Int = {
   var h = 7
   for d in [0, 1, 3, 5, 8] {
     for s in [0, 2, 7] {
-      var dst = pattern(64, 3)
+      var dst = bytes.thaw(pattern(64, 3))
       let src = pattern(64, 101)
       bytes.copy_from(dst, src, d, s, n)
       h = fold(h, dst)
@@ -31,10 +31,10 @@ fn from_disjoint(n: Int) -> Int = {
 }
 
 fn from_clamped(n: Int) -> Int = {
-  var dst = pattern(20, 3)
+  var dst = bytes.thaw(pattern(20, 3))
   let src = pattern(12, 101)
   bytes.copy_from(dst, src, 5, 3, n)
-  var tight = pattern(9, 3)
+  var tight = bytes.thaw(pattern(9, 3))
   bytes.copy_from(tight, src, 2, 0, n)
   fold(fold(7, dst), tight)
 }
@@ -42,11 +42,11 @@ fn from_clamped(n: Int) -> Int = {
 fn from_itself(n: Int) -> Int = {
   var h = 7
   for gap in 0..<18 {
-    var up = pattern(96, 3)
-    bytes.copy_from(up, up, 30 + gap, 30, n)
+    var up = bytes.thaw(pattern(96, 3))
+    bytes.copy_from(up, bytes.copy(up), 30 + gap, 30, n)
     h = fold(h, up)
-    var down = pattern(96, 3)
-    bytes.copy_from(down, down, 30, 30 + gap, n)
+    var down = bytes.thaw(pattern(96, 3))
+    bytes.copy_from(down, bytes.copy(down), 30, 30 + gap, n)
     h = fold(h, down)
   }
   h
@@ -55,10 +55,10 @@ fn from_itself(n: Int) -> Int = {
 fn within(n: Int) -> Int = {
   var h = 7
   for gap in 0..<18 {
-    var up = pattern(96, 3)
+    var up = bytes.thaw(pattern(96, 3))
     bytes.copy_within(up, 30, 30 + n, 30 + gap)
     h = fold(h, up)
-    var down = pattern(96, 3)
+    var down = bytes.thaw(pattern(96, 3))
     bytes.copy_within(down, 30 + gap, 30 + gap + n, 30)
     h = fold(h, down)
   }
@@ -66,7 +66,7 @@ fn within(n: Int) -> Int = {
 }
 
 fn show(n: Int) -> String = {
-  var b = pattern(24, 3)
+  var b = bytes.thaw(pattern(24, 3))
   bytes.copy_within(b, 2, 2 + n, 5)
   "${bytes.to_list(b)}"
 }
@@ -74,14 +74,14 @@ fn show(n: Int) -> String = {
 fn long(n: Int) -> Int = {
   var h = 7
   for gap in [0, 1, 15, 16, 17, 64, 200] {
-    var dst = pattern(512, 3)
+    var dst = bytes.thaw(pattern(512, 3))
     let src = pattern(512, 101)
     bytes.copy_from(dst, src, 40 + gap, 9, n)
     h = fold(h, dst)
-    var up = pattern(512, 3)
-    bytes.copy_from(up, up, 40 + gap, 40, n)
+    var up = bytes.thaw(pattern(512, 3))
+    bytes.copy_from(up, bytes.copy(up), 40 + gap, 40, n)
     h = fold(h, up)
-    var down = pattern(512, 3)
+    var down = bytes.thaw(pattern(512, 3))
     bytes.copy_within(down, 40 + gap, 40 + gap + n, 40)
     h = fold(h, down)
   }

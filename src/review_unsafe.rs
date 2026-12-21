@@ -7,6 +7,8 @@ const MACRO_KINDS: &[&str] = &["asm", "global_asm", "naked_asm"];
 
 const INCLUDES: &[&str] = &["include", "include_str", "include_bytes"];
 
+const EMBEDS: &[&str] = &["include_str", "include_bytes"];
+
 /// One site: the file (relative to the package root, `/`-separated), its
 /// 1-based line, and its kind (one of [`KINDS`]).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -16,11 +18,15 @@ pub struct Site {
     pub kind: &'static str,
 }
 
-/// The sites of one file, and what in it is refused (`file:line: why`).
+/// The sites of one file, what in it is refused (`file:line: why`), the
+/// files it embeds byte for byte (`include_str!`, `include_bytes!`), and the
+/// files it includes as source (`include!`).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Scan {
     pub sites: Vec<Site>,
     pub refused: Vec<String>,
+    pub embedded: Vec<String>,
+    pub included: Vec<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -254,6 +260,18 @@ fn attribute_end(tokens: &[Token], open: usize) -> usize {
     tokens.len()
 }
 
+fn unraw(w: &str) -> &str {
+    w.strip_prefix("r#").unwrap_or(w)
+}
+
+fn is_macro(w: &str) -> bool {
+    MACRO_KINDS.contains(&w) || INCLUDES.contains(&w)
+}
+
+fn is_named(w: &str) -> bool {
+    is_macro(w) || ATTRIBUTE_KINDS.contains(&w)
+}
+
 fn joined(file: &str, path: &str) -> Option<String> {
     if path.starts_with('/') || path.contains('\\') || path.contains(':') {
         return None;
@@ -290,6 +308,7 @@ pub fn scan_within(file: &str, src: &str, bound: &dyn Fn(&str) -> bool, named: &
         }
     };
     let site = |line: usize, kind: &'static str| Site { file: file.to_string(), line, kind };
+    let (mut in_use, mut attribute_until) = (false, 0);
     for (i, t) in tokens.iter().enumerate() {
         match &t.tok {
             Tok::Ident(w) if w == "unsafe" => out.sites.push(site(t.line, "unsafe")),
@@ -299,25 +318,47 @@ pub fn scan_within(file: &str, src: &str, bound: &dyn Fn(&str) -> bool, named: &
                     out.sites.push(site(t.line, "extern"));
                 }
             }
-            Tok::Ident(w) if punct(&tokens, i + 1, '!') && !punct(&tokens, i + 2, '=') => {
-                if let Some(kind) = MACRO_KINDS.iter().find(|k| **k == w.as_str()) {
+            Tok::Ident(w) if w == "use" => in_use = true,
+            Tok::Punct(';') => in_use = false,
+            Tok::Ident(w) if punct(&tokens, i + 1, '!') && !punct(&tokens, i + 2, '=') && is_macro(unraw(w)) => {
+                let w = unraw(w);
+                if let Some(kind) = MACRO_KINDS.iter().find(|k| **k == w) {
                     out.sites.push(site(t.line, kind));
-                } else if INCLUDES.contains(&w.as_str()) {
-                    let literal = match tokens.get(i + 3).map(|t| &t.tok) {
-                        Some(Tok::Str(p)) if matches!(tokens.get(i + 2).map(|t| &t.tok), Some(Tok::Punct('(' | '[' | '{'))) => Some(p),
-                        _ => None,
-                    };
-                    match literal.map(|p| (p, joined(file, p))) {
-                        Some((_, Some(reached))) if bound(&reached) => {}
-                        Some((p, _)) => out.refused.push(format!(
-                            "{file}:{}: `{w}!(\"{p}\")` names a file outside {named}, which the review does not cover",
-                            t.line
-                        )),
-                        None => out.refused.push(format!(
-                            "{file}:{}: `{w}!` names its file by something other than a string literal, so what it includes cannot be bound to the review",
-                            t.line
-                        )),
+                    continue;
+                }
+                let literal = match tokens.get(i + 3).map(|t| &t.tok) {
+                    Some(Tok::Str(p)) if matches!(tokens.get(i + 2).map(|t| &t.tok), Some(Tok::Punct('(' | '[' | '{'))) => Some(p),
+                    _ => None,
+                };
+                match literal.map(|p| (p, joined(file, p))) {
+                    Some((_, Some(reached))) if bound(&reached) => {
+                        if EMBEDS.contains(&w) {
+                            out.embedded.push(reached);
+                        } else {
+                            out.included.push(reached);
+                        }
                     }
+                    Some((p, _)) => out.refused.push(format!(
+                        "{file}:{}: `{w}!(\"{p}\")` names a file outside {named}, which the review does not cover",
+                        t.line
+                    )),
+                    None => out.refused.push(format!(
+                        "{file}:{}: `{w}!` names its file by something other than a string literal, so what it includes cannot be bound to the review",
+                        t.line
+                    )),
+                }
+            }
+            Tok::Ident(w) if is_named(unraw(w)) => {
+                let w = unraw(w);
+                let direct = (i < attribute_until && ATTRIBUTE_KINDS.contains(&w))
+                    || punct(&tokens, i.wrapping_sub(1), '.')
+                    || (in_use && !matches!(tokens.get(i + 1).map(|t| &t.tok), Some(Tok::Ident(a)) if a == "as"));
+                if !direct {
+                    out.refused.push(format!(
+                        "{file}:{}: `{w}` is named here other than {}, so what it does cannot be bound to the review; call it by its own name, and rename anything else so called",
+                        t.line,
+                        if ATTRIBUTE_KINDS.contains(&w) { format!("as the attribute `#[{w}]`") } else { format!("as a direct call `{w}!(..)`") }
+                    ));
                 }
             }
             Tok::Punct('#') => {
@@ -326,9 +367,11 @@ pub fn scan_within(file: &str, src: &str, bound: &dyn Fn(&str) -> bool, named: &
                     continue;
                 }
                 let end = attribute_end(&tokens, open);
+                attribute_until = attribute_until.max(end);
                 for (k, tk) in tokens.iter().enumerate().take(end).skip(open) {
                     let Tok::Ident(name) = &tk.tok else { continue };
-                    if let Some(kind) = ATTRIBUTE_KINDS.iter().find(|a| **a == name.as_str()) {
+                    let name = unraw(name);
+                    if let Some(kind) = ATTRIBUTE_KINDS.iter().find(|a| **a == name) {
                         out.sites.push(site(tk.line, kind));
                     } else if name == "path" && punct(&tokens, k + 1, '=') {
                         out.refused.push(format!(
@@ -389,7 +432,8 @@ mod tests {
                    const A: &str = \"unsafe { }\";\nconst B: &str = r#\"unsafe \"quoted\" asm!()\"#;\n\
                    const C: &[u8] = b\"unsafe\";\nconst D: char = '\"';\nconst E: u8 = b'\"';\nconst G: [char; 2] = ['\\'', '\\\\'];\n\
                    fn r#unsafe<'a>(x: &'a str) -> &'a str { x }\nconst F: &str = \"\\\" unsafe\";\n\
-                   /// unsafe in a doc comment\nfn no_mangle() { let asm = 1; let _ = asm != 2; }\n\
+                   /// unsafe in a doc comment\nfn g(x: S) { let _ = x.asm != x.no_mangle(); }\n\
+                   use core::arch::{asm, global_asm};\nuse std::include;\n\
                    extern crate core;\nfn f(g: extern \"C\" fn()) {}\n";
         assert_eq!(kinds(src), vec![]);
     }
@@ -418,6 +462,40 @@ mod tests {
             let s = scan("native/sub/x.rs", src);
             assert_eq!(s.refused.is_empty(), ok, "{src}: {:?}", s.refused);
         }
+    }
+
+    #[test]
+    fn a_file_embedded_byte_for_byte_is_named_apart_from_an_included_source() {
+        let s = scan("native/sub/x.rs", "include!(\"y.inc\");\ninclude_str!(\"../z.rs\");\ninclude_bytes!(\"w.bin\");\n");
+        assert_eq!(s.embedded, vec!["native/z.rs".to_string(), "native/sub/w.bin".to_string()]);
+        assert_eq!(s.included, vec!["native/sub/y.inc".to_string()]);
+    }
+
+    #[test]
+    fn a_reviewed_macro_or_attribute_named_another_way_is_refused() {
+        for src in [
+            "use std::include as s;\ns!(\"../../src/y.rs\");",
+            "use core::arch::{global_asm as g};",
+            "pub use std::include_str as include_str;",
+            "macro_rules! m { ($i:ident) => { $i!(\"../../src/y.rs\"); }; }\nm!(include);",
+            "m!(core::arch::global_asm);",
+            "macro_rules! m { ($a:meta) => { #[$a] pub extern \"C\" fn f() {} }; }\nm!(no_mangle);",
+            "m!(export_name = \"f\");",
+            "fn no_mangle() {}",
+            "let asm = 1;",
+        ] {
+            let s = scan("native/sub/x.rs", src);
+            assert_eq!(s.refused.len(), 1, "{src}: {:?}", s.refused);
+            assert!(s.refused[0].contains("is named here other than"), "{src}: {:?}", s.refused);
+        }
+    }
+
+    #[test]
+    fn a_raw_identifier_calls_the_macro_it_names() {
+        let s = scan("native/sub/x.rs", "r#include!(\"../../src/y.rs\");\nr#global_asm!(\"\");\n#[r#no_mangle]\nfn f() {}\n");
+        assert_eq!(s.refused.len(), 1, "{:?}", s.refused);
+        assert!(s.refused[0].contains("`include!(\"../../src/y.rs\")` names a file outside native/"), "{:?}", s.refused);
+        assert_eq!(s.sites.iter().map(|s| (s.line, s.kind)).collect::<Vec<_>>(), vec![(2, "global_asm"), (3, "no_mangle")]);
     }
 
     #[test]

@@ -409,17 +409,20 @@ every other attribute of `STDLIB_ONLY_ATTRS` stays E085 on a native fn too.
 
 The review record of a package's native code is `review/native.toml` at the
 package root (ADR-0046 D3, D4; `src/review.rs`). It binds, by hash, every file
-under `native/` (`native_tree`, the `h1:` tree hash), the crates
+under `native/` (`native_tree`, the `h1:` tree hash, a `.rs` file or one
+`include!` pulls in with CRLF read as LF unless `include_str!` or
+`include_bytes!` embeds it), the crates
 `almide-native.lock` locks (`native_lock`), and each native fn's declaration
 (`[[fn]]` `decl`: sha256 of the fn alone as `almide fmt` writes it, with its
 `@extern`s, `@export`s and every attribute, sorted by name, no body or
 comments); by value, the direct
 `[native-deps]` crates with their features (`[[crate]]`) and every `unsafe`
-site of `native/**/*.rs` with its reason (`[[unsafe]]`, `src/review_unsafe.rs`:
+site of `native/**/*.rs` and of the files `include!` pulls in, with its reason (`[[unsafe]]`, `src/review_unsafe.rs`:
 `unsafe`, extern blocks, `asm!` / `global_asm!` / `naked_asm!`, `#[no_mangle]`,
 `#[export_name]`, `#[link_section]`, read past comments and literals, `cfg`
-not evaluated; `#[path]` and an `include*!` of anything outside `native/` are
-refused). The reviewer adds `[[import]]` rows of `cargo-vet` audits, the
+not evaluated; `#[path]`, an `include*!` of anything outside `native/`, and
+any mention of those macros and attributes other than their direct form, such
+as a `use … as` rename or a macro argument, are refused). The reviewer adds `[[import]]` rows of `cargo-vet` audits, the
 floors `no_malice` and `contained` (and an optional `trace` bound by hash),
 and `place_contained` for a fn that carries `@place_judge`. Every `build`,
 `run`, `test`, `bench`, `emit` and `check` holds the record of the package and

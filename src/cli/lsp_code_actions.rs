@@ -509,6 +509,7 @@ fn empty_program() -> crate::ast::Program {
         parse_recovered: false,
         expr_comments: Default::default(),
         regrouped: Vec::new(),
+        damaged_lines: Vec::new(),
     }
 }
 

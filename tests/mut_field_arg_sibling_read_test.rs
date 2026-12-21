@@ -7,12 +7,12 @@ struct Mutator {
     params: Vec<String>,
 }
 
-fn field_of(module: &str) -> &'static str {
+fn receiver_of(module: &str) -> &'static str {
     match module {
-        "bytes" => "buf",
-        "string" => "s",
-        "list" => "xs",
-        "map" => "m",
+        "bytes" => "b",
+        "string" => "r.s",
+        "list" => "r.xs",
+        "map" => "r.m",
         other => panic!("no receiver field for module {other}"),
     }
 }
@@ -45,6 +45,8 @@ fn mutators() -> Vec<Mutator> {
             if !after.starts_with("mut ") { continue; }
             let Some(close) = after.rfind(") ->") else { continue };
             let params = split_params(&after[..close]);
+            if module == "bytes" && !params[0].ends_with(": Buf") { continue; }
+            if params[1..].iter().any(|p| p.trim_start().starts_with("mut ")) { continue; }
             let rest_types: Vec<String> = params[1..]
                 .iter()
                 .map(|p| p.split_once(':').map_or(p.as_str(), |(_, ty)| ty).trim().to_string())
@@ -62,7 +64,9 @@ fn arg_for(module: &str, ty: &str) -> String {
         (_, "Float") => "flt(r)".into(),
         (_, "String") | ("map", "K") => "key(r)".into(),
         (_, "Bool") => "flag(r)".into(),
-        (_, "Bytes") => "src(r)".into(),
+        (_, "Bytes") | (_, "Span") => "src(r)".into(),
+        (_, "IntForm") => "U8".into(),
+        (_, "FloatForm") => "F32Le".into(),
         (m, t) => panic!("no sibling-read argument for {m}.* parameter type {t} — extend arg_for"),
     }
 }
@@ -71,15 +75,22 @@ fn statements(ms: &[Mutator], hoisted: bool, indent: &str) -> String {
     let mut out = String::new();
     for (i, m) in ms.iter().enumerate() {
         let args: Vec<String> = m.params.iter().map(|t| arg_for(m.module, t)).collect();
-        let recv = format!("r.{}", field_of(m.module));
+        let recv = receiver_of(m.module);
         if hoisted {
             out.push_str(&format!("{indent}{}.{}({recv}, {})\n", m.module, m.name, args.join(", ")));
         } else {
             let names: Vec<String> = (0..args.len()).map(|j| format!("a{i}_{j}")).collect();
-            for (n, a) in names.iter().zip(&args) {
-                out.push_str(&format!("{indent}let {n} = {a}\n"));
+            let is_form = |t: &str| t == "IntForm" || t == "FloatForm";
+            let mut passed = Vec::new();
+            for ((n, a), t) in names.iter().zip(&args).zip(&m.params) {
+                if is_form(t) {
+                    passed.push(a.clone());
+                } else {
+                    out.push_str(&format!("{indent}let {n} = {a}\n"));
+                    passed.push(n.clone());
+                }
             }
-            out.push_str(&format!("{indent}{}.{}({recv}, {})\n", m.module, m.name, names.join(", ")));
+            out.push_str(&format!("{indent}{}.{}({recv}, {})\n", m.module, m.name, passed.join(", ")));
         }
         out.push_str(&format!("{indent}r.n = (r.n + 1) % 5\n"));
     }
@@ -88,7 +99,7 @@ fn statements(ms: &[Mutator], hoisted: bool, indent: &str) -> String {
 
 fn program(ms: &[Mutator], hoisted: bool) -> String {
     format!(
-        r#"type R = {{ buf: Bytes, s: String, xs: List[Int], m: Map[String, Int], n: Int }}
+        r#"type R = {{ s: String, xs: List[Int], m: Map[String, Int], n: Int }}
 
 fn pos(r: R) -> Int = r.n + 1
 fn flt(r: R) -> Float = float.from(r.n) + 0.5
@@ -96,16 +107,17 @@ fn key(r: R) -> String = "k${{int.to_string(r.n)}}"
 fn flag(r: R) -> Bool = r.n % 2 == 0
 fn src(r: R) -> Bytes = bytes.from_list([r.n, 2, 3, 4])
 
-fn show(r: R) -> String = "${{bytes.to_list(r.buf)}} ${{r.s}} ${{r.xs}} ${{r.m}} ${{r.n}}"
+fn show(r: R, b: Span) -> String = "${{bytes.to_list(b)}} ${{r.s}} ${{r.xs}} ${{r.m}} ${{r.n}}"
 
-fn drive(mut r: R) -> Unit = {{
+fn drive(mut r: R, mut b: Buf) -> Unit = {{
 {in_param}}}
 
 effect fn main() -> Unit = {{
-  var r = R {{ buf: bytes.zeros(40), s: "s", xs: [0], m: [:], n: 0 }}
-{in_var}  println(show(r))
-  drive(r)
-  println(show(r))
+  var r = R {{ s: "s", xs: [0], m: [:], n: 0 }}
+  var b = bytes.buf(40)
+{in_var}  println(show(r, b))
+  drive(r, b)
+  println(show(r, b))
 }}
 "#,
         in_param = statements(ms, hoisted, "  "),
@@ -132,8 +144,8 @@ fn run_native(src: &str, dir: &Path, label: &str) -> String {
 #[test]
 fn every_in_place_mutator_with_a_field_receiver_evaluates_sibling_reads_before_the_borrow() {
     let ms = mutators();
-    assert!(ms.len() >= 50, "found only {} mutators — the signature scan broke", ms.len());
-    for (m, f) in [("bytes", "put_u8"), ("bytes", "copy_within"), ("string", "push"), ("list", "push")] {
+    assert!(ms.len() >= 13, "found only {} mutators — the signature scan broke", ms.len());
+    for (m, f) in [("bytes", "put_int"), ("bytes", "copy_within"), ("string", "push"), ("list", "push")] {
         assert!(ms.iter().any(|x| x.module == m && x.name == f), "{m}.{f} missing from the matrix");
     }
     let dir = tempfile::tempdir().expect("tempdir");

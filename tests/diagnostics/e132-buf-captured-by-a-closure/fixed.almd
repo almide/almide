@@ -1,0 +1,6 @@
+fn main() -> Unit = {
+  var b = bytes.buf(2)
+  let seen = bytes.to_bytes(b)
+  let n = () => bytes.len(seen)
+  println("${n()}")
+}

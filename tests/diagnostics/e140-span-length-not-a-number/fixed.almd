@@ -1,0 +1,6 @@
+fn first(b: Span) -> Int = {
+  let h = bytes.span(b, 0, 4)
+  bytes.get_int(h, 0, U8)
+}
+
+fn main() -> Unit = println("${first(bytes.zeros(4))}")

@@ -486,6 +486,10 @@ pub struct Param {
     /// Caller must pass a `var` binding (not `let` or temporary).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_mut: bool,
+    /// `own` parameter modifier: the caller hands the value over and may not
+    /// use its name again (#5509 stage 1). Only a `Buf` may be passed this way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_own: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -756,6 +760,8 @@ pub struct Program {
     /// keep the old reading.
     #[serde(skip)]
     pub regrouped: Vec<Span>,
+    #[serde(skip)]
+    pub damaged_lines: Vec<(usize, usize)>,
 }
 
 impl Program {
@@ -766,7 +772,7 @@ impl Program {
     pub fn clone_retaining(&self, keep: impl Fn(&Decl) -> bool) -> Program {
         let Program {
             dialect, module, imports, decls, comment_map, doc_map, blank_lines_map, failed_fn_names,
-            parse_recovered, expr_comments, regrouped,
+            parse_recovered, expr_comments, regrouped, damaged_lines,
         } = self;
         Program {
             dialect: *dialect,
@@ -780,6 +786,7 @@ impl Program {
             parse_recovered: *parse_recovered,
             expr_comments: expr_comments.clone(),
             regrouped: regrouped.clone(),
+            damaged_lines: damaged_lines.clone(),
         }
     }
 }

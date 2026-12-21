@@ -3,7 +3,7 @@ use std::process::Command;
 const SOURCE: &str = r#"var arena = bytes.from_list([1, 2, 3])
 
 fn nx(b: Bytes, pos: Int) -> (Int?, Int) = {
-  let (v, next) = bytes.next_u16_le(b, pos)
+  let (v, next) = bytes.next_int(b, pos, U16Le)
   (v, next)
 }
 

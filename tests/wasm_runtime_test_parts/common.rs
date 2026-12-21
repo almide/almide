@@ -10,6 +10,15 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
+fn assert_refused(source: &str, code: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let src_path = dir.path().join("test.almd");
+    std::fs::write(&src_path, source).unwrap();
+    let output = Command::new(almide_bin()).args(["check", src_path.to_str().unwrap()]).output().expect("failed to run almide");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains(code), "expected {code}, got:\n{stderr}");
+}
+
 fn run_rust(source: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let src_path = dir.path().join("test.almd");

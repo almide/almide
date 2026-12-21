@@ -1,0 +1,2 @@
+expects_code = "E140"
+expects_error = "the length of `bytes.span` is written as a number"

@@ -1,6 +1,6 @@
 # CLI Specification
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-20
 
 ## Overview
 
@@ -235,6 +235,7 @@ almide build app.almd --target linux-musl -o app  # Linux の静的 musl バイ�
 almide build app.almd --target x86_64-unknown-linux-musl  # 任意の rustc ターゲット三つ組
 almide build app.almd --target wasm --host js -o dist/app.wasm  # + dist/app.js, dist/app.d.ts (JS ホスト、#2265)
 almide build app.almd --target wasm --debug   # + DWARF 行テーブル（.debug_* カスタムセクション、#1315）
+almide build app.almd --target wasm --explain-copies   # 実行中にブロック全体を複製しうる場所の一覧（#5509、=all ですべて）
 almide build --release                  # 最適化ビルド (opt-level=3, fat LTO, x86_64 は x86-64-v3 向け)
 almide build --release --target-cpu portable -o app  # AVX2 の無い CPU にも配るバイナリ（rustc の汎用 CPU）
 ```
@@ -246,6 +247,7 @@ almide build --release --target-cpu portable -o app  # AVX2 の無い CPU にも
 | `--target <triple>` | ネイティブバイナリのターゲット（#2772）。`rust` / `native`（既定、このホスト）、`linux-musl`（ホストのアーキテクチャの `<arch>-unknown-linux-musl`。x86_64 と aarch64）、または rustc のターゲット三つ組。cargo に `--target` を渡し、`target/<triple>/<profile>/` から成果物を拾う。ターゲットの標準ライブラリは `rustup target add <triple>` で入れる。musl ターゲットは Rust の既定（`crt-static`）で**静的リンク**になり、almide は追加のリンクフラグを付けない（glibc ターゲットは従来どおり動的）。依存の無いプログラムは rustc 同梱の musl crt で x86_64 ホスト上なら追加ツール無しにリンクできる。別アーキテクチャ向けや C を含む `[native-deps]` には、そのターゲットのリンカ / C コンパイラ（`musl-tools` 等）が要る。未知の値（三つ組の形をしていないもの）と `wasm32-*` は、ホスト向けに黙ってビルドせず終了コード 2 で拒否する |
 | `--host js` | `--target wasm` 専用: モジュールの隣に JS ホスト `<mod>.js`（依存なしの ES module）と `<mod>.d.ts` を書く（#2265）。`init(source?, hooks?)` がインスタンス化、`run()` が `main`、`pub fn` ごとに 1 つのラッパ（glue 内の `$<name>` として定義して元の名前で export するので、`process` / `fetch` / `view` / `memory` や JS の予約語の名前でも glue と衝突しない。glue 自身の export（`init` など、そのビルドで glue が出すもの）と同名の `pub fn`、およびモジュール自身が使う export 名（`memory`・`_start`・`__` で始まる名前、#3490）の `pub fn` はビルド時に名前を挙げて拒否 — #4943）。`@extern(wasm, "js", "name")` は `init({ js: { name } })` で結線（`effect fn` か `Result[T, String]` で宣言した extern は hook の throw / reject を err として受け取り、Almide 側で `!` 伝搬できる。それ以外の extern で hook が throw するとインスタンスは放棄され、`init()` し直すまで呼べない — #3356）。Promise を返す hook は extern 側に `@extern(wasm, "js", "name", returns: promise)` と書く（#3353 / #3371）: glue がそれを `WebAssembly.Suspending` で包み、そこへ到達しうる export（と `run()`）だけを呼び出しグラフから推論して `WebAssembly.promising` 経由の async 関数（`.d.ts` は `Promise<T>`）にする。インスタンスへの呼び出しは 1 つずつ呼んだ順に直列化され、async 呼び出しが中断中の同期 export は入らずに例外。JSPI の無い実行系では `init()` が理由を挙げて拒否。言語の型・効果・呼び出し側は変わらず、native は無視する。印の無い hook が thenable を返すと `almide: hooks.js.<name> returned a Promise; mark its @extern with returns: promise` を throw してインスタンスを放棄する（fallible extern でも err にはならない）。develop にあった暫定フラグ `--async-import` は v0.67.0-rc1 より前に削除され、どのリリースにも入っていない。設計: docs/wasm/JS-HOST-ASYNC-IMPORTS.md。マーシャルは Int（`number`、±2^53 の範囲検査）/ Float / Bool / String / Unit、export ではさらに Bytes（`Uint8Array`）/ List[T]（配列、入れ子可）/ Option[T]（`T | undefined`）/ レコード（宣言順のフィールドを持つ plain object）を引数・戻り値の両方で（#3354、レイアウトとビルド側の所有権はエミッタが export ごとに記録したものに従う）— それ以外の型（バリアント / Map / Set / タプル / 関数）を境界に持つ `pub fn` はビルド時に型名を挙げて拒否。`effect fn`（と `Result[T, String]` を返す fn）の戻り値はモジュール上では Result ブロックで、ラッパはエミッタが記録した戻り ABI から作る: ok は `T` の値、err は message を持つ `AlmideError`（`Error` の派生）を throw する。ただし `@export(wasm, ..)` で宣言した `effect fn` のうち戻り値が Int / Float / Bool / Unit のものは、モジュール上でも値そのもの（Unit は戻り値なし）を返し、err は stderr に message を書いて trap する（#4376、C-451）: ラッパは plain fn と同じく値を読み、err では trap がそのまま投げられる。記録とソースの型が合わない export もビルド時に関数名を挙げて拒否（#3352）。出荷物はプログラムが使う分だけ（#2276）: `__alloc`/`__release` の export と glue の String ヘルパは境界に `String` がある時だけ、WASI shim は出荷モジュール（`--wasm-opt` 後）が import する名前だけ。`init()` の `args`（argv[0] 込み）/ `env` は WASI の引数・環境変数になり、fs の import を持つモジュールには `preopens`（`{ files?, writable? }` を名前ごと。既定は読み取りのみ）のメモリ上のフォルダと、実行後に書いた中身を返す `files(name)` が付く（#4438。errno は wasmtime の `--dir` と同じ、外への `..` は EPERM、読み取りのみへの書き込みは EACCES）。ゲート: `scripts/check-js-host.sh`（`spec/wasm_host_js/` を node で実行し、期待出力と native 出力に一致させ、モジュールのバイト同一性・shim 集合・`glue-ceiling.txt` の上限を検査）。仕様: docs/wasm/WASM-OUTPUT.md「JS host」節 |
 | `--debug` | `--target wasm` 専用: 出荷するモジュール（`to_wasi` 後）の末尾に DWARF 4 の `.debug_info` / `.debug_abbrev` / `.debug_line` / `.debug_str` / `.debug_ranges` をカスタムセクションとして足し、コードオフセット（Code セクション内容先頭からのバイト位置、LLVM/Emscripten と同じ "DWARF for WebAssembly" 規約）から `.almd` の file:line:col を引けるようにする（#1315）。ソースファイルごとに compile unit 1 つ、関数ごとに `DW_TAG_subprogram`（名前・`low_pc`/`high_pc`）1 つ。Chrome DevTools と wasmtime + lldb がフラグ無しで読む。行はエミッタが命令ごとに IR の span から記録し（span を持たない合成ノードは最も近い祖先の span を継ぐ、祖先にも無い命令 — 関数の出口の解放など — は line 0）、コード自体は変えない: 既定（`--debug` 無し）の出力はバイト同一で、`size-baseline*.txt` の対象外。`--component` / `--wasm-opt` とは併用不可（どちらも出荷バイトを書き換え、表が指すアドレスが変わるため、終了コード 2 で拒否）。ネイティブターゲットでも拒否 |
+| `--explain-copies[=top\|all]` | `--target wasm` 専用: 出力したモジュールが実行中に `Bytes`・list のブロック全体を複製しうる場所を標準エラーに並べる。必ず複製する場所（連結、`slice`、ソースを使い回せない編集、呼ぶ先がグローバル変数からも届く `mut` 引数）はファイル名・行・列と理由つきで 1 か所ずつ。共有されていたときだけ複製する確認（書き込み、`mut` 引数、フィールドを通した書き込み）は関数ごとの数を多い順に 15 個まで、`=all` ですべての場所。コンパイラが一意だと証明して確認を省いた書き込みは出ない。出荷する回の出力だけを数え、同梱の stdlib の中は出さない。モジュール自体は変わらない（#5509） |
 | `--release` | 最適化ビルド。opt-level=3、fat LTO、codegen-units=1。ターゲットが x86_64 なら **`x86-64-v3`（AVX2・FMA。Intel は 2013 年の Haswell 以降、AMD は 2017 年の Zen 以降）に合わせて調整する**（#3604）。実測（spectralnorm、実行時の `n`）では汎用 → v3 が AMD Zen3 で 87.8 → 67.2 ms、Intel Xeon 8581C で 57.1 → 45.4 ms。`native` は Zen3 で 109.8 ms と逆に遅く、一度既定にして取り消した（#3727 → #3734）。AVX2 を持たない CPU では `SIGILL` で落ちるので、そこに配るなら `--target-cpu portable`。aarch64 などほかのターゲットは汎用のまま。x86_64 Linux で rustup の `llvm-tools` が入っていれば、std のバックトレース表示部（gimli・addr2line・デマングラ。パニック時の `RUST_BACKTRACE` 表示にだけ使われる）をツールチェーンごとに一度だけ前もってコンパイルし、fat LTO の対象から外す（#4459）。fib のビルドが 2.2 秒から 0.8 秒になる。パニック時の表示は同じで、同じことを確かめたうえで使う。`ALMIDE_RELEASE_STD_UNSPLIT=1` で外さない従来の形に戻る |
 | `--target-cpu <cpu>` | `--release` のネイティブビルドを調整する CPU（#3604）。既定はターゲットの系統で決まり、x86_64 なら `x86-64-v3`、それ以外は rustc の汎用 CPU（クロスビルドでもターゲットの三つ組で決まる）。`portable` は汎用 CPU、それ以外の値は rustc の CPU 名としてそのまま渡す（`native`、`x86-64-v4`、`neoverse-n1` など）。クロスビルドに `native` を指定するとエラー、`--target wasm` に指定してもエラー（wasm は CPU に依存しない）。ランタイムの rlib も同じ CPU でビルドし、ビルドキャッシュの鍵に CPU が入る |
 | `--fast` | `--release` と同じ（互換のために残す） |
@@ -1125,7 +1127,7 @@ almide add bindgen                      # github.com/almide/almide-bindgen(パ�
 almide add almide/almide-bindgen        # 同上(パッケージ名 bindgen)
 almide add user/repo@v0.1.0 --trust github.com/user   # github.com/almide 以外の所有者は --trust が要る
 almide add --git https://example.com/team/repo.git --tag v1.0 --trust example.com/team mylib
-almide add almide-graphics/ceangal2@v0.1.0 --subdir ceangal --trust almide-graphics  # サブディレクトリのパッケージ
+almide add almide/almide-ui@v0.1.0 --subdir almide_ui  # サブディレクトリのパッケージ
 almide add user/repo --dry-run          # 解決・信頼判定・存在確認だけを表示し、何も書かない
 ```
 
@@ -1284,7 +1286,7 @@ almide deps
 #   version: 0.1.0
 #   capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, KV, Net.fetch, Net.listen, Proc, Rand, Time
 #   native code: native/natval.rs; @extern fn `number` (src/mod.almd:2) (granted by [permissions].native)
-# ceangal = https://github.com/almide-graphics/ceangal2 (v0.1.0) subdir ceangal
+# almide_ui = https://github.com/almide/almide-ui (v0.1.0) subdir almide_ui
 #   ...
 ```
 
@@ -1300,8 +1302,8 @@ looked up; an unknown NAME is `Dependency 'NAME' not found in almide.toml`.
 ```bash
 almide deps --path bindgen
 # ~/.almide/cache/trees/<sum>/src
-almide deps --path ceangal     # subdir 依存: 共有 tree 内のパッケージディレクトリ
-# ~/.almide/cache/trees/<sum>/ceangal/src
+almide deps --path almide_ui     # subdir 依存: 共有 tree 内のパッケージディレクトリ
+# ~/.almide/cache/trees/<sum>/almide_ui/src
 almide deps --path bindgen --json
 # {"schema_version":1,"ok":true,"diagnostics":[],"result":{"name":"bindgen","path":"/abs/dir"}}
 ```
@@ -1474,6 +1476,7 @@ almide app.almd --emit-ir               # 型付き IR を JSON で出力
 | `ALMIDE_BIN=value` | harness | path of the `almide` binary the test harnesses, scripts and workflows drive (default: `target/release/almide`, then PATH) |
 | `ALMIDE_BORROW_OWN_ALL` | ablation | make BorrowInsertion own every borrow-eligible param, as before inference existed — the ablation the ownership certifier's C4 sensitivity test drives, and the borrow-inference perf knob |
 | `ALMIDE_BOUNDED_DEBUG` | debug | print why a bounded-loop bind declined (v1 lowering) |
+| `ALMIDE_BUF_ASSERT` | trap | make a write through a `Buf` trap when its block is shared, so a run checks the checker's claim that a `Buf` has one owner (#5509); off, nothing is emitted |
 | `ALMIDE_BUILD_PROVENANCE=value` | ci | read by `build.rs` at BUILD time: `release` makes `almide --version` say `(release)`, anything else (including unset) says `(dev)`. Set only by `.github/workflows/release.yml`, the one thing that builds from a tag, so a binary claiming to be a release had to come from there (#2384) |
 | `ALMIDE_BUILD_SHA=value` | ci | read by `build.rs` at BUILD time: the commit `almide --version` names beside the build kind, truncated to 9 characters. Passed in by `make install` and the release workflow rather than read from git in the build script, which would rebuild the root crate after every commit (#2384) |
 | `ALMIDE_CACHE_MAX_BYTES=value` | tool | the size bound of each native build cache under the private per-user cache base — the `almide test` worker cache (`<cache base>/test/native`, least recently used worker dirs emptied first) and a build scratch dir's per-program binaries and objects (`<cache base>/run`): `4G` (default), `512M`, a byte count, or `0`/`off` for no bound (#2608) |

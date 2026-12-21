@@ -42,7 +42,7 @@ fn put_m(mut m: Map[String, Int], k: String, v: Int) -> Unit = {
   m = map.set(m, k, v)
 }
 
-fn push_b(mut b: Bytes, v: Int) -> Unit = {
+fn push_b(mut b: Buf, v: Int) -> Unit = {
   bytes.push(b, v)
 }
 
@@ -70,7 +70,9 @@ effect fn main() -> Unit = {
   push_xs(o.inner.xs, 1)
   push_s(o.inner.s, "ab")
   put_m(o.inner.m, "k", 3)
-  push_b(o.inner.b, 9)
+  var o_inner_b_w = bytes.thaw(o.inner.b)
+  push_b(o_inner_b_w, 9)
+  o.inner.b = bytes.freeze(o_inner_b_w)
   println("1 ${show_inner(o.inner)} ${o.n}")
   var d: D = { a: { b: { xs: [5] } } }
   push_xs(d.a.b.xs, 6)
@@ -100,7 +102,9 @@ effect fn main() -> Unit = {
   push_xs(g.inner.xs, 1)
   push_s(g.inner.s, "gs")
   put_m(g.inner.m, "a", 1)
-  push_b(g.inner.b, 2)
+  var g_inner_b_w = bytes.thaw(g.inner.b)
+  push_b(g_inner_b_w, 2)
+  g.inner.b = bytes.freeze(g_inner_b_w)
   println("10 ${show_inner(g.inner)} ${g.tag}")
   // #3101: aliases taken before the call, at one, two and three levels.
   var b1: B = { xs: [1] }
@@ -129,7 +133,9 @@ effect fn main() -> Unit = {
   var ob: Outer = { inner: { xs: [1], s: "", m: [:], b: bytes.zeros(1) }, n: 0 }
   let alias_ob = ob
   let alias_ob_b = ob.inner.b
-  push_b(ob.inner.b, 7)
+  var ob_inner_b_w = bytes.thaw(ob.inner.b)
+  push_b(ob_inner_b_w, 7)
+  ob.inner.b = bytes.freeze(ob_inner_b_w)
   push_xs(ob.inner.xs, 2)
   println("15 ${bytes.len(ob.inner.b)} ${bytes.len(alias_ob.inner.b)} ${bytes.len(alias_ob_b)} ${ob.inner.xs} ${alias_ob.inner.xs}")
   let alias_g = g

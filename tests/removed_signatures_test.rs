@@ -73,7 +73,7 @@ const TYPE_CHANGING: &[(&str, &str)] = &[
     ("value.field", "returns Option[Value], not Result[Value, String]"),
     ("value.keys", "returns Result[List[(String, Value)], String], not List[String]"),
     ("url.query_pairs", "returns Result[List[(String, String)], String], not List[(String, String)]"),
-    ("bytes.read_string_be", "returns Option[Int], not String"),
+    ("bytes.read_string_be", "`bytes.get_u32_be` has no stdlib signature to compare"),
     ("matrix.zeros_f32", "returns Matrix, not Matrix[Float32]"),
     ("matrix.ones_f32", "returns Matrix, not Matrix[Float32]"),
     ("bytes.data_ptr", "returns Region, not Int"),

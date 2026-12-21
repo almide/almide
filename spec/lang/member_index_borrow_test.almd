@@ -1,5 +1,5 @@
 // Heap index whose CONTAINER is itself a heap field of a materialized aggregate
-// (`node.children[item.idx]` — the ceangal layout class): the element borrow must
+// (`node.children[item.idx]` — the Almide UI layout class): the element borrow must
 // chain through the field borrow, and per-element record reads must see the
 // element's slots inside a real for-in loop.
 type Color = { r: Float, a: Float }

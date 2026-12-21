@@ -274,14 +274,14 @@ float.parse's exact decimal→f64 rounding at the denormal/max boundaries
 (a strtod-class brick), the almide-grammar output divergence, and porta's 2
 native-FFI walls.
 
-## Sixth pass — org wall 101→0 arc, ceangal 77→21 (2026-07-14)
+## Sixth pass — org wall 101→0 arc, Almide UI 77→21 (2026-07-14)
 
 - **Tail spread/record ctors** (`{ ...n, gap_main: v }` / `text()` returned):
   tail.rs now routes SpreadRecord+Record through the arm-precedent builders;
   `lower_owned_heap_field` gained the nested-spread arm + a `value_or_global`
   Var arm (record globals like `_default`, scalar-only fallback included);
   spread bases may be a Member (`{ ...v._style, … }` borrows via
-  `try_lower_heap_field_borrow`). ceangal 77→42.
+  `try_lower_heap_field_borrow`). Almide UI 77→42.
 - **Mutable module-level `var` brick** (scroll bucket + a LIVE miscompile):
   reads/assigns had silently materialized the init / rebound a local
   (`5 3 0` vs native `5 8 8`, probe-confirmed; `inline_pure_call_globals`
@@ -292,7 +292,7 @@ native-FFI walls.
   drop → store+Consume; `g[i] = v` = take → MakeUnique(COW) → elem store →
   store-back; synthesized `__mg_init` runs before `__global_init` (walls the
   program if an init can't lower). `__mg_take` excluded from the mir≤ir call
-  count (a prim-class injected accessor). ceangal 42→21 (scroll 21→0);
+  count (a prim-class injected accessor). Almide UI 42→21 (scroll 21→0);
   module_var_test + wasm_cross_pkg now run v1 (the corpus 0 is now HONEST).
 - **Float export ABI**: `pub fn` exports with Float params/ret render through a
   `f64.reinterpret_i64` wrapper (`$__export_<fn>`) — the public ABI presents
@@ -306,25 +306,25 @@ native-FFI walls.
   `try_lower_heap_field_borrow`; `line.items[ii].idx` (scalar read off an
   INDEXED element) resolves via an IndexAccess container arm. Together they
   opened the whole Yoga layout core (compute_size / do_layout / resolve_line_
-  flex / layout_line / diff_tree) — ceangal 21→14. Fixtures:
+  flex / layout_line / diff_tree) — Almide UI 21→14. Fixtures:
   `spec/lang/member_index_borrow_test.almd`.
-- **ceangal residual 14 — ALL cross-module-blocked (the per-file classify
+- **Almide UI residual 14 — ALL cross-module-blocked (the per-file classify
   floor)**: read each wall's actual code — every one depends on cross-module
   state the per-file classify cannot resolve (`lay.MARGIN_AUTO` record-field
   globals, `render.list_frame_height` cross-module mutable globals in the
   both-arms-if conditions, `td.todos.get()` through the generic Cell API,
   `v.*`/`lay.*` sibling calls in view_to_node/theme). The per-file wall
-  metric for ceangal has BOTTOMED at the cross-module boundary; further
-  ceangal progress routes through (a) sibling-resolved classification
+  metric for Almide UI has BOTTOMED at the cross-module boundary; further
+  Almide UI progress routes through (a) sibling-resolved classification
   tooling, (b) the generic-module-fn mono/link fix, (c) cross-module mutable
   global bridging in the v1 pipeline (the slot map is same-region today).
-- **PRE-EXISTING checker bug (blocks ceangal's own suite, NOT this arc's
-  regression)**: `almide test` on ceangal fails the #433 name-pinning
+- **PRE-EXISTING checker bug (blocks Almide UI's own suite, NOT this arc's
+  regression)**: `almide test` on Almide UI fails the #433 name-pinning
   postcondition (`Node` in build_lines/resolve_line_flex/layout_line/do_layout
   should pin `layout.Node`) — reproduced identically on released v0.28.6.
-  Single-file / two-module minimal probes do NOT reproduce; needs ceangal's
+  Single-file / two-module minimal probes do NOT reproduce; needs Almide UI's
   real module graph. Separate checker workstream.
-- **PRE-EXISTING build blocker (ceangal, also on v0.28.6)**: `almide build
+- **PRE-EXISTING build blocker (Almide UI, also on v0.28.6)**: `almide build
   src/mod.almd --target wasm` fails IR verify — `call to unknown function
   'cell.get'` (todoapp): the GENERIC module fn (`fn get[T](c: Cell[T])`)
   called via cross-module UFCS never monomorphizes/links. Frontend (mono +
@@ -358,26 +358,26 @@ native-FFI walls.
   `ok(Resp{...})` tails lower fine single-module (probe-verified) — the walls
   come from `almai.LLMResponse`/`almai.ToolCall` being an EXTERNAL package's
   types the per-file classify cannot resolve (the same artifact class as
-  ceangal's cross-module residue). The one REAL gap: `fs.glob` — native
+  Almide UI's cross-module residue). The one REAL gap: `fs.glob` — native
   matches patterns against ABSOLUTE canonicalized host paths (runtime/rs
   fs.rs `glob_recursive`), which the wasm preopen path model cannot
   reproduce byte-identically; v0-wasm ALSO has no glob dispatch (the same
   latent-ICE class env.get was). Opening it needs a PATH-MODEL contract
   first — out of the byte-parity subset by design until then.
 - **Measurement is now the org-arc bottleneck**: per-file classify has
-  bottomed on artifacts across ceangal/homullus. The next high-leverage
+  bottomed on artifacts across Almide UI/homullus. The next high-leverage
   brick is sibling/package-RESOLVED classification (classify with the same
   import resolution render_program uses), so org numbers count only real
   lowering gaps.
 - **RESOLVED-strict measurement (same day, via render_program — it already
-  runs the canonical driver discovery)**: **homullus = 0 walls. ceangal = 8**
+  runs the canonical driver discovery)**: **homullus = 0 walls. Almide UI = 8**
   (vs 14 per-file): theme 3 — `let gray_50 = v.rgb(…)` MODULE→MODULE global
   refs still UNBOUND even resolved (the cross-module top-let bridge misses
   call-init globals referenced from a SIBLING module — a real pipeline gap);
   scroll 2 + layout 1 — STRICT-mode scalar-binding/for-in-var value-subset
   walls (permissive classify hid them); render 2 — view_to_node/
   zip_view_rects heap-result-if (real, now measured resolved). The true org
-  frontier ≈ ceangal 8 + porta 2 + singles. org-trust-status.sh should adopt
+  frontier ≈ Almide UI 8 + porta 2 + singles. org-trust-status.sh should adopt
   the resolved sweep as the headline number.
   **The 8 decompose into exactly THREE next bricks**: (1) theme 3 = the
   MODULE→MODULE top-let bridge (`bridge_cross_module_toplets` only maps
@@ -388,14 +388,14 @@ native-FFI walls.
   region_count` — a bind whose RHS is a bare mutable-global Var missed BOTH
   the alias arm (`value_for` resolves locals only) AND the projection
   attempt (no Var kind) → strict wall; adding Var to the scalar-value
-  attempt routes it through `value_or_global`'s slot Load. ceangal resolved
+  attempt routes it through `value_or_global`'s slot Load. Almide UI resolved
   8→6. layout's resolve_line_flex (a for-in VAR wall) remains. (3) render
   2 = the arm-BLOCK tail-helper lift: zip_view_rects' else arm is a full
   block (global assigns + for-loops + accumulators) returning a record —
   the heap-result-if ARM machinery lowers arm VALUES; the 1792e5d7 dense-
   chain lift must generalize to lift such arm blocks into helper fns.
 
-## Seventh pass — CEANGAL 0 (2026-07-15)
+## Seventh pass — ALMIDE UI 0 (2026-07-15)
 
 The last two render walls (view_to_node / zip_view_rects) decomposed through
 instrumented bisecting into THREE small gaps, each probe-verified + parity-run:
@@ -413,7 +413,7 @@ instrumented bisecting into THREE small gaps, each probe-verified + parity-run:
 - (Sixth-pass fixes carried the rest: alias-chase/ty-repair/pure-call subst,
   rebind list-registration propagation, member-container borrows.)
 
-**ceangal resolved-strict: 0 walls, all 15 src modules.** zip-shape fixture:
+**Almide UI resolved-strict: 0 walls, all 15 src modules.** zip-shape fixture:
 `spec/wasm_cross/zip_view_shape.almd`; 60k-call leak-loop parity green.
 The org frontier is now porta 2 (native-FFI, structurally excluded) + the
 external-package classify artifacts — the lowering side of the org arc is

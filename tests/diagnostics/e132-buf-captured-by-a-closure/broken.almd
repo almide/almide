@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  var b = bytes.buf(2)
+  let n = () => bytes.len(b)
+  println("${n()}")
+}

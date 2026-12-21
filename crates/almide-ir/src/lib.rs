@@ -206,6 +206,11 @@ pub struct VarInfo {
     /// [`VarTable::alloc_source`] and [`VarTable::alloc_like`] clear it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub synthetic: bool,
+    /// The source gave this variable the type `Buf` (#5509): the checker has
+    /// proved that no other name holds its block, so a write through it may
+    /// skip the shared-block test. Set only where `Buf` is erased to `Bytes`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unique: bool,
 }
 
 fn is_false(b: &bool) -> bool { !*b }
@@ -221,7 +226,7 @@ impl VarTable {
     pub fn alloc(&mut self, name: Sym, ty: Ty, mutability: Mutability, span: Option<Span>) -> VarId {
         debug_assert!(self.entries.len() < u32::MAX as usize, "too many variables");
         let id = VarId(self.entries.len() as u32);
-        self.entries.push(VarInfo { name, ty, mutability, span, use_count: 0, module_origin: None, synthetic: true });
+        self.entries.push(VarInfo { name, ty, mutability, span, use_count: 0, module_origin: None, synthetic: true, unique: false });
         id
     }
 
@@ -572,8 +577,10 @@ impl IterCollector {
 /// produces a new element (`Map` / `FlatMap` / `FilterMap` — a `Filter`
 /// passes the element on, a `Take` never sees it), then the collector's
 /// lambda when the element still reaches it (a fold's second param, the
-/// predicate of `any` / `all` / `count` / `find_index`, the `find_map`
-/// body). `None` when the element leaves the chain as a value (`Collect`, `Find`), is re-shaped before any lambda sees
+/// predicate of `any` / `all` / `count` / `find` / `find_index`, the
+/// `find_map` body). `find` hands back the one element it stops at, which a
+/// borrowed source clones alone. `None` when the element leaves the chain as
+/// a value (`Collect`), is re-shaped before any lambda sees
 /// it (`Enumerate`), or a callback is a stored closure value rather than a
 /// lambda literal: the source must then hand its elements over owned.
 ///
@@ -602,10 +609,10 @@ pub fn source_element_receivers<'a>(steps: &'a [IterStep], collector: &'a IterCo
     match collector {
         IterCollector::Fold { lambda, .. } => out.push((param(lambda, 1)?, &**lambda)),
         IterCollector::Any { lambda } | IterCollector::All { lambda } | IterCollector::Count { lambda }
-        | IterCollector::FindIndex { lambda } | IterCollector::FindMap { lambda } => {
+        | IterCollector::Find { lambda } | IterCollector::FindIndex { lambda } | IterCollector::FindMap { lambda } => {
             out.push((param(lambda, 0)?, &**lambda))
         }
-        IterCollector::Collect | IterCollector::Find { .. } => return None,
+        IterCollector::Collect => return None,
         IterCollector::Sum { .. } | IterCollector::Len => {}
     }
     Some(out)

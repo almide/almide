@@ -288,18 +288,18 @@ fn main() -> Unit = {
 
 const BUFFERS: &str = r#"import bytes
 
-fn total(b: Bytes) -> Int = bytes.to_list(b) |> list.fold(0, (a, x) => a + x)
+fn total(b: Span) -> Int = bytes.to_list(b) |> list.fold(0, (a, x) => a + x)
 
 fn keep(b: Bytes) -> Bytes = b
 
-fn reset(mut b: Bytes) -> Unit = {
+fn reset(mut b: Buf) -> Unit = {
   bytes.clear(b)
   bytes.push(b, 9)
 }
 
 fn main() -> Unit = {
   // A line buffer cleared and refilled per line.
-  var buf = bytes.zeros(64)
+  var buf = bytes.buf(64)
   var sum = 0
   for line in 0..<3000 {
     bytes.clear(buf)
@@ -311,28 +311,28 @@ fn main() -> Unit = {
   println("${sum} ${bytes.len(buf)}")
 
   // A copy taken before the clear keeps what it held.
-  var a = bytes.from_string("abc")
-  let before = a
+  var a = bytes.thaw(bytes.from_string("abc"))
+  let before = bytes.copy(a)
   bytes.clear(a)
   bytes.push(a, 122)
   println("${bytes.len(before)} ${total(before)} ${bytes.len(a)} ${total(a)}")
 
   // Handed on, stored, and cleared through a mut parameter.
   var held: List[Bytes] = []
-  var b = bytes.zeros(2)
+  var b = bytes.buf(2)
   for r in 0..<4 {
     bytes.push(b, r + 1)
-    held = held + [b]
+    held = held + [bytes.to_bytes(b)]
     if r % 2 == 0 then { bytes.clear(b) } else { reset(b) }
-    b = keep(b)
+    b = bytes.thaw(keep(bytes.to_bytes(b)))
   }
   println("${bytes.len(b)} ${total(b)} ${held |> list.map((h) => bytes.len(h)) |> list.fold(0, (x, y) => x * 10 + y)}")
 
   // Rebound to a longer zeroed buffer than the slot holds, then a shorter.
-  var c = bytes.zeros(1)
-  c = bytes.zeros(40)
+  var c = bytes.buf(1)
+  c = bytes.buf(40)
   bytes.push(c, 5)
-  c = bytes.zeros(3)
+  c = bytes.buf(3)
   println("${bytes.len(c)} ${total(c)}")
 }
 "#;

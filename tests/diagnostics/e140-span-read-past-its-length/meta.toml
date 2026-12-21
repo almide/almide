@@ -1,0 +1,2 @@
+expects_code = "E140"
+expects_error = "reads 4 bytes at 6 of a span of 8 bytes"

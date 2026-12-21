@@ -1,4 +1,4 @@
-// ceangal-anime tween — value interpolation over time
+// Animation package tween — value interpolation over time
 //
 // Tween = from + to + duration + easing + delay + loop
 // tick(dt) advances time, value() returns current interpolated value.

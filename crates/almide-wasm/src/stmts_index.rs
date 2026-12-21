@@ -5,23 +5,74 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    pub(crate) fn emit_local_cow(&mut self, target: VarId, cow: u32, hb: u32) {
+    pub(crate) fn emit_is_shared(&mut self, block: u32) {
+        let rc = wasm_encoder::MemArg { offset: u64::from(almide_layout::RC.offset), align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
+        let mut i = self.f.instructions();
+        i.local_get(block).global_get(G_LINE_END).i32_ge_u();
+        i.local_get(block).i32_load(rc).i32_const(1).i32_gt_u();
+        i.i32_and();
+    }
+
+    pub(crate) fn is_unique(&self, id: VarId) -> bool {
+        self.work.unique_vars.contains(&(self.var_space, id)) && !self.cells.contains(&id)
+    }
+
+    pub(crate) fn emit_assert_unique(&mut self, block: u32) {
+        if !almide_base::env::flag("ALMIDE_BUF_ASSERT") {
+            return;
+        }
+        self.emit_is_shared(block);
+        self.f.instructions().if_(BlockType::Empty).unreachable().end();
+    }
+
+    pub(crate) fn emit_assert_unique_on_stack(&mut self) {
+        if !almide_base::env::flag("ALMIDE_BUF_ASSERT") {
+            return;
+        }
+        let scr = self.scr_i32_local;
+        self.f.instructions().local_tee(scr);
+        self.emit_assert_unique(scr);
+    }
+
+    pub(crate) fn emit_local_cow(&mut self, target: VarId, cow: u32, hb: u32) -> bool {
         let idx = self.locals[&target].0;
         let flag = self.cow_flag_of(target);
-        if self.cow_prejudged.contains(&target) {
+        if cow == F_COW && self.is_unique(target) {
+            self.emit_assert_unique(idx);
+            self.f.instructions().local_get(idx).local_set(hb);
+            return false;
+        } else if self.cow_prejudged.contains(&target) {
             self.f.instructions().local_get(idx).local_set(hb);
             self.witness_judged_earlier(idx);
         } else if let Some(flag) = flag {
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteSharedOncePerLoop);
             self.f.instructions().local_get(flag).i32_eqz().if_(BlockType::Empty).local_get(idx).call(cow);
             crate::witness::bounds::judge(self.f);
             let mut i = self.f.instructions();
             i.local_set(idx);
             i.i32_const(1).local_set(flag).end();
             i.local_get(idx).local_set(hb);
+        } else if cow == F_COW {
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
+            self.emit_is_shared(idx);
+            self.f.instructions().if_(BlockType::Empty).local_get(idx).call(cow);
+            crate::witness::bounds::judge(self.f);
+            self.f.instructions().local_set(idx).end();
+            self.f.instructions().local_get(idx).local_set(hb);
         } else {
+            crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
             self.f.instructions().local_get(idx).call(cow);
             crate::witness::bounds::judge(self.f);
             self.f.instructions().local_set(hb).local_get(hb).local_set(idx);
+        }
+        true
+    }
+
+    pub(crate) fn witness_local_cow(&mut self, target: VarId, rebound: bool) {
+        if rebound {
+            self.witness_mut_rebind(target, false);
+        } else {
+            self.witness_mut_read(target, false);
         }
     }
 
@@ -29,6 +80,10 @@ impl Emitter<'_> {
         let (idx, declared) = self.locals[&target];
         let cow = self.cow_fn_of(declared);
         let flag = self.cow_flag_of(target);
+        if cow == F_COW && self.is_unique(target) {
+            return;
+        }
+        crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteSharedHoisted);
         if let Some(flag) = flag {
             self.f.instructions().local_get(flag).i32_eqz().if_(BlockType::Empty).local_get(idx).call(cow);
             crate::witness::bounds::judge(self.f);
@@ -126,10 +181,11 @@ impl Emitter<'_> {
                     self.emit_read_mut_var_cow(target, idx, declared, false)?;
                     self.f.instructions().local_set(hb);
                 } else if is_local {
-                    self.emit_local_cow(*target, cow, hb);
-                    self.witness_mut_rebind(*target, false);
+                    let rebound = self.emit_local_cow(*target, cow, hb);
+                    self.witness_local_cow(*target, rebound);
                 } else {
                     get_target(self.f, self.locals, self.globals);
+                    crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
                     self.f.instructions().call(cow);
                     crate::witness::bounds::judge(self.f);
                     self.f.instructions().local_set(hb);
@@ -184,15 +240,33 @@ impl Emitter<'_> {
         self.emit_error_frame_abort();
         self.witness_abort_site();
         self.f.instructions().end();
+        let mut rebound = true;
+        let global_in_place = slot.is_some() && self.is_unique(*target);
         match slot {
-            None => self.emit_local_cow(*target, F_COW, hb),
+            None => {
+                rebound = self.emit_local_cow(*target, F_COW, hb);
+            }
+            Some(g) if self.is_unique(*target) => {
+                self.f.instructions().global_get(g).local_set(hb);
+                self.emit_assert_unique(hb);
+            }
             Some(g) => {
-                self.f.instructions().global_get(g).call(F_COW);
+                crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::WriteShared);
+                self.f.instructions().global_get(g).local_set(hb);
+                self.emit_is_shared(hb);
+                self.f.instructions().if_(BlockType::Empty).local_get(hb).call(F_COW);
                 crate::witness::bounds::judge(self.f);
-                self.f.instructions().local_tee(hb).global_set(g);
+                self.f.instructions().local_tee(hb).global_set(g).end();
+                self.f.instructions().global_get(g).local_set(hb);
             }
         }
-        self.witness_mut_rebind(*target, slot.is_some());
+        if global_in_place {
+            self.witness_global_in_place(*target);
+        } else if slot.is_some() {
+            self.witness_mut_rebind(*target, true);
+        } else {
+            self.witness_local_cow(*target, rebound);
+        }
         let mut i = self.f.instructions();
         i.local_get(hb).local_get(hi).i32_wrap_i64().i32_add().local_get(hv);
         i.i64_store8(crate::bytes::byte_k(0));

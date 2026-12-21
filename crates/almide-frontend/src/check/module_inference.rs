@@ -37,6 +37,8 @@ impl Checker {
         self.check_pure_attrs(program);
         self.record_outside_guarantee(program);
         self.check_lent_region_escapes(program);
+        self.check_bytes_surface(program);
+        self.check_buf_ownership(program);
     }
 
     /// Type-check a module's declarations. Populates type_map for all expressions.
@@ -45,6 +47,7 @@ impl Checker {
     pub fn infer_module(&mut self, prog: &mut ast::Program, module_name: &str) {
         let _phase = almide_base::profile::phase_scope(almide_base::profile::Phase::Check);
         let saved_mutable = (std::mem::take(&mut self.env.mutable_vars), std::mem::take(&mut self.env.mutable_decl));
+        self.note_extern_fns(prog, Some(module_name));
         self.refresh_top_lets(prog, toplet_order::TopLetScope::Module(module_name));
         let saved_constraints = std::mem::take(&mut self.constraints);
         let saved_slot_defaults = std::mem::take(&mut self.result_slot_defaults);
@@ -59,6 +62,8 @@ impl Checker {
         self.env.import_table = mod_table;
         self.env.admit_selected_vars();
         self.diagnostics.extend(diags);
+        let file = self.source_file.clone();
+        crate::dialect_check::check_regrouped_coalesce(prog, file.as_deref(), &mut self.diagnostics);
         self.check_top_let_shapes(&prog.decls);
         crate::canonicalize::resolve::register_scoped_bare_type_keys(&mut self.env, Some(module_name));
 
@@ -111,6 +116,7 @@ impl Checker {
     /// bracket as `infer_module`; decls are cloned so the module AST stays
     /// pristine for the real inference later.
     pub fn refresh_module_top_lets(&mut self, prog: &ast::Program, module_name: &str) {
+        self.note_extern_fns(prog, Some(module_name));
         let saved_mutable = (self.env.mutable_vars.clone(), self.env.mutable_decl.clone());
         self.refresh_top_lets(prog, toplet_order::TopLetScope::Module(module_name));
         (self.env.mutable_vars, self.env.mutable_decl) = saved_mutable;

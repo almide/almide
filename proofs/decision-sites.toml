@@ -46,7 +46,7 @@
 # Shrink-only ceilings (the judge refuses a count above its ceiling; lower the
 # ceiling in the PR that lowers the count; a rise is a reviewed header line
 # naming the PR and why):
-# unstamped_ceiling     = "84"
+# unstamped_ceiling     = "85"
 # unclassified_ceiling  = "0"
 # skipped_route_ceiling = "64"
 # failopen_ceiling      = "1"
@@ -302,6 +302,14 @@
 #               novel test generator, no probe, no control run on a build VM yet), so
 #               the unstamped ceiling rises 83 -> 84 for that row only; it falls when
 #               the row is stamped. 83 stamped, 84 not.
+#   2026-12-18  #5531 (Bytes 2.0): one new row, unclassified.s1.e420, found by
+#               the detector in check_bytes_surface. It does not decide whether a
+#               program passes: a call to a bytes function Bytes 2.0 folded or
+#               removed is refused with E138 either way, and the row drops the
+#               E001 / E002 / E005 / E034 / E420 the same line also raises, so the
+#               call is said once, with its rewrite. Read to UNSTAMPED (reasons
+#               on the row), so the unstamped ceiling rises 84 -> 85 for that row
+#               only; it falls when the row is stamped. 83 stamped, 85 not.
 
 [detector]
 # S2: constructing one of these is a refusal that never becomes a diagnostic
@@ -452,7 +460,7 @@ novel = "tests/decision_batch1a_test.rs::novel_the_nearest_manifest_above_a_fres
 control_test = "tests/decision_batch1a_test.rs::novel_the_nearest_manifest_above_a_fresh_entry_governs_it"
 control_patch = "proofs/decision-controls/perm.manifest-lookup.patch"
 probe = "tests/decision-probes/perm.manifest-lookup"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 
 [[site]]
@@ -761,7 +769,9 @@ items = [
   "crates/almide-frontend/src/check/pure_attr.rs::Checker::impure_callee",
   "crates/almide-frontend/src/check/pure_attr.rs::Checker::report_impure_argument",
 ]
-keys = ["crates/almide-frontend/src/check/pure_attr.rs::Checker::report_impure_argument::S1::E092"]
+keys = [
+  "crates/almide-frontend/src/check/pure_attr.rs::Checker::report_impure_argument::S1::E092",
+]
 decides = "a @pure fn is refused when anything it reaches (BFS over checker-resolved calls and fn values, cross-module) is an output/abort builtin, a stdlib fn with a category, or an @extern"
 from = "mixed:reach+name"
 unknown = "refuse"
@@ -2490,7 +2500,7 @@ note = "#4835 fixed in fdd8fa4af4 (bugs-final): private cache base + register_ge
 novel = "tests/decision_deps_novel_test.rs::novel_a_manifest_planted_above_the_temp_dir_governs_no_generated_entry"
 control_test = "tests/decision_deps_novel_test.rs::novel_a_manifest_planted_above_the_temp_dir_governs_no_generated_entry"
 control_patch = "proofs/decision-controls/manifest.temp-entry-walkup.patch"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 
 [[site]]
@@ -2676,7 +2686,7 @@ novel = "tests/decision_batch1a_test.rs::novel_a_fresh_capability_name_is_refuse
 control_test = "tests/decision_batch1a_test.rs::novel_a_fresh_capability_name_is_refused_on_every_route"
 control_patch = "proofs/decision-controls/manifest.allow-vocabulary.patch"
 probe = "tests/decision-probes/perm.allow-vocabulary"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 
 [[site]]
@@ -3067,7 +3077,7 @@ novel = "tests/decision_deps_novel_test.rs::novel_two_origins_declaring_one_fres
 control_patch = "proofs/decision-controls/deps.mvs-identity.patch"
 control_test = "tests/decision_deps_novel_test.rs::novel_two_origins_declaring_one_fresh_name_are_refused"
 probe = "tests/decision-probes/deps.mvs-identity"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 control_extra = "proofs/decision-controls/deps.mvs-identity.local-shadow.patch"
 control_extra_test = "tests/decision_deps_novel_test.rs::novel_a_fresh_name_meaning_a_local_module_and_a_dependency_is_refused"
 stamp = "e2769aa9dc 2026-11-24"
@@ -3124,7 +3134,7 @@ control_patch = "proofs/decision-controls/deps.graph-budget.patch"
 probe = "tests/decision-probes/deps.graph-budget"
 control_extra = "proofs/decision-controls/deps.graph-budget.count.patch"
 control_extra_test = "tests/decision_novel_test.rs::novel_a_fresh_dependency_chain_past_the_depth_budget_is_refused"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 control_extra_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (the count assertion, tests/decision_novel_test.rs:305)"
 
@@ -4463,12 +4473,12 @@ unknown_note = "any epoch above CURRENT_DIALECT reads Ahead (dialect.rs:40), on 
 routes = { check = "runs: the shared front end (canonicalize), not driven by a probe", check_json = "runs: the shared front end (canonicalize), not driven by a probe", check_effects = "runs: the shared front end (canonicalize), not driven by a probe", run = "runs: the shared front end (canonicalize), not driven by a probe", build = "runs: the shared front end (canonicalize), not driven by a probe", test = "runs: the shared front end (canonicalize), not driven by a probe", bench = "runs: the shared front end (canonicalize), not driven by a probe", native = "runs: the shared front end (canonicalize), not driven by a probe", wasm = "runs: the shared front end (canonicalize), not driven by a probe", wasi = "runs: the shared front end (canonicalize), not driven by a probe", component = "runs: the shared front end (canonicalize), not driven by a probe", lsp = "runs (observed 2026-11-24 on decision-sites e2769aa9dc, route matrix ds-2: the editor reports E051 inside and outside the project)", mcp = "runs: the shared front end (canonicalize), not driven by a probe", emit = "runs: the shared front end (canonicalize), not driven by a probe" }
 tests = ["tests/diagnostics/e051-dialect-ahead"]
 issues = []
-note = "dialect_check.rs:27-63. Version compatibility, kept as verification. neuter: line 34 `standing(Some(stamp.epoch))` -> filter(e <= CURRENT_DIALECT)."
+note = "dialect_check.rs:14-48. Version compatibility, kept as verification. neuter: line 20 `standing(Some(stamp.epoch))` -> filter(e <= CURRENT_DIALECT)."
 novel = "tests/decision_novel_test.rs::novel_a_fresh_future_dialect_stamp_is_refused"
 control_test = "tests/decision_novel_test.rs::novel_a_fresh_future_dialect_stamp_is_refused"
 control_patch = "proofs/decision-controls/verify.e051-dialect-ahead.patch"
 probe = "tests/decision-probes/verify.e051-dialect-ahead"
-control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer)"
+control_seen = "e2769aa9dc 2026-11-24 ds-2: base green, patched red (control patch applied by hand, the failing assertion read in the test log); probe cells observed on e2769aa9dc, inside and outside the project (23rd engineer). Patch re-derived 2026-12-19 after E120 left check_dialect_stamp_in (#5539): base green, patched red again (decision_novel_test.rs:50)"
 stamp = "e2769aa9dc 2026-11-24"
 
 [[site]]
@@ -4815,3 +4825,17 @@ control_patch = "proofs/decision-controls/store.e124-kept-read-overwrite.patch"
 control_test = "tests/kv_store_rules_test.rs::novel_an_overwrite_of_a_key_whose_read_was_kept_is_refused"
 control_seen = "5ada4b4879 2026-12-02 adr0020-1: base green, patched red (scripts/run-decision-controls.sh); probe observed refusing on all 14 columns inside and outside the project"
 stamp = "5ada4b4879 2026-12-02"
+
+[[site]]
+id = "unclassified.s1.e420"
+items = [
+  "crates/almide-frontend/src/check/bytes_surface.rs::Checker::check_bytes_surface",
+]
+keys = [
+  "crates/almide-frontend/src/check/bytes_surface.rs::Checker::check_bytes_surface::S1::E420",
+]
+decides = "a call to a bytes function Bytes 2.0 folded or removed is said once, as E138 with its rewrite: the E001 / E002 / E005 / E034 / E420 the same line also raises (a missing name, a type the old function had) are dropped"
+from = "code:diagnostic-code"
+unknown = "keep"
+status = "UNSTAMPED"
+reasons = ["c1: it picks the diagnostics to drop by their code and their line, not by a declaration or a type", "c2: a code it does not list is kept, and no test adds a novel one", "c3: no route matrix cells recorded; it runs inside the checker, so every route that checks", "c4: no control patch"]

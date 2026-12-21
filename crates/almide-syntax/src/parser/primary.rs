@@ -223,8 +223,11 @@ impl Parser {
             let hint = "A `let` is a statement, and Almide has no `let ... in`. To bind a temporary \
                         where a value is expected, use a block — its last expression is its value: \
                         `{ let x = expr; body }`";
-            let diag = self.diag_error(msg, hint, "let-in").with_try("{\n    let x = 1\n    x + 1\n}");
-            self.errors.push(diag);
+            let diag = self.diag_error(msg, hint, "let-in");
+            if let Some(expr) = self.recover_let_in_expr(&diag)? {
+                return Ok(expr);
+            }
+            self.errors.push(diag.with_try("{\n    let x = 1\n    x + 1\n}"));
             return Err(format!("{} at line {}:{}", msg, tok.line, tok.col));
         }
 

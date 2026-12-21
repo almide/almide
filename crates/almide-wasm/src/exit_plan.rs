@@ -27,7 +27,7 @@ impl Emitter<'_> {
             .iter()
             .copied()
             .chain(self.arm_rests.locals())
-            .filter(|i| !self.tail_consumed.contains(i))
+            .filter(|i| !self.tail_consumed.contains(i) && !self.null_temps.contains(i))
             .collect();
         let params: BTreeSet<u32> = self
             .rc_frame_params

@@ -244,8 +244,8 @@ impl Emitter<'_> {
         {
             if !vglob && self.cow_hoisted(*id) {
                 let scr = self.scr_i32_local;
-                self.emit_local_cow(*id, F_COW, scr);
-                self.witness_mut_rebind(*id, false);
+                let rebound = self.emit_local_cow(*id, F_COW, scr);
+                self.witness_local_cow(*id, rebound);
                 self.f.instructions().local_get(scr);
             } else {
                 self.emit_read_mut_var_cow(id, var_idx, var_ty, vglob)?;

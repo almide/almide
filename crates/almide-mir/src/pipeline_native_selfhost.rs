@@ -19,7 +19,9 @@ pub(crate) fn self_host_source_to_ir(
     let canon = canonicalize::canonicalize_program_in(&prog, std::iter::empty(), owner);
     let mut checker = Checker::from_env(canon.env);
     infer_or_wall(&mut checker, &mut prog)?;
-    Ok(almide_frontend::lower::lower_stdlib_program(&prog, &checker.env, &checker.type_map))
+    let mut ir = almide_frontend::lower::lower_stdlib_program(&prog, &checker.env, &checker.type_map);
+    erase_freeze(&mut ir);
+    Ok(ir)
 }
 
 type SelfHostCallTable = (

@@ -300,9 +300,9 @@ fn a_range_op_at_its_sources_last_use_moves_it_into_the_owned_twin() {
     for (_, owned) in owned_twins().filter(|(b, _)| b.starts_with("almide_rt_list_")) {
         let op = owned.strip_prefix("almide_rt_list_").unwrap().strip_suffix("_owned").unwrap();
         let moved = format!("{owned}(s_{op}");
-        let fused_move = op == "find" && main.contains(&format!("(s_{op}).into_iter()"));
+        let fused_borrow = op == "find" && main.contains(&format!("(s_{op}).iter().find(")) && main.contains("}).cloned()");
         assert!(
-            main.contains(&moved) || fused_move,
+            main.contains(&moved) || fused_borrow,
             "list.{op} at the last use of its source does not move it: expected `{moved}` (#3398)\n{main}"
         );
         for copy in [format!("s_{op}.clone("), format!("s_{op}.to_vec(")] {
