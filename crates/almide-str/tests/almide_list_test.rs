@@ -350,6 +350,27 @@ fn a_foreign_write_through_a_pointer_never_reaches_another_owner() {
 }
 
 #[test]
+fn a_zeroed_list_is_zero_elements_in_a_block_of_its_own_and_an_impossible_size_is_an_error() {
+    let empty: AlmideList<u8> = AlmideList::try_zeroed(0).expect("no bytes");
+    assert!(empty.is_empty());
+    let mut a: AlmideList<u8> = AlmideList::try_zeroed(100).expect("a hundred bytes");
+    assert_eq!(a.len(), 100);
+    assert!(a.is_unique() && a.capacity() >= 100);
+    assert!(a.iter().all(|&b| b == 0));
+    let before = a.as_ptr();
+    a.make_mut()[99] = 7;
+    assert_eq!(a.as_ptr(), before, "a zeroed block is written where it is");
+    let b = a.clone();
+    a.push(8);
+    assert_eq!((a[99], a[100], a.len()), (7, 8, 101));
+    assert_eq!((b[99], b.len()), (7, 100), "the other owner keeps what it had");
+    let words: AlmideList<i64> = AlmideList::try_zeroed(5).expect("five words");
+    assert_eq!(&*words, &[0, 0, 0, 0, 0]);
+    assert!(AlmideList::<u8>::try_zeroed(usize::MAX).is_err(), "an impossible size is an error, not an abort");
+    assert!(AlmideList::<i64>::try_zeroed(usize::MAX / 4).is_err());
+}
+
+#[test]
 fn try_reserve_resize_and_swap_remove_agree_with_vec_and_copy_on_write() {
     let mut a: AlmideList<i64> = vec![1, 2, 3].into();
     let b = a.clone();

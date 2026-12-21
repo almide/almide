@@ -1,3 +1,4 @@
+use super::buf_reach::Reach;
 use super::{err, Checker};
 use crate::ast::{Decl, Expr, ExprKind, Span, Stmt};
 use crate::types::Ty;
@@ -47,7 +48,7 @@ impl Checker {
         self.report_buf_crossings(program);
         self.report_buf_results(program);
         self.report_buf_assignments(program);
-        let reach = var_reach(program);
+        let reach = Reach::of(program);
         for decl in &program.decls {
             let (params, body) = match decl {
                 Decl::Fn { params, body: Some(body), .. } => (params.as_slice(), body),
@@ -95,6 +96,10 @@ impl Checker {
 
     fn is_buf(&self, e: &Expr) -> bool {
         self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Buf)))
+    }
+
+    fn is_fn_value(&self, e: &Expr) -> bool {
+        matches!(e.kind, ExprKind::Lambda { .. }) || self.type_map.get(&e.id).is_some_and(|t| self.head_is(t, |h| matches!(h, Ty::Fn { .. })))
     }
 
     fn is_span(&self, e: &Expr) -> bool {
@@ -173,50 +178,7 @@ fn buf_inside(t: &Ty) -> bool {
     t.children().into_iter().any(crate::lower::buf_erase::has_buf)
 }
 
-fn callee_name(callee: &Expr) -> Option<Sym> {
-    match &callee.kind {
-        ExprKind::Ident { name } => Some(*name),
-        _ => None,
-    }
-}
-
-fn var_reach(program: &crate::ast::Program) -> HashMap<Sym, HashSet<Sym>> {
-    let vars: HashSet<Sym> = program.decls.iter().filter_map(|d| match d { Decl::TopLet { name, .. } => Some(*name), _ => None }).collect();
-    let mut direct: HashMap<Sym, (HashSet<Sym>, HashSet<Sym>)> = HashMap::new();
-    for d in &program.decls {
-        let Decl::Fn { name, body: Some(body), .. } = d else { continue };
-        let mut named = HashSet::new();
-        let mut calls = HashSet::new();
-        crate::ast::visit_expr(body, &mut |e| match &e.kind {
-            ExprKind::Ident { name } if vars.contains(name) => {
-                named.insert(*name);
-            }
-            ExprKind::Call { callee, .. } => {
-                if let Some(c) = callee_name(callee) {
-                    calls.insert(c);
-                }
-            }
-            _ => {}
-        });
-        direct.insert(*name, (named, calls));
-    }
-    let mut reach: HashMap<Sym, HashSet<Sym>> = direct.iter().map(|(f, (n, _))| (*f, n.clone())).collect();
-    loop {
-        let mut grew = false;
-        for (f, (_, calls)) in &direct {
-            let more: HashSet<Sym> = calls.iter().filter_map(|c| reach.get(c)).flatten().copied().collect();
-            let mine = reach.get_mut(f).expect("every fn has a row");
-            let before = mine.len();
-            mine.extend(more);
-            grew |= mine.len() != before;
-        }
-        if !grew {
-            return reach;
-        }
-    }
-}
-
-fn unparen(e: &Expr) -> &Expr {
+pub(super) fn unparen(e: &Expr) -> &Expr {
     match &e.kind {
         ExprKind::Paren { expr } => unparen(expr),
         _ => e,
@@ -271,7 +233,7 @@ struct Walk<'a> {
     seen: HashSet<(u32, u32, &'static str)>,
     eager_call: bool,
     callee: Option<Sym>,
-    reach: &'a HashMap<Sym, HashSet<Sym>>,
+    reach: &'a Reach,
     body: &'a Expr,
     loops: usize,
 }
@@ -388,8 +350,8 @@ impl Walk<'_> {
         let mut direct: Vec<(&Expr, Sym, Use)> = Vec::new();
         let eager = std::mem::replace(&mut self.eager_call, false);
         let callee = self.callee.take();
-        for a in args {
-            let a = unparen(a);
+        let args: Vec<&Expr> = args.map(unparen).collect();
+        for &a in &args {
             if let ExprKind::Ident { name } = &a.kind
                 && self.ck.is_buf(a)
             {
@@ -402,14 +364,23 @@ impl Walk<'_> {
                 self.expr(a, Use::Plain);
             }
         }
-        let reached = callee.and_then(|c| self.reach.get(&c));
         for (a, name, u) in &direct {
-            if matches!(u, Use::Lend(_)) && !self.locals.contains(name) && reached.is_some_and(|vars| vars.contains(name)) {
-                let callee = callee.map(|c| c.to_string()).unwrap_or_default();
+            if !matches!(u, Use::Lend(_)) || !self.reach.is_outer(a) {
+                continue;
+            }
+            if let Some(callee) = callee.filter(|c| self.reach.fn_reaches(*c, *name)) {
                 self.report(
                     "E132",
                     format!("the module-level Buf `{name}` is lent to `{callee}`, which also reaches `{name}` by name"),
                     format!("inside `{callee}` the parameter and `{name}` would be two names for one block; let `{callee}` use `{name}` by name and drop the parameter, or lend it a local Buf"),
+                    a.span,
+                    None,
+                );
+            } else if args.iter().any(|v| self.ck.is_fn_value(v) && self.reach.value_reaches(v, self.body, *name)) {
+                self.report(
+                    "E132",
+                    format!("the module-level Buf `{name}` is lent to a call that is also passed a function that can reach `{name}` by name"),
+                    format!("while the call runs, its parameter and `{name}` would be two names for one block; pass the function what it needs as a value, or lend the call a local Buf"),
                     a.span,
                     None,
                 );
@@ -560,7 +531,7 @@ impl Walk<'_> {
                     }
                     ExprKind::Ident { .. } | ExprKind::Member { .. } | ExprKind::TypeName { .. } => {
                         self.eager_call = runs_closures_in_place(callee);
-                        self.callee = callee_name(callee);
+                        self.callee = self.reach.callee(callee);
                         self.args(args.iter().chain(named_args.iter().map(|(_, a)| a)));
                     }
                     _ => {
@@ -573,7 +544,7 @@ impl Walk<'_> {
                 match &right.kind {
                     ExprKind::Call { callee, args, named_args, .. } => {
                         self.eager_call = runs_closures_in_place(callee);
-                        self.callee = callee_name(callee);
+                        self.callee = self.reach.callee(callee);
                         self.args(std::iter::once(left.as_ref()).chain(args.iter()).chain(named_args.iter().map(|(_, a)| a)));
                     }
                     _ => self.args(std::iter::once(left.as_ref())),
@@ -628,7 +599,7 @@ impl Walk<'_> {
     }
 }
 
-fn children(e: &Expr) -> Vec<&Expr> {
+pub(super) fn children(e: &Expr) -> Vec<&Expr> {
     match &e.kind {
         ExprKind::Member { object: x, .. } | ExprKind::TupleIndex { object: x, .. }
         | ExprKind::Unary { operand: x, .. } | ExprKind::Try { expr: x } | ExprKind::Unwrap { expr: x }
