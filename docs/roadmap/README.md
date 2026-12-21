@@ -7,7 +7,7 @@
 
 ## Active
 
-102 items
+103 items
 
 | Item | Description |
 |------|-------------|
@@ -17,6 +17,7 @@
 | [Async Inception — logical time as the language's time base](active/async-inception.md) | The async inception: thesis, grammar, semantics, proofs, claim and plan in one charter |
 | [The 2026 Async Claim — audit and the runaway plan](active/async-world-claim.md) | Audit of the best-async-of-2026 claim: the axis, the rivals, the five runaway moves |
 | [Behavioral Contract — 改変保存と批准性質を区別する設計案](active/behavioral-contract.md) | Behavioral evidence proposal: distinguish prior-version preservation and human-approved properties from scoped compiler/runtime claims |
+| [`Buf` のまま、置き場所を処理系に任せる](active/buf-placement.md) | Large byte buffers stay Buf: the implementation places them (untouched pages, growth in place, a second wasm memory, 64-bit), the language adds nothing |
 | [Build Speed: Runtime rlib + Hot-Fn Inlining](active/build-speed-runtime-rlib.md) | Runtime rlib build path: current fat-LTO release linking and the historical inlining experiment |
 | [Camp-4, generalised: make heap-result `match` total instead of recognised](active/camp4-general-heap-match.md) | Make heap-result match total rather than recognised, in lowering only |
 | [Certificate Format v1 — design](active/certificate-format-v1.md) | The per-function ownership-certificate format — the i/a/d/m alphabet, call/branch/closure extensions, and which bricks have shipped |
