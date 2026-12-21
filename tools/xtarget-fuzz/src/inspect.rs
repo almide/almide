@@ -10,6 +10,7 @@ use crate::oracle::sandbox::{self, World};
 use almide::stdlib_info::targets::{Targets, Wasm};
 
 mod aborts;
+mod buf;
 mod declared;
 mod serve;
 mod sink;
@@ -77,6 +78,9 @@ pub fn cmd_inspect(args: &[String]) {
     }
     if is_served {
         return serve::inspect(&mut ctx, &engine, &name, args);
+    }
+    if buf::BUFS.contains(&name.as_str()) {
+        return buf::inspect(&mut ctx, &name, args);
     }
     if sink::SINKS.contains(&name.as_str()) {
         return sink::inspect(&mut ctx, &name, args);
