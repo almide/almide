@@ -1,4 +1,4 @@
-use super::chain;
+use super::{chain, release_snapshots};
 
 const TAKE: &str = "ALMD_HSLOT_0.with(|s| std::mem::take(&mut *s.borrow_mut()))";
 const SNAP_TAKE: &str = "ALMD_HSLOT_0.with(|s| { let mut c = s.borrow_mut(); match std::rc::Rc::get_mut(&mut c) { Some(v) => std::mem::take(v), None => (**c).clone() } })";
@@ -39,4 +39,29 @@ fn anything_between_the_two_keeps_both() {
     assert_eq!(run(&nested), nested);
     let moved = format!("    ALMD_HSLOT_0.with(|s| *s.borrow_mut() = std::mem::take(&mut v39));\n    let mut v45: AlmideList<u8> = {TAKE};\n");
     assert_eq!(run(&moved), moved);
+}
+
+const SNAP_READ: &str = "let v12_rc: std::rc::Rc<AlmdRec3> = ALMD_HSLOT_0.with(|s| std::rc::Rc::clone(&*s.borrow())); let mut v12: &AlmdRec3 = &(*v12_rc);";
+
+fn released(src: &str) -> String {
+    let mut out = src.to_string();
+    release_snapshots(&mut out);
+    out
+}
+
+#[test]
+fn a_snapshot_read_no_longer_used_is_released_before_the_take_of_its_slot() {
+    let src = format!("        {SNAP_READ}\n        let mut v13 = v12;\n        let mut v14: i64 = get(v13, v10);\n        let mut v18: AlmdRec3 = {SNAP_TAKE};\n        let mut v20: AlmdRec3 = put(v18, v10, v14);\n    }}\n    let mut v26: i64 = 1i64;\n");
+    let want = src.replace("        let mut v18", "        drop(v12_rc);\n        let mut v18");
+    assert_eq!(released(&src), want);
+}
+
+#[test]
+fn a_snapshot_read_used_after_the_take_or_across_blocks_is_kept() {
+    let keep = |src: String| assert_eq!(released(&src), src);
+    keep(format!("    {SNAP_READ}\n    let mut v13 = v12;\n    let mut v18: AlmdRec3 = {SNAP_TAKE};\n    let mut v14: i64 = get(v13, v10);\n"));
+    keep(format!("    {SNAP_READ}\n    let mut v18: AlmdRec3 = {SNAP_TAKE};\n    let mut v14: i64 = get(v12, v10);\n"));
+    keep(format!("    {SNAP_READ}\n    if v3 != 0 {{\n        let mut v18: AlmdRec3 = {SNAP_TAKE};\n    }}\n"));
+    keep(format!("    {SNAP_READ}\n    let mut v18: AlmdRec3 = {};\n", SNAP_TAKE.replace("HSLOT_0", "HSLOT_1")));
+    keep(format!("        {SNAP_READ}\n    }}\n    let mut v18: AlmdRec3 = {SNAP_TAKE};\n"));
 }
