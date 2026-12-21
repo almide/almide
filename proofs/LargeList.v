@@ -48,7 +48,7 @@ Open Scope Z_scope.
 Notation ext := (Z * Z)%type (only parsing).
 
 (* A node is split only when at least this much would remain free. *)
-Definition SPLIT : Z := 65536.
+Definition SPLIT : Z := 16.
 (* The smallest node: header (rc, size, cap) and the next pointer. *)
 Definition MINSZ : Z := 16.
 
@@ -801,14 +801,22 @@ Remark hit_keeps_frontier : forall st w q z l',
 Proof. intros st w q z l' H. unfold lalloc. rewrite H. reflexivity. Qed.
 
 (* ══ ALIGNMENT ════════════════════════════════════════════════════════
-   Every block total is 4-aligned (`(cap + 15) & -4`) and so is every
-   base the runtime produces; merges add and splits subtract aligned
-   sizes, so the free list stays aligned. The composition (StructuralRun)
-   needs it to read the bump's `(base + 12 + len + 3) & -4` as base + want. *)
+   Every block total is a multiple of 16 (`(len + 27) & -16`, or a power
+   of two from 16 up) and every base the runtime produces is 4-aligned;
+   merges add and splits subtract such sizes, so both stay true of the
+   free list. A node that fits is then either exactly the size asked or
+   has at least SPLIT to spare: a take hands out exactly what was asked
+   (`take_exact`), whichever size class asks. *)
 
-Definition al4 (e : ext) : Prop := fst e mod 4 = 0 /\ snd e mod 4 = 0.
+Definition al4 (e : ext) : Prop := fst e mod 4 = 0 /\ snd e mod 16 = 0.
 
-Lemma al4_sum : forall a b c, a mod 4 = 0 -> b mod 4 = 0 -> c mod 4 = 0 -> al4 (a, b + c).
+Lemma mod16_4 : forall x, x mod 16 = 0 -> x mod 4 = 0.
+Proof.
+  intros x Hx. apply Z.mod_divide in Hx as [k Hk]; [ | lia ].
+  rewrite Hk. replace (k * 16) with ((k * 4) * 4) by lia. apply Z_mod_mult.
+Qed.
+
+Lemma al4_sum : forall a b c, a mod 4 = 0 -> b mod 16 = 0 -> c mod 16 = 0 -> al4 (a, b + c).
 Proof.
   intros a b c Ha Hb Hc. split; [ exact Ha | cbn ].
   rewrite Z.add_mod by lia. rewrite Hb, Hc. reflexivity.
@@ -849,7 +857,7 @@ Proof.
 Qed.
 
 Lemma take_al4 : forall l w h,
-  Forall al4 l -> w mod 4 = 0 ->
+  Forall al4 l -> w mod 16 = 0 ->
   match take l w h with
   | TFound q z l' => al4 (q, z) /\ Forall al4 l'
   | TExtend p l' => p mod 4 = 0 /\ Forall al4 l'
@@ -868,7 +876,23 @@ Proof.
   - destruct (SPLIT <=? z - w).
     + split; [ split; assumption | ].
       constructor; [ | exact Hr ]. split; cbn.
-      * rewrite Z.add_mod by lia. rewrite Hq, Hw. reflexivity.
+      * rewrite Z.add_mod by lia. rewrite Hq, (mod16_4 w Hw). reflexivity.
       * rewrite Zminus_mod. rewrite Hz, Hw. reflexivity.
     + split; [ split; assumption | exact Hr ].
+Qed.
+
+Lemma take_exact : forall l w h q z l',
+  Forall al4 l -> w mod 16 = 0 -> take l w h = TFound q z l' -> z = w.
+Proof.
+  induction l as [ | [q0 z0] r IH ]; intros w h q z l' Hl Hw Ht; cbn [take] in Ht; [ discriminate | ].
+  inversion Hl as [ | ? ? [Hq Hz] Hr ]; subst. cbn in Hq, Hz.
+  destruct (Z.ltb_spec z0 w) as [Hlt | Hge].
+  - destruct r as [ | e r' ].
+    + destruct (q0 + z0 =? h); discriminate.
+    + destruct (take (e :: r') w h) as [ a b l0 | p l0 | ] eqn:Et; [ | discriminate | discriminate ].
+      injection Ht as <- <- <-. exact (IH w h a b l0 Hr Hw Et).
+  - destruct (Z.leb_spec SPLIT (z0 - w)) as [Hs | Hs].
+    + injection Ht as <- <- <-. reflexivity.
+    + injection Ht as <- <- <-. unfold SPLIT in Hs.
+      apply Z.mod_divide in Hz as [a Ha]; [ | lia ]. apply Z.mod_divide in Hw as [b Hb]; [ | lia ]. lia.
 Qed.

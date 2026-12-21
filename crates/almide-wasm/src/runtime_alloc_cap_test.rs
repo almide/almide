@@ -99,7 +99,7 @@ impl Rt {
 }
 
 fn want(len: u32) -> u32 {
-    ((PAYLOAD + len + 3) & !3).max(16)
+    ((PAYLOAD + len + 15) & !15).max(16)
 }
 fn class_of_total(total: u32) -> u32 {
     28 - (total - 1).leading_zeros()
@@ -155,6 +155,27 @@ fn above_the_ceiling_cap_is_the_exact_block_payload() {
         assert_eq!(rt.alloc(smaller), b, "len {len}: the node serves a smaller huge request");
         let cap = rt.cap(b, smaller);
         assert!(cap >= smaller, "len {len}: cap covers the smaller request");
-        assert_eq!(cap, if total - want(smaller) >= 65536 { want(smaller) - PAYLOAD } else { total - PAYLOAD });
+        assert_eq!(cap, want(smaller) - PAYLOAD);
+    }
+}
+
+#[test]
+fn a_small_request_takes_only_its_class_from_a_free_large_block() {
+    let mut rt = Rt::new();
+    for len in [0u32, 20, 100, 4000, 30_000] {
+        let class = 16u32 << class_of_total(want(len));
+        rt.reset();
+        let big = rt.alloc(65_536);
+        let fence = rt.alloc(65_536);
+        let top = rt.heap();
+        rt.free(big);
+        let small = rt.alloc(len);
+        assert_eq!(small, big, "len {len}: the freed block serves the small request");
+        assert_eq!(rt.cap(small, len), class - PAYLOAD, "len {len}: the cap is the class's, not the whole block's");
+        let next = rt.alloc(len);
+        assert_eq!(next, big + class, "len {len}: the rest of the block stays free and serves the next one");
+        rt.free(small);
+        assert_eq!(rt.alloc(len), small, "len {len}: a freed small block returns to its class");
+        assert!(rt.heap() == top && fence > next, "len {len}: the frontier did not move");
     }
 }
