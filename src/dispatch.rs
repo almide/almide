@@ -499,6 +499,11 @@ fn dispatch_deps() {
         .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
     if proj.dependencies.is_empty() {
         out(&format!("No dependencies"));
+        if !proj.media_grants.is_empty() {
+            for line in crate::media_grant::owner_lines(&proj, &[]) {
+                out(&line);
+            }
+        }
         return;
     }
     let fetched = project_fetch::fetch_all_deps(&proj)

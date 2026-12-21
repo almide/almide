@@ -1326,7 +1326,7 @@ closed table of standard non-script types (text/plain, text/csv, text/css,
 application/json, application/octet-stream, image/png, image/jpeg, image/gif,
 image/webp, and similar); any other type is E117 unless the application grants
 it to itself in `almide.toml`, `[trust] media = { "self" = ["application/vnd.acme"] }`.
-E117 also refuses a computed type, and HTML / XHTML whatever the grant. A script-capable type (JavaScript, SVG, XML) is
+E117 also refuses a computed type, and HTML / XHTML, unless the application grants itself every type (`"self" = ["*/*"]`: a CGI host or a proxy, which answers for what it serves). A script-capable type (JavaScript, SVG, XML) is
 served by `http.typed` only when the `"self"` grant names that exact type (`"self" = ["text/javascript"]`; a pattern such as
 `"*/*+xml"` is E118), and every `http.serve` response carries `X-Content-Type-Options: nosniff`, which a handler cannot replace. SVG also comes from a package such as
 almide/svg, which the application grants in `almide.toml` with `[trust]

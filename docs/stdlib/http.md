@@ -411,6 +411,11 @@ grants itself in `almide.toml`:
 media = { "self" = ["application/vnd.acme+json"] }
 ```
 
+An application that passes on types it cannot list (a CGI host, a proxy)
+grants itself `"*/*"`: the media type may then be computed, and any type is
+served as it is given, HTML and scripts included. `almide deps` lists that
+grant.
+
 A computed type, a malformed one, any other type, and one a browser runs
 script in — HTML and XHTML (owned by `html`), SVG (a granted package's), XML
 and `+xml` types, whatever the grant — is refused, so a String never reaches
