@@ -147,7 +147,7 @@ impl Checker {
                 for p in positional_idents(attr) {
                     match arg_named(p).map(|a| (&a.kind, a.span)) {
                         Some((ast::ExprKind::String { value, .. }, span)) => {
-                            if let Some(why) = media_refusal(value, &table, &media_owners::self_grants(self.source_file.as_deref())) {
+                            if let Some(why) = media_refusal(value, &table, &self.own_media_grants()) {
                                 found.push(self.e117(&callee_name, &why, span.or(call.span)));
                             }
                         }
@@ -183,6 +183,14 @@ impl Checker {
         for d in found {
             self.diagnostics.push(d);
         }
+    }
+
+    fn own_media_grants(&self) -> Vec<String> {
+        let of_a_dependency = self.current_module_prefix.as_deref().is_some_and(|m| {
+            let root = m.split('.').next().unwrap_or(m);
+            self.env.dep_root_modules.contains(&almide_base::intern::sym(root))
+        });
+        if of_a_dependency { Vec::new() } else { media_owners::self_grants(self.source_file.as_deref()) }
     }
 
     fn located(&self, mut d: Diagnostic, span: Option<ast::Span>) -> Diagnostic {
@@ -260,7 +268,7 @@ impl Checker {
                     return None;
                 }
                 let media = lit(&kv[1])?;
-                if media_refusal(&media, &typed_table(), &media_owners::self_grants(self.source_file.as_deref())).is_some() {
+                if media_refusal(&media, &typed_table(), &self.own_media_grants()).is_some() {
                     return None;
                 }
                 Some((span, format!(
@@ -275,7 +283,7 @@ impl Checker {
                 }
                 let pos = params.iter().position(|p| p.name == *value)?;
                 let media = lit(bound.get(pos).copied().flatten()?)?;
-                if media_refusal(&media, &typed_table(), &media_owners::self_grants(self.source_file.as_deref())).is_some() {
+                if media_refusal(&media, &typed_table(), &self.own_media_grants()).is_some() {
                     return None;
                 }
                 let r = slice(resp)?;
