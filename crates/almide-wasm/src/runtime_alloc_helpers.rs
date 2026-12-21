@@ -7,6 +7,7 @@ pub(crate) fn helper_params(h: &Helper) -> Option<Vec<ValType>> {
     match h {
         Helper::IncEntries { .. } | Helper::DeepDropPush { .. } => return Some(vec![ValType::I32, ValType::I32]),
         Helper::DeepDropDrain { .. } => return Some(Vec::new()),
+        Helper::BytesAppendZeros => return Some(vec![ValType::I32, ValType::I64]),
         _ => {}
     }
     matches!(

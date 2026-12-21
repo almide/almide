@@ -196,11 +196,6 @@ class = "count"
 probe = 'show_b(copy_from_probe(N))'
 
 [[cell]]
-slot = "bytes.try_grow.n"
-class = "count"
-probe = 'try_grow_probe(N)'
-
-[[cell]]
 slot = "bytes.slice.start"
 class = "bound"
 probe = 'show_b(bytes.slice(bytes.from_list([1, 2, 3]), N, 2))'
@@ -333,6 +328,7 @@ checked = [
   "bytes.try_get_int_array.count",
   "bytes.try_get_float_array.count",
   "bytes.read_bytes.n",
+  "bytes.try_grow.n",
 ]
 # strict: a read or a cut that stops outside the bytes (#5509: bytes.get_int_array, bytes.span, bytes.need): a negative count, offset or size is a window that does not fit, and the program stops there, as it does for any window past the end
 strict = [

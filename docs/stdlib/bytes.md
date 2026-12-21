@@ -335,9 +335,9 @@ bytes.append_bytes(mut b: Buf, src: Bytes) -> Unit
 // @since 0.9.3 or earlier
 bytes.new() -> Bytes
 
-// Adds n zero bytes at the end of b in place; a negative n adds none. False,
-// leaving b as it was, when b would pass the length a Buf can hold. Running
-// out of memory stops the program, as every allocation does.
+// Adds n zero bytes at the end of b in place. False, leaving b as it was, when
+// it cannot: n is negative, memory runs out, or b would pass the length a Buf
+// can hold.
 // @since unreleased
 bytes.try_grow(mut b: Buf, n: Int) -> Bool
 

@@ -59,9 +59,9 @@ fn step(probe: Probe, rng: &mut SplitMix64, model: &mut Vec<u8>) -> (String, Opt
                 3 => i64::MIN,
                 _ => rng.in_range(1, 40),
             };
-            let grown = n < TOO_LONG - len;
+            let grown = (0..TOO_LONG - len).contains(&n);
             if grown {
-                model.resize(model.len() + n.max(0) as usize, 0);
+                model.resize(model.len() + n as usize, 0);
             }
             let n = if n == i64::MIN { "-9223372036854775807 - 1".to_string() } else { n.to_string() };
             (n, Some(grown))

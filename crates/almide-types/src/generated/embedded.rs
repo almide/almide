@@ -1057,6 +1057,10 @@ mod fn append_u32_be(mut b: Buf, x: Int) -> Unit = _
 @intrinsic("almide_rt_bytes_append_u32_le")
 mod fn append_u32_le(mut b: Buf, x: Int) -> Unit = _
 
+/// Appends n zero bytes, or leaves b as it was when they cannot be had.
+@intrinsic("almide_rt_bytes_append_zeros")
+mod fn append_zeros(mut b: Buf, n: Int) -> Unit = _
+
 /// Appends x's low 8 bits; 256 becomes 0.
 @intrinsic("almide_rt_bytes_append_u8")
 mod fn append_u8(mut b: Buf, x: Int) -> Unit = _
@@ -1998,17 +2002,17 @@ fn new() -> Bytes = bytes.zeros(0)
 
 local fn max_len() -> Int = 2147418112
 
-/// Adds n zero bytes at the end of b in place; a negative n adds none. False,
-/// leaving b as it was, when b would pass the length a Buf can hold. Running
-/// out of memory stops the program, as every allocation does.
-fn try_grow(mut b: Buf, n: Int) -> Bool =
-  if n > max_len() - bytes.len(b) then false
+/// Adds n zero bytes at the end of b in place. False, leaving b as it was, when
+/// it cannot: n is negative, memory runs out, or b would pass the length a Buf
+/// can hold.
+fn try_grow(mut b: Buf, n: Int) -> Bool = {
+  let before = bytes.len(b)
+  if n < 0 or n > max_len() - before then false
   else {
-    for _ in 0..<n {
-      bytes.push(b, 0)
-    }
-    true
+    bytes.append_zeros(b, n)
+    bytes.len(b) == before + n
   }
+}
 
 /// Sets the n bytes at at to zero in place; a window outside 0..len stops.
 fn zero(mut b: Buf, at: Int, n: Int) -> Unit =

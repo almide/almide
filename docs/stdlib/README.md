@@ -162,7 +162,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `bytes.next_bytes(b: Bytes, pos: Int, n: Int) -> (Option[Bytes], Int)` — (the n bytes at pos, pos + n); (none, pos) unless they fit or if n < 0.
 - `bytes.append_bytes(mut b: Buf, src: Bytes) -> Unit` — Appends src's bytes to b in place.
 - `bytes.new() -> Bytes` — An empty byte buffer.
-- `bytes.try_grow(mut b: Buf, n: Int) -> Bool` — Adds n zero bytes at the end of b in place; a negative n adds none.
+- `bytes.try_grow(mut b: Buf, n: Int) -> Bool` — Adds n zero bytes at the end of b in place.
 - `bytes.zero(mut b: Buf, at: Int, n: Int) -> Unit` — Sets the n bytes at at to zero in place; a window outside 0..len stops.
 - `bytes.buf(n: Int) -> Buf` — A buffer of n zero bytes for writing in place; empty if n <= 0.
 - `bytes.new_buf() -> Buf` — An empty buffer for writing in place.

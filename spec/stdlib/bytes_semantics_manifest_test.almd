@@ -46,7 +46,7 @@ test "bytes.try_grow unit=byte-count" {
   var gb = bytes.buf(0)
   bytes.push(gb, 5)
   let sm_out = "${bytes.try_grow(gb, 2)} ${bytes.try_grow(gb, -1)} ${bytes.to_list(gb)}"
-  assert_eq("${sm_out}", "true true [5, 0, 0]")
+  assert_eq("${sm_out}", "true false [5, 0, 0]")
 }
 
 test "bytes.zero unit=byte-offset" {

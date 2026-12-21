@@ -3,7 +3,7 @@ test "try_grow adds zero bytes at the end, or leaves the Buf as it was" {
   bytes.put_int(b, 0, 513, U16Le)
   assert_eq(bytes.try_grow(b, 3), true)
   assert_eq(bytes.to_list(b), [1, 2, 0, 0, 0])
-  assert_eq(bytes.try_grow(b, -1), true)
+  assert_eq(bytes.try_grow(b, -1), false)
   assert_eq(bytes.try_grow(b, 2147483647), false)
   assert_eq(bytes.len(b), 5)
   assert_eq(bytes.try_grow(b, 0), true)

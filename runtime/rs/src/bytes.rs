@@ -94,6 +94,21 @@ pub fn almide_rt_bytes_zeros_into(b: &mut AlmideList<u8>, len: i64) {
         b.resize(n, 0);
     }
 }
+pub fn almide_rt_bytes_append_zeros(b: &mut AlmideList<u8>, n: i64) {
+    let Ok(n) = usize::try_from(n) else { return };
+    let Some(need) = b.len().checked_add(n) else { return };
+    if need > b.capacity() {
+        let roomy = need.max(b.capacity().saturating_add(b.capacity() / 8));
+        if let Ok(mut grown) = AlmideList::try_zeroed(roomy).or_else(|_| AlmideList::try_zeroed(need)) {
+            grown[..b.len()].copy_from_slice(b);
+            grown.truncate(need);
+            *b = grown;
+            return;
+        }
+        if b.try_reserve_exact(n).is_err() { return; }
+    }
+    b.resize(need, 0);
+}
 pub fn almide_rt_bytes_push(b: &mut AlmideList<u8>, val: i64) { b.push(val as u8); }
 pub fn almide_rt_bytes_append_fresh(b: &AlmideList<u8>, val: i64) -> AlmideList<u8> { let mut r = AlmideList::with_capacity(b.len() + 1); r.extend_from_slice(b); r.push(val as u8); r }
 #[inline(always)] pub fn almide_rt_bytes_append_fresh_owned(b: impl Into<AlmideList<u8>>, val: i64) -> AlmideList<u8> { let mut b = b.into(); b.push(val as u8); b }

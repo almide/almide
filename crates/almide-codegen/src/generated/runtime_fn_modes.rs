@@ -81,6 +81,7 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_bytes_append_u32_be" => &[true, false],
         "almide_rt_bytes_append_u32_le" => &[true, false],
         "almide_rt_bytes_append_u8" => &[true, false],
+        "almide_rt_bytes_append_zeros" => &[true, false],
         "almide_rt_bytes_chunks" => &[false, false],
         "almide_rt_bytes_clear" => &[true],
         "almide_rt_bytes_cmp" => &[false, false],
