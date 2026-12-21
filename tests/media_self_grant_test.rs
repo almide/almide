@@ -97,3 +97,43 @@ fn a_self_grant_pattern_over_a_script_type_is_refused() {
         assert!(text(&out).contains("E118") && text(&out).contains(t), "{t}: {}", text(&out));
     }
 }
+
+#[test]
+fn a_dependency_does_not_grant_itself_a_script_type() {
+    let grant = "\n[trust]\nmedia = { \"self\" = [\"text/javascript\"] }\n";
+    let served = "import http\n\nfn page() -> HttpResponse = http.response(200, http.typed(\"text/javascript\", bytes.from_string(\"x\")))\n";
+    let package = |dir: &Path, name: &str, rest: &str, files: &[(&str, &str)]| {
+        std::fs::create_dir_all(dir.join("src/deep")).expect("mkdir");
+        std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{rest}")).expect("write");
+        for (file, text) in files {
+            std::fs::write(dir.join("src").join(file), text).expect("write");
+        }
+    };
+    let app = |import: &str, call: &str| format!("import http\nimport {import}\n\nfn main() -> Unit = println(http.header({call}, \"Content-Type\") ?? \"none\")\n");
+    let needs = "\n[dependencies]\nkit = { path = \"kit\" }\n";
+
+    let dir = project("dep-root", needs, "text/plain");
+    package(&dir.join("kit"), "kit", grant, &[("mod.almd", served), ("page.almd", served)]);
+    for (import, call) in [("kit", "kit.page()"), ("kit.page", "page.page()")] {
+        std::fs::write(dir.join("src/main.almd"), app(import, call)).expect("write");
+        for route in [&["check", "src/main.almd"][..], &["run", "src/main.almd"], &["check", "src/main.almd", "--target", "wasm"]] {
+            let out = almide(&dir, route);
+            assert!(!out.status.success() && text(&out).contains("E117"), "{import} {route:?}: a package's own grant reached the application:\n{}", text(&out));
+        }
+    }
+
+    let dir = project("dep-transitive", needs, "text/plain");
+    package(&dir.join("kit"), "kit", "\n[dependencies]\ninner = { path = \"../inner\" }\n", &[("mod.almd", "import http\nimport inner\n\nfn page() -> HttpResponse = inner.page()\n")]);
+    package(&dir.join("inner"), "inner", grant, &[("mod.almd", served)]);
+    std::fs::write(dir.join("src/main.almd"), app("kit", "kit.page()")).expect("write");
+    let out = almide(&dir, &["check", "src/main.almd"]);
+    assert!(!out.status.success() && text(&out).contains("E117"), "a transitive package's own grant reached the application:\n{}", text(&out));
+
+    let dir = project("own-modules", grant, "text/plain");
+    package(&dir, "app", &format!("{grant}\n[permissions]\nallow = [\"IO.stdout\"]\n"), &[("pages.almd", served), ("deep/pages.almd", served)]);
+    for (import, call) in [("self.pages", "pages.page()"), ("self.deep.pages", "pages.page()")] {
+        std::fs::write(dir.join("src/main.almd"), app(import, call)).expect("write");
+        let out = almide(&dir, &["run", "src/main.almd"]);
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "text/javascript", "{import}: {}", text(&out));
+    }
+}
