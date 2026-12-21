@@ -3,6 +3,7 @@ mod fallible_user_hof;
 mod forwarded_callback;
 mod lent_region_escape;
 mod buf_owner;
+mod buf_reach;
 mod bytes_surface;
 mod span_cut;
 mod toplet_order;

@@ -66,3 +66,59 @@ fn a_module_level_buf_is_not_lent_to_a_fn_that_reaches_it_by_name() {
         }
     }
 }
+
+#[test]
+fn a_name_that_shadows_a_module_level_buf_does_not_refuse_the_lend() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, put) in [
+        ("param", "fn put(mut b: Buf, x: Int) -> Unit = bytes.push(b, x)"),
+        ("let", "fn put(mut o: Buf, x: Int) -> Unit = {\n  let b = x\n  bytes.push(o, b)\n}"),
+        ("lambda", "fn put(mut o: Buf, x: Int) -> Unit = bytes.push(o, list.fold([x], 0, (b, y) => b + y))"),
+        ("tuple", "fn put(mut o: Buf, x: Int) -> Unit = bytes.push(o, list.fold(list.map([(x, 0)], ((b, y)) => b + y), 0, (s, y) => s + y))"),
+        ("match", "fn put(mut o: Buf, x: Int) -> Unit = match some(x) {\n  some(b) => bytes.push(o, b),\n  none => (),\n}"),
+        ("for", "fn put(mut o: Buf, x: Int) -> Unit = {\n  for b in x..<x + 1 {\n    bytes.push(o, b)\n  }\n}"),
+        ("fnname", "fn peek() -> Int = bytes.len(b)\n\nfn put(mut o: Buf, peek: Int) -> Unit = bytes.push(o, peek)"),
+    ] {
+        let f = dir.path().join(format!("{name}.almd"));
+        std::fs::write(&f, format!("var b: Buf = bytes.buf(1)\n\n{put}\n\neffect fn main() -> Unit = {{\n  put(b, 3)\n  println(\"${{bytes.to_list(b)}}\")\n}}\n")).unwrap();
+        for target in ["rust", "wasm"] {
+            let r = run(dir.path(), &[], &["run", f.to_str().unwrap(), "--target", target]);
+            assert_eq!(String::from_utf8_lossy(&r.stdout), "[0, 3]\n", "{name} {target}: {}", text(&r));
+        }
+    }
+}
+
+#[test]
+fn a_module_level_buf_is_not_lent_where_a_function_value_or_a_later_name_reaches_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let peek = "fn peek(i: Int) -> Int = bytes.get_int(b, 0, U8) + i\n\n";
+    let deep = "fn deep(mut m: Buf, f: (Int) -> Int) -> Int = {\n  bytes.put_int(m, 0, 1, U8)\n  f(0)\n}\n\n";
+    for (name, body) in [
+        ("mapped", format!("{peek}fn all(mut m: Buf) -> List[Int] = {{\n  bytes.put_int(m, 0, 1, U8)\n  list.map([0], peek)\n}}\n\neffect fn main() -> Unit = println(\"${{all(b)}}\")\n")),
+        ("passed", format!("{peek}{deep}effect fn main() -> Unit = println(\"${{deep(b, peek)}}\")\n")),
+        ("lambda", format!("{deep}effect fn main() -> Unit = println(\"${{deep(b, (i) => bytes.get_int(b, 0, U8) + i)}}\")\n")),
+        ("nested", format!("{peek}{deep}effect fn main() -> Unit = println(\"${{deep(b, (i) => peek(i))}}\")\n")),
+        ("kept", format!("{peek}{deep}effect fn main() -> Unit = {{\n  let f = (i: Int) => peek(i)\n  println(\"${{deep(b, f)}}\")\n}}\n")),
+        ("received", format!("{peek}{deep}fn run(f: (Int) -> Int) -> Int = deep(b, f)\n\neffect fn main() -> Unit = println(\"${{run(peek)}}\")\n")),
+        ("made", format!("{deep}fn made() -> (Int) -> Int = (i) => bytes.get_int(b, 0, U8) + i\n\neffect fn main() -> Unit = println(\"${{deep(b, made())}}\")\n")),
+        ("before", "fn both(mut m: Buf) -> Int = {\n  bytes.put_int(m, 0, 1, U8)\n  let n = bytes.get_int(b, 0, U8)\n  let b = n\n  b\n}\n\neffect fn main() -> Unit = println(\"${both(b)}\")\n".to_string()),
+        ("inner", "fn both(mut m: Buf) -> Int = {\n  bytes.put_int(m, 0, 1, U8)\n  bytes.get_int(b, 0, U8)\n}\n\neffect fn main() -> Unit = {\n  println(\"${list.map([1], (b) => b + 1)}\")\n  println(\"${both(b)}\")\n}\n".to_string()),
+        ("assigned", "fn both(mut m: Buf) -> Unit = {\n  bytes.put_int(m, 0, 1, U8)\n  b = bytes.buf(1)\n}\n\neffect fn main() -> Unit = both(b)\n".to_string()),
+    ] {
+        let f = dir.path().join(format!("{name}.almd"));
+        std::fs::write(&f, format!("var b: Buf = bytes.buf(8)\n\n{body}")).unwrap();
+        let o = run(dir.path(), &[], &["check", f.to_str().unwrap()]);
+        assert!(!o.status.success() && text(&o).contains("error[E132]: the module-level Buf `b` is lent to"), "{name}: {}", text(&o));
+    }
+}
+
+#[test]
+fn a_module_level_buf_is_lent_beside_a_function_that_does_not_reach_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("beside.almd");
+    std::fs::write(&f, "var b: Buf = bytes.buf(8)\n\nfn deep(mut m: Buf, f: (Int) -> Int) -> Unit = bytes.put_int(m, 0, f(1), U8)\n\nfn plus(b: Int) -> Int = b + 1\n\nfn sent(f: (Int) -> Int) -> Unit = deep(b, f)\n\neffect fn main() -> Unit = {\n  sent(plus)\n  deep(b, plus)\n  deep(b, (b) => b + bytes.len(bytes.zeros(2)))\n  println(\"${bytes.get_int(b, 0, U8)}\")\n}\n").unwrap();
+    for target in ["rust", "wasm"] {
+        let r = run(dir.path(), &[], &["run", f.to_str().unwrap(), "--target", target]);
+        assert_eq!(String::from_utf8_lossy(&r.stdout), "3\n", "{target}: {}", text(&r));
+    }
+}
