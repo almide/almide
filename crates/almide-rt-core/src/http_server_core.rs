@@ -636,29 +636,11 @@ impl HttpServerDesk {
         Some(HttpServerSeat(owed))
     }
 
-    /// The workers there are.
-    pub fn seated(&self) -> usize {
-        self.lock().owed.len()
-    }
-
     /// No worker waits for a connection, and none has got one for a while:
     /// those there are have their hands full.
     pub fn unattended(&self) -> bool {
         let st = self.lock();
         st.listener.is_some() && st.accepting == 0 && st.accepted.elapsed() >= std::time::Duration::from_millis(10)
-    }
-
-    /// Gives the seat up when there are more than `most`, its connection
-    /// done first; whether it did. Judged and given up in one step, so of the
-    /// workers that ask together only as many leave as there are too many.
-    pub fn step_down(&self, seat: &HttpServerSeat, most: usize) -> bool {
-        seat.0.settle();
-        let mut st = self.lock();
-        let over = st.owed.len() > most.max(1);
-        if over {
-            st.owed.retain(|o| !std::sync::Arc::ptr_eq(o, &seat.0));
-        }
-        over
     }
 
     /// The seat's worker could not be started.
@@ -708,26 +690,11 @@ impl HttpServerDesk {
     /// yet handed over when the signal arrived is closed unanswered, as the
     /// pool does.
     pub fn serve(&self, seat: &HttpServerSeat, grow: &dyn Fn() -> bool, answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest)) {
-        self.serve_until(seat, grow, &|| false, answer);
-    }
-
-    /// [`Self::serve`], ended by `done` too, asked each time a connection is
-    /// done.
-    pub fn serve_until(
-        &self,
-        seat: &HttpServerSeat,
-        grow: &dyn Fn() -> bool,
-        done: &dyn Fn() -> bool,
-        answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest),
-    ) {
         while let Some((stream, accepted)) = self.accept(grow) {
             let mut visit = HttpServerVisit::new(accepted, &self.rest);
             let mut next = Some(stream);
             while let Some(stream) = next {
                 next = self.exchange(seat, stream, &mut visit, answer);
-            }
-            if done() {
-                return;
             }
         }
     }
