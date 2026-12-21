@@ -561,9 +561,9 @@ id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 124) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 125) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 124
+  check_native_calls_cert "||| 125
 id" = false.
 Proof. reflexivity. Qed.
 
