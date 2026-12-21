@@ -1198,6 +1198,25 @@ fn almide_list_alloc_zeroed<T>(n: usize) -> NonNull<AlmideListHeader> {
     block
 }
 
+impl<T: AlmideZeroValid> AlmideList<T> {
+    /// `n` elements that are all zero bytes, in a block the allocator hands over zeroed: nothing but the header is
+    /// written here, so the pages of a large block hold no memory until they are touched. An allocation the system
+    /// refuses is an `Err`, never an abort, as [`Self::try_reserve_exact`] has it.
+    pub fn try_zeroed(n: usize) -> Result<Self, std::collections::TryReserveError> {
+        if n == 0 {
+            return Ok(Self::new());
+        }
+        let Some(layout) = almide_list_try_layout::<T>(n) else { return Err(almide_list_reserve_error()) };
+        // SAFETY: the layout's size is at least the header's, so it is non-zero.
+        let raw = unsafe { std::alloc::alloc_zeroed(layout) };
+        let Some(block) = NonNull::new(raw.cast::<AlmideListHeader>()) else { return Err(almide_list_reserve_error()) };
+        // SAFETY: the block is freshly allocated, sized and aligned for the header; `AlmideZeroValid` makes its
+        // all-zero bytes `n` valid elements.
+        unsafe { block.as_ptr().write(AlmideListHeader { rc: AlmideListCount::new(1), len: n, cap: n }) };
+        Ok(AlmideList { ptr: block, _elems: PhantomData })
+    }
+}
+
 impl<T> AlmideList<T> {
     pub(crate) fn from_elem(x: T, n: usize) -> Self where T: Clone {
         if n == 0 {

@@ -77,11 +77,13 @@ pub fn almide_rt_bytes_repeat(b: &AlmideList<u8>, n: i64) -> AlmideList<u8> {
     for _ in 0..n { v.extend_from_slice(b); }
     v
 }
+/// `bytes.zeros` / `bytes.buf`: n zero bytes in a block handed over zeroed, so none of them is written here and a
+/// large one holds no memory until it is touched (#5588).
 pub fn almide_rt_bytes_zeros(len: i64) -> AlmideList<u8> {
-    let n = len.max(0) as usize;
-    let mut v = alloc_bytes_or_oom(n);
-    v.resize(n, 0);
-    v
+    match AlmideList::try_zeroed(len.max(0) as usize) {
+        Ok(v) => v,
+        Err(_) => almide_abort_oom(),
+    }
 }
 pub fn almide_rt_bytes_zeros_into(b: &mut AlmideList<u8>, len: i64) {
     let n = len.max(0) as usize;
