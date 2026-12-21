@@ -48,6 +48,18 @@ pub struct HttpServerLimits {
     /// From accept: a request not read by then is `503`; a handler that
     /// answers after it has its response replaced by `503`.
     pub request_timeout_ms: u64,
+    /// From the end of the request head, or from the handler's
+    /// `http.receive` when the handler reads the body: a body not whole by
+    /// then is `408` (C-475).
+    pub body_timeout_ms: u64,
+    /// The handler is called with the head and asks for the body itself
+    /// (`http.receive`, [`HttpServerConn::receive`]).
+    pub handler_reads_body: bool,
+    /// From the stop signal: how long the requests in flight are waited for.
+    /// One still running then is given up and its connection closed
+    /// unanswered. At `request_timeout_ms` or above, that bound alone holds
+    /// and its end is a forced stop (C-367).
+    pub stop_timeout_ms: u64,
     /// From accept: a client that has sent part of its request head (the
     /// request line and the header fields) but not all of it by then is
     /// `408` (#4021). Separate from the body's read and from the handler's
@@ -73,9 +85,19 @@ impl HttpServerLimits {
         HttpServerLimits {
             max_body_bytes: usize::try_from(max_body_bytes.max(0)).unwrap_or(usize::MAX),
             request_timeout_ms: u64::try_from(request_timeout_ms.max(1)).unwrap_or(1),
-            header_timeout_ms: HTTP_SERVER_HEADER_TIMEOUT_MS,
             max_in_flight: usize::try_from(max_in_flight.max(1)).unwrap_or(1),
-            keep_alive_ms: 0,
+            ..HTTP_SERVER_DEFAULT_LIMITS
+        }
+    }
+
+    /// These limits with the body's and the stop's own (C-475): a
+    /// `body_timeout_ms` below 1 is 1, and a negative `stop_timeout_ms` is 0.
+    pub fn reading(self, body_timeout_ms: i64, handler_reads_body: bool, stop_timeout_ms: i64) -> HttpServerLimits {
+        HttpServerLimits {
+            body_timeout_ms: u64::try_from(body_timeout_ms.max(1)).unwrap_or(1),
+            handler_reads_body,
+            stop_timeout_ms: u64::try_from(stop_timeout_ms).unwrap_or(0),
+            ..self
         }
     }
 
@@ -97,6 +119,9 @@ pub const HTTP_SERVER_MAX_IN_FLIGHT: usize = 64;
 pub const HTTP_SERVER_DEFAULT_LIMITS: HttpServerLimits = HttpServerLimits {
     max_body_bytes: 1 << 20,
     request_timeout_ms: HTTP_SERVER_DRAIN_MS,
+    body_timeout_ms: HTTP_SERVER_DRAIN_MS,
+    handler_reads_body: false,
+    stop_timeout_ms: HTTP_SERVER_DRAIN_MS,
     header_timeout_ms: HTTP_SERVER_HEADER_TIMEOUT_MS,
     max_in_flight: HTTP_SERVER_MAX_IN_FLIGHT,
     keep_alive_ms: 0,
@@ -115,6 +140,87 @@ pub struct HttpServerConn {
     /// Set when the request lets its connection be kept; whether it is kept
     /// is decided when the answer is written.
     keep: Option<std::sync::Arc<HttpServerRest>>,
+    /// The body the handler has not asked for yet.
+    unread: Option<Box<HttpServerUnread>>,
+    /// The body was given to the handler.
+    received: bool,
+    refused: Option<HttpServerNoBody>,
+}
+
+struct HttpServerUnread {
+    stream: Option<std::net::TcpStream>,
+    timeout: Option<std::time::Duration>,
+    inbox: HttpServerSpare,
+    framing: HttpServerFraming,
+    max_body: usize,
+    timeout_ms: u64,
+}
+
+#[derive(Default)]
+struct HttpServerSpare {
+    buf: std::vec::Vec<u8>,
+    pos: usize,
+    end: usize,
+}
+
+/// Why `http.receive` has no body to give: the status the server answers when
+/// the handler gives up with it, and the err's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HttpServerNoBody {
+    pub status: i64,
+    pub why: &'static str,
+}
+
+/// `http.receive`'s err on a thread that has no request of the server.
+pub const HTTP_SERVER_RECEIVED_ELSEWHERE: &str = "http.receive: only the thread the handler runs on can receive the body";
+
+/// `http.receive`'s err for a body it already gave.
+pub const HTTP_SERVER_RECEIVED_TWICE: &str = "http.receive: this request's body was already received";
+
+impl HttpServerNoBody {
+    fn of(reject: HttpServerReject) -> HttpServerNoBody {
+        let (status, why) = match reject {
+            HttpServerReject::Drop => (400, "the client closed the connection"),
+            HttpServerReject::Status(408) => (408, "the body did not arrive in time"),
+            HttpServerReject::Status(413) => (413, "the body is larger than max_body_bytes"),
+            HttpServerReject::Status(503) => (503, "the request timeout passed"),
+            HttpServerReject::Status(status) => (status, "the body is not framed as HTTP/1.1 frames one"),
+        };
+        HttpServerNoBody { status, why }
+    }
+}
+
+impl HttpServerConn {
+    /// The handler was called before the body was read.
+    pub fn has_unread_body(&self) -> bool {
+        self.unread.is_some()
+    }
+
+    /// Read the body the handler asks for, within `max_body_bytes`,
+    /// `body_timeout_ms` from now and the request's own deadline; the err is
+    /// `http.receive`'s. `None`: the request came whole.
+    pub fn receive(&mut self) -> Option<Result<std::vec::Vec<u8>, String>> {
+        let Some(unread) = self.unread.take() else {
+            return self.received.then(|| Err(HTTP_SERVER_RECEIVED_TWICE.to_string()));
+        };
+        self.received = true;
+        let clock = HttpServerClock { at: self.deadline, late: 503 }.within(unread.timeout_ms);
+        let mut reader = HttpServerReader { bytes: HttpServerInbox::over(unread.stream.as_ref(), unread.inbox), timeout: unread.timeout };
+        let read = http_server_read_body(&mut reader, clock, unread.max_body, &unread.framing);
+        if read.is_err() || !reader.bytes.buffer().is_empty() {
+            self.keep = None;
+        }
+        Some(read.map_err(|reject| {
+            let no_body = HttpServerNoBody::of(reject);
+            self.refused = Some(no_body);
+            format!("http.receive: {}", no_body.why)
+        }))
+    }
+
+    /// Why [`Self::receive`] had no body to give.
+    pub fn refused(&self) -> Option<HttpServerNoBody> {
+        self.refused
+    }
 }
 
 enum HttpServerOut {
@@ -138,6 +244,11 @@ impl HttpServerClock {
         let body = HttpServerClock { at: total, late: 503 };
         let head = if head < total { HttpServerClock { at: head, late: 408 } } else { body };
         (head, body)
+    }
+
+    fn within(self, ms: u64) -> HttpServerClock {
+        let at = http_server_after(std::time::Instant::now(), ms);
+        if at < self.at { HttpServerClock { at, late: 408 } } else { self }
     }
 }
 
@@ -185,7 +296,7 @@ pub fn http_server_next_with(listener: &std::net::TcpListener, limits: &HttpServ
         match read {
             Ok((req, deadline, _)) => {
                 let head = req.0 == "HEAD";
-                return Some((HttpServerConn { out: HttpServerOut::Stream(stream), head, deadline, keep: None }, req));
+                return Some((HttpServerConn { out: HttpServerOut::Stream(stream), head, deadline, keep: None, unread: None, received: false, refused: None }, req));
             }
             Err(HttpServerReject::Drop) => {}
             Err(HttpServerReject::Status(status)) => {
@@ -251,6 +362,10 @@ impl HttpServerRest {
         let mut waiting: std::vec::Vec<_> = self.all().iter().filter_map(|w| w.lock().as_ref().map(|(since, _)| (*since, w.clone()))).collect();
         waiting.sort_by_key(|(since, _)| *since);
         let _ = waiting.iter().any(|(_, w)| w.wake());
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn close(&self) {
@@ -324,6 +439,7 @@ struct HttpServerReceived {
     req: HttpServerRequest,
     deadline: std::time::Instant,
     keep: Option<std::sync::Arc<HttpServerRest>>,
+    unread: Option<Box<HttpServerUnread>>,
 }
 
 fn http_server_receive(
@@ -336,23 +452,38 @@ fn http_server_receive(
         let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(HTTP_SERVER_DRAIN_MS)));
     }
     let stream = std::sync::Arc::new(stream);
-    let (read, alone) = {
+    let (read, alone, unread) = {
         let mut reader = HttpServerReader::with(&stream, visit.timeout, std::mem::take(&mut visit.inbox));
         let at = match accepted {
             Some(at) => at,
             None => visit.wait(&stream, &mut reader, limits.keep_alive_ms)?,
         };
-        let read = http_server_read_request(&mut reader, at, limits);
+        let mut unread = None;
+        let read = http_server_read_head(&mut reader, at, limits).and_then(|head| {
+            if !(limits.handler_reads_body && head.framing.has_body()) {
+                return http_server_read_rest(&mut reader, head, limits);
+            }
+            let whole = !head.framing.chunked && head.framing.content_length.is_some_and(|n| n <= reader.bytes.buffer().len() as u64);
+            unread = Some(Box::new(HttpServerUnread {
+                stream: if whole { None } else { Some(stream.try_clone().map_err(|_| HttpServerReject::Drop)?) },
+                timeout: reader.timeout,
+                inbox: reader.bytes.take_spare(),
+                framing: head.framing,
+                max_body: limits.max_body_bytes,
+                timeout_ms: limits.body_timeout_ms,
+            }));
+            Ok(((head.method, head.path, std::vec::Vec::new(), head.headers), head.clock.at, head.http11))
+        });
         visit.timeout = reader.timeout;
         let alone = reader.bytes.buffer().is_empty();
         visit.inbox = reader.bytes.into_buf();
-        (read, alone)
+        (read, alone, unread)
     };
     let stream = std::sync::Arc::into_inner(stream)?;
     match read {
         Ok((req, deadline, http11)) => {
             let keep = limits.keep_alive_ms > 0 && http11 && alone && !http_server_asks_close(&req.3);
-            Some(HttpServerReceived { stream, req, deadline, keep: keep.then(|| visit.rest.clone()) })
+            Some(HttpServerReceived { stream, req, deadline, keep: keep.then(|| visit.rest.clone()), unread })
         }
         Err(HttpServerReject::Drop) => None,
         Err(HttpServerReject::Status(status)) => {
@@ -397,11 +528,13 @@ type HttpServerArrival = Option<(HttpServerConn, HttpServerRequest)>;
 
 /// A running pool: [`HttpServerPool::next`] answers its requests in the order
 /// they arrive whole. Dropping it waits until every response handed to a
-/// worker has been written (each write is bounded by its own timeout).
+/// worker has been written (each write is bounded by its own timeout, and all
+/// of them by the stop's).
 pub struct HttpServerPool {
     ready: std::sync::mpsc::Receiver<HttpServerArrival>,
     gate: std::sync::Arc<HttpServerGate>,
     rest: std::sync::Arc<HttpServerRest>,
+    limits: HttpServerLimits,
 }
 
 /// Start serving `listener` under `limits` (see the section comment).
@@ -413,7 +546,7 @@ pub fn http_server_pool(listener: std::net::TcpListener, limits: HttpServerLimit
     let _ = std::thread::Builder::new()
         .name("almide-serve-accept".into())
         .spawn(move || http_server_accept_loop(listener, limits, shared, tx));
-    HttpServerPool { ready, gate, rest }
+    HttpServerPool { ready, gate, rest, limits }
 }
 
 impl HttpServerPool {
@@ -421,12 +554,17 @@ impl HttpServerPool {
     /// (ADR-0020 §5.6). A request read but not yet handed over when the
     /// signal arrived is closed unanswered, as an unaccepted connection is.
     pub fn next(&self) -> Option<(HttpServerConn, HttpServerRequest)> {
+        let handling = |now| HTTP_SERVER_HANDLING.store(now, std::sync::atomic::Ordering::SeqCst);
+        handling(false);
         loop {
             if http_server_stopping() {
                 return None;
             }
             match self.ready.recv_timeout(std::time::Duration::from_millis(25)) {
-                Ok(Some(arrival)) if !http_server_stopping() => return Some(arrival),
+                Ok(Some(arrival)) if !http_server_stopping() => {
+                    handling(true);
+                    return Some(arrival);
+                }
                 Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -438,9 +576,9 @@ impl Drop for HttpServerPool {
     fn drop(&mut self) {
         self.rest.close();
         let Ok(mut c) = self.gate.counts.lock() else { return };
-        while c.1 > 0 {
-            c = match self.gate.changed.wait(c) {
-                Ok(c) => c,
+        while c.1 > 0 && !http_server_given_up(&self.limits) {
+            c = match self.gate.changed.wait_timeout(c, std::time::Duration::from_millis(25)) {
+                Ok((c, _)) => c,
                 Err(_) => return,
             };
         }
@@ -513,10 +651,10 @@ fn http_server_exchange(
     gate: &std::sync::Arc<HttpServerGate>,
     tx: &std::sync::mpsc::Sender<HttpServerArrival>,
 ) -> Option<std::net::TcpStream> {
-    let HttpServerReceived { stream, req, deadline, keep } = http_server_receive(stream, visit, limits)?;
+    let HttpServerReceived { stream, req, deadline, keep, unread } = http_server_receive(stream, visit, limits)?;
     let (reply, answer) = std::sync::mpsc::sync_channel::<HttpServerBytes>(1);
     let head = req.0 == "HEAD";
-    let conn = HttpServerConn { out: HttpServerOut::Worker(reply, gate.clone()), head, deadline, keep };
+    let conn = HttpServerConn { out: HttpServerOut::Worker(reply, gate.clone()), head, deadline, keep, unread, received: false, refused: None };
     tx.send(Some((conn, req))).ok()?;
     let left = deadline.saturating_duration_since(std::time::Instant::now());
     match answer.recv_timeout(left) {
@@ -584,6 +722,12 @@ impl HttpServerOwed {
             debt.late = std::thread::Builder::new().name("almide-serve-late".into()).spawn(write).ok();
         }
         None
+    }
+
+    fn give_up(&self) {
+        if let Some((_, stream, _)) = self.lock().due.take() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
     }
 
     fn settle(&self) -> Option<std::net::TcpStream> {
@@ -660,13 +804,13 @@ impl HttpServerDesk {
             let accepted = listener.accept();
             let at = std::time::Instant::now();
             drop(listener);
-            let alone = {
+            let (alone, closed) = {
                 let mut st = self.lock();
                 st.accepting -= 1;
                 st.accepted = at;
-                st.accepting == 0
+                (st.accepting == 0, st.listener.is_none())
             };
-            if http_server_stopping() {
+            if closed || http_server_stopping() {
                 return None;
             }
             match accepted {
@@ -706,20 +850,21 @@ impl HttpServerDesk {
         visit: &mut HttpServerVisit<'_>,
         answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest),
     ) -> Option<std::net::TcpStream> {
-        let HttpServerReceived { stream, req, deadline, keep } = http_server_receive(stream, visit, &self.limits)?;
-        if http_server_stopping() {
+        let HttpServerReceived { stream, req, deadline, keep, unread } = http_server_receive(stream, visit, &self.limits)?;
+        if http_server_stopping() || self.rest.is_closed() {
             return None;
         }
         let head = req.0 == "HEAD";
         seat.0.lock().due = Some((deadline, stream, head));
-        answer(HttpServerConn { out: HttpServerOut::Owed(seat.0.clone()), head, deadline, keep }, req);
+        answer(HttpServerConn { out: HttpServerOut::Owed(seat.0.clone()), head, deadline, keep, unread, received: false, refused: None }, req);
         seat.0.settle()
     }
 
     /// The clock, on the thread that called `serve`: answer for the handlers
     /// past their deadline until every worker has ended (`working`). On a
     /// shutdown signal it closes the listener and wakes the workers waiting
-    /// on it; those with a request answer it first.
+    /// on it; those with a request answer it first, within `stop_timeout_ms`:
+    /// then it closes their connections and returns with them still working.
     pub fn watch(&self, working: &dyn Fn() -> bool) {
         let tick = std::time::Duration::from_millis(25);
         while working() {
@@ -744,6 +889,9 @@ impl HttpServerDesk {
                         let _ = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::new(ip, at.port()), tick);
                     }
                 }
+                if accepting == 0 && http_server_given_up(&self.limits) {
+                    return self.lock().owed.iter().for_each(|o| o.give_up());
+                }
                 std::thread::sleep(wait.min(std::time::Duration::from_millis(2)));
                 continue;
             }
@@ -755,6 +903,21 @@ impl HttpServerDesk {
 /// Shutdown signals received since the server armed (see
 /// [`http_server_watch`]).
 pub static HTTP_SERVER_SIGNALS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+static HTTP_SERVER_STOPPED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+static HTTP_SERVER_HANDLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The server is stopping and its `stop_timeout_ms` has passed since the
+/// signal was seen: what is still in flight is given up. Never when
+/// `request_timeout_ms` is the shorter, whose end is the forced stop.
+pub fn http_server_given_up(limits: &HttpServerLimits) -> bool {
+    if !http_server_stopping() || limits.stop_timeout_ms >= limits.request_timeout_ms {
+        return false;
+    }
+    let mut at = HTTP_SERVER_STOPPED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    at.get_or_insert_with(std::time::Instant::now).elapsed() >= std::time::Duration::from_millis(limits.stop_timeout_ms)
+}
 
 /// The drain bound: `request_timeout_ms`'s default (ADR-0020 §5.7). A
 /// request still in flight this long after the first signal is abandoned and
@@ -796,15 +959,20 @@ impl Drop for HttpServerWatch {
 /// first signal the watcher wakes the blocking `accept` with a loopback
 /// connection (a blocking accept restarts after a signal), so the serve loop
 /// sees [`http_server_stopping`]. On a second signal, or once the drain has
-/// run `drain_ms` (the server's `request_timeout_ms`; [`HTTP_SERVER_DRAIN_MS`]
-/// for `http.serve`), it calls `force`, every tick until the process ends:
-/// `force` flushes stdout and exits 1, and returns when the buffer is held by
-/// a print in progress, to be called again on the next tick.
-pub fn http_server_watch(listener: &std::net::TcpListener, drain_ms: u64, force: Box<dyn Fn() + Send>) -> HttpServerWatch {
+/// run `request_timeout_ms`, it calls `force(1)`, every tick until the process
+/// ends: `force` flushes stdout and exits with the code, and returns when the
+/// buffer is held by a print in progress, to be called again on the next tick.
+/// `handled_here`: the handler runs on the thread that called `serve` (an
+/// [`HttpServerPool`]), which cannot return from it at `stop_timeout_ms`, so
+/// the run ends there with `force(0)`.
+pub fn http_server_watch(listener: &std::net::TcpListener, limits: HttpServerLimits, handled_here: bool, force: Box<dyn Fn(i32) + Send>) -> HttpServerWatch {
     HTTP_SERVER_SIGNALS.store(0, std::sync::atomic::Ordering::SeqCst);
+    HTTP_SERVER_HANDLING.store(false, std::sync::atomic::Ordering::SeqCst);
+    *HTTP_SERVER_STOPPED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     let port = listener.local_addr().map(|a| a.port()).ok();
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = done.clone();
+    let handling = move || handled_here && HTTP_SERVER_HANDLING.load(std::sync::atomic::Ordering::SeqCst);
     let thread = std::thread::Builder::new()
         .name("almide-serve-watch".into())
         .spawn(move || {
@@ -818,8 +986,10 @@ pub fn http_server_watch(listener: &std::net::TcpListener, drain_ms: u64, force:
                         }
                         std::time::Instant::now()
                     });
-                    if http_server_forced() || from.elapsed() >= std::time::Duration::from_millis(drain_ms) {
-                        force();
+                    if http_server_forced() || from.elapsed() >= std::time::Duration::from_millis(limits.request_timeout_ms) {
+                        force(1);
+                    } else if http_server_given_up(&limits) && handling() {
+                        force(0);
                     }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(25));
@@ -835,7 +1005,7 @@ struct HttpServerReader<'a> {
 }
 
 struct HttpServerInbox<'a> {
-    stream: &'a std::net::TcpStream,
+    stream: Option<&'a std::net::TcpStream>,
     buf: std::vec::Vec<u8>,
     pos: usize,
     end: usize,
@@ -844,6 +1014,16 @@ struct HttpServerInbox<'a> {
 const HTTP_SERVER_INBOX: usize = 8 * 1024;
 
 impl<'a> HttpServerInbox<'a> {
+    fn over(stream: Option<&'a std::net::TcpStream>, spare: HttpServerSpare) -> HttpServerInbox<'a> {
+        HttpServerInbox { stream, buf: spare.buf, pos: spare.pos, end: spare.end }
+    }
+
+    fn take_spare(&mut self) -> HttpServerSpare {
+        let left = self.buffer().to_vec();
+        self.pos = self.end;
+        HttpServerSpare { end: left.len(), buf: left, pos: 0 }
+    }
+
     fn buffer(&self) -> &[u8] {
         &self.buf[self.pos..self.end]
     }
@@ -853,7 +1033,7 @@ impl<'a> HttpServerInbox<'a> {
             if self.buf.len() < HTTP_SERVER_INBOX {
                 self.buf.resize(HTTP_SERVER_INBOX, 0);
             }
-            let n = std::io::Read::read(&mut self.stream, &mut self.buf)?;
+            let n = self.stream.map_or(Ok(0), |mut stream| std::io::Read::read(&mut stream, &mut self.buf))?;
             self.pos = 0;
             self.end = n;
         }
@@ -864,12 +1044,8 @@ impl<'a> HttpServerInbox<'a> {
         self.pos = (self.pos + n).min(self.end);
     }
 
-    fn get_ref(&self) -> &std::net::TcpStream {
-        self.stream
-    }
-
     fn read_direct(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        std::io::Read::read(&mut self.stream, out)
+        self.stream.map_or(Ok(0), |mut stream| std::io::Read::read(&mut stream, out))
     }
 
     fn into_buf(self) -> std::vec::Vec<u8> {
@@ -883,12 +1059,12 @@ impl<'a> HttpServerReader<'a> {
     }
 
     fn with(stream: &'a std::net::TcpStream, timeout: Option<std::time::Duration>, buf: std::vec::Vec<u8>) -> HttpServerReader<'a> {
-        HttpServerReader { bytes: HttpServerInbox { stream, buf, pos: 0, end: 0 }, timeout }
+        HttpServerReader { bytes: HttpServerInbox::over(Some(stream), HttpServerSpare { buf, pos: 0, end: 0 }), timeout }
     }
 
     fn wait_at_most(&mut self, time: std::time::Duration) -> std::io::Result<()> {
         if self.timeout != Some(time) {
-            self.bytes.get_ref().set_read_timeout(Some(time))?;
+            self.bytes.stream.map_or(Ok(()), |stream| stream.set_read_timeout(Some(time)))?;
             self.timeout = Some(time);
         }
         Ok(())
@@ -1067,6 +1243,10 @@ struct HttpServerFraming {
 }
 
 impl HttpServerFraming {
+    fn has_body(&self) -> bool {
+        self.chunked || self.content_length.is_some_and(|n| n > 0)
+    }
+
     fn note(&mut self, key: &str, val: &str) -> Result<(), HttpServerReject> {
         if key.eq_ignore_ascii_case("content-length") {
             if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
@@ -1198,12 +1378,23 @@ pub fn http_server_request_line(line: &str) -> Option<(String, String, bool)> {
     Some((method.to_string(), origin, http11))
 }
 
-fn http_server_read_request(
-    reader: &mut HttpServerReader<'_>,
-    from: std::time::Instant,
-    limits: &HttpServerLimits,
-) -> Result<(HttpServerRequest, std::time::Instant, bool), HttpServerReject> {
-    let (head, body_clock) = HttpServerClock::for_request(from, limits);
+/// Whether these header fields announce a body.
+pub fn http_server_announces_body(headers: &[(String, String)]) -> bool {
+    let mut framing = HttpServerFraming::default();
+    headers.iter().any(|(k, v)| framing.note(k, v).is_err()) || framing.has_body()
+}
+
+struct HttpServerHead {
+    method: String,
+    path: String,
+    headers: std::vec::Vec<(String, String)>,
+    framing: HttpServerFraming,
+    clock: HttpServerClock,
+    http11: bool,
+}
+
+fn http_server_read_head(reader: &mut HttpServerReader<'_>, from: std::time::Instant, limits: &HttpServerLimits) -> Result<HttpServerHead, HttpServerReject> {
+    let (head, clock) = HttpServerClock::for_request(from, limits);
     let first_line = http_server_line(reader, head, false, HttpServerReject::Status(414))?;
     if first_line.is_empty() {
         return Err(HttpServerReject::Drop);
@@ -1214,8 +1405,20 @@ fn http_server_read_request(
     if hosts > 1 || (http11 && hosts == 0) {
         return Err(HttpServerReject::Status(400));
     }
-    let body = http_server_read_body(reader, body_clock, limits.max_body_bytes, &framing)?;
-    Ok(((method, path, body, headers), body_clock.at, http11))
+    Ok(HttpServerHead { method, path, headers, framing, clock, http11 })
+}
+
+type HttpServerRead = Result<(HttpServerRequest, std::time::Instant, bool), HttpServerReject>;
+
+fn http_server_read_rest(reader: &mut HttpServerReader<'_>, head: HttpServerHead, limits: &HttpServerLimits) -> HttpServerRead {
+    let clock = if head.framing.has_body() { head.clock.within(limits.body_timeout_ms) } else { head.clock };
+    let body = http_server_read_body(reader, clock, limits.max_body_bytes, &head.framing)?;
+    Ok(((head.method, head.path, body, head.headers), head.clock.at, head.http11))
+}
+
+fn http_server_read_request(reader: &mut HttpServerReader<'_>, from: std::time::Instant, limits: &HttpServerLimits) -> HttpServerRead {
+    let head = http_server_read_head(reader, from, limits)?;
+    http_server_read_rest(reader, head, limits)
 }
 
 /// The reason phrase: the IANA HTTP Status Code Registry (RFC 9110 §15 and
@@ -1421,6 +1624,9 @@ fn http_server_response_bytes_on(keep: bool, head: bool, status: i64, headers: &
 /// timeout (ADR-0020 §5.7) is a `503`.
 pub fn http_server_write(mut conn: HttpServerConn, status: i64, headers: &[(String, String)], body: impl AsRef<[u8]>) -> Result<(), String> {
     let plain = || [("Content-Type".to_string(), "text/plain".to_string())];
+    if conn.unread.take().is_some() {
+        conn.keep = None;
+    }
     if let Some(why) = headers.iter().find_map(|(k, v)| http_server_bad_header(k, v)).or_else(|| http_server_bad_status(status)) {
         eprintln!("http.serve: refused the response: {why}");
         return http_server_send(conn, 500, &plain(), "Internal Server Error");
@@ -1430,6 +1636,15 @@ pub fn http_server_write(mut conn: HttpServerConn, status: i64, headers: &[(Stri
         return http_server_send(conn, 503, &plain(), http_server_reason(503));
     }
     http_server_send(conn, status, headers, body)
+}
+
+/// Answer with the server's own refusal and close: the handler gave up
+/// because [`HttpServerConn::receive`] had no body to give it.
+pub fn http_server_refuse(mut conn: HttpServerConn) -> Result<(), String> {
+    let status = conn.refused.map_or(400, |no_body| no_body.status);
+    conn.keep = None;
+    let plain = [("Content-Type".to_string(), "text/plain".to_string())];
+    http_server_write(conn, status, &plain, http_server_reason(status))
 }
 
 fn http_server_send(conn: HttpServerConn, status: i64, headers: &[(String, String)], body: impl AsRef<[u8]>) -> Result<(), String> {

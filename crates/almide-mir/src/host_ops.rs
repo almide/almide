@@ -180,6 +180,7 @@ pub const HOST_OPS: &[HostOp] = &[
     op("http", "serve", "almide_rt_http_serve", NET).by_value(&[1]),
     op("http", "__serve_with", "almide_rt_http___serve_with", NET).by_value(&[1]),
     op("http", "__serve_keep_alive", "almide_rt_http___serve_keep_alive", NET).by_value(&[1]),
+    op("http", "receive", "almide_rt_http_receive", NET).result(),
     op("process", "exec", "almide_rt_process_exec", PROCESS).result(),
     op("process", "kill", "almide_rt_process_kill", PROCESS).result(),
     op("process", "__os_output", "almide_rt_process___os_output", PROCESS).result(),

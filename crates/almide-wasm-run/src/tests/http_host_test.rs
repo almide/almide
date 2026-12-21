@@ -226,18 +226,29 @@ fn bound(a: &str) -> (i64, usize, u64, usize, &str) {
 }
 
 #[test]
-fn the_bind_operand_is_a_port_alone_or_a_port_three_limits_and_a_host() {
+fn the_bind_operand_is_a_port_alone_or_a_port_six_limits_and_a_host() {
     let default = (64, 30_000, 1 << 20, "0.0.0.0");
     for (a, port) in [("8080", 8080), (" 8080 ", 8080), ("8080\n", 8080), ("", 0), ("x", 0), ("99999", 99999)] {
         assert_eq!(bound(a), (port, default.0, default.1, default.2, default.3), "{a:?}");
     }
-    assert_eq!(bound("8080 2 500 16 127.0.0.1"), (8080, 2, 500, 16, "127.0.0.1"));
-    assert_eq!(bound("8080 0 -5 -1 ::1"), (8080, 1, 1, 0, "::1"));
-    assert_eq!(bound("8080 2 500 16 a b "), (8080, 2, 500, 16, "a b "));
-    assert_eq!(bound("8080 2 500 16 "), (8080, 2, 500, 16, ""));
-    for a in ["8080 2 500", "8080 2 x 16 127.0.0.1", " 8080 2 500 16 127.0.0.1"] {
+    assert_eq!(bound("8080 2 500 16 300 true 0 127.0.0.1"), (8080, 2, 500, 16, "127.0.0.1"));
+    assert_eq!(bound("8080 0 -5 -1 -1 false -1 ::1"), (8080, 1, 1, 0, "::1"));
+    assert_eq!(bound("8080 2 500 16 300 false 0 a b "), (8080, 2, 500, 16, "a b "));
+    assert_eq!(bound("8080 2 500 16 300 false 0 "), (8080, 2, 500, 16, ""));
+    for a in ["8080 2 500", "8080 2 x 16 300 false 0 127.0.0.1", " 8080 2 500 16 300 false 0 127.0.0.1"] {
         assert_eq!(bound(a), (0, default.0, default.1, default.2, default.3), "{a:?}");
     }
+}
+
+#[test]
+fn the_bind_operand_carries_the_bodys_limits_and_the_stops() {
+    let own = |a: &str| {
+        let (_, limits, _) = host_serve::bind_operand(a);
+        (limits.body_timeout_ms, limits.handler_reads_body, limits.stop_timeout_ms)
+    };
+    assert_eq!(own("8080 2 500 16 300 true 0 127.0.0.1"), (300, true, 0));
+    assert_eq!(own("8080 2 500 16 -1 false -7 ::1"), (1, false, 0));
+    assert_eq!(own("8080"), (30_000, false, 30_000));
 }
 
 #[test]

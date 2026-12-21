@@ -712,6 +712,21 @@ bound, so neither can be set without the other. The last place under
 `max_in_flight` is never given to a waiting connection, so idle clients cannot
 fill a server. C-475 holds the rules for both socket hosts.
 
+**Status (2026-12-21, proposed; needs the owner): the body and the stop.**
+Three fields join `ServeLimits`, for a server whose callers are not all trusted
+(nautrahq/nautra#212). `handler_reads_body: true` calls the handler with the
+request's head, and `http.receive(req)` reads the body when the handler asks, so
+a caller without a token is refused before its body holds a place.
+`body_timeout_ms` bounds that read, apart from `request_timeout_ms`, which also
+covers the handler. `stop_timeout_ms` bounds the drain of §5.6: when it passes,
+the requests still running are given up, their connections close unanswered and
+`serve` returns; `request_timeout_ms` stays the forced stop with exit code 1, so
+nothing changes for a program that sets neither. A handler cannot be
+interrupted, so natively the worker threads no longer belong to a scope that
+`serve` must join. The fields break a record literal that writes the four old
+ones, which the 2026-12-11 ruling above avoided for `keep_alive_ms`: the
+migration is `{ ...http.serve_limits(), … }`.
+
 **The listening address (#2826, #2829).** `http.serve` keeps binding
 `0.0.0.0:<port>`. C-367 states that address, and a server deployed in a
 container or on a VM is reached from outside its host. A silent switch to
