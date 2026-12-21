@@ -31,6 +31,12 @@ fn copy_from_probe(n: Int) -> Bytes = {
   bytes.copy_from(b, bytes.from_list([7, 8, 9]), 0, 0, n)
   bytes.freeze(b)
 }
+fn try_grow_probe(n: Int) -> String = {
+  var b = bytes.buf(0)
+  bytes.push(b, 1)
+  let grown = bytes.try_grow(b, n)
+  "${grown} " + show_b(bytes.freeze(b))
+}
 "#;
 
 fn almide() -> &'static str {

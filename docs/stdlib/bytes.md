@@ -164,7 +164,7 @@ or `ffi.write` may fill.
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (86 functions)
+## Signature index (88 functions)
 
 ```
 // Truncates b to length 0 in place.
@@ -334,6 +334,16 @@ bytes.append_bytes(mut b: Buf, src: Bytes) -> Unit
 // An empty byte buffer.
 // @since 0.9.3 or earlier
 bytes.new() -> Bytes
+
+// Adds n zero bytes at the end of b in place; a negative n adds none. False,
+// leaving b as it was, when b would pass the length a Buf can hold. Running
+// out of memory stops the program, as every allocation does.
+// @since unreleased
+bytes.try_grow(mut b: Buf, n: Int) -> Bool
+
+// Sets the n bytes at at to zero in place; a window outside 0..len stops.
+// @since unreleased
+bytes.zero(mut b: Buf, at: Int, n: Int) -> Unit
 
 // A buffer of n zero bytes for writing in place; empty if n <= 0.
 // @since unreleased

@@ -1996,6 +1996,25 @@ fn append_bytes(mut b: Buf, src: Bytes) -> Unit = {
 /// An empty byte buffer.
 fn new() -> Bytes = bytes.zeros(0)
 
+local fn max_len() -> Int = 2147418112
+
+/// Adds n zero bytes at the end of b in place; a negative n adds none. False,
+/// leaving b as it was, when b would pass the length a Buf can hold. Running
+/// out of memory stops the program, as every allocation does.
+fn try_grow(mut b: Buf, n: Int) -> Bool =
+  if n > max_len() - bytes.len(b) then false
+  else {
+    for _ in 0..<n {
+      bytes.push(b, 0)
+    }
+    true
+  }
+
+/// Sets the n bytes at at to zero in place; a window outside 0..len stops.
+fn zero(mut b: Buf, at: Int, n: Int) -> Unit =
+  if n < 0 or at < 0 or at > bytes.len(b) - n then put_out_of_range("zero", b, at, n)
+  else bytes.copy_from(b, bytes.zeros(n), at, 0, n)
+
 /// A buffer of n zero bytes for writing in place; empty if n <= 0.
 fn buf(n: Int) -> Buf = bytes.zeros(n)
 

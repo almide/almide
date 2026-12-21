@@ -15778,3 +15778,15 @@ name = "bytes.try_get_int_array"
 sig = "(b: Span, pos: Int, count: Int, form: IntForm) -> Option[List[Int]]"
 class = "pure"
 status = "uninspected"
+
+[[fn]]
+name = "bytes.try_grow"
+sig = "(b: Buf, n: Int) -> Bool"
+class = "pure"
+status = "uninspected"
+
+[[fn]]
+name = "bytes.zero"
+sig = "(b: Buf, at: Int, n: Int) -> Unit"
+class = "pure"
+status = "uninspected"
