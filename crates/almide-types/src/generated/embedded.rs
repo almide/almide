@@ -13082,7 +13082,7 @@ effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Uni
 @implements("http.__serve_with")
 effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int) -> Unit = __hs_serve(
   "${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${body_timeout_ms} ${handler_reads_body} ${stop_timeout_ms} ${host}",
-  f,
+  (req) => __hs_receiving(f, req)!,
 )!
 
 
@@ -13095,6 +13095,18 @@ effect fn http_receive(req: List[String]) -> Result[List[String], String] = matc
   ok(_) => {
     let cells = __http_serve_next()!
     ok(list.set(req, 2, list.get(cells, 0) ?? "") + list.drop(cells, 1))
+  },
+}
+
+
+
+
+
+effect fn __hs_receiving(f: effect (List[String]) -> List[String], req: List[String]) -> Result[List[String], String] = match f(req) {
+  ok(r) => ok(r),
+  err(e) => match __http_serve_bind("refuse") {
+    ok(_) => ok([]),
+    err(_) => err(e),
   },
 }
 
@@ -13121,23 +13133,16 @@ effect fn __hs_loop(f: effect (List[String]) -> List[String]) -> Unit = {
       let req = __hs_request(raw)
       let resp = match f(req) {
         ok(r) => r,
-        err(e) => __hs_failed(raw, e)!,
+        err(e) => {
+          let id = __hs_request_id(raw)
+          eprintln("http.serve: request ${id}: handler error: ${__hs_quote(e)}")
+          ["500", "Internal Server Error (request ${id})", "Content-Type", "text/plain"]
+        },
       }
       if not list.is_empty(resp) then __hs_answer(resp)!
       else ()
     }
   }
-}
-
-
-
-effect fn __hs_failed(raw: List[String], e: String) -> List[String] = match __http_serve_bind("refuse") {
-  ok(_) => [],
-  err(_) => {
-    let id = __hs_request_id(raw)
-    eprintln("http.serve: request ${id}: handler error: ${__hs_quote(e)}")
-    ["500", "Internal Server Error (request ${id})", "Content-Type", "text/plain"]
-  },
 }
 
 effect fn __hs_answer(resp: List[String]) -> Unit = {
