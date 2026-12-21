@@ -22,28 +22,14 @@ impl AlmideHttpResponse {
     pub fn json(status: i64, body: String) -> Self {
         Self { status, body, headers: almide_list![("Content-Type".into(), "application/json".into())], body_raw: None }
     }
-    /// EXACTLY the caller's headers — no seeded `Content-Type` (#1352). Entries
-    /// are upserted in map order, so the list carries at most one entry per
-    /// case-insensitive field name. Delegates to the same helper the
-    /// `almide_rt_http___with_headers` intrinsic uses, so the struct API and the
-    /// intrinsic cannot drift apart again — they used to disagree, this one
-    /// REPLACING the header list while the intrinsic seeded-then-upserted.
+    /// EXACTLY the caller's headers, in list order, a repeated field kept: no
+    /// seeded `Content-Type` (#1352). The `almide_rt_http___with_headers`
+    /// intrinsic goes through the same helper.
     pub fn with_headers(status: i64, body: String, headers: &[(String, String)]) -> Self {
         Self::from_headers(status, body, headers)
     }
     fn from_headers(status: i64, body: String, headers: &[(String, String)]) -> Self {
-        let mut list: AlmideList<(String, String)> = AlmideList::with_capacity(headers.len());
-        let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::with_capacity(headers.len());
-        for (k, v) in headers.iter() {
-            match at.entry(k.to_ascii_lowercase()) {
-                std::collections::hash_map::Entry::Occupied(e) => list[*e.get()].1 = v.to_string(),
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(list.len());
-                    list.push((k.to_string(), v.to_string()));
-                }
-            }
-        }
-        Self { status, body, headers: list, body_raw: None }
+        Self { status, body, headers: headers.into(), body_raw: None }
     }
     fn fetched(status: i64, headers: impl Into<AlmideList<(String, String)>>, raw: impl Into<AlmideList<u8>>) -> Self {
         let (headers, raw): (AlmideList<(String, String)>, AlmideList<u8>) = (headers.into(), raw.into());

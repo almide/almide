@@ -11473,7 +11473,7 @@ fn response[B: Body](status: Int, body: B) -> HttpResponse = http.__http_respons
 @sized_by(body)
 fn json(status: Int, body: String) -> HttpResponse = _
 
-/// Reply with body and these headers in order after its Content-Type; a repeated name keeps its first spelling and last value.
+/// Reply with body and these headers in order after its Content-Type; a repeated name is sent once for each entry (Set-Cookie).
 @header_write(headers, owned="__http_response_body_headers")
 @sized_by(body, headers)
 fn with_headers[B: Body](status: Int, body: B, headers: List[(String, String)]) -> HttpResponse = {
@@ -12797,27 +12797,10 @@ fn __hr_ci_eq(x: String, y: String) -> Bool = {
 
 
 
-
-
-
-fn http_with_headers(status: Int, body: Bytes, flat: List[String]) -> List[String] = {
-  let st = int.to_string(status)
-  let named = list.range(0, list.len(flat) / 2) |> list.map((i) => (i, __hr_lower(list.get(flat, 2 * i) ?? ""), list.get(flat, 2 * i) ?? ""))
-  let last = named |> list.fold(
-    map.new(),
-    (m, (i, low, _)) => map.set(m, low, list.get(flat, 2 * i + 1) ?? ""),
-  )
-  let first = named |> list.fold(
-    map.new(),
-    (m, (i, low, _)) => if map.contains(m, low) then m
-    else map.set(m, low, i),
-  )
-  __hr_body_cells(st, body) + (named |> list.flat_map(((i, low, k)) => if map.get(first, low) == some(i) then [
-    k,
-    map.get(last, low) ?? ""
-  ]
-  else []))
-}
+fn http_with_headers(status: Int, body: Bytes, flat: List[String]) -> List[String] = __hr_body_cells(
+  int.to_string(status),
+  body,
+) + list.take(flat, list.len(flat) / 2 * 2)
 
 
 
