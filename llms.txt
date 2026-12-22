@@ -1,7 +1,7 @@
 # Almide
 
-> A programming language designed so that LLM-written code survives modification. Pure-Rust
-> compiler, `.almd` source files, dual-target codegen (Rust, WASM).
+> Almide is a statically typed programming language for code that AI agents write and edit.
+> One source (`.almd`) compiles directly to WebAssembly and, through Rust, to native binaries.
 > The compiler catches invalid edits at author time and names a repair where
 > one is known. `almide verify` checks the shipped wasm module's certificate;
 > [proven vs trusted](docs/contracts/proven-vs-trusted.md) states its limits.

@@ -31,7 +31,7 @@
 
 ---
 
-Almide 是一门面向「由 AI 编写、由 AI 修改的代码」的静态类型语言。它的主张不是「模型能写对」，而是：**当模型写错时，编译器在编写阶段就指出来，并点名该怎么改。** 程序编译为原生二进制（经由 Rust）和 WebAssembly，在每一项[契约](./docs/contracts/)行为上输出逐字节相同。`almide verify` 检查 `almide build` 产出的 wasm 模块的所有权、边界、名称与能力见证，并以 SHA-256 绑定到该文件（[哪些已证明，哪些是受信任的](./docs/contracts/proven-vs-trusted.md)）。
+Almide 是一门静态类型编程语言，面向由 AI 智能体编写和修改的代码。同一份源码可直接编译为 WebAssembly，也可经由 Rust 生成原生可执行文件。它的主张不是「模型能写对」，而是：**当模型写错时，编译器在编写阶段就指出来，并点名该怎么改。** 两种产物在每一项[契约](./docs/contracts/)行为上输出逐字节相同。`almide verify` 检查 `almide build` 产出的 wasm 模块的所有权、边界、名称与能力见证，并以 SHA-256 绑定到该文件（[哪些已证明，哪些是受信任的](./docs/contracts/proven-vs-trusted.md)）。
 
 ## 一眼看懂 Almide
 
