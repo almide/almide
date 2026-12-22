@@ -406,7 +406,11 @@ fn parity(ctx: &Ctx, served: Served, engine: &Engine, args: &[String]) -> String
     let stock = if ctx.targets.wasm == Wasm::All {
         Stock::of(stock_serves_p3(&ctx.wasmtime))
     } else {
-        match stock_refuses(ctx, &parity_program(served, engine, seed, 0).1) {
+        let checked = (0..count)
+            .map(|i| parity_program(served, engine, seed, i).1)
+            .find(|src| checks_natively(ctx, src))
+            .unwrap_or_else(|| parity_program(served, engine, seed, 0).1);
+        match stock_refuses(ctx, &checked) {
             Ok(()) => Stock::Undeclared,
             Err(e) => {
                 return format!(
@@ -529,6 +533,16 @@ impl Stock {
             Err(why) => Stock::Missing(why),
         }
     }
+}
+
+fn checks_natively(ctx: &Ctx, src: &str) -> bool {
+    let file = ctx.dir.join("stock-probe.almd");
+    std::fs::write(&file, src).is_ok()
+        && Command::new(&ctx.almide)
+            .arg("check")
+            .arg(&file)
+            .output()
+            .is_ok_and(|o| o.status.success())
 }
 
 fn stock_refuses(ctx: &Ctx, src: &str) -> Result<(), String> {
