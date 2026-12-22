@@ -93,6 +93,7 @@ pub(crate) fn signed(idx: u32, (f, sig): (wasm_encoder::Function, HelperSig)) ->
 pub(crate) fn per_program(h: &crate::work::Helper) -> Option<(wasm_encoder::Function, HelperSig)> {
     match h {
         crate::work::Helper::CowElems { inc_elems } => Some(crate::runtime_alloc::emit_cow_elems(*inc_elems)),
+        crate::work::Helper::BytesAppendZeros => Some(crate::runtime_grow::emit_bytes_append_zeros()),
         _ => None,
     }
 }

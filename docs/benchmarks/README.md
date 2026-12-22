@@ -4,12 +4,12 @@ Every claim on this page is either derived by a script or carries the date it wa
 
 ## LLM writability
 
-Measured by [almide-dojo](https://github.com/almide/almide-dojo) on 2026-09-22 across its bank of 38 tasks (basic / intermediate / advanced), with the pinned compiler `almide 0.62.0`, by that repo's CI lane. Both runs are stamped **`comparable`** by the harness — every planned task reached the model, so each rate is a point and not an interval — and both were sampled at a fixed seed (`20260922`) and temperature 0, recorded in the run's manifest as what the provider actually put on the wire. The runs are committed — [`almide-dojo@8af34bc`](https://github.com/almide/almide-dojo/commit/8af34bc3) — so the table below can be recomputed from their `summary.md` rather than believed; later runs are on the [live dashboard](https://almide.github.io/almide-dojo/). No Anthropic or OpenAI key is in CI by decision, so the models here are the ones the lane can reach without one:
+Measured by [almide-dojo](https://github.com/almide/almide-dojo) on 2026-12-21 across its bank of 38 tasks (basic / intermediate / advanced), with the pinned compiler `almide 0.72.0` (release build of 5686e8479, the v0.72.0-rc5 tag), by that repo's daily CI lane. Both runs are stamped **`comparable`** by the harness: every planned task reached the model and the bank discriminated, so each rate is a point and not an interval. The runs are committed — [`almide-dojo@137c75c1`](https://github.com/almide/almide-dojo/commit/137c75c1ca) — so the table below can be recomputed from their `summary.md` rather than believed; later runs are on the [live dashboard](https://almide.github.io/almide-dojo/). No Anthropic or OpenAI key is in CI by decision, so the models here are the ones the lane can reach without one:
 
 | Model | Pass Rate | 1-Shot Rate |
 |---|---|---|
-| Llama 3.3 70B (fp8-fast) | 65% (25/38) | 39% (15/38) |
-| Llama 3.1 8B | 44% (17/38) | 34% (13/38) |
+| Llama 3.3 70B (fp8-fast) | 84% (32/38) | 42% (16/38) |
+| Llama 3.1 8B | 50% (19/38) | 34% (13/38) |
 
 The most recent same-model comparison is the MiniGit bench: Sonnet 5 × 20 trials on 2026-07-15 with almide 0.29.0 (it has not been re-run on a later compiler), 100% pass, the most concise of 5 languages (233 LOC), and a faster agent wall-clock than Gleam and MoonBit but slower than Rust and TypeScript (573 s against 297 s) — an LLM-writability number, measured under 6–9× self-parallelism, **not** generated-code speed ([chart](../figures/lang-bench-snapshot-2026-07.png) · [method](../../research/benchmark/lang-bench/README.md) · [upstream](https://github.com/mame/ai-coding-lang-bench)).
 

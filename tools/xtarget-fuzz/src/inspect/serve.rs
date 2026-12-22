@@ -6,20 +6,32 @@ use std::sync::Mutex;
 use almide::stdlib_info::targets::Wasm;
 
 use super::{alloc_part_exiting, judge, sandbox, toml_str, Ctx, World};
-use crate::generator::serve_gen::{self, Call, CONSTANT_APP, PROBE_APP};
+use crate::generator::serve_gen::{self, Call, HandlerSide, CONSTANT_APP, PROBE_APP};
 use crate::generator::Engine;
 use crate::oracle::serve::{self as drv, Host, Plan, Session};
 use crate::rng::SplitMix64;
 
 /// The functions inspected as served sessions. A function here never
 /// returns until its process is signalled; each one needs the readings
-/// below, so a new entry is a new design, not a row to add.
+/// below, so a new entry is a new design, not a row to add. A function a
+/// handler calls is a row of [`HANDLER_SIDE`] instead.
 pub const SERVED: &[&str] = &["http.serve", "http.serve_keep_alive"];
+
+/// The functions a handler calls on the request in hand, each inspected
+/// inside `http.serve_keep_alive` with every handler opening with it
+/// (ADR-0052). Unlike [`SERVED`], a new one is a row here.
+pub const HANDLER_SIDE: &[HandlerSide] = &[];
+
+/// Whether `name` is inspected as a served session.
+pub fn inspects(name: &str) -> bool {
+    SERVED.contains(&name) || HANDLER_SIDE.iter().any(|s| s.func == name)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Served {
     Serve,
     KeepAlive,
+    Handler(&'static HandlerSide),
 }
 
 const KEEP_MS: i64 = 60_000;
@@ -29,16 +41,26 @@ const NOT_KEEPING: &[i64] = &[0, -1, -i64::MAX];
 
 impl Served {
     fn of(name: &str) -> Served {
+        if let Some(side) = HANDLER_SIDE.iter().find(|s| s.func == name) {
+            return Served::Handler(side);
+        }
         match name {
             "http.serve_keep_alive" => Served::KeepAlive,
             _ => Served::Serve,
         }
     }
 
+    fn fields(self) -> &'static str {
+        match self {
+            Served::Handler(side) => side.limits,
+            _ => "",
+        }
+    }
+
     fn call(self) -> Call {
         match self {
             Served::Serve => Call::serve(),
-            Served::KeepAlive => Call::keep_alive(KEEP_MS),
+            _ => Call::keep_alive_under(KEEP_MS, self.fields()),
         }
     }
 
@@ -48,37 +70,47 @@ impl Served {
         }
         let mut rng = SplitMix64::for_program(seed ^ 0x6b65_6570, i);
         if rng.chance(1, 4) {
-            (Plan::UnkeptScript, Call::keep_alive(*rng.pick(NOT_KEEPING)))
+            let fields = match self {
+                Served::Handler(side) => format!("{}{}", side.limits, side.failing),
+                _ => String::new(),
+            };
+            (
+                Plan::UnkeptScript,
+                Call::keep_alive_under(*rng.pick(NOT_KEEPING), &fields),
+            )
         } else {
-            (Plan::KeptScript, Call::keep_alive(*rng.pick(KEEPING)))
+            (
+                Plan::KeptScript,
+                Call::keep_alive_under(*rng.pick(KEEPING), self.fields()),
+            )
         }
     }
 
     fn script(self) -> Plan {
         match self {
             Served::Serve => Plan::Script,
-            Served::KeepAlive => Plan::KeptScript,
+            _ => Plan::KeptScript,
         }
     }
 
     fn sized(self, k: u64, n: u64) -> Plan {
         match self {
             Served::Serve => Plan::Sized { k, n },
-            Served::KeepAlive => Plan::KeptSized { k, n },
+            _ => Plan::KeptSized { k, n },
         }
     }
 
     fn script_then_sized(self, k: u64, n: u64) -> Plan {
         match self {
             Served::Serve => Plan::ScriptThenSized { k, n },
-            Served::KeepAlive => Plan::KeptScriptThenSized { k, n },
+            _ => Plan::KeptScriptThenSized { k, n },
         }
     }
 
     fn max_k(self) -> u64 {
         match self {
             Served::Serve => 256,
-            Served::KeepAlive => 4096,
+            _ => 4096,
         }
     }
 
@@ -86,12 +118,23 @@ impl Served {
         match self {
             Served::Serve => "serve(n=request body bytes, k=requests)",
             Served::KeepAlive => "serve(n=request body bytes, k=requests on one kept connection)",
+            Served::Handler(_) => {
+                "serve(n=request body bytes, k=requests on one kept connection, each handler opening with the function)"
+            }
+        }
+    }
+
+    fn app(self, app: &str) -> String {
+        match self {
+            Served::Handler(side) => serve_gen::opened(app, side, side.func),
+            _ => app.to_string(),
         }
     }
 
     fn uncovered(self) -> Option<&'static str> {
         match self {
             Served::Serve => None,
+            Served::Handler(side) => Some(side.uncovered),
             Served::KeepAlive => Some(
                 "not covered: idle expiry (keep_alive_ms passing with no byte), eviction of the longest-waiting \
                  connection and `Connection: close` when max_in_flight runs out, several kept connections at once, \
@@ -206,23 +249,34 @@ pub(super) fn inspect(ctx: &mut Ctx, engine: &Engine, name: &str, args: &[String
 
 fn parity_program(served: Served, engine: &Engine, seed: u64, i: u64) -> (Plan, String) {
     let (plan, call) = served.parity(seed, i);
-    let src = serve_gen::served_program(&plan.header(), &engine.serve_handler(seed, i), &call);
+    let app = served.app(&engine.serve_handler(seed, i));
+    let src = serve_gen::served_program(&plan.header(), &app, &call);
     (plan, src)
 }
 
 fn complexity_program(served: Served, n: u64, k: u64) -> String {
-    serve_gen::served_program(&served.sized(k, n).header(), CONSTANT_APP, &served.call())
+    serve_gen::served_program(
+        &served.sized(k, n).header(),
+        &served.app(CONSTANT_APP),
+        &served.call(),
+    )
 }
 
 const ALLOC_K: u64 = 8;
 
 fn alloc_program(served: Served, app: &str, n: u64) -> String {
     let plan = served.script_then_sized(ALLOC_K, n);
-    serve_gen::served_program(&plan.header(), app, &served.call())
+    serve_gen::served_program(&plan.header(), &served.app(app), &served.call())
 }
 
 fn diamond_projects(served: Served) -> Vec<crate::generator::Project> {
-    serve_gen::diamond_projects(&served.script().header(), PROBE_APP, &served.call())
+    let header = served.script().header();
+    match served {
+        Served::Handler(side) => {
+            serve_gen::handler_diamond_projects(&header, PROBE_APP, &served.call(), side)
+        }
+        _ => serve_gen::diamond_projects(&header, PROBE_APP, &served.call()),
+    }
 }
 
 fn complexity(ctx: &Ctx, served: Served, n: u64, order: Option<&str>) -> String {
@@ -352,7 +406,11 @@ fn parity(ctx: &Ctx, served: Served, engine: &Engine, args: &[String]) -> String
     let stock = if ctx.targets.wasm == Wasm::All {
         Stock::of(stock_serves_p3(&ctx.wasmtime))
     } else {
-        match stock_refuses(ctx, &parity_program(served, engine, seed, 0).1) {
+        let checked = (0..count)
+            .map(|i| parity_program(served, engine, seed, i).1)
+            .find(|src| checks_natively(ctx, src))
+            .unwrap_or_else(|| parity_program(served, engine, seed, 0).1);
+        match stock_refuses(ctx, &checked) {
             Ok(()) => Stock::Undeclared,
             Err(e) => {
                 return format!(
@@ -415,12 +473,19 @@ fn parity(ctx: &Ctx, served: Served, engine: &Engine, args: &[String]) -> String
             "generated handlers over a {}-request script",
             Plan::Script.requests().len()
         ),
-        Served::KeepAlive => {
+        Served::KeepAlive | Served::Handler(_) => {
             let unkept = (0..count)
                 .filter(|i| served.parity(seed, *i).0 == Plan::UnkeptScript)
                 .count();
+            let (opening, failing) = match served {
+                Served::Handler(side) => (
+                    format!(" opening with `{}`", side.opening_via(side.func)),
+                    format!(" and{}", side.failing.trim_start_matches(',')),
+                ),
+                _ => (String::new(), String::new()),
+            };
             format!(
-                "programs (generated handlers, keep_alive_ms drawn): {} over a {}-request script on one kept connection, {unkept} with keep_alive_ms <= 0 over a {}-request script whose every answer closes",
+                "programs (generated handlers{opening}, keep_alive_ms drawn): {} over a {}-request script on one kept connection, {unkept} with keep_alive_ms <= 0{failing} over a {}-request script whose every answer closes",
                 count as usize - unkept,
                 Plan::KeptScript.requests().len(),
                 Plan::UnkeptScript.requests().len()
@@ -468,6 +533,16 @@ impl Stock {
             Err(why) => Stock::Missing(why),
         }
     }
+}
+
+fn checks_natively(ctx: &Ctx, src: &str) -> bool {
+    let file = ctx.dir.join("stock-probe.almd");
+    std::fs::write(&file, src).is_ok()
+        && Command::new(&ctx.almide)
+            .arg("check")
+            .arg(&file)
+            .output()
+            .is_ok_and(|o| o.status.success())
 }
 
 fn stock_refuses(ctx: &Ctx, src: &str) -> Result<(), String> {
@@ -834,6 +909,7 @@ mod tests {
                 Served::KeepAlive => {
                     ", limits: ServeLimits, keep_alive_ms: Int) -> Unit = http.__serve_keep_alive("
                 }
+                Served::Handler(_) => unreachable!("{f} is served"),
             };
             assert_eq!(
                 sig,
@@ -841,6 +917,109 @@ mod tests {
                 "{f}"
             );
             assert_eq!(Served::of(f).call().func, *f);
+        }
+    }
+
+    const SIDE: HandlerSide = HandlerSide {
+        func: "http.receive",
+        params: "req: HttpRequest",
+        result: "Result[HttpRequest, String]",
+        opening: "let req = {}(head)!",
+        limits: ", handler_reads_body: true",
+        failing: ", max_body_bytes: 8",
+        uncovered: "not covered: x",
+    };
+
+    #[test]
+    fn every_handler_side_function_is_declared_as_its_row_says_and_is_not_served() {
+        for side in HANDLER_SIDE {
+            let (module, func) = side.func.split_once('.').unwrap();
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../stdlib/{module}.almd"));
+            let src = std::fs::read_to_string(&path).unwrap();
+            let decl = format!("effect fn {func}({}) -> {} = ", side.params, side.result);
+            assert!(
+                src.lines().any(|l| l.starts_with(&decl)),
+                "{}: no `{decl}`",
+                side.func
+            );
+            assert!(!SERVED.contains(&side.func), "{}", side.func);
+            assert!(
+                side.opening.contains("{}") && side.opening.contains("(head"),
+                "{}",
+                side.func
+            );
+            assert!(inspects(side.func) && Served::of(side.func) == Served::Handler(side));
+        }
+        assert!(!inspects("http.response") && inspects("http.serve"));
+    }
+
+    #[test]
+    fn a_handler_side_inspection_opens_every_handler_with_the_function_under_its_limits() {
+        let served = Served::Handler(&SIDE);
+        let opened = served.app(CONSTANT_APP);
+        assert_eq!(opened, "effect fn app(head: HttpRequest) -> Result[HttpResponse, String] = {\n  let req = http.receive(head)!\n  ok(http.response(200, \"ok\"))\n}\n");
+        assert!(served.app(PROBE_APP).starts_with("effect fn app(head: HttpRequest) -> Result[HttpResponse, String] = {\n  let req = http.receive(head)!\n  {\n    let path = http.path(req)\n"));
+        assert_eq!(
+            served.call(),
+            Call::keep_alive_under(KEEP_MS, ", handler_reads_body: true")
+        );
+        let drawn: Vec<(Plan, Call)> = (0..200).map(|i| served.parity(7, i)).collect();
+        assert!(drawn.contains(&(
+            Plan::KeptScript,
+            Call::keep_alive_under(KEEP_MS, SIDE.limits)
+        )));
+        assert!(drawn.contains(&(
+            Plan::UnkeptScript,
+            Call::keep_alive_under(0, ", handler_reads_body: true, max_body_bytes: 8")
+        )));
+        for (i, (plan, _)) in drawn.iter().enumerate() {
+            assert_eq!(
+                *plan,
+                Served::KeepAlive.parity(7, i as u64).0,
+                "the plans are keep-alive's"
+            );
+        }
+        let (_, src) = parity_program(
+            served,
+            &crate::generator::Engine::with_family(
+                std::path::Path::new("/nonexistent"),
+                crate::generator::Family::Synthesis,
+            ),
+            7,
+            1,
+        );
+        assert!(src.contains("effect fn app(head: HttpRequest) -> Result[HttpResponse, String] = {\n  let req = http.receive(head)!\n  {\n"), "{src}");
+        assert!(src.contains(", handler_reads_body: true"), "{src}");
+    }
+
+    #[test]
+    fn a_handler_side_diamond_wraps_the_function_and_serves_each_path_alike() {
+        let served = Served::Handler(&SIDE);
+        let ps = diamond_projects(served);
+        assert_eq!(ps.len(), 3);
+        let file = |i: usize, f: &str| {
+            ps[i]
+                .files
+                .iter()
+                .find(|(p, _)| p.ends_with(f))
+                .unwrap()
+                .1
+                .clone()
+        };
+        assert_eq!(file(0, "base.almd"), "import http\n\npub effect fn call(req: HttpRequest) -> Result[HttpRequest, String] = http.receive(req)\n");
+        assert_eq!(file(0, "left.almd"), "import http\nimport self.base\n\npub effect fn call(req: HttpRequest) -> Result[HttpRequest, String] = base.call(req)\n");
+        for (i, callee) in ["http.receive", "left.call", "right.call"]
+            .into_iter()
+            .enumerate()
+        {
+            let main = file(i, "main.almd");
+            assert!(
+                main.contains(&format!("  let req = {callee}(head)!\n")),
+                "{main}"
+            );
+            assert!(main.contains("  http.serve_keep_alive(int.parse(port) ?? 0, app, { ...http.serve_limits(), host: \"127.0.0.1\", handler_reads_body: true }, 60000)!\n"), "{main}");
+            assert_eq!(crate::oracle::serve::plan_of(&main), Some(Plan::KeptScript));
         }
     }
 

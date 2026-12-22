@@ -30,6 +30,7 @@ pub(crate) enum Helper {
     ScanDeep { key: crate::ETy },
     BytesToString { inv_pre: u32, inv_mid: u32, inc_pre: u32 },
     MapReserve,
+    BytesAppendZeros,
     ScanF64,
     ScanF64Key,
     StringSplit,

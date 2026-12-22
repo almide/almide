@@ -18,8 +18,7 @@
    by `runtime_trees_match_the_proof_transcription` — the hash pin now
    guards THESE lists' provenance rather than the transcription itself).
    Their constants are single-byte LEB128 (positive immediates < 64
-   verbatim, 124 = SLEB(-4), 127 = SLEB(-1)) except the large-list split threshold
-   65536 = [128;128;4]; `48` is FREELIST_BASE (= ITOA_END, the layout
+   verbatim, 124 = SLEB(-4), 112 = SLEB(-16), 127 = SLEB(-1)); `48` is FREELIST_BASE (= ITOA_END, the layout
    constant), `3` is G_LINE_END's global index, `33` is `$free`'s fixed
    function index. Since #3348 `$free`'s above-ceiling arm and `$alloc`'s
    else arm carry the inlined large-list loops; they decode through the
@@ -382,8 +381,7 @@ Proof. reflexivity. Qed.
    binder statement plus the local's reader on the stack — exactly how
    the transcription spells it), the second global (`G_HEAP`, index 1)
    read AND written, `memory.size`, the value-carrying `return` and the
-   value-carrying implicit fall-through at `end`, multi-byte SLEB128
-   (65536 = [128;128;4]), and the GROW ARM: its guard decodes
+   value-carrying implicit fall-through at `end`, and the GROW ARM: its guard decodes
    structurally, its BODY is matched VERBATIM against the emitted span
    (parameterized by the per-program OOM-message immediate) and
    abstracted to `SGrow` — the same honesty boundary slice 2 declared
@@ -601,7 +599,7 @@ Definition adecode (oom_leb : list Z) (bs : list Z) : option (list astmt) :=
    vector stripped — dumped by `dump_runtime_bytes`, grounded by
    check-structural-bytes.sh). *)
 Definition alloc_bytes : list Z :=
-  [32;0;65;15;106;65;124;113;33;3;
+  [32;0;65;27;106;65;112;113;33;3;
    32;3;32;0;73;4;64;65;0;16;6;65;1;16;2;0;11;
    32;3;65;16;73;4;64;65;16;33;3;11;
    65;28;32;3;65;1;107;103;107;33;2;
@@ -618,7 +616,7 @@ Definition alloc_bytes : list Z :=
      65;0;40;2;12;33;7;2;64;3;64;32;7;65;0;71;32;7;
      40;2;4;32;3;73;113;69;13;1;32;6;33;5;32;7;33;6;
      32;7;40;2;12;33;7;12;0;11;11;32;7;65;0;71;4;64;
-     32;7;40;2;4;33;8;32;8;32;3;107;65;128;128;4;79;4;
+     32;7;40;2;4;33;8;32;8;32;3;107;65;16;79;4;
      64;32;7;32;3;106;33;9;32;9;65;0;54;2;0;32;9;32;
      8;32;3;107;54;2;4;32;9;32;7;40;2;12;54;2;12;32;
      6;32;9;54;2;12;32;3;33;8;5;32;6;32;7;40;2;12;
@@ -629,7 +627,7 @@ Definition alloc_bytes : list Z :=
      65;0;40;2;12;33;7;2;64;3;64;32;7;65;0;71;32;7;
      40;2;4;32;3;73;113;69;13;1;32;6;33;5;32;7;33;6;
      32;7;40;2;12;33;7;12;0;11;11;32;7;65;0;71;4;64;
-     32;7;40;2;4;33;8;32;8;32;3;107;65;128;128;4;79;4;
+     32;7;40;2;4;33;8;32;8;32;3;107;65;16;79;4;
      64;32;7;32;3;106;33;9;32;9;65;0;54;2;0;32;9;32;
      8;32;3;107;54;2;4;32;9;32;7;40;2;12;54;2;12;32;
      6;32;9;54;2;12;32;3;33;8;5;32;6;32;7;40;2;12;
@@ -638,8 +636,7 @@ Definition alloc_bytes : list Z :=
      40;2;4;106;35;1;70;4;64;32;5;65;0;54;2;12;32;6;
      36;1;11;11;
    35;1;33;1;
-   32;1;65;12;106;32;0;106;65;3;106;65;124;113;33;2;
-   32;3;65;128;128;4;77;4;64;32;1;32;3;106;33;2;11;
+   32;1;32;3;106;33;2;
    32;2;32;1;73;4;64;65;0;16;6;65;1;16;2;0;11;
    32;2;63;0;65;16;116;75;
    4;64;32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;33;5;

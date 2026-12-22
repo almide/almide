@@ -50,8 +50,8 @@
      paths the guard is a skipped `if` — `alloc_class_bump` also states
      the outcome is a return, never the abort.
    - The LENGTH-WRAP guard (#4396): `want <u len` right after the want
-     computation is `len + 15` having wrapped past 2^32 (a request within
-     15 of it); the tree dies in the C-197 form there, before any block
+     computation is `len + 27` having wrapped past 2^32 (a request within
+     27 of it); the tree dies in the C-197 form there, before any block
      exists. Its body is the same abstract `SOom`. Over Z the want covers
      the length (`want_covers_len`), so on the proven paths it is a
      skipped `if`.
@@ -67,27 +67,21 @@ Import ListNotations.
 From Stdlib Require Import Lia.
 Open Scope Z_scope.
 
-(* The want covers the length it rounds: `(l + 15) & -4 >= l + 12`, so the
-   length-wrap guard `want <u len` (#4396) is false on every proven path. A
-   want of at least 16 forces `l + 15 >= 0` (a negative AND is negative). *)
+(* The want covers the length it rounds: `(l + 27) & -16 >= l + 12`, so the
+   length-wrap guard `want <u len` (#4396) is false on every proven path. *)
 Lemma want_covers_len : forall l w,
-  w = Z.land (l + 15) (-4) -> 16 <= w -> (w <? l) = false.
+  w = Z.land (l + 27) (-16) -> 16 <= w -> (w <? l) = false.
 Proof.
   intros l w Hw H16.
   apply Z.ltb_ge.
-  assert (Hx : 0 <= l + 15).
-  { destruct (Z.le_gt_cases 0 (l + 15)) as [h | h]; [exact h |].
-    exfalso.
-    assert (Hn : 0 <= Z.land (l + 15) (-4)) by lia.
-    apply Z.land_nonneg in Hn. lia. }
-  replace (-4) with (Z.lnot 3) in Hw by reflexivity.
-  assert (Hsub : Z.land (l + 15) (Z.lnot 3) = (l + 15) - Z.land (l + 15) 3).
+  replace (-16) with (Z.lnot 15) in Hw by reflexivity.
+  assert (Hsub : Z.land (l + 27) (Z.lnot 15) = (l + 27) - Z.land (l + 27) 15).
   { symmetry. apply Z.sub_land_same_l. }
-  assert (Hmod : Z.land (l + 15) (Z.ones 2) = (l + 15) mod 2 ^ 2).
+  assert (Hmod : Z.land (l + 27) (Z.ones 4) = (l + 27) mod 2 ^ 4).
   { apply Z.land_ones. lia. }
-  change (Z.ones 2) with 3 in Hmod.
-  change (2 ^ 2) with 4 in Hmod.
-  pose proof (Z.mod_pos_bound (l + 15) 4 ltac:(lia)) as Hb.
+  change (Z.ones 4) with 15 in Hmod.
+  change (2 ^ 4) with 16 in Hmod.
+  pose proof (Z.mod_pos_bound (l + 27) 16 ltac:(lia)) as Hb.
   rewrite Hsub, Hmod in Hw.
   lia.
 Qed.
@@ -233,13 +227,12 @@ Fixpoint arun (ss : list astmt) (c : A) : aout :=
       end
   end.
 
-(* ── `$alloc` — emit_alloc, 1:1 (literals: 12 = PAYLOAD, 15 = PAYLOAD+3,
+(* ── `$alloc` — emit_alloc, 1:1 (literals: 12 = PAYLOAD, 27 = PAYLOAD+15,
       16 = the clamp/class count, 0/4/8 = RC/LEN/CAP offsets; the class
-      slot is `fbase + (class << 2)`; `16 << 15` is the largest class
-      capacity; the OOM body is the abstract `SGrow` per the header). ── *)
+      slot is `fbase + (class << 2)`; the OOM body is the abstract `SGrow` per the header). ── *)
 Definition alloc_body : list astmt :=
-  [ (* want = (len + 15) & -4; clamp to >= 16 *)
-    ASetWant (ALand (AAdd ALen (AC 15)) (AC (-4)));
+  [ (* want = (len + 27) & -16; clamp to >= 16 *)
+    ASetWant (ALand (AAdd ALen (AC 27)) (AC (-16)));
     (* the length-wrap guard (#4396): a want below its len is the i32 sum
        having wrapped *)
     AIf (ALtU AWant ALen) [ SOom ];
@@ -268,9 +261,7 @@ Definition alloc_body : list astmt :=
         SLTake LargeTree.ltake_tree ];
     (* bump *)
     ASetBase AGHeap;
-    ASetNext (ALand (AAdd (AAdd (AAdd ABase (AC 12)) ALen) (AC 3)) (AC (-4)));
-    AIf (ALeU AWant (AC 65536))
-      [ ASetNext (AAdd ABase AWant) ];
+    ASetNext (AAdd ABase AWant);
     (* the wrap guard: a frontier below its base is the i32 having wrapped *)
     AIf (ALtU ANext ABase) [ SOom ];
     AIf (AGtU ANext (AShl AMemSize (AC 16))) [ SGrow ];
@@ -304,7 +295,7 @@ Ltac lit :=
    rc = 1, len, and cap = 16*2^class - 12 — EXACTLY the cap shape
    `dec_unique_files_take_class` consumes, closing the reuse cycle. *)
 Theorem alloc_pops_filed_head : forall c w cl slot h,
-  w = Z.land (len + 15) (-4) ->
+  w = Z.land (len + 27) (-16) ->
   16 <= w ->
   cl = class_of w ->
   cl < 13 ->
@@ -369,7 +360,7 @@ Proof.
 Qed.
 
 Theorem alloc_class_hit : forall c w cl q s',
-  w = Z.land (len + 15) (-4) ->
+  w = Z.land (len + 27) (-16) ->
   16 <= w ->
   cl = class_of w ->
   cl < 13 ->
@@ -402,7 +393,7 @@ Proof.
 Qed.
 
 Theorem alloc_class_bump : forall c w cl s',
-  w = Z.land (len + 15) (-4) ->
+  w = Z.land (len + 27) (-16) ->
   16 <= w ->
   cl = class_of w ->
   cl < 13 ->
@@ -440,11 +431,6 @@ Proof.
   rewrite Hrun.
   acbn.
   rewrite Hw'.
-  replace (16 * 2 ^ cl <=? 65536) with true.
-  2:{ symmetry. apply Z.leb_le.
-      assert (2 ^ cl <= 2 ^ 12) by (apply Z.pow_le_mono_r; lia).
-      lia. }
-  lit.
   replace (LargeTree.gh s' + 16 * 2 ^ cl <? LargeTree.gh s') with false
     by (symmetry; apply Z.ltb_ge; lia).
   lit.
@@ -462,19 +448,11 @@ Qed.
 
 Lemma large_class_guard : forall w,
   16 <= w -> 13 <= class_of w ->
-  (28 - clz32 (w - 1) <? 13) = false /\ (w <=? 65536) = false.
-Proof.
-  intros w H16 Hc. split.
-  - apply Z.ltb_ge. unfold class_of in Hc. exact Hc.
-  - apply Z.leb_gt. rewrite class_of_log2 in Hc.
-    assert (H : 2 ^ 16 <= w - 1).
-    { assert (Hl : 16 <= Z.log2 (w - 1)) by lia.
-      apply Z.log2_le_pow2 in Hl; [ exact Hl | lia ]. }
-    lia.
-Qed.
+  (28 - clz32 (w - 1) <? 13) = false.
+Proof. intros w H16 Hc. apply Z.ltb_ge. unfold class_of in Hc. exact Hc. Qed.
 
 Theorem alloc_large_hit : forall c w q s',
-  w = Z.land (len + 15) (-4) ->
+  w = Z.land (len + 27) (-16) ->
   16 <= w ->
   13 <= class_of w ->
   LargeTree.ltake_run len (abase c) (28 - clz32 (w - 1)) w (ahead c) (am c) (agh c)
@@ -484,7 +462,7 @@ Theorem alloc_large_hit : forall c w q s',
                 (LargeTree.loc s' 4) (LargeTree.gh s') (apages c) (LargeTree.mem s')).
 Proof.
   intros c w q s' Hw H16 Hc Hrun. unfold LargeTree.ltake_run in Hrun.
-  destruct (large_class_guard w H16 Hc) as [Hg1 _].
+  pose proof (large_class_guard w H16 Hc) as Hg1.
   unfold run_alloc, alloc_body. acbn. rewrite <- Hw.
   rewrite (want_covers_len len w Hw H16). lit.
   replace (w <? 16) with false by (symmetry; apply Z.ltb_ge; exact H16).
@@ -492,30 +470,28 @@ Proof.
 Qed.
 
 Theorem alloc_large_bump : forall c w s',
-  w = Z.land (len + 15) (-4) ->
+  w = Z.land (len + 27) (-16) ->
   16 <= w ->
   13 <= class_of w ->
   LargeTree.ltake_run len (abase c) (28 - clz32 (w - 1)) w (ahead c) (am c) (agh c)
     = LargeTree.RNorm s' ->
   LargeTree.loc s' 3 = w ->
   let g := LargeTree.gh s' in
-  let nx := Z.land (g + 12 + len + 3) (-4) in
-  g <= nx ->
-  nx <= Z.shiftl (apages c) 16 ->
+  g + w <= Z.shiftl (apages c) 16 ->
   run_alloc c
-  = ARet g (mkA g nx w (LargeTree.loc s' 4) nx (apages c)
+  = ARet g (mkA g (g + w) w (LargeTree.loc s' 4) (g + w) (apages c)
                (upd (upd (upd (LargeTree.mem s') g 1) (g + 4) len) (g + 8) (w - 12))).
 Proof.
-  intros c w s' Hw H16 Hc Hrun Hw' g nx Hwrap Hfit. unfold LargeTree.ltake_run in Hrun.
-  destruct (large_class_guard w H16 Hc) as [Hg1 Hg2].
+  intros c w s' Hw H16 Hc Hrun Hw' g Hfit. unfold LargeTree.ltake_run in Hrun.
+  pose proof (large_class_guard w H16 Hc) as Hg1.
   unfold run_alloc, alloc_body. acbn. rewrite <- Hw.
   rewrite (want_covers_len len w Hw H16). lit.
   replace (w <? 16) with false by (symmetry; apply Z.ltb_ge; exact H16).
-  lit. rewrite Hg1. lit. rewrite Hrun. acbn. rewrite Hw'. rewrite Hg2. lit.
-  fold g. fold nx.
-  replace (nx <? g) with false by (symmetry; apply Z.ltb_ge; exact Hwrap).
+  lit. rewrite Hg1. lit. rewrite Hrun. acbn. rewrite Hw'. lit.
+  fold g.
+  replace (g + w <? g) with false by (symmetry; apply Z.ltb_ge; lia).
   lit.
-  replace (Z.shiftl (apages c) 16 <? nx) with false by (symmetry; apply Z.ltb_ge; exact Hfit).
+  replace (Z.shiftl (apages c) 16 <? g + w) with false by (symmetry; apply Z.ltb_ge; exact Hfit).
   lit. reflexivity.
 Qed.
 
