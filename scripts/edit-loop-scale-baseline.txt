@@ -291,7 +291,18 @@ share_lex | Intel(R) Xeon(R) 6975P-C | 0.1203 | 3
 #   The factors are the ratios of the means. CI on #5531 read parse 0.1043 (EPYC
 #   7763) and 0.0987 (Xeon 6975P-C), lex 0.0989 (7763) and 0.1010 (6975P-C). The
 #   +/-20% band width is kept.
-share_parse 0.1206
+# share_parse moved 0.1206 -> 0.1003 (2026-12-22, #5617, owner ruling 2026-12-22):
+#   the 0.9137 factor was measured on Neoverse-V2, and CI read lower than it on
+#   every class, 14-21% under the anchor; Xeon 6975P-C crossed the 0.0965 floor on
+#   develop (0.0952, run 50794712381) and on a test-only PR (0.0957, #5614). The 28
+#   finished Perf ratchet jobs of 2026-12-20..22, all branches:
+#     Xeon 6975P-C/6973P-C  0.0952 0.0957 0.0957 0.0958 0.0960 0.0961 0.0965 0.0975
+#     EPYC 7763             0.0992 0.0998 0.0999 0.1000 0.1001 0.1003 0.1003 0.1007
+#     EPYC 9V74/9V45        0.1021 0.1023 0.1025 0.1028 0.1029 0.1029 0.1030 0.1030
+#                           0.1036 0.1040 0.1040
+#     Xeon Platinum 8573C   0.1013 0.1015
+#   Re-centred on their median; the +/-20% band width is kept.
+share_parse 0.1003
 #     share_check  0.7268 0.7269 0.7280 0.7290 0.7349 0.7351 0.7352 0.7352
 #                  median 0.7320, 1.2% spread (2026-08-14, M4 Pro)
 share_check 0.7692
