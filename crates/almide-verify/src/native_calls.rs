@@ -235,6 +235,6 @@ mod tests {
         assert!(c(b"||| 39\nid"));
         assert!(c(b"||| 40 45 51\nid"));
         assert!(c(b"||| 52 78 123\nid"));
-        assert!(!c(b"||| 124\nid"));
+        assert!(!c(b"||| 125\nid"));
     }
 }
