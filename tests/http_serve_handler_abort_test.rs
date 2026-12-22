@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -31,9 +31,7 @@ fn request(port: u16, body: &str) -> std::io::Result<String> {
     Ok(out)
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port").local_addr().expect("addr").port()
-}
+include!("http_serve_test_parts/ports.rs");
 
 fn wait_up(port: u16) {
     let start = Instant::now();

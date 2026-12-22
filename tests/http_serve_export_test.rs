@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -39,9 +39,7 @@ fn wasmtime_serves_p3() -> bool {
     true
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port").local_addr().expect("addr").port()
-}
+include!("http_serve_test_parts/ports.rs");
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-serve-export-{tag}-{}", std::process::id()));
@@ -567,8 +565,10 @@ effect fn main() -> Unit = {
     for (lane, port, _) in &lanes {
         let body_of = |raw: &[u8]| observe(&ask(*port, raw)).map(|o| o.body);
         for (n, body) in bodies.iter().enumerate() {
-            if body_of(&request("POST", "/echo", &[("X-Last", "kept")], body)).as_ref() != Ok(body) {
-                wrong.push(format!("{lane}: body {n} of {} bytes came back changed", body.len()));
+            let got = body_of(&request("POST", "/echo", &[("X-Last", "kept")], body));
+            if got.as_ref() != Ok(body) {
+                let head = got.as_ref().map(|b| String::from_utf8_lossy(&b[..b.len().min(60)]).into_owned());
+                wrong.push(format!("{lane}: body {n} of {} bytes came back changed, starting {head:?}", body.len()));
             }
             let lossy = String::from_utf8_lossy(body).into_owned().into_bytes();
             if body_of(&request("POST", "/text", &[], body)) != Ok(lossy) {
@@ -584,6 +584,12 @@ effect fn main() -> Unit = {
     }
     for (_, _, child) in &mut lanes {
         kill_group(child);
+    }
+    if !wrong.is_empty() {
+        for (lane, port, _) in &lanes {
+            let log = std::fs::read_to_string(dir.join(format!("{lane}.log"))).unwrap_or_default();
+            wrong.push(format!("{lane} on port {port} logged:\n{}", &log[log.len().saturating_sub(2000)..]));
+        }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     let _ = std::fs::remove_dir_all(&dir);
