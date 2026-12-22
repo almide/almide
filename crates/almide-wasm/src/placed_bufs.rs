@@ -375,52 +375,54 @@ impl<'p> Inliner<'p> {
         let mut out = Vec::with_capacity(list.len());
         let mut it = list.into_iter().peekable();
         while let Some(s) = it.next() {
-            let back = matches!(it.peek(), Some(IrStmt { kind: IrStmtKind::Assign { var, value }, .. }) if *var == self.placed && matches!(value.kind, IrExprKind::Var { .. }));
-            let back_from = |t: VarId, n: &Option<&IrStmt>| matches!(n, Some(IrStmt { kind: IrStmtKind::Assign { value, .. }, .. }) if is_var(value, t));
-            match &s.kind {
-                IrStmtKind::Bind { var, value, .. } if back && back_from(*var, &it.peek()) => {
-                    if let Some((expanded, valued)) = self.call_mut(value)? {
-                        if valued {
-                            return Err(refuse(format!("a value from `{}` is dropped", self.name)));
-                        }
+            match self.fold(&s, it.peek())? {
+                Some((folded, took_next)) => {
+                    if took_next {
                         it.next();
-                        self.changed = true;
-                        out.push(IrStmt { kind: IrStmtKind::Expr { expr: expanded }, span: s.span });
-                        continue;
                     }
+                    self.changed = true;
+                    out.push(folded);
                 }
-                IrStmtKind::BindDestructure { pattern: IrPattern::Tuple { elements }, value } if back => {
-                    if let [IrPattern::Bind { var: r, ty }, IrPattern::Bind { var: t, .. }] = elements.as_slice() {
-                        if back_from(*t, &it.peek()) {
-                            if let Some((expanded, valued)) = self.call_mut(value)? {
-                                if !valued {
-                                    return Err(refuse(format!("a call on `{}` has no value to bind", self.name)));
-                                }
-                                it.next();
-                                self.changed = true;
-                                let kind = IrStmtKind::Bind { var: *r, mutability: Mutability::Let, ty: ty.clone(), value: expanded };
-                                out.push(IrStmt { kind, span: s.span });
-                                continue;
-                            }
-                        }
-                    }
-                }
-                IrStmtKind::Assign { var, value } if *var == self.placed && !matches!(value.kind, IrExprKind::Var { .. }) => {
-                    let ty = value.ty.clone();
-                    if let Some(effects) = crate::mut_inline::unyield(value, self.placed, &ty, &mut self.vars) {
-                        let here = self.space;
-                        let effects = self.expr(effects, here)?;
-                        self.changed = true;
-                        out.push(IrStmt { kind: IrStmtKind::Expr { expr: effects }, span: s.span });
-                        continue;
-                    }
-                }
-                _ => {}
+                None => out.push(self.stmt(s)?),
             }
-            out.push(self.stmt(s)?);
         }
         self.space = saved;
         Ok(out)
+    }
+
+    fn fold(&mut self, s: &IrStmt, next: Option<&IrStmt>) -> Result<Option<(IrStmt, bool)>, EmitError> {
+        let back = matches!(next, Some(IrStmt { kind: IrStmtKind::Assign { var, value }, .. }) if *var == self.placed && matches!(value.kind, IrExprKind::Var { .. }));
+        let back_from = |t: VarId| matches!(next, Some(IrStmt { kind: IrStmtKind::Assign { value, .. }, .. }) if is_var(value, t));
+        let span = s.span;
+        match &s.kind {
+            IrStmtKind::Bind { var, value, .. } if back && back_from(*var) => {
+                let Some((expanded, valued)) = self.call_mut(value)? else { return Ok(None) };
+                if valued {
+                    return Err(refuse(format!("a value from `{}` is dropped", self.name)));
+                }
+                Ok(Some((IrStmt { kind: IrStmtKind::Expr { expr: expanded }, span }, true)))
+            }
+            IrStmtKind::BindDestructure { pattern: IrPattern::Tuple { elements }, value } if back => {
+                let [IrPattern::Bind { var: r, ty }, IrPattern::Bind { var: t, .. }] = elements.as_slice() else { return Ok(None) };
+                if !back_from(*t) {
+                    return Ok(None);
+                }
+                let Some((expanded, valued)) = self.call_mut(value)? else { return Ok(None) };
+                if !valued {
+                    return Err(refuse(format!("a call on `{}` has no value to bind", self.name)));
+                }
+                let kind = IrStmtKind::Bind { var: *r, mutability: Mutability::Let, ty: ty.clone(), value: expanded };
+                Ok(Some((IrStmt { kind, span }, true)))
+            }
+            IrStmtKind::Assign { var, value } if *var == self.placed && !matches!(value.kind, IrExprKind::Var { .. }) => {
+                let ty = value.ty.clone();
+                let Some(effects) = crate::mut_inline::unyield(value, self.placed, &ty, &mut self.vars) else { return Ok(None) };
+                let here = self.space;
+                let effects = self.expr(effects, here)?;
+                Ok(Some((IrStmt { kind: IrStmtKind::Expr { expr: effects }, span }, false)))
+            }
+            _ => Ok(None),
+        }
     }
 
     fn stmt(&mut self, s: IrStmt) -> Result<IrStmt, EmitError> {
