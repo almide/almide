@@ -626,11 +626,6 @@ fn almide_http_answer(
     let _ = http_server_write(conn, resp.status, &resp.headers, resp.body_raw.as_deref().unwrap_or(resp.body.as_bytes()));
 }
 
-fn almide_http_feeders() -> usize {
-    static CORES: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
-    *CORES + CORES.div_ceil(2)
-}
-
 type AlmideHttpFactory = dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync;
 
 struct AlmideHttpWork<'a> {
@@ -662,9 +657,7 @@ fn almide_http_start_worker<'s>(scope: &'s std::thread::Scope<'s, '_>, work: &'s
     work.working.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let run = move || {
         almide_host_worker_enter();
-        almide_http_run_seat(work, &own, &|| {
-            (work.desk.seated() < almide_http_feeders() || !almide_cores_taken_lately()) && almide_http_start_worker(scope, work)
-        });
+        almide_http_run_seat(work, &own, &|| almide_http_start_worker(scope, work));
         work.working.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     };
     if almide_host_worker_thread().name("almide-serve-worker".into()).spawn_scoped(scope, run).is_ok() {
@@ -677,8 +670,7 @@ fn almide_http_start_worker<'s>(scope: &'s std::thread::Scope<'s, '_>, work: &'s
 
 fn almide_http_run_seat(work: &AlmideHttpWork<'_>, seat: &HttpServerSeat, grow: &dyn Fn() -> bool) {
     let mut app: Option<AlmideHttpApp> = None;
-    let over = || almide_cores_taken_lately() && work.desk.step_down(seat, almide_http_feeders());
-    work.desk.serve_until(seat, grow, &over, &mut |conn, req| almide_http_run_job(conn, req, &mut app, work.factory));
+    work.desk.serve(seat, grow, &mut |conn, req| almide_http_run_job(conn, req, &mut app, work.factory));
 }
 
 fn almide_http_run_job(conn: HttpServerConn, req: HttpServerRequest, app: &mut Option<AlmideHttpApp>, factory: &AlmideHttpFactory) {

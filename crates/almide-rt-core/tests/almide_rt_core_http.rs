@@ -1032,21 +1032,6 @@ fn at_the_request_timeout_the_desk_answers_503_while_the_handler_runs_on() {
     assert!(started.elapsed() >= Duration::from_millis(1150), "the place was given away while its handler ran");
 }
 
-#[test]
-fn workers_stepping_down_at_once_leave_as_many_as_are_wanted() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let desk = server::HttpServerDesk::new(listener, server::HTTP_SERVER_DEFAULT_LIMITS);
-    let seats: Vec<_> = (0..40).map(|_| desk.seat().unwrap()).collect();
-    let start = std::sync::Barrier::new(seats.len());
-    let left: usize = std::thread::scope(|scope| {
-        let asked: Vec<_> = seats.iter().map(|seat| scope.spawn(|| { start.wait(); usize::from(desk.step_down(seat, 7)) })).collect();
-        asked.into_iter().map(|one| one.join().unwrap()).sum()
-    });
-    assert_eq!((left, desk.seated()), (33, 7));
-    let kept: usize = seats.iter().map(|seat| usize::from(desk.step_down(seat, 0))).sum();
-    assert_eq!((kept >= 6, desk.seated()), (true, 1));
-}
-
 fn head_of_request(method: &str) -> String {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let url = format!("http://127.0.0.1:{}/v2/r/blobs/uploads/", port_of(&l));
