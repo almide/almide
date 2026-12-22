@@ -40,11 +40,133 @@ impl Call {
 
     /// `http.serve_keep_alive` under the default limits on loopback.
     pub fn keep_alive(keep_alive_ms: i64) -> Call {
+        Call::keep_alive_under(keep_alive_ms, "")
+    }
+
+    /// [`Call::keep_alive`] with `fields` (`, name: value` each) written
+    /// after the default limits.
+    pub fn keep_alive_under(keep_alive_ms: i64, fields: &str) -> Call {
         Call {
             func: "http.serve_keep_alive",
-            more: format!(", {{ ...http.serve_limits(), host: \"127.0.0.1\" }}, {keep_alive_ms}"),
+            more: format!(
+                ", {{ ...http.serve_limits(), host: \"127.0.0.1\"{fields} }}, {keep_alive_ms}"
+            ),
         }
     }
+}
+
+/// A function a handler calls on the request in hand, inspected inside the
+/// server that calls the handler (ADR-0052).
+#[derive(Debug, PartialEq, Eq)]
+pub struct HandlerSide {
+    /// `module.fn`.
+    pub func: &'static str,
+    /// Its parameters and result as declared: `effect fn <fn>(<params>) -> <result>`.
+    pub params: &'static str,
+    pub result: &'static str,
+    /// The statement every handler opens with, `{}` standing for the
+    /// function or a wrapper of it. It binds `req`, which the rest of the
+    /// handler reads, from `head`, the request the server gives the handler.
+    pub opening: &'static str,
+    /// The `ServeLimits` fields (`, name: value` each) a server calling
+    /// such a handler is given.
+    pub limits: &'static str,
+    /// More fields under which the function takes its err path on some
+    /// request of the script.
+    pub failing: &'static str,
+    /// What the inspection does not cover, and what holds it instead.
+    pub uncovered: &'static str,
+}
+
+impl HandlerSide {
+    /// The statement a handler opens with, calling `callee`.
+    pub fn opening_via(&self, callee: &str) -> String {
+        self.opening.replace("{}", callee)
+    }
+
+    /// `pub effect fn call` with the function's parameters and result,
+    /// calling `callee` with them: a diamond's wrapper.
+    pub fn wrapper(&self, callee: &str) -> String {
+        let args: Vec<&str> = self
+            .params
+            .split(", ")
+            .map(|p| p.split(':').next().unwrap_or(p).trim())
+            .collect();
+        format!(
+            "pub effect fn call({}) -> {} = {callee}({})\n",
+            self.params,
+            self.result,
+            args.join(", ")
+        )
+    }
+}
+
+/// The head of every app above and of every generated handler.
+const APP_HEAD: &str = "fn app(req: HttpRequest) -> Result[HttpResponse, String] = ";
+
+/// `app` as a handler that opens with `side`'s statement through `callee`:
+/// its parameter is `head`, and its own body reads the `req` the statement
+/// binds.
+pub fn opened(app: &str, side: &HandlerSide, callee: &str) -> String {
+    let body: Vec<String> = app
+        .strip_prefix(APP_HEAD)
+        .unwrap_or_else(|| panic!("an app starts `{APP_HEAD}`:\n{app}"))
+        .trim_end()
+        .lines()
+        .map(|l| format!("  {l}"))
+        .collect();
+    format!(
+        "effect {}{{\n  {}\n{}\n}}\n",
+        APP_HEAD.replace("(req: ", "(head: "),
+        side.opening_via(callee),
+        body.join("\n")
+    )
+}
+
+/// The diamond of a handler-side function: `base.call` wraps it, `left` and
+/// `right` wrap `base.call`, and each path's handler opens through its own
+/// callee (`d`: the function itself) under the same server `call`.
+pub fn handler_diamond_projects(
+    header: &str,
+    app: &str,
+    call: &Call,
+    side: &HandlerSide,
+) -> Vec<super::Project> {
+    let module = side.func.split('.').next().unwrap_or(side.func);
+    let base = format!("import {module}\n\n{}", side.wrapper(side.func));
+    let path = format!(
+        "import {module}\nimport self.base\n\n{}",
+        side.wrapper("base.call")
+    );
+    [
+        (side.func, ""),
+        ("left.call", "import self.left\n"),
+        ("right.call", "import self.right\n"),
+    ]
+    .into_iter()
+    .map(|(callee, uses)| super::Project {
+        files: vec![
+            (
+                "app/almide.toml".to_string(),
+                super::harness_manifest("permissions"),
+            ),
+            ("app/src/base.almd".to_string(), base.clone()),
+            ("app/src/left.almd".to_string(), path.clone()),
+            ("app/src/right.almd".to_string(), path.clone()),
+            (
+                "app/src/main.almd".to_string(),
+                served_program_via(
+                    header,
+                    &opened(app, side, callee),
+                    call.func,
+                    &call.more,
+                    uses,
+                ),
+            ),
+        ],
+        entry: "app/src/main.almd".to_string(),
+    })
+    .collect()
 }
 
 /// A served program: `header` (the session plan's line), `app` and the
