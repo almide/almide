@@ -63,6 +63,10 @@ mod fn append_u32_be(mut b: Buf, x: Int) -> Unit = _
 @intrinsic("almide_rt_bytes_append_u32_le")
 mod fn append_u32_le(mut b: Buf, x: Int) -> Unit = _
 
+/// Appends n zero bytes, or leaves b as it was when they cannot be had.
+@intrinsic("almide_rt_bytes_append_zeros")
+mod fn append_zeros(mut b: Buf, n: Int) -> Unit = _
+
 /// Appends x's low 8 bits; 256 becomes 0.
 @intrinsic("almide_rt_bytes_append_u8")
 mod fn append_u8(mut b: Buf, x: Int) -> Unit = _
@@ -1001,6 +1005,25 @@ fn append_bytes(mut b: Buf, src: Bytes) -> Unit = {
 
 /// An empty byte buffer.
 fn new() -> Bytes = bytes.zeros(0)
+
+local fn max_len() -> Int = 2147418112
+
+/// Adds n zero bytes at the end of b in place. False, leaving b as it was, when
+/// it cannot: n is negative, memory runs out, or b would pass the length a Buf
+/// can hold.
+fn try_grow(mut b: Buf, n: Int) -> Bool = {
+  let before = bytes.len(b)
+  if n < 0 or n > max_len() - before then false
+  else {
+    bytes.append_zeros(b, n)
+    bytes.len(b) == before + n
+  }
+}
+
+/// Sets the n bytes at at to zero in place; a window outside 0..len stops.
+fn zero(mut b: Buf, at: Int, n: Int) -> Unit =
+  if n < 0 or at < 0 or at > bytes.len(b) - n then put_out_of_range("zero", b, at, n)
+  else bytes.copy_from(b, bytes.zeros(n), at, 0, n)
 
 /// A buffer of n zero bytes for writing in place; empty if n <= 0.
 fn buf(n: Int) -> Buf = bytes.zeros(n)

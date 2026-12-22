@@ -3,7 +3,7 @@ use wasm_encoder::{BlockType, InstructionSink, MemArg};
 use crate::*;
 
 pub(crate) const LARGE_HEAD: u32 = 12;
-const SPLIT: i32 = 65536;
+const SPLIT: i32 = 16;
 
 fn word(offset: u32) -> MemArg {
     MemArg { offset: u64::from(offset), align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None }

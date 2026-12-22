@@ -42,6 +42,23 @@ test "bytes.copy_from unit=byte-offset" {
   assert_eq("${bytes.to_list(dst)}", "[0, 7, 6, 0]")
 }
 
+test "bytes.try_grow unit=byte-count" {
+  var gb = bytes.buf(0)
+  bytes.push(gb, 5)
+  let sm_out = "${bytes.try_grow(gb, 2)} ${bytes.try_grow(gb, -1)} ${bytes.to_list(gb)}"
+  assert_eq("${sm_out}", "true false [5, 0, 0]")
+}
+
+test "bytes.zero unit=byte-offset" {
+  var zb = bytes.buf(0)
+  bytes.push(zb, 1)
+  bytes.push(zb, 2)
+  bytes.push(zb, 3)
+  bytes.push(zb, 4)
+  bytes.zero(zb, 1, 2)
+  assert_eq("${bytes.to_list(zb)}", "[1, 0, 0, 4]")
+}
+
 test "bytes.is_eof unit=byte-offset" {
   let b8 = bytes.from_list([
     1,
