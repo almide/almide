@@ -24,6 +24,7 @@ pub mod bundled_reach;
 pub mod concurrent_reach;
 pub mod concurrent_reach_types;
 /// E110 phase 2 (#4232): request data decoded by hand into a type also sent out.
+pub mod closure_cell;
 pub mod request_flow;
 
 mod literals;

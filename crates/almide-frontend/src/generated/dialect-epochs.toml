@@ -929,6 +929,16 @@ breaks = [
   "a closure passed straight to an eager collection call (`list.map`, `list.filter`, `option.map`, ...) may read a Buf or Span it captures; `+` reads a Buf or Span operand; an `@extern` fn whose result holds no bytes takes a Buf where it declares Bytes",
 ]
 
+[[epoch]]
+n = 21
+since = "0.72.0"
+name = "no-function-in-a-captured-var"
+summary = "A closure may not capture a `var` whose type can hold a function (#5620). A captured `var` is shared storage, so a closure stored in it could hold the storage that holds it, and reference counting never freed that pair on either target."
+breaks = [
+  "a closure that captures a `var` or a `mut` parameter of a function type, or of a type with a function in it (a list, map, option, tuple, record or variant), is E141: declare a function that calls itself as a top-level `fn`, bind the value with `let` before the closure that reads it, or write a `for` loop where the closure added to it",
+  "a call that binds a type parameter to a type holding a function is E141 when the generic function captures a `var` of that parameter in a closure",
+]
+
 # DEPRECATIONS — spellings accepted for a window, with the epoch that removes them
 # =============================================================
 

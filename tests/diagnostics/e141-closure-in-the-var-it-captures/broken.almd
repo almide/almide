@@ -1,0 +1,9 @@
+// E141 (#5620): the closure stored in `f` captures `f`, so each keeps the
+// other alive and the pair is never freed.
+fn total(xs: List[Int]) -> Int = {
+  var from: (Int) -> Int = (i) => 0
+  from = (i) => if i >= list.len(xs) then 0 else xs[i] + from(i + 1)
+  from(0)
+}
+
+fn main() -> Unit = println(int.to_string(total([1, 2, 3])))

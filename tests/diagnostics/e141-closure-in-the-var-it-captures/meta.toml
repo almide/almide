@@ -1,0 +1,4 @@
+expects_code = "E141"
+expects_error = "a closure captures `var from`"
+hint_substring = "declare a top-level `fn`"
+expects_line_col = "5:10"

@@ -132,6 +132,7 @@ equal to the set of codes the compiler emits.
 | [E137](E137.md) | a Buf or a Span lent where Bytes is kept |
 | [E138](E138.md) | a bytes function that Bytes 2.0 folded into a form, or moved to `list` |
 | [E139](E139.md) | the form of a bytes number read or write is not written at the call |
+| [E141](E141.md) | a closure captures a `var` that can hold a function |
 | [E420](E420.md) | Function visibility violation |
 
 Retired codes: **E039** (the result.collect/collect_map deprecation window — the fns are removed, `result.partition` is the substance) and **E040** (the json.*/value.* alias deprecation window) each fired
