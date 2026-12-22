@@ -59,7 +59,7 @@ effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
 /// The bounds of a server: requests in flight, ms per request, body bytes, the address bound, ms to read a body, whether the handler reads it (`http.receive`), and ms a stop waits for running requests (0: none).
 type ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int }
 
-/// What `http.serve` runs under: 64 in flight, 30 s for a request, its body and a stop, 1 MiB, every IPv4 interface, bodies read before the handler.
+/// What `http.serve` runs under: 64 in flight, 30 s for a request and its body, 10 s for a stop, 1 MiB, every IPv4 interface, bodies read before the handler.
 fn serve_limits() -> ServeLimits = {
   max_in_flight: 64,
   request_timeout_ms: 30000,
@@ -67,7 +67,7 @@ fn serve_limits() -> ServeLimits = {
   host: "0.0.0.0",
   body_timeout_ms: 30000,
   handler_reads_body: false,
-  stop_timeout_ms: 30000,
+  stop_timeout_ms: 10000,
 }
 
 /// The request with its body, read now: under `handler_reads_body` the handler is given the head alone. err: too large (413), late (408) or malformed (400), which is the answer when the handler gives up with it.

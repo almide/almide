@@ -121,7 +121,7 @@ pub const HTTP_SERVER_DEFAULT_LIMITS: HttpServerLimits = HttpServerLimits {
     request_timeout_ms: HTTP_SERVER_DRAIN_MS,
     body_timeout_ms: HTTP_SERVER_DRAIN_MS,
     handler_reads_body: false,
-    stop_timeout_ms: HTTP_SERVER_DRAIN_MS,
+    stop_timeout_ms: HTTP_SERVER_STOP_MS,
     header_timeout_ms: HTTP_SERVER_HEADER_TIMEOUT_MS,
     max_in_flight: HTTP_SERVER_MAX_IN_FLIGHT,
     keep_alive_ms: 0,
@@ -923,6 +923,11 @@ pub fn http_server_given_up(limits: &HttpServerLimits) -> bool {
 /// request still in flight this long after the first signal is abandoned and
 /// the run ends as a forced stop.
 pub const HTTP_SERVER_DRAIN_MS: u64 = 30_000;
+
+/// `stop_timeout_ms`'s default: shorter than the request timeout, so a stop
+/// gives up a handler still running and `serve` returns, and shorter than the
+/// 30 s an orchestrator commonly waits after a SIGTERM before it kills.
+pub const HTTP_SERVER_STOP_MS: u64 = 10_000;
 
 /// Count one shutdown signal; answers the count so far. The one thing a
 /// signal handler does, so it stays async-signal-safe.

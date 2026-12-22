@@ -149,3 +149,44 @@ fn a_sigterm_gives_up_a_running_request_at_stop_timeout_ms_and_exits_0() {
         assert_eq!(client.join().expect("the client").0, 0, "wasm={wasm}: the given-up request was answered");
     }
 }
+
+const NAPPING: &str = r#"import env
+import http
+
+effect fn nap(req: HttpRequest) -> HttpResponse = {
+  println("hit ${http.path(req)}")
+  env.sleep_ms(60000)
+  http.response(200, "late")
+}
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  let loopback = { ...http.serve_limits(), host: "127.0.0.1" }
+  let limits = if list.get(args, 1) == some("tight") then { ...loopback, request_timeout_ms: 2000, stop_timeout_ms: 1000 } else loopback
+  eprintln("ready")
+  http.serve_keep_alive(int.parse(list.get(args, 0) ?? "") ?? 0, (req) => nap(req)!, limits, 0)!
+  println("stopped")
+}
+"#;
+
+#[cfg_attr(debug_assertions, ignore = "serve net is release-only (CI: release-shape job)")]
+#[test]
+fn a_sigterm_gives_up_a_handler_running_past_its_request_timeout_and_exits_0() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("napping.almd");
+    std::fs::write(&file, NAPPING).expect("write");
+    for (wasm, limits, wait_ms, stop_ms, status) in [(false, "default", 1000, 10_000, 0), (true, "default", 1000, 10_000, 0), (false, "tight", 2600, 1000, 503), (true, "tight", 2600, 1000, 503)] {
+        let server = run_fixture(&file, wasm, &[limits]);
+        let port = server.port;
+        let client = std::thread::spawn(move || answer(port, "/nap", "", b"").0);
+        std::thread::sleep(Duration::from_millis(wait_ms));
+        let started = Instant::now();
+        let (code, out, _) = server.stop();
+        let took = started.elapsed();
+        let printed = if wasm { "hit /nap\n" } else { "hit /nap\nstopped\n" };
+        assert_eq!((code, out.as_str()), (Some(0), printed), "wasm={wasm} limits={limits}");
+        let least = Duration::from_millis(stop_ms);
+        assert!(took >= least && took < least + Duration::from_millis(1500), "wasm={wasm} limits={limits}: stopped after {took:?}");
+        assert_eq!(client.join().expect("the client"), status, "wasm={wasm} limits={limits}");
+    }
+}

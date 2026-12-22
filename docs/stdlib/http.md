@@ -159,7 +159,7 @@ effect fn main() -> Unit = {
 | `host` | `"0.0.0.0"` | the address the server binds: `"127.0.0.1"` is reached from this machine only, `"0.0.0.0"` on every IPv4 interface, `"::1"` and `"::"` likewise for IPv6 |
 | `body_timeout_ms` | `30000` | a body not whole this long after its head arrived, or after the handler asked for it, is `408` |
 | `handler_reads_body` | `false` | `true`: the handler is called with the head alone and asks for the body with `http.receive` |
-| `stop_timeout_ms` | `30000` | a stop signal waits this long for the requests in flight, then closes their connections unanswered and `serve` returns; `0` waits for none |
+| `stop_timeout_ms` | `10000` | a stop signal waits this long for the requests in flight, then closes their connections unanswered and `serve` returns; `0` waits for none |
 
 `host` is an IP address, not a name: nothing is looked up, and
 `"localhost"` stops the program before anything is served, with
@@ -1370,7 +1370,7 @@ the two on different hosts (E081 names both).
 // @since 0.5.0 or earlier
 effect http.serve(port: Int, handler: HttpHandler) -> Unit
 
-// What `http.serve` runs under: 64 in flight, 30 s for a request, its body and a stop, 1 MiB, every IPv4 interface, bodies read before the handler.
+// What `http.serve` runs under: 64 in flight, 30 s for a request and its body, 10 s for a stop, 1 MiB, every IPv4 interface, bodies read before the handler.
 // @since unreleased
 http.serve_limits() -> ServeLimits
 

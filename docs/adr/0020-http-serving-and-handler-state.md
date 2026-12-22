@@ -729,6 +729,19 @@ supersedes the 2026-12-11 decision above, which kept `keep_alive_ms` out of
 `ServeLimits` so that no such literal would break; `keep_alive_ms` itself
 stays a parameter of `http.serve_keep_alive`.
 
+*`stop_timeout_ms`'s default (2026-12-22, #5605; chosen in the change, not a
+part of the ruling above).* It is 10000. With the default equal to
+`request_timeout_ms`, the drain was still bounded by the request timeout
+alone: a handler running past it kept a stop waiting 30 s, and the run then
+ended as a forced stop with exit code 1. The stdlib inspection found this
+with a generated handler that computes for longer than 30 s. At 10 s the stop
+gives up such a handler, `serve` returns and the exit code is `main`'s, well
+inside the 30 s an orchestrator commonly waits after a SIGTERM before it
+kills (Kubernetes' default `terminationGracePeriodSeconds`). This changes the
+stop of a program that sets neither field, which the ruling's "nothing
+changes" does not cover: such a stop now ends after 10 s with `main`'s exit
+code where it ended after 30 s with 1.
+
 **The listening address (#2826, #2829).** `http.serve` keeps binding
 `0.0.0.0:<port>`. C-367 states that address, and a server deployed in a
 container or on a VM is reached from outside its host. A silent switch to

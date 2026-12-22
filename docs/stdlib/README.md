@@ -543,7 +543,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 [http.md](http.md)
 
 - `effect http.serve(port: Int, handler: HttpHandler) -> Unit` — Serves 0.0.0.0:port until a stop signal; handler err is a 500.
-- `http.serve_limits() -> ServeLimits` — What `http.serve` runs under: 64 in flight, 30 s for a request, its body and a stop, 1 MiB, every IPv4 interface, bodies read before the handler.
+- `http.serve_limits() -> ServeLimits` — What `http.serve` runs under: 64 in flight, 30 s for a request and its body, 10 s for a stop, 1 MiB, every IPv4 interface, bodies read before the handler.
 - `effect http.receive(req: HttpRequest) -> HttpRequest` — The request with its body, read now: under `handler_reads_body` the handler is given the head alone.
 - `effect http.serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit` — `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
 - `effect http.serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit` — `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.

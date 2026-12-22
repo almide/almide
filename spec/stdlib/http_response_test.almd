@@ -128,7 +128,7 @@ test "http.serve_limits is what http.serve runs under" {
   assert_eq(d.request_timeout_ms, 30000)
   assert_eq(d.max_body_bytes, 1048576)
   assert_eq(d.host, "0.0.0.0")
-  assert_eq((d.body_timeout_ms, d.handler_reads_body, d.stop_timeout_ms), (30000, false, 30000))
+  assert_eq((d.body_timeout_ms, d.handler_reads_body, d.stop_timeout_ms), (30000, false, 10000))
 }
 
 test "a ServeLimits with one field changed keeps the others" {
