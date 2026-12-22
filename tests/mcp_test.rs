@@ -103,6 +103,32 @@ fn tools_list_is_the_six_named_tools_and_only_the_test_runners_declare_a_side_ef
 }
 
 #[test]
+fn the_claude_plugin_manifest_follows_the_compiler_version_and_names_every_tool() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let manifest = "tools/claude-plugin/.claude-plugin/plugin.json";
+    let plugin: Value = serde_json::from_str(&read(manifest)).expect("plugin.json is JSON");
+    let market: Value = serde_json::from_str(&read(".claude-plugin/marketplace.json")).expect("marketplace.json is JSON");
+    assert_eq!(
+        plugin["version"],
+        env!("CARGO_PKG_VERSION"),
+        "set \"version\" in {manifest} to the version in Cargo.toml"
+    );
+    assert_eq!(plugin["mcpServers"]["compiler"], json!({"command": "almide", "args": ["mcp"]}));
+
+    let responses = mcp_session(&[init(), json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})]);
+    let readme = read("tools/claude-plugin/README.md");
+    for tool in responses[1]["result"]["tools"].as_array().expect("tools") {
+        let name = tool["name"].as_str().expect("tool name");
+        let short = name.trim_start_matches("almide_").replace('_', "-").replace("api", "API outline");
+        assert!(readme.contains(&format!("`{name}`")), "tools/claude-plugin/README.md does not name {name}");
+        for text in [&plugin["description"], &market["plugins"][0]["description"]] {
+            assert!(text.as_str().unwrap_or_default().contains(&short), "a plugin description does not mention {short}: {text}");
+        }
+    }
+}
+
+#[test]
 fn survive_reports_the_delta_of_an_edit_without_writing_it() {
     let dir = tempfile::tempdir().unwrap();
     let before = "fn label(n: Int) -> String = n\n";
