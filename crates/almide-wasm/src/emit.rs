@@ -259,9 +259,11 @@ fn emit_program_pass(
             .flat_map(|(k, p)| p.sites.iter().map(move |(s, v)| ((s.map_or(0, |m| m as u32 + 1), *v), k as u32 + 1)))
             .collect(),
         placed_names: placed.iter().map(|p| p.name.clone()).collect(),
+        placed_wide: crate::placed_bufs::wide(),
+        placed_len_base: crate::deep_walk::global_base(global_decls.len()),
         ..FnWork::default()
     };
-    work.deep_global_base.set(crate::deep_walk::global_base(global_decls.len()));
+    work.deep_global_base.set(work.placed_len_base + if work.placed_wide { work.placed_names.len() as u32 } else { 0 });
     work.bounded_lines.set(bounded_lines);
     work.split_search_linked.set(crate::string_ext::needs_split_search(
         std::iter::once(main_body)

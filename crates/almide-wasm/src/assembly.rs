@@ -259,8 +259,8 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
     for _ in &work.placed_names {
         memories.memory(MemoryType {
             minimum: 0,
-            maximum: Some(crate::placed_bufs::MAX_PAGES),
-            memory64: false,
+            maximum: (!work.placed_wide).then_some(crate::placed_bufs::MAX_PAGES),
+            memory64: work.placed_wide,
             shared: false,
             page_size_log2: None,
         });
@@ -356,6 +356,11 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
             &ConstExpr::i64_const(0),
         );
     }
+    if work.placed_wide {
+        for _ in &work.placed_names {
+            globals.global(GlobalType { val_type: ValType::I64, mutable: true, shared: false }, &ConstExpr::i64_const(0));
+        }
+    }
     debug_assert!(!work.deep_globals_used.get() || globals.len() == work.deep_global_base.get());
     crate::deep_walk::declare_globals(&mut globals, work);
     if release.is_some() {
@@ -371,6 +376,10 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
     exports.export("memory", ExportKind::Memory, 0);
     for (k, name) in work.placed_names.iter().enumerate() {
         exports.export(&format!("{}{name}", crate::placed_bufs::EXPORT_PREFIX), ExportKind::Memory, k as u32 + 1);
+        if work.placed_wide {
+            let len = format!("{}{name}{}", crate::placed_bufs::EXPORT_PREFIX, crate::placed_bufs::LEN_SUFFIX);
+            exports.export(&len, ExportKind::Global, work.placed_len_base + k as u32);
+        }
     }
     exports.export("main", ExportKind::Func, main_index);
     exports.export("__heap", ExportKind::Global, G_HEAP);

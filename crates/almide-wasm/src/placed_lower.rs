@@ -14,15 +14,6 @@ fn at(mem: u32, k: u32) -> MemArg {
     }
 }
 
-fn payload(i: &mut InstructionSink<'_>, base: u32, off: u32) {
-    i.local_get(base).i32_const(almide_layout::PAYLOAD as i32).i32_add();
-    i.local_get(off).i32_wrap_i64().i32_add();
-}
-
-fn len64(i: &mut InstructionSink<'_>, base: u32) {
-    i.local_get(base).i32_load(len_memarg()).i64_extend_i32_u();
-}
-
 fn width_of(f: &str) -> u8 {
     if f.ends_with("u8") || f.ends_with("i8") || f == "get" {
         1
@@ -35,13 +26,54 @@ fn width_of(f: &str) -> u8 {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Place {
+    base: u32,
+    mem: u32,
+    len: Option<u32>,
+}
+
+impl Place {
+    fn wide(self) -> bool {
+        self.len.is_some()
+    }
+
+    fn len(self, i: &mut InstructionSink<'_>) {
+        match self.len {
+            Some(g) => i.global_get(g),
+            None => i.local_get(self.base).i32_load(len_memarg()).i64_extend_i32_u(),
+        };
+    }
+
+    fn addr(self, i: &mut InstructionSink<'_>, off: u32) {
+        if self.wide() {
+            i.local_get(self.base).i64_extend_i32_u().local_get(off).i64_add();
+        } else {
+            i.local_get(self.base).local_get(off).i32_wrap_i64().i32_add();
+        }
+    }
+
+    fn payload(self, i: &mut InstructionSink<'_>, off: u32) {
+        self.addr(i, off);
+        if self.wide() {
+            i.i64_const(i64::from(almide_layout::PAYLOAD)).i64_add();
+        } else {
+            i.i32_const(almide_layout::PAYLOAD as i32).i32_add();
+        }
+    }
+}
+
 impl Emitter<'_> {
-    fn placed_base(&mut self, b: &IrExpr) -> Result<(u32, u32), EmitError> {
+    fn placed_len_global(&self, mem: u32) -> Option<u32> {
+        (mem != 0 && self.work.placed_wide).then(|| self.work.placed_len_base + mem - 1)
+    }
+
+    fn placed_base(&mut self, b: &IrExpr) -> Result<Place, EmitError> {
         let mem = self.placed_mem(b).unwrap_or(0);
         self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
         let h = self.hold_i32()?;
         self.f.instructions().local_set(h);
-        Ok((h, mem))
+        Ok(Place { base: h, mem, len: self.placed_len_global(mem) })
     }
 
     fn placed_int(&mut self, e: &IrExpr) -> Result<u32, EmitError> {
@@ -51,26 +83,27 @@ impl Emitter<'_> {
         Ok(h)
     }
 
-    fn placed_fits(&mut self, base: u32, pos: u32, width: u8) {
+    fn placed_fits(&mut self, p: Place, pos: u32, width: u8) {
         let mut i = self.f.instructions();
-        i.local_get(pos);
-        len64(&mut i, base);
+        i.local_get(pos).i64_const(0).i64_ge_s();
+        p.len(&mut i);
         i.i64_const(i64::from(width)).i64_sub();
-        i.local_get(pos).i64_sub().i64_or();
-        i.i64_const(32).i64_shr_u().i64_eqz();
+        i.local_get(pos).i64_ge_s();
+        i.i32_and();
     }
 
     fn placed_read(&mut self, func: &str, b: &IrExpr, pos: &IrExpr) -> Result<(), EmitError> {
         let width = width_of(func);
         let signed = func.starts_with("read_i");
         let be = func.ends_with("_be");
-        let (hb, mem) = self.placed_base(b)?;
+        let p = self.placed_base(b)?;
         let hp = self.placed_int(pos)?;
-        let ha = self.hold_i32()?;
-        self.placed_fits(hb, hp, width);
+        let ha = if p.wide() { self.hold_i64()? } else { self.hold_i32()? };
+        self.placed_fits(p, hp, width);
+        let mem = p.mem;
         let mut i = self.f.instructions();
         i.if_(BlockType::Result(ValType::I64));
-        i.local_get(hb).local_get(hp).i32_wrap_i64().i32_add();
+        p.addr(&mut i, hp);
         if be {
             i.local_set(ha);
             i.local_get(ha).i64_load8_u(at(mem, 0));
@@ -102,24 +135,28 @@ impl Emitter<'_> {
         }
         i.else_().i64_const(0).end();
         let _ = i;
-        self.release_i32();
+        if p.wide() {
+            self.release_i64();
+        } else {
+            self.release_i32();
+        }
         self.release_i64();
         self.release_i32();
         Ok(())
     }
 
     fn placed_get(&mut self, b: &IrExpr, pos: &IrExpr) -> ArmResult {
-        let (hb, mem) = self.placed_base(b)?;
+        let p = self.placed_base(b)?;
         let hp = self.placed_int(pos)?;
         let hr = self.hold_i32()?;
         let mut i = self.f.instructions();
         i.local_get(hp);
-        len64(&mut i, hb);
+        p.len(&mut i);
         i.i64_lt_u();
         i.if_(BlockType::Result(ValType::I32));
         i.i32_const(8).call(F_ALLOC).local_tee(hr);
-        i.local_get(hb).local_get(hp).i32_wrap_i64().i32_add();
-        i.i64_load8_u(at(mem, 0));
+        p.addr(&mut i, hp);
+        i.i64_load8_u(at(p.mem, 0));
         i.i64_store(slot_memarg(almide_layout::OPTION_FIELD));
         i.local_get(hr);
         i.else_();
@@ -135,14 +172,15 @@ impl Emitter<'_> {
     fn placed_set(&mut self, func: &str, b: &IrExpr, pos: &IrExpr, v: &IrExpr) -> Result<(), EmitError> {
         let width = width_of(func);
         let be = func.ends_with("_be");
-        let (hb, mem) = self.placed_base(b)?;
+        let p = self.placed_base(b)?;
         let hp = self.placed_int(pos)?;
         let hv = self.placed_int(v)?;
-        let ha = self.hold_i32()?;
-        self.placed_fits(hb, hp, width);
+        let ha = if p.wide() { self.hold_i64()? } else { self.hold_i32()? };
+        self.placed_fits(p, hp, width);
+        let mem = p.mem;
         let mut i = self.f.instructions();
         i.if_(BlockType::Empty);
-        i.local_get(hb).local_get(hp).i32_wrap_i64().i32_add();
+        p.addr(&mut i, hp);
         if be {
             i.local_set(ha);
             for k in 0..width {
@@ -164,11 +202,22 @@ impl Emitter<'_> {
         }
         i.end();
         let _ = i;
-        self.release_i32();
+        if p.wide() {
+            self.release_i64();
+        } else {
+            self.release_i32();
+        }
         self.release_i64();
         self.release_i64();
         self.release_i32();
         Ok(())
+    }
+
+    fn copy_count(i: &mut InstructionSink<'_>, n: u32, d: Place, s: Place) {
+        i.local_get(n);
+        if !(d.wide() && s.wide()) {
+            i.i32_wrap_i64();
+        }
     }
 
     fn placed_copy_from(&mut self, dst: &IrExpr, src: &IrExpr, doff: &IrExpr, soff: &IrExpr, n: &IrExpr) -> ArmResult {
@@ -182,46 +231,41 @@ impl Emitter<'_> {
         };
         let dmem = self.placed_mem(dst).unwrap_or(0);
         let dh = self.hold_i32()?;
-        if recv.is_some() {
-            self.f.instructions().local_set(dh);
-        } else {
+        if recv.is_none() {
             self.lower_arg(dst, Some(BYTES), ArgMode::Borrow)?;
-            self.f.instructions().local_set(dh);
         }
-        let (sh, smem) = self.placed_base(src)?;
+        self.f.instructions().local_set(dh);
+        let d = Place { base: dh, mem: dmem, len: self.placed_len_global(dmem) };
+        let s = self.placed_base(src)?;
         let hdo = self.placed_int(doff)?;
         let hso = self.placed_int(soff)?;
         let hn = self.placed_int(n)?;
-        let hl = self.hold_i32()?;
+        let hl = self.hold_i64()?;
         let mut i = self.f.instructions();
         i.block(BlockType::Empty);
         i.local_get(hdo);
-        len64(&mut i, dh);
+        d.len(&mut i);
         i.i64_ge_u().br_if(0);
         i.local_get(hso);
-        len64(&mut i, sh);
+        s.len(&mut i);
         i.i64_ge_u().br_if(0);
         i.local_get(hn).i64_const(0).i64_lt_s().br_if(0);
-        let room = |i: &mut InstructionSink<'_>, base: u32, off: u32| {
-            i.local_get(base).i32_load(len_memarg()).local_get(off).i32_wrap_i64().i32_sub();
-        };
-        room(&mut i, dh, hdo);
-        i.local_get(hn).i32_wrap_i64();
-        i.local_get(hn).i32_wrap_i64();
-        room(&mut i, dh, hdo);
-        i.i32_gt_u().select().local_set(hl);
-        room(&mut i, sh, hso);
+        d.len(&mut i);
+        i.local_get(hdo).i64_sub().local_set(hl);
+        i.local_get(hn).local_get(hl).local_get(hn).local_get(hl).i64_lt_u().select().local_set(hl);
+        s.len(&mut i);
+        i.local_get(hso).i64_sub().local_get(hl);
         i.local_get(hl);
-        i.local_get(hl);
-        room(&mut i, sh, hso);
-        i.i32_gt_u().select().local_set(hl);
-        payload(&mut i, dh, hdo);
-        payload(&mut i, sh, hso);
-        i.local_get(hl);
-        i.memory_copy(dmem, smem);
+        s.len(&mut i);
+        i.local_get(hso).i64_sub();
+        i.i64_gt_u().select().local_set(hl);
+        d.payload(&mut i, hdo);
+        s.payload(&mut i, hso);
+        Self::copy_count(&mut i, hl, d, s);
+        i.memory_copy(d.mem, s.mem);
         i.end();
         let _ = i;
-        self.release_i32();
+        self.release_i64();
         self.release_i64();
         self.release_i64();
         self.release_i64();
@@ -237,27 +281,30 @@ impl Emitter<'_> {
     }
 
     fn placed_copy_within(&mut self, b: &IrExpr, s: &IrExpr, e: &IrExpr, d: &IrExpr) -> ArmResult {
-        let (hb, mem) = self.placed_base(b)?;
+        let p = self.placed_base(b)?;
         let hs = self.placed_int(s)?;
         let he = self.placed_int(e)?;
         let hd = self.placed_int(d)?;
         let mut i = self.f.instructions();
         i.local_get(he);
-        len64(&mut i, hb);
+        p.len(&mut i);
         i.local_get(he);
-        len64(&mut i, hb);
+        p.len(&mut i);
         i.i64_lt_u().select().local_set(he);
         i.local_get(hs).local_get(he).i64_lt_u();
         i.local_get(hd).i64_const(0).i64_ge_s().i32_and();
         i.local_get(hd);
-        len64(&mut i, hb);
+        p.len(&mut i);
         i.local_get(he).local_get(hs).i64_sub().i64_sub();
         i.i64_le_s();
         i.i32_and().if_(BlockType::Empty);
-        payload(&mut i, hb, hd);
-        payload(&mut i, hb, hs);
-        i.local_get(he).local_get(hs).i64_sub().i32_wrap_i64();
-        i.memory_copy(mem, mem);
+        p.payload(&mut i, hd);
+        p.payload(&mut i, hs);
+        i.local_get(he).local_get(hs).i64_sub();
+        if !p.wide() {
+            i.i32_wrap_i64();
+        }
+        i.memory_copy(p.mem, p.mem);
         i.end();
         let _ = i;
         self.release_i64();
@@ -267,8 +314,32 @@ impl Emitter<'_> {
         Ok(None)
     }
 
+    fn grow_to(i: &mut InstructionSink<'_>, p: Place, end: u32, size: u32, fail: Option<u32>) {
+        i.memory_size(p.mem);
+        if !p.wide() {
+            i.i64_extend_i32_u();
+        }
+        i.i64_const(16).i64_shl().local_set(size);
+        i.local_get(end).local_get(size).i64_gt_u().if_(BlockType::Empty);
+        i.local_get(end).local_get(size).i64_sub().i64_const(0xFFFF).i64_add().i64_const(16).i64_shr_u();
+        if p.wide() {
+            i.memory_grow(p.mem).i64_const(-1).i64_eq();
+        } else {
+            i.i32_wrap_i64().memory_grow(p.mem).i32_const(-1).i32_eq();
+        }
+        match fail {
+            Some(depth) => {
+                i.br_if(depth + 1);
+            }
+            None => {
+                i.if_(BlockType::Empty).unreachable().end();
+            }
+        }
+        i.end();
+    }
+
     fn placed_append_zeros(&mut self, b: &IrExpr, n: &IrExpr) -> ArmResult {
-        let (hb, mem) = self.placed_base(b)?;
+        let p = self.placed_base(b)?;
         let hn = self.placed_int(n)?;
         let old = self.hold_i64()?;
         let end = self.hold_i64()?;
@@ -276,23 +347,30 @@ impl Emitter<'_> {
         let mut i = self.f.instructions();
         i.block(BlockType::Empty);
         i.local_get(hn).i64_const(0).i64_lt_s().br_if(0);
-        len64(&mut i, hb);
+        p.len(&mut i);
         i.local_tee(old).local_get(hn).i64_add();
-        i.i64_const(crate::placed_bufs::MAX_LEN).i64_gt_u().br_if(0);
-        i.local_get(hb).i64_extend_i32_u().i64_const(i64::from(almide_layout::PAYLOAD)).i64_add();
+        i.i64_const(crate::placed_bufs::max_len()).i64_gt_u().br_if(0);
+        i.local_get(p.base).i64_extend_i32_u().i64_const(i64::from(almide_layout::PAYLOAD)).i64_add();
         i.local_get(old).i64_add().local_get(hn).i64_add().local_set(end);
-        i.memory_size(mem).i64_extend_i32_u().i64_const(16).i64_shl().local_set(size);
-        i.local_get(end).local_get(size).i64_gt_u().if_(BlockType::Empty);
-        i.local_get(end).local_get(size).i64_sub().i64_const(0xFFFF).i64_add().i64_const(16).i64_shr_u();
-        i.i32_wrap_i64().memory_grow(mem).i32_const(-1).i32_eq().br_if(1);
-        i.end();
+        Self::grow_to(&mut i, p, end, size, Some(0));
         i.local_get(end).local_get(size).local_get(end).local_get(size).i64_lt_u().select().local_set(size);
-        i.local_get(hb).i64_extend_i32_u().i64_const(i64::from(almide_layout::PAYLOAD)).i64_add().local_get(old).i64_add().local_set(end);
+        i.local_get(p.base).i64_extend_i32_u().i64_const(i64::from(almide_layout::PAYLOAD)).i64_add().local_get(old).i64_add().local_set(end);
         i.local_get(size).local_get(end).i64_gt_u().if_(BlockType::Empty);
-        i.local_get(end).i32_wrap_i64().i32_const(0).local_get(size).local_get(end).i64_sub().i32_wrap_i64();
-        i.memory_fill(mem);
+        if p.wide() {
+            i.local_get(end).i32_const(0).local_get(size).local_get(end).i64_sub();
+        } else {
+            i.local_get(end).i32_wrap_i64().i32_const(0).local_get(size).local_get(end).i64_sub().i32_wrap_i64();
+        }
+        i.memory_fill(p.mem);
         i.end();
-        i.local_get(hb).local_get(old).local_get(hn).i64_add().i32_wrap_i64().i32_store(len_memarg());
+        match p.len {
+            Some(g) => {
+                i.local_get(old).local_get(hn).i64_add().global_set(g);
+            }
+            None => {
+                i.local_get(p.base).local_get(old).local_get(hn).i64_add().i32_wrap_i64().i32_store(len_memarg());
+            }
+        }
         i.end();
         let _ = i;
         self.release_i64();
@@ -304,23 +382,26 @@ impl Emitter<'_> {
     }
 
     /// Moves the bytes a placed Buf starts with into its own memory, at the
-    /// address they had in the first.
+    /// address they had in the first, and sets its length.
     pub(crate) fn emit_placed_init(&mut self, gidx: u32, mem: u32) -> Result<(), EmitError> {
         let hb = self.hold_i32()?;
         let end = self.hold_i64()?;
         let size = self.hold_i64()?;
+        let p = Place { base: hb, mem, len: self.placed_len_global(mem) };
         let mut i = self.f.instructions();
         i.global_get(gidx).local_set(hb);
+        if let Some(g) = p.len {
+            i.local_get(hb).i32_load(len_memarg()).i64_extend_i32_u().global_set(g);
+        }
         i.local_get(hb).i32_load(len_memarg()).if_(BlockType::Empty);
         i.local_get(hb).i64_extend_i32_u().i64_const(i64::from(almide_layout::PAYLOAD)).i64_add();
-        len64(&mut i, hb);
+        i.local_get(hb).i32_load(len_memarg()).i64_extend_i32_u();
         i.i64_add().local_set(end);
-        i.memory_size(mem).i64_extend_i32_u().i64_const(16).i64_shl().local_set(size);
-        i.local_get(end).local_get(size).i64_gt_u().if_(BlockType::Empty);
-        i.local_get(end).local_get(size).i64_sub().i64_const(0xFFFF).i64_add().i64_const(16).i64_shr_u();
-        i.i32_wrap_i64().memory_grow(mem).i32_const(-1).i32_eq().if_(BlockType::Empty).unreachable().end();
-        i.end();
+        Self::grow_to(&mut i, p, end, size, None);
         i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32).i32_add();
+        if p.wide() {
+            i.i64_extend_i32_u();
+        }
         i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32).i32_add();
         i.local_get(hb).i32_load(len_memarg());
         i.memory_copy(mem, 0);
@@ -339,9 +420,9 @@ impl Emitter<'_> {
         let f = func.strip_prefix("__").unwrap_or(func);
         match (f, args) {
             ("len", [b]) => {
-                let (hb, _) = self.placed_base(b)?;
+                let p = self.placed_base(b)?;
                 let mut i = self.f.instructions();
-                len64(&mut i, hb);
+                p.len(&mut i);
                 let _ = i;
                 self.release_i32();
                 Ok(Some(Lowered::scalar(INT)))

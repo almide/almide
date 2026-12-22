@@ -965,7 +965,7 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
                 host: host.as_deref(),
                 debug,
                 explain_copies: explain_copies.as_deref(),
-                buf_memory,
+                buf_memory: buf_memory.as_deref().map(|b| if b == "64" { 64 } else { 32 }),
                 });
         }
         Commands::Test { file, run, no_check, locked: _, json, target, update_snapshots, ci, allow_no_tests, show_output, allow_incomplete_verification } => {

@@ -10,17 +10,19 @@ use almide_types::types::Ty;
 use crate::EmitError;
 
 thread_local! {
-    static ON: Cell<bool> = const { Cell::new(false) };
+    static ON: Cell<u8> = const { Cell::new(0) };
 }
 
 /// Builds under this guard give every module-level `var` Buf a wasm memory
 /// of its own (#5598): its header stays in the first memory, and its bytes
-/// sit at the same address in a memory exported as `buf:NAME`.
-pub struct BufMemoryGuard(bool);
+/// sit at the same address in a memory exported as `buf:NAME`, 32-bit or,
+/// with `bits` 64, 64-bit with its length in the global `buf:NAME.len`
+/// (#5599).
+pub struct BufMemoryGuard(u8);
 
 impl BufMemoryGuard {
-    pub fn set() -> Self {
-        let prev = ON.with(|c| c.replace(true));
+    pub fn set(bits: u8) -> Self {
+        let prev = ON.with(|c| c.replace(bits));
         Self(prev)
     }
 }
@@ -32,8 +34,14 @@ impl Drop for BufMemoryGuard {
 }
 
 pub(crate) fn enabled() -> bool {
-    ON.with(|c| c.get())
+    ON.with(|c| c.get()) != 0
 }
+
+pub(crate) fn wide() -> bool {
+    ON.with(|c| c.get()) == 64
+}
+
+pub(crate) const LEN_SUFFIX: &str = ".len";
 
 pub(crate) const EXPORT_PREFIX: &str = "buf:";
 
@@ -41,13 +49,23 @@ pub(crate) const MAX_PAGES: u64 = 65536;
 
 pub(crate) const MAX_LEN: i64 = 0xFFFF_0000;
 
+pub(crate) const WIDE_MAX_LEN: i64 = 1 << 48;
+
+pub(crate) fn max_len() -> i64 {
+    if wide() {
+        WIDE_MAX_LEN
+    } else {
+        MAX_LEN
+    }
+}
+
 struct Ceiling;
 
 impl IrMutVisitor for Ceiling {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         if let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &e.kind {
             if module.as_str() == "bytes" && func.as_str() == "max_len" && args.is_empty() {
-                e.kind = IrExprKind::LitInt { value: MAX_LEN };
+                e.kind = IrExprKind::LitInt { value: max_len() };
                 return;
             }
         }

@@ -160,6 +160,8 @@ pub(crate) struct FnWork {
     pub(crate) disp_tail: std::cell::RefCell<Option<Vec<&'static str>>>,
     pub(crate) placed: HashMap<(u32, almide_ir::VarId), u32>,
     pub(crate) placed_names: Vec<String>,
+    pub(crate) placed_wide: bool,
+    pub(crate) placed_len_base: u32,
 }
 
 pub(crate) enum DisplayBuild {
