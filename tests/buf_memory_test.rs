@@ -21,7 +21,7 @@ fn i64(at: Int) -> String = show(bytes.try_get_int(FRAMES, at, I64Le))
 effect fn main() -> Unit = {
   let g1 = bytes.try_grow(FRAMES, 60)
   let g2 = bytes.try_grow(FRAMES, -1)
-  let g3 = bytes.try_grow(FRAMES, 4294967296)
+  let g3 = bytes.try_grow(FRAMES, 1125899906842624)
   let g4 = bytes.try_grow(SIDE, 16)
   bytes.put_int(FRAMES, 0, 255, U8)
   bytes.put_int(FRAMES, 1, -3, I8)
@@ -161,7 +161,15 @@ fn build(name: &str, src: &str, placed: bool) -> Result<Vec<u8>, String> {
     build_files(name, &[(&format!("{name}.almd"), src)], &format!("{name}.almd"), placed)
 }
 
+fn build_wide(name: &str, src: &str) -> Result<Vec<u8>, String> {
+    build_with(name, &[(&format!("{name}.almd"), src)], &format!("{name}.almd"), Some("--buf-memory=64"))
+}
+
 fn build_files(name: &str, files: &[(&str, &str)], entry: &str, placed: bool) -> Result<Vec<u8>, String> {
+    build_with(name, files, entry, placed.then_some("--buf-memory"))
+}
+
+fn build_with(name: &str, files: &[(&str, &str)], entry: &str, flag: Option<&str>) -> Result<Vec<u8>, String> {
     let dir = tempfile::tempdir().expect("tempdir");
     for (path, text) in files {
         let at = dir.path().join(path);
@@ -172,8 +180,8 @@ fn build_files(name: &str, files: &[(&str, &str)], entry: &str, placed: bool) ->
     let out = dir.path().join(format!("{name}.wasm"));
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
     cmd.args(["build", "--target", "wasm"]).arg(&file).arg("-o").arg(&out);
-    if placed {
-        cmd.arg("--buf-memory");
+    if let Some(flag) = flag {
+        cmd.arg(flag);
     }
     let done = cmd.output().expect("spawn almide build");
     if !done.status.success() {
@@ -354,4 +362,47 @@ fn a_placed_buf_is_written_from_the_branches_of_an_if_or_a_match() {
     let placed = run(&build("branches", BRANCHES, true).expect("placed build"), usize::MAX, |_| {});
     assert_eq!(plain.out, "30064771845 0\n");
     assert_eq!(placed.out, plain.out);
+}
+
+const HUGE: &str = r#"var FRAMES: Buf = bytes.buf(2)
+
+effect fn main() -> Unit = {
+  bytes.put_int(FRAMES, 1, 9, U8)
+  let a = bytes.try_grow(FRAMES, 6442450944)
+  bytes.put_int(FRAMES, 6442450940, 1234567, I32Le)
+  bytes.put_int(FRAMES, 4294967300, -2, I64Be)
+  var out = bytes.buf(8)
+  bytes.copy_from(out, FRAMES, 0, 4294967300, 8)
+  bytes.copy_from(FRAMES, out, 5000000000, 0, 8)
+  bytes.copy_within(FRAMES, 5000000000, 5000000008, 16)
+  let n = bytes.len(FRAMES)
+  let back = bytes.try_get_int(FRAMES, n - 6, I32Le) ?? 0
+  let past = bytes.try_get_int(FRAMES, n - 1, U16Le) ?? 7
+  println("${a} ${n} ${bytes.get_int(FRAMES, 1, U8)} ${back} ${bytes.get_int(out, 0, I64Be)} ${bytes.get_int(FRAMES, 16, I64Be)} ${bytes.get_int(FRAMES, 5000000000, I64Be)} ${past}")
+}
+"#;
+
+#[test]
+fn a_placed_buf_in_a_wide_memory_reads_writes_and_copies_as_in_the_first() {
+    let plain = run(&build("parity", PARITY, false).expect("plain build"), usize::MAX, |_| {});
+    let wide = run(&build_wide("parity", PARITY).expect("wide build"), usize::MAX, |_| {});
+    assert_eq!(wide.out, plain.out);
+    let names: Vec<&str> = wide.sizes.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["memory", "buf:FRAMES", "buf:SIDE"]);
+    let branches = run(&build_wide("branches", BRANCHES).expect("wide build"), usize::MAX, |_| {});
+    assert_eq!(branches.out, "30064771845 0\n");
+}
+
+#[test]
+fn a_placed_buf_in_a_wide_memory_grows_past_four_gibibytes() {
+    let wide = run(&build_wide("huge", HUGE).expect("wide build"), usize::MAX, |_| {});
+    assert_eq!(wide.out, "true 6442450946 9 1234567 -2 -2 -2 7\n");
+    assert!(size_of(&wide, "buf:FRAMES") >= 6_442_450_946);
+    assert!(size_of(&wide, "memory") < 64 << 20, "the first memory grew to {}", size_of(&wide, "memory"));
+}
+
+#[test]
+fn a_placed_buf_in_a_wide_memory_stays_as_it_was_when_the_host_refuses_its_growth() {
+    let wide = run(&build_wide("refused", REFUSED_GROWTH).expect("wide build"), 64 << 20, |_| {});
+    assert_eq!(wide.out, "false true 1000003 7 0\n");
 }
