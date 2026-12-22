@@ -18,9 +18,9 @@ pub(crate) fn emit_alloc(oom_msg: u32, counters: Option<u32>, canonical: bool, o
     }
     crate::checked_alloc::emit_canary_reserve(&mut i, len);
     i.local_get(len)
-        .i32_const(almide_layout::PAYLOAD as i32 + 3)
+        .i32_const(almide_layout::PAYLOAD as i32 + 15)
         .i32_add()
-        .i32_const(-4)
+        .i32_const(-16)
         .i32_and()
         .local_set(want);
     i.local_get(want).local_get(len).i32_lt_u().if_(BlockType::Empty);
@@ -77,19 +77,7 @@ pub(crate) fn emit_alloc(oom_msg: u32, counters: Option<u32>, canonical: bool, o
     });
     i.end();
     i.global_get(G_HEAP).local_set(base);
-    i.local_get(base)
-        .i32_const(almide_layout::PAYLOAD as i32)
-        .i32_add()
-        .local_get(len)
-        .i32_add()
-        .i32_const(3)
-        .i32_add()
-        .i32_const(-4)
-        .i32_and()
-        .local_set(next);
-    i.local_get(want).i32_const(16 << (FREELIST_CLASSES - 1)).i32_le_u().if_(BlockType::Empty);
     i.local_get(base).local_get(want).i32_add().local_set(next);
-    i.end();
     i.local_get(next).local_get(base).i32_lt_u().if_(BlockType::Empty);
     emit_oom_die(&mut i, oom_msg, oom_probe);
     i.end();
@@ -521,7 +509,7 @@ mod tests {
         body_bytes(&super::emit_alloc(0, None, false, false)).hash(&mut h);
         let got = h.finish();
         assert_eq!(
-            got, 0x7f0427122a1e931b,
+            got, 0x1812b04cceaad771,
             "runtime tree bytes drifted from the proofs/StructuralRuntime.v transcription (got {got:#x})"
         );
     }
