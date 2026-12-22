@@ -65,7 +65,7 @@ pub fn cmd_inspect(args: &[String]) {
         own_task_only: name == "process.spawn_detached",
     };
     let declared = declared::declared_targets(&repo, &name);
-    let is_served = serve::SERVED.contains(&name.as_str());
+    let is_served = serve::inspects(&name);
     ctx.targets = declared;
     if !declared.is_all() && !is_served {
         ctx.max_k = crate::generator::inspect_max_k(&name, true).unwrap_or(MAX_K);
