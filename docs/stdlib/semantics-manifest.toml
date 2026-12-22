@@ -492,6 +492,31 @@ probe = "bytes.to_list(dst)"
 expect = "[0, 7, 6, 0]"
 
 [[bytes.fn]]
+name = "try_grow"
+index_unit = "byte-count"
+setup = [
+  "var gb = bytes.buf(0)",
+  "bytes.push(gb, 5)",
+  'let sm_out = "${bytes.try_grow(gb, 2)} ${bytes.try_grow(gb, -1)} ${bytes.to_list(gb)}"',
+]
+probe = "sm_out"
+expect = "true false [5, 0, 0]"
+
+[[bytes.fn]]
+name = "zero"
+index_unit = "byte-offset"
+setup = [
+  "var zb = bytes.buf(0)",
+  "bytes.push(zb, 1)",
+  "bytes.push(zb, 2)",
+  "bytes.push(zb, 3)",
+  "bytes.push(zb, 4)",
+  "bytes.zero(zb, 1, 2)",
+]
+probe = "bytes.to_list(zb)"
+expect = "[1, 0, 0, 4]"
+
+[[bytes.fn]]
 name = "is_eof"
 index_unit = "byte-offset"
 setup = [
