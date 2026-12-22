@@ -33,6 +33,8 @@ pub struct BuildArgs<'a> {
     pub debug: bool,
     /// `--explain-copies` (#5509): list the places a block may be copied.
     pub explain_copies: Option<&'a str>,
+    /// `--buf-memory` (#5598): each module-level `var` Buf in a memory of its own.
+    pub buf_memory: bool,
 }
 
 fn reject_removed_target(target: Option<&str>) {
@@ -168,7 +170,7 @@ fn cmd_build_native(rs_code: &str, output: &str, use_release: bool, native_deps:
 pub fn cmd_build(args: BuildArgs) {
     let BuildArgs {
         file, output, target, release, fast, target_cpu, print_release_rustflags, unchecked_index: _unchecked_index,
-        no_check, repr_c, cdylib, emit_unverified, verified, native_verified, wasm_opt, component, heap_cap, host, debug, explain_copies,
+        no_check, repr_c, cdylib, emit_unverified, verified, native_verified, wasm_opt, component, heap_cap, host, debug, explain_copies, buf_memory,
     } = args;
     reject_removed_target(target);
     super::phase_lap("cli");
@@ -198,6 +200,7 @@ pub fn cmd_build(args: BuildArgs) {
         let _cap = heap_cap.map(almide_wasm::heap_cap::HeapCapGuard::set);
         let _lines = debug.then(|| debug_build_guard(component, wasm_opt));
         let _copies = explain_copies.map(|_| almide_wasm::copy_sites::ExplainCopiesGuard::set());
+        let _placed = buf_memory.then(almide_wasm::BufMemoryGuard::set);
         super::build_wasm::cmd_build_wasm_direct(&super::build_wasm::WasmBuild {
             file, output, allow_unverified: emit_unverified, verified, wasm_opt, component, host,
         });
@@ -205,6 +208,10 @@ pub fn cmd_build(args: BuildArgs) {
             super::explain_copies::report(file, how == "all");
         }
         return;
+    }
+    if buf_memory {
+        err("error: --buf-memory is a wasm option: `almide build app.almd --target wasm --buf-memory`");
+        std::process::exit(2);
     }
     if explain_copies.is_some() {
         err("error: --explain-copies is a wasm option: `almide build app.almd --target wasm --explain-copies`");

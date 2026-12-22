@@ -467,6 +467,9 @@ impl Emitter<'_> {
         args: &[IrExpr],
         tail: bool,
     ) -> ArmResult {
+        if args.iter().any(|a| self.placed_mem(a).is_some()) {
+            return self.lower_placed_call(func, args);
+        }
         if copies_block(func) {
             crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::BlockCopy);
         }

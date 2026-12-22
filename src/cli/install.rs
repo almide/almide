@@ -139,6 +139,7 @@ pub fn cmd_install(
         host: None,
         debug: false,
         explain_copies: None,
+        buf_memory: false,
     });
 
     let _ = std::env::set_current_dir(&prev_cwd);

@@ -110,6 +110,7 @@ almide run app.almd -- arg1 arg2        # ファイル指定 + プログラム�
 | `--target rust\|wasm` | 実行ターゲット。`rust`（既定、ネイティブバイナリ）または `wasm`（構造的エミッタが WASM を生成し、埋め込み wasmtime ホストで実行。外部の `wasmtime` CLI・rustc のインストールは不要）。未対応のプログラムは診断付き wall になり、別レンダラへフォールバックしない。クロスターゲット等価性の範囲と制約は [WASM-OUTPUT](../wasm/WASM-OUTPUT.md) を参照 |
 | `--no-check` | 型チェックをスキップ |
 | `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。`[native-deps]` を宣言するビルドでは、`almide-native.lock` が無いことと、`[native-deps]` の解決がそれと食い違うことも拒否する([package-system.md §6.2](package-system.md#62-native-rust-dependencies-native-deps))。CI 向け |
+| `--buf-memory` | `--target wasm` 専用: モジュールのトップレベルの `var X: Buf` を、1 つずつ専用の wasm メモリに置く（#5598）。メモリは `buf:X` の名前で export する（ふたつのモジュールが同じ名前を使うときは `buf:モジュール名.X`）。上限は 65536 ページ。`Buf` の頭（参照カウント・長さ・容量）は 1 つめのメモリに残り、バイトは専用のメモリの、1 つめのメモリなら置かれていた番地（頭の番地 + 12）に置く。そのため `@extern` に `Bytes` として貸したときにホストが受け取る数は 1 つめのメモリのときと同じで、読む先のメモリだけが変わる。`bytes.try_grow` はその場で `memory.grow` で伸び、ホストが断れば false を返して長さを変えない。そうした `var` を受け取る呼び出しは、ビルドのときに読み書きの命令まで展開する。その結果、置いた `var` に使えるのは `bytes.len`・`get`・整数の `try_get_int` / `get_int` / `put_int`（全形式）・`copy_from`（どちら向きも）・`copy_within`・`zero`・`try_grow` と、それらだけを呼ぶ関数、それに `@extern` への `Bytes` としての貸し出しになる。それ以外の使い方（代入、`swap`、`push`、浮動小数点の読み書き、`to_list` などバイトを 1 つめのメモリから読む関数、再帰や総称の関数への受け渡し）は、名前を挙げてビルドのときに拒否する。複数のメモリを持つモジュールなので、コンポーネント（`--component`、p2 / p3）としては組めない。ネイティブターゲットでは拒否する |
 | `--release` | 最適化ビルド。opt-level=3、fat LTO、codegen-units=1。ターゲットが x86_64 なら **`x86-64-v3`（AVX2・FMA。Intel は 2013 年の Haswell 以降、AMD は 2017 年の Zen 以降）に合わせて調整する**（#3604）。実測（spectralnorm、実行時の `n`）では汎用 → v3 が AMD Zen3 で 87.8 → 67.2 ms、Intel Xeon 8581C で 57.1 → 45.4 ms。`native` は Zen3 で 109.8 ms と逆に遅く、一度既定にして取り消した（#3727 → #3734）。AVX2 を持たない CPU では `SIGILL` で落ちるので、そこに配るなら `--target-cpu portable`。aarch64 などほかのターゲットは汎用のまま。x86_64 Linux で rustup の `llvm-tools` が入っていれば、std のバックトレース表示部（gimli・addr2line・デマングラ。パニック時の `RUST_BACKTRACE` 表示にだけ使われる）をツールチェーンごとに一度だけ前もってコンパイルし、fat LTO の対象から外す（#4459）。fib のビルドが 2.2 秒から 0.8 秒になる。パニック時の表示は同じで、同じことを確かめたうえで使う。`ALMIDE_RELEASE_STD_UNSPLIT=1` で外さない従来の形に戻る |
 
 `almide` 自身のフラグ（`--target` / `--no-check` / `--release`）は `--` の前で解釈され、`--` 以降はそのままプログラムに渡る（`cargo run` と同じ規約）。プログラム内で `env.args()` を呼ぶと `--` 以降の引数が `List[String]` で返る。
@@ -236,6 +237,7 @@ almide build app.almd --target x86_64-unknown-linux-musl  # 任意の rustc タ�
 almide build app.almd --target wasm --host js -o dist/app.wasm  # + dist/app.js, dist/app.d.ts (JS ホスト、#2265)
 almide build app.almd --target wasm --debug   # + DWARF 行テーブル（.debug_* カスタムセクション、#1315）
 almide build app.almd --target wasm --explain-copies   # 実行中にブロック全体を複製しうる場所の一覧（#5509、=all ですべて）
+almide build app.almd --target wasm --buf-memory   # モジュールの var の Buf をそれぞれ専用のメモリに置く（#5598）
 almide build --release                  # 最適化ビルド (opt-level=3, fat LTO, x86_64 は x86-64-v3 向け)
 almide build --release --target-cpu portable -o app  # AVX2 の無い CPU にも配るバイナリ（rustc の汎用 CPU）
 ```

@@ -355,6 +355,11 @@ pub(crate) enum Commands {
         /// with its file:line and why (#5509). The module is unchanged.
         #[arg(long = "explain-copies", num_args = 0..=1, default_missing_value = "top", value_parser = ["top", "all"])]
         explain_copies: Option<String>,
+        /// `--target wasm` only: give every module-level `var` Buf a wasm
+        /// memory of its own, exported as `buf:NAME`, where it grows in
+        /// place (#5598). Needs a runtime with multi-memory.
+        #[arg(long = "buf-memory")]
+        buf_memory: bool,
         /// Report as the --json envelope
         #[arg(long)]
         json: bool,

@@ -85,7 +85,7 @@ fn unit(kind: IrExprKind, like: &IrExpr) -> IrExpr {
     IrExpr { kind, ty: Ty::Unit, span: like.span, def_id: None }
 }
 
-fn unyield(e: &IrExpr, p: VarId, ty: &Ty, vars: &mut VarTable) -> Option<IrExpr> {
+pub(crate) fn unyield(e: &IrExpr, p: VarId, ty: &Ty, vars: &mut VarTable) -> Option<IrExpr> {
     Some(match &e.kind {
         IrExprKind::Var { id } if *id == p => unit(IrExprKind::Unit, e),
         IrExprKind::Block { stmts, expr: Some(tail) } => {
@@ -168,6 +168,10 @@ fn callee_of(f: &IrFunction, vars: &mut VarTable) -> Option<Callee> {
 }
 
 struct Rename(HashMap<VarId, VarId>);
+
+pub(crate) fn rename(e: &mut IrExpr, names: HashMap<VarId, VarId>) {
+    Rename(names).visit_expr_mut(e);
+}
 
 impl Rename {
     fn id(&self, v: &mut VarId) {

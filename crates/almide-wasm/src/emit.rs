@@ -67,6 +67,9 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     advance(&mut cur, crate::extern_region::wrap_region_exports);
     advance(&mut cur, crate::extern_region::split_region_params);
     advance(&mut cur, crate::newtype::erase_transparent_aliases);
+    if let Some(p) = crate::placed_bufs::inline_placed(&cur)? {
+        cur = std::borrow::Cow::Owned(p);
+    }
     advance(&mut cur, front_desugar::desugar);
     advance(&mut cur, crate::inline_calls::inline_checked_readers);
     advance(&mut cur, crate::guard_callback::keep_guards_in_their_lambda);
@@ -79,6 +82,7 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     advance(&mut cur, crate::inline_calls::inline_small_scalar_calls);
     advance(&mut cur, crate::fan_par::route);
     let ir: &IrProgram = &cur;
+    crate::placed_bufs::audit(ir)?;
     use crate::witness::{mark_pass as mark, mark_shipped as ship};
     crate::decline_site::set(None);
     mark(1);
@@ -235,6 +239,7 @@ fn emit_program_pass(
     };
     let trusted_now: HashMap<String, Vec<bool>> =
         program_fns.iter().zip(&private_mut).map(|((f, qual, _), p)| (fn_key(f, qual), p.clone())).collect();
+    let placed = crate::placed_bufs::placed_of(ir);
     let work = FnWork {
         region_pure: std::cell::RefCell::new(region_pure),
         global_reach: reach.into(),
@@ -248,6 +253,12 @@ fn emit_program_pass(
                 vt.entries.iter().enumerate().filter(|(_, v)| v.unique).map(move |(i, _)| (space as u32, VarId(i as u32)))
             })
             .collect(),
+        placed: placed
+            .iter()
+            .enumerate()
+            .flat_map(|(k, p)| p.sites.iter().map(move |(s, v)| ((s.map_or(0, |m| m as u32 + 1), *v), k as u32 + 1)))
+            .collect(),
+        placed_names: placed.iter().map(|p| p.name.clone()).collect(),
         ..FnWork::default()
     };
     work.deep_global_base.set(crate::deep_walk::global_base(global_decls.len()));
