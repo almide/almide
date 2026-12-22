@@ -114,6 +114,14 @@ pub(crate) fn emit_canary_set(i: &mut InstructionSink<'_>, b: u32, len: u32) {
     let (lenf, capf) = (almide_layout::LEN.offset, almide_layout::CAP.offset);
     i.local_get(b).local_get(len).i32_const(CANARY).i32_sub().i32_store(word(lenf));
     i.local_get(b).local_get(b).i32_load(word(capf)).i32_const(CANARY).i32_sub().i32_store(word(capf));
+    emit_canary_words(i, b);
+}
+
+pub(crate) fn emit_canary_words(i: &mut InstructionSink<'_>, b: u32) {
+    if !armed() {
+        return;
+    }
+    let capf = almide_layout::CAP.offset;
     for k in 0..2 {
         i.local_get(b).local_get(b).i32_load(word(capf)).i32_add();
         i.i32_const(CANARY_WORD).i32_store(word(almide_layout::PAYLOAD + 4 * k));

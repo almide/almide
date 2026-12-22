@@ -100,7 +100,9 @@ fn bytes_push_capacity_doubling_wrap_is_the_defined_oom_abort() {
   println("before")
   let h = bytes.zeros(1073741824)
   var b = bytes.thaw(h + h)
-  bytes.push(b, 1)
+  for _ in 0..<16 {
+    bytes.push(b, 1)
+  }
   println("unreachable ${bytes.len(b)}")
 }
 "#,

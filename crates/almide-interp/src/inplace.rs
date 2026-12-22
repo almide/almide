@@ -40,6 +40,7 @@ pub(crate) enum BytesWrite {
     Fill,
     CopyFrom,
     CopyWithin,
+    AppendZeros,
 }
 
 fn enc_of(suffix: &str) -> Option<Enc> {
@@ -87,6 +88,7 @@ pub(crate) fn bytes_write_op(func: &str) -> Option<BytesWrite> {
 
 fn named_write_op(func: &str) -> Option<BytesWrite> {
     let op = match func {
+        "append_zeros" => BytesWrite::AppendZeros,
         "append_bool" => BytesWrite::WriteBool,
         "put_bool" => BytesWrite::PutBool,
         "append_bytes" => BytesWrite::AppendBytes,
@@ -310,6 +312,13 @@ fn apply_bytes_write(op: BytesWrite, xs: &mut Vec<Value>, rest: Vec<Value>) -> O
         BytesWrite::AppendBytes => {
             let Value::List(src) = it.next()? else { return None };
             xs.extend(src.iter().cloned());
+        }
+        BytesWrite::AppendZeros => {
+            let Value::Int(n) = it.next()? else { return None };
+            let Ok(n) = usize::try_from(n) else { return Some(Value::Unit) };
+            if xs.try_reserve(n).is_ok() {
+                xs.resize(xs.len() + n, Value::Int(0));
+            }
         }
         named @ (BytesWrite::WriteBool
         | BytesWrite::Fill
@@ -644,6 +653,8 @@ mod tests {
     #[test]
     fn cursor_writers_match_their_native_shape() {
         assert_eq!(write("append_bool", &[], vec![Value::Bool(true)]), [1]);
+        assert_eq!(write("append_zeros", &[9], vec![Value::Int(2)]), [9, 0, 0]);
+        assert_eq!(write("append_zeros", &[9], vec![Value::Int(-1)]), [9]);
         assert_eq!(write("append_bool", &[9], vec![Value::Bool(false)]), [9, 0]);
     }
 

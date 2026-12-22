@@ -328,6 +328,7 @@ checked = [
   "bytes.try_get_int_array.count",
   "bytes.try_get_float_array.count",
   "bytes.read_bytes.n",
+  "bytes.try_grow.n",
 ]
 # strict: a read or a cut that stops outside the bytes (#5509: bytes.get_int_array, bytes.span, bytes.need): a negative count, offset or size is a window that does not fit, and the program stops there, as it does for any window past the end
 strict = [
@@ -336,6 +337,8 @@ strict = [
   "bytes.span.at",
   "bytes.span.n",
   "bytes.need.n",
+  "bytes.zero.at",
+  "bytes.zero.n",
 ]
 # raw-memory: a raw-pointer length under `import ffi`. Empty since ADR-0031 removed the bytes raw-pointer spellings: a Region carries its own length
 raw_memory = []

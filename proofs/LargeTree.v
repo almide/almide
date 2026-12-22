@@ -761,8 +761,8 @@ Lemma ltake_hit_ok : forall s pre px sx qy zy r' w len,
 Proof.
   intros s pre px sx qy zy r' w len Hl Hw Hp Hq Hseg Hsx Hnx Hzy Hny Hr Hfp Hfr Hx Hxq Hq16 Hwz.
   unfold ltake_hit. run. rewrite ?Hl, ?Hw, ?Hp, ?Hq, ?Hzy in *.
-  unfold SPLIT. destruct (Z.leb_spec 65536 (zy - w)) as [Hs | Hs].
-  - replace (zy - w >=? 65536) with true by (symmetry; apply Z.geb_le; lia). cnd. run.
+  unfold SPLIT. destruct (Z.leb_spec 16 (zy - w)) as [Hs | Hs].
+  - replace (zy - w >=? 16) with true by (symmetry; apply Z.geb_le; lia). cnd. run.
     rewrite ?Hl, ?Hw, ?Hp, ?Hq, ?Hzy, ?Hny in *.
     eexists. split; [ reflexivity | ]. cbn [mem gh]. split; [ reflexivity | ].
     assert (Hpq : px + 12 < qy) by (destruct Hx as [[_ [-> ->]] | [_ [_ ?]]]; lia).
@@ -778,7 +778,7 @@ Proof.
     + unfold upd. eqbs; lia.
     + unfold upd. eqbs; lia.
     + intros a Ha. revert Ha. unfold upd. eqbs; intros Ha; lia.
-  - replace (zy - w >=? 65536) with false by (symmetry; rewrite Z.geb_leb; apply Z.leb_gt; lia). cnd. run.
+  - replace (zy - w >=? 16) with false by (symmetry; rewrite Z.geb_leb; apply Z.leb_gt; lia). cnd. run.
     rewrite ?Hl, ?Hw, ?Hp, ?Hq, ?Hzy, ?Hny in *.
     eexists. split; [ reflexivity | ]. cbn [mem gh]. split; [ reflexivity | ].
     assert (Hpq : px + 12 < qy) by (destruct Hx as [[_ [-> ->]] | [_ [_ ?]]]; lia).
