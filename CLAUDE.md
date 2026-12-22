@@ -46,7 +46,7 @@ The release workflow (`.github/workflows/release.yml`, triggered by `v*` tag pus
 
 Correct flow:
 
-1. Bump `Cargo.toml` version on `develop`, commit, push
+1. Bump `Cargo.toml` version and `tools/claude-plugin/.claude-plugin/plugin.json` on `develop`, commit, push (`tests/mcp_test.rs` fails when they differ)
    - **Refresh the bundled ledger** (ADR-0047) in the same push:
      `bash scripts/gen-almide-ledger.sh <a released almide>` rewrites
      `src/almide_ledger.txt` with every tag of the `github.com/almide` packages

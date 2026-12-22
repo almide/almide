@@ -10,7 +10,7 @@
     {
       "name": "almide",
       "source": "./tools/claude-plugin",
-      "description": "MCP tools for the Almide compiler (check / test / API outline / explain / fmt-check) plus the .almd language server.",
+      "description": "MCP tools for the Almide compiler (check / test / API outline / explain / fmt-check / survive) plus the .almd language server.",
       "category": "development",
       "tags": ["almide", "compiler", "language-server", "mcp"]
     }
