@@ -13,10 +13,10 @@ pub fn effect_value_diagnostics(ir: &IrProgram, file: &str) -> Vec<Diagnostic> {
 
 /// E141 (#5620): a closure captures a `var` whose type can hold a function.
 pub fn closure_cell_diagnostics(ir: &IrProgram, file: &str) -> Vec<Diagnostic> {
-    use almide_frontend::closure_cell::{closure_cell_violations, CellCapture};
+    use almide_frontend::closure_cell::{closure_cell_violations, CellCapture, ClosureCellViolation};
     closure_cell_violations(ir)
         .into_iter()
-        .map(|v| {
+        .map(|v: ClosureCellViolation| {
             let (message, hint) = match &v.what {
                 CellCapture::Var { keyword, var, ty } => (
                     format!("a closure captures `{keyword} {var}`, and its type `{ty}` can hold a function"),

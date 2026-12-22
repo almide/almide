@@ -251,7 +251,6 @@ fn units<'a>(program: &'a IrProgram, globals: &'a [HashSet<VarId>]) -> Vec<Unit<
         .modules
         .iter()
         .zip(&globals[1..])
-        .filter(|(m, _)| !almide_lang::stdlib_info::is_bundled_module(m.name.as_str()))
         .flat_map(|(m, g)| {
             m.functions.iter().map(move |f| Unit { module: Some(m.name.as_str()), f, vars: &m.var_table, globals: g })
         });
