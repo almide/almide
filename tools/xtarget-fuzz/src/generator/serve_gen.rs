@@ -101,7 +101,6 @@ impl HandlerSide {
     }
 }
 
-/// The head of every app above and of every generated handler.
 const APP_HEAD: &str = "fn app(req: HttpRequest) -> Result[HttpResponse, String] = ";
 
 /// `app` as a handler that opens with `side`'s statement through `callee`:

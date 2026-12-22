@@ -50,7 +50,6 @@ impl Served {
         }
     }
 
-    /// The limits' fields the server is given beyond the default ones.
     fn fields(self) -> &'static str {
         match self {
             Served::Handler(side) => side.limits,
@@ -65,8 +64,6 @@ impl Served {
         }
     }
 
-    /// A handler-side function's programs whose answers all close are served
-    /// under its `failing` fields too, so its err path is on the transcript.
     fn parity(self, seed: u64, i: u64) -> (Plan, Call) {
         if self == Served::Serve {
             return (Plan::Script, Call::serve());
@@ -127,8 +124,6 @@ impl Served {
         }
     }
 
-    /// `app` as this inspection serves it: a handler-side function's handler
-    /// opens with it.
     fn app(self, app: &str) -> String {
         match self {
             Served::Handler(side) => serve_gen::opened(app, side, side.func),
@@ -911,7 +906,6 @@ mod tests {
         }
     }
 
-    /// What a handler-side row looks like; [`HANDLER_SIDE`]'s rows are real.
     const SIDE: HandlerSide = HandlerSide {
         func: "http.receive",
         params: "req: HttpRequest",
