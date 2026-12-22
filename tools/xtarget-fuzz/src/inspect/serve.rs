@@ -20,7 +20,19 @@ pub const SERVED: &[&str] = &["http.serve", "http.serve_keep_alive"];
 /// The functions a handler calls on the request in hand, each inspected
 /// inside `http.serve_keep_alive` with every handler opening with it
 /// (ADR-0052). Unlike [`SERVED`], a new one is a row here.
-pub const HANDLER_SIDE: &[HandlerSide] = &[];
+pub const HANDLER_SIDE: &[HandlerSide] = &[HandlerSide {
+    func: "http.receive",
+    params: "req: HttpRequest",
+    result: "Result[HttpRequest, String]",
+    opening: "let req = {}(head)!",
+    limits: ", handler_reads_body: true",
+    failing: ", max_body_bytes: 8",
+    uncovered: "not covered: a body that arrives after body_timeout_ms (408) or is framed wrongly (400), a second \
+                receive of one request, an err the handler answers itself, and a handler that leaves the body \
+                unread. The first two are timing or a malformed request; all are held on both servers by \
+                tests/http_serve_receive_test.rs and crates/almide-rt-core/tests/http_server_receive.rs. \
+                Keep-alive's own uncovered cases are http.serve_keep_alive's",
+}];
 
 /// Whether `name` is inspected as a served session.
 pub fn inspects(name: &str) -> bool {
