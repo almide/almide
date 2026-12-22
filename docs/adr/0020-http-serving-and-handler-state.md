@@ -720,8 +720,10 @@ a caller without a token is refused before its body holds a place.
 `body_timeout_ms` bounds that read, apart from `request_timeout_ms`, which also
 covers the handler. `stop_timeout_ms` bounds the drain of §5.6: when it passes,
 the requests still running are given up, their connections close unanswered and
-`serve` returns; `request_timeout_ms` stays the forced stop with exit code 1, so
-nothing changes for a program that sets neither. A handler cannot be
+`serve` returns; `request_timeout_ms` stays the forced stop with exit code 1
+when `stop_timeout_ms` is not shorter. A program that sets neither field stops
+within the 10 s default and exits with `main`'s code (decided by the user on
+2026-12-23, below). A handler cannot be
 interrupted, so natively the worker threads no longer belong to a scope that
 `serve` must join. A record literal that writes only the four old fields is now a type error,
 migrated by `{ ...http.serve_limits(), … }`. For these three fields this
@@ -729,8 +731,8 @@ supersedes the 2026-12-11 decision above, which kept `keep_alive_ms` out of
 `ServeLimits` so that no such literal would break; `keep_alive_ms` itself
 stays a parameter of `http.serve_keep_alive`.
 
-*`stop_timeout_ms`'s default (2026-12-22, #5605; chosen in the change, not a
-part of the ruling above).* It is 10000. With the default equal to
+*`stop_timeout_ms`'s default (#5605; decided by the user on 2026-12-23).* It
+is 10000. With the default equal to
 `request_timeout_ms`, the drain was still bounded by the request timeout
 alone: a handler running past it kept a stop waiting 30 s, and the run then
 ended as a forced stop with exit code 1. The stdlib inspection found this
@@ -738,9 +740,8 @@ with a generated handler that computes for longer than 30 s. At 10 s the stop
 gives up such a handler, `serve` returns and the exit code is `main`'s, well
 inside the 30 s an orchestrator commonly waits after a SIGTERM before it
 kills (Kubernetes' default `terminationGracePeriodSeconds`). This changes the
-stop of a program that sets neither field, which the ruling's "nothing
-changes" does not cover: such a stop now ends after 10 s with `main`'s exit
-code where it ended after 30 s with 1.
+stop of a program that sets neither field: it now ends within 10 s with
+`main`'s exit code where it ended after 30 s with 1.
 
 **The listening address (#2826, #2829).** `http.serve` keeps binding
 `0.0.0.0:<port>`. C-367 states that address, and a server deployed in a
