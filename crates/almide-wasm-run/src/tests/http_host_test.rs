@@ -248,7 +248,7 @@ fn the_bind_operand_carries_the_bodys_limits_and_the_stops() {
     };
     assert_eq!(own("8080 2 500 16 300 true 0 127.0.0.1"), (300, true, 0));
     assert_eq!(own("8080 2 500 16 -1 false -7 ::1"), (1, false, 0));
-    assert_eq!(own("8080"), (30_000, false, 30_000));
+    assert_eq!(own("8080"), (30_000, false, 10_000));
 }
 
 #[test]
