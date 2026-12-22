@@ -381,8 +381,6 @@ impl Emitter<'_> {
         Ok(None)
     }
 
-    /// Moves the bytes a placed Buf starts with into its own memory, at the
-    /// address they had in the first, and sets its length.
     pub(crate) fn emit_placed_init(&mut self, gidx: u32, mem: u32) -> Result<(), EmitError> {
         let hb = self.hold_i32()?;
         let end = self.hold_i64()?;
@@ -413,9 +411,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// The leaves of [`crate::placed_bufs::is_leaf`] and
-    /// [`crate::placed_bufs::is_mut_leaf`] when an operand is a placed Buf:
-    /// the same checks, with the reads, writes and copies naming its memory.
     pub(crate) fn lower_placed_call(&mut self, func: &str, args: &[IrExpr]) -> ArmResult {
         let f = func.strip_prefix("__").unwrap_or(func);
         match (f, args) {

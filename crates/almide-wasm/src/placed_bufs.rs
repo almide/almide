@@ -579,8 +579,6 @@ impl IrMutVisitor for Shallow<'_, '_, '_> {
     }
 }
 
-/// Inlines every call that takes a placed Buf until only leaf `bytes`
-/// intrinsics and `@extern` lends receive it.
 pub(crate) fn inline_placed(ir: &IrProgram) -> Result<Option<IrProgram>, EmitError> {
     let placed = placed_of(ir);
     if placed.is_empty() {
@@ -640,12 +638,10 @@ fn int_access(name: &str, prefix: &str) -> bool {
         && ["8", "16", "32", "64"].iter().any(|w| rest.strip_prefix(w).is_some_and(|tail| order_ok(w, tail)))
 }
 
-/// The leaf `bytes` functions that may read a placed Buf.
 pub(crate) fn is_leaf(name: &str) -> bool {
     matches!(name, "len" | "get" | "copy_from") || int_access(name, "__read_")
 }
 
-/// The leaf `bytes` functions that may write a placed Buf in place.
 pub(crate) fn is_mut_leaf(name: &str) -> bool {
     matches!(name, "copy_from" | "copy_within" | "append_zeros") || int_access(name, "__set_")
 }
@@ -728,10 +724,6 @@ impl IrVisitor for Audit<'_> {
     }
 }
 
-/// Refuses every use of a placed Buf the emitter does not lower into its
-/// own memory: what is left after [`inline_placed`] must be a leaf of
-/// [`is_leaf`] or [`is_mut_leaf`], a write-back from one, or a lend to an
-/// `@extern` fn as `Bytes`.
 pub(crate) fn audit(ir: &IrProgram) -> Result<(), EmitError> {
     for p in placed_of(ir) {
         for f in p.sites.iter().flat_map(|&(space, var)| functions_of(ir, space).iter().map(move |f| (space, var, f))) {
