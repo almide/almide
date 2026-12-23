@@ -1,0 +1,9 @@
+// The registry is a value: adding a hook answers a new list, and no closure
+// shares it.
+fn add(hooks: List[() -> Int], h: () -> Int) -> List[() -> Int] = hooks + [h]
+
+effect fn main() -> Unit = {
+  var hooks: List[() -> Int] = []
+  hooks = add(hooks, () => 7)
+  println(int.to_string(list.len(hooks)))
+}

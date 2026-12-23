@@ -6,9 +6,7 @@ const SERVES: &str = "import http\n\neffect fn handle(req: HttpRequest) -> HttpR
 const SERVES_WITH_LIMITS: &str = "import http\n\neffect fn handle(req: HttpRequest) -> HttpResponse = http.response(200, \"ok\")\n\neffect fn main() -> Unit = {\n  let limits = { ...http.serve_limits(), host: \"127.0.0.1\", max_body_bytes: 65536 }\n  http.serve_with_limits(@PORT@, (req) => handle(req)!, limits)!\n}\n";
 const ONE_TEST: &str = "\ntest \"adds\" {\n  assert_eq(1 + 1, 2)\n}\n";
 
-fn port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port()
-}
+include!("http_serve_test_parts/ports.rs");
 
 fn test_run(dir: &Path, args: &[&str]) -> (Option<bool>, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_almide"))
@@ -38,7 +36,7 @@ fn a_test_run_of_a_file_whose_main_serves_ends_when_its_tests_end() {
     let dir = tempfile::tempdir().expect("tempdir");
     for (what, program) in [("http.serve", SERVES), ("http.serve_with_limits", SERVES_WITH_LIMITS)] {
         for lane in [&[][..], &["--target", "wasm"][..], &["--target", "native"][..]] {
-            let p = port();
+            let p = free_port();
             let file = dir.path().join("serves.almd");
             std::fs::write(&file, program.replace("@PORT@", &p.to_string())).expect("write");
             let mut args = vec!["test", "--allow-no-tests", "serves.almd"];

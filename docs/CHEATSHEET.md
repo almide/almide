@@ -570,6 +570,11 @@ it (`(s |> h)!`), or pass it to an effect slot directly. A PURE named fn also
 fills an effect slot (its result is ok-wrapped). UFCS method syntax does not
 apply to fn values (`x.h()` is E002 — write `h(x)` or `x |> h`).
 
+A closure may not capture a `var` whose type can hold a function (E141): the
+closure could end up inside the `var` it holds, and that memory would never be
+freed. A function that calls itself is a top-level `fn`. To read such a `var`
+in a closure, bind it first (`let now = hooks`).
+
 ### Block (last expression is the value)
 ```
 {
@@ -1451,8 +1456,11 @@ effect fn main() -> Unit = {
 ```
 
 `host` is an IP address (`"127.0.0.1"`: this machine only), never a name: a
-`host` such as `"localhost"` stops the program before it serves. The other two
-fields are `max_in_flight` and `request_timeout_ms`. Every answer closes its
+`host` such as `"localhost"` stops the program before it serves. The other
+fields are `max_in_flight`, `request_timeout_ms`, `body_timeout_ms`,
+`stop_timeout_ms` (how long a stop waits for running requests, 0: none) and
+`handler_reads_body`: with `true` the handler gets the head alone, can refuse
+it, and reads the body with `let whole = http.receive(req)!`. Every answer closes its
 connection; `http.serve_keep_alive(8080, hello, limits, 5000)!` keeps it up to
 5000 ms for the same client's next request.
 
