@@ -503,7 +503,7 @@
 2649	spec/wasm_cross/list_insert_clamp.almd
 3507	spec/wasm_cross/list_iter_tco.almd
 18631	spec/wasm_cross/list_map_consumed_source.almd
-118063	spec/wasm_cross/list_map_string_call_arguments.almd
+117970	spec/wasm_cross/list_map_string_call_arguments.almd
 2843	spec/wasm_cross/list_minmax_str.almd
 7592	spec/wasm_cross/list_modify_heap.almd
 6740	spec/wasm_cross/list_of_maps_loop_build.almd
