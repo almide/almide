@@ -3,12 +3,14 @@
 # Usage:
 #   irm https://raw.githubusercontent.com/almide/almide/main/tools/install.ps1 | iex
 #   .\install.ps1 v0.12.3                                    # specific version
-#   .\install.ps1 --skip-attestation                         # no `gh`: checksum only
+#   .\install.ps1 --skip-attestation                         # checksum only
 #   & ([scriptblock]::Create((irm <url above>))) --skip-attestation   # the same, piped
 #   $env:ALMIDE_INSTALL = "$HOME\bin"; .\install.ps1          # custom install dir
 #
-# The release attestation is verified with the GitHub CLI (`gh`). Without it
-# the installer refuses (security row 16), as `almide upgrade` does:
+# Nothing has to be installed first. The release attestation is verified with
+# the official GitHub CLI at a version and sha256 pinned below, fetched into a
+# temporary directory and removed afterwards; no GitHub login is needed. If it
+# cannot be verified the installer refuses (security row 16).
 # `--skip-attestation` installs on the checksum alone, which proves the
 # archive is the one the release lists, not who built it.
 
@@ -24,6 +26,39 @@ foreach ($A in $args) {
     if ($A -eq "--skip-attestation" -or $A -eq "-SkipAttestation") { $SkipAttestation = $true }
     elseif ("$A".StartsWith("-")) { Write-Host "error: unknown option: $A" -ForegroundColor Red; exit 1 }
     else { $Version = "$A" }
+}
+
+# The GitHub CLI that verifies the attestation, by digest. Keep the version the
+# same as in install.sh.
+$GhVersion = "2.108.0"
+$GhSha256 = "fbf16c540c4c167fd0b55da15e52cd62ee47a36bdb54e3092583699eff301ef7"
+
+function Stop-Origin([string]$Why) {
+    Write-Host "error: $Why; refusing to install" -ForegroundColor Red
+    Write-Host "       --skip-attestation installs on the checksum alone:"
+    Write-Host "       & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/main/tools/install.ps1))) --skip-attestation"
+    exit 1
+}
+
+# Each `"bundle": {...}` object of the attestations API reply, one per line and
+# byte for byte: ConvertTo-Json differs between PowerShell versions. A brace
+# inside a JSON string is not structure.
+function Get-Bundles([string]$Json) {
+    foreach ($M in [regex]::Matches($Json, '"bundle"\s*:\s*\{')) {
+        $Start = $M.Index + $M.Length - 1
+        $Depth = 0; $InString = $false
+        for ($I = $Start; $I -lt $Json.Length; $I++) {
+            $C = $Json[$I]
+            if ($InString) {
+                if ($C -eq '\') { $I++ } elseif ($C -eq '"') { $InString = $false }
+            } elseif ($C -eq '"') { $InString = $true }
+            elseif ($C -eq '{') { $Depth++ }
+            elseif ($C -eq '}') {
+                $Depth--
+                if ($Depth -eq 0) { $Json.Substring($Start, $I - $Start + 1) -replace '[\r\n]', ''; break }
+            }
+        }
+    }
 }
 
 $Archive = "almide-windows-x86_64.zip"
@@ -81,23 +116,45 @@ try {
     # --- Verify origin ---
     # The checksum came from the same place as the archive: integrity, not
     # origin (#4127). Verify the release's Sigstore attestation (#1534). Fail
-    # closed (security row 16): no `gh` means no install unless the command
-    # line says --skip-attestation.
+    # closed (security row 16): whatever stops the verification stops the
+    # install, unless the command line says --skip-attestation.
     if ($SkipAttestation) {
         Write-Host "warning: --skip-attestation: installing without verifying the release attestation (the checksum proves integrity, not origin)"
-    } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
-        Write-Host "Verifying the release attestation..."
-        & gh attestation verify "$Tmp\$Archive" -R $Repo | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "error: the release attestation did not verify; refusing to install" -ForegroundColor Red
-            exit 1
-        }
     } else {
-        Write-Host "error: gh not found, so the release attestation cannot be verified; refusing to install" -ForegroundColor Red
-        Write-Host "       install the GitHub CLI (https://cli.github.com) and run this again, or pass"
-        Write-Host "       --skip-attestation to install on the checksum alone:"
-        Write-Host "       & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/main/tools/install.ps1))) --skip-attestation"
-        exit 1
+        Write-Host "Verifying the release attestation..."
+        try {
+            Invoke-WebRequest -Uri "https://api.github.com/repos/$Repo/attestations/sha256:$Actual" -OutFile "$Tmp\attestations.json" -UseBasicParsing
+        } catch { Stop-Origin "could not fetch the release attestation" }
+        $Bundles = @(Get-Bundles (Get-Content "$Tmp\attestations.json" -Raw))
+        if ($Bundles.Count -eq 0) { Stop-Origin "the release has no attestation for $Archive" }
+        $Bundle = Join-Path $Tmp "bundle.jsonl"
+        Set-Content -Path $Bundle -Value $Bundles -Encoding ascii
+
+        $GhZip = "gh_${GhVersion}_windows_amd64.zip"
+        try {
+            Invoke-WebRequest -Uri "https://github.com/cli/cli/releases/download/v$GhVersion/$GhZip" -OutFile "$Tmp\$GhZip" -UseBasicParsing
+        } catch { Stop-Origin "could not fetch the verifier (GitHub CLI $GhVersion)" }
+        if ((Get-FileHash "$Tmp\$GhZip" -Algorithm SHA256).Hash.ToLower() -ne $GhSha256) {
+            Stop-Origin "the verifier (GitHub CLI $GhVersion) does not match its pinned checksum"
+        }
+        Expand-Archive -Path "$Tmp\$GhZip" -DestinationPath "$Tmp\gh" -Force
+        $Gh = Join-Path (Join-Path (Join-Path $Tmp "gh") "bin") "gh.exe"
+
+        # The user's own `gh` settings and token play no part: the bundle is public.
+        $Saved = @{}
+        foreach ($N in "GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "GH_NO_UPDATE_NOTIFIER") {
+            $Saved[$N] = [Environment]::GetEnvironmentVariable($N)
+            [Environment]::SetEnvironmentVariable($N, $null)
+        }
+        try {
+            $env:GH_CONFIG_DIR = Join-Path $Tmp "gh-config"
+            $env:GH_NO_UPDATE_NOTIFIER = "1"
+            & $Gh attestation verify (Join-Path $Tmp $Archive) -R $Repo --bundle $Bundle | Out-Null
+            $Verified = ($LASTEXITCODE -eq 0)
+        } finally {
+            foreach ($N in $Saved.Keys) { [Environment]::SetEnvironmentVariable($N, $Saved[$N]) }
+        }
+        if (-not $Verified) { Stop-Origin "the release attestation did not verify" }
     }
 
     # --- Install ---

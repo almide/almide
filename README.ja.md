@@ -97,14 +97,12 @@ Or use `_ => todo()` to compile incrementally.
 
 **[ブラウザで試す →](https://almide.github.io/playground/)** —— インストール不要。
 
-先に GitHub CLI（`gh`）をインストールしてください。標準のインストーラはリリースの証明を検証し、`gh` がなければ停止します。詳細は [SECURITY.md](./SECURITY.md#release-integrity) を参照してください。
-
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/almide/almide/main/tools/install.sh | sh   # macOS / Linux
 irm https://raw.githubusercontent.com/almide/almide/main/tools/install.ps1 | iex        # Windows (PowerShell)
 ```
 
-インストーラは展開前に、アーカイブをリリースの `almide-checksums.sha256` と照合します。すべてのリリース資産は Sigstore で証明されています（検証方法は [SECURITY.md](./SECURITY.md#release-integrity)）。各アーカイブには、`almide verify` が証跡を渡す証明書チェッカ `almide-verify` も入っています。ソースからは [Rust](https://rustup.rs/) 1.97 以上で `make install`。
+事前の準備は要りません。インストーラは展開前に、アーカイブをリリースの `almide-checksums.sha256` と照合し、Sigstore の証明も検証します。どちらかに失敗すると、インストールせずに止まります（[SECURITY.md](./SECURITY.md#release-integrity)）。各アーカイブには、`almide verify` が証跡を渡す証明書チェッカ `almide-verify` も入っています。ソースからは [Rust](https://rustup.rs/) 1.97 以上で `make install`。
 
 ```almd
 fn main() -> Unit = {
