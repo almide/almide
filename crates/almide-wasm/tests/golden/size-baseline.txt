@@ -365,7 +365,7 @@
 7375	spec/wasm_cross/guard_jump_in_value_fn.almd
 11412	spec/wasm_cross/guard_leaves_the_callback.almd
 3862	spec/wasm_cross/guard_let_early_exit_from_branch_arm.almd
-14055	spec/wasm_cross/guard_let_forms.almd
+14029	spec/wasm_cross/guard_let_forms.almd
 10118	spec/wasm_cross/guard_let_forms_typed_err.almd
 3532	spec/wasm_cross/guard_let_in_bound_block.almd
 6335	spec/wasm_cross/guard_let_in_expression_positions.almd
@@ -580,7 +580,7 @@
 3515	spec/wasm_cross/match_local_scrutinee_dup.almd
 6237	spec/wasm_cross/match_payload_string_literal.almd
 3159	spec/wasm_cross/match_result.almd
-7344	spec/wasm_cross/match_takes_dying_value.almd
+7913	spec/wasm_cross/match_takes_dying_value.almd
 6407	spec/wasm_cross/math_atan_tanh.almd
 5897	spec/wasm_cross/math_choose_exact.almd
 7335	spec/wasm_cross/math_explog.almd

@@ -580,7 +580,7 @@
 8	1	160	8	spec/wasm_cross/match_local_scrutinee_dup.almd
 77	35	1060	77	spec/wasm_cross/match_payload_string_literal.almd
 25	21	240	25	spec/wasm_cross/match_result.almd
-251	232	2066	251	spec/wasm_cross/match_takes_dying_value.almd
+253	233	2074	253	spec/wasm_cross/match_takes_dying_value.almd
 25	22	401	25	spec/wasm_cross/math_atan_tanh.almd
 25	0	480	25	spec/wasm_cross/math_choose_exact.almd
 49	45	2456	49	spec/wasm_cross/math_explog.almd
