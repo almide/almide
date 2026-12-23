@@ -687,6 +687,14 @@ reason-stock-p1 = "http.serve_keep_alive is declared @targets(native, embedded),
 issue = "#5139"
 
 [[unavailable]]
+fn = "http.receive"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "reading a request's body when the handler asks is the act of whoever owns the socket: the stock wasm artifact of a server is a wasi:http handler that is given the whole request, and its host reads the body by its own configuration. The fn runs where the program is the socket host (native, the embedded host)"
+reason-stock-p1 = "http.receive is declared @targets(native, embedded), so --target wasm refuses it at check time (E081): the stock wasm artifact of a server is a wasi:http handler whose host reads each request's body before the handler runs — read the body with http.body or http.body_bytes there, or run natively or with `almide run --target wasm`"
+issue = "#5605"
+
+[[unavailable]]
 fn = "process.child_pid"
 legs = ["stock-p1"]
 class = "host-capability"

@@ -37,6 +37,16 @@ fn prints_everywhere(main: &str, m: &str, expected: &str) {
     }
 }
 
+fn refused(main: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.almd"), main).unwrap();
+    for args in [&["check", "main.almd"][..], &["run", "main.almd"], &["run", "main.almd", "--target", "wasm"]] {
+        let out = almide(dir.path(), args);
+        assert!(!out.status.success(), "{args:?}: {}", text(&out));
+        assert!(text(&out).contains("E141"), "{args:?}: {}", text(&out));
+    }
+}
+
 #[test]
 fn a_closure_reads_the_list_the_callee_writes() {
     prints_everywhere(
@@ -334,7 +344,7 @@ effect fn main() -> Unit = {
 
 #[test]
 fn the_closure_waits_in_the_written_list_itself() {
-    prints_everywhere(
+    refused(
         r#"fn ar0(mut fs: List[() -> Int]) -> Int = {
   let f = fs[0]
   list.push(fs, () => 1)
@@ -352,9 +362,6 @@ effect fn part0() -> Unit = {
 effect fn main() -> Unit = {
   part0()!
 }
-"#,
-        "",
-        r#"1 2
 "#,
     );
 }

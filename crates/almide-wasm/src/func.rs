@@ -354,6 +354,9 @@ pub(crate) fn lower_fn(
             }
             let owned = own_frame || em.rc_owned_result(&tl.value);
             store_top_let(&mut em, owned, declared, gidx)?;
+            if let Some(&mem) = em.work.placed.get(&(il.space, tl.var)) {
+                em.emit_placed_init(gidx, mem)?;
+            }
         }
         if charge_entry {
             em.emit_det_charge_const(1);

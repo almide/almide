@@ -10,13 +10,14 @@ In Almide you write no ownership annotations, no lifetimes and no `free`. The co
 
 If the compiler makes these decisions, you will want to know how far you can trust them. This page tells you that, openly.
 
-Here are the five key points.
+Here are the six key points.
 
 - What "memory safe" means is written in one place, as four conditions, and a machine checks it ([`proofs/MemorySafe.v`](../../proofs/MemorySafe.v)).
 - The checker that does the checking is proven correct. Every time you build Wasm, the compiler emits a certificate, and this checker checks it before the file is written. The checker does not trust the compiler.
 - For common shapes of code, a proof checks the finished Wasm directly. In that case no certificate is used.
 - That the certificate matches the bytes of the Wasm we actually ship is still partly trusted. The theorem "Wasm that the checker accepts is memory safe" is not proven yet.
 - Memory safety is not the same as getting the right answer. A program that passes the checks can still compute the wrong value. We check that with other tools (the [cross-target contract ledger](../contracts/README.md) and checks that compare outputs).
+- A reference cycle is a leak, and the four conditions do not cover leaks. The language keeps closures from forming one: a closure may not capture a `var` that can hold a function ([E141](../diagnostics/E141.md)).
 
 The numbers on this page come from the CI record (run 48480228753) on `bffddf430` (the change that moves Nautra's Rust into Almide) on December 10, 2026. CI prints the latest numbers on every run.
 

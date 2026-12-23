@@ -156,15 +156,41 @@ effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Uni
 
 // `http.serve_with_limits` (ADR-0020 §5.7, C-475), its `ServeLimits` as the
 // record's fields. The limits ride the bind operand, `<port> <max_in_flight>
-// <request_timeout_ms> <max_body_bytes> <host>`: the host's server core reads
+// <request_timeout_ms> <max_body_bytes> <body_timeout_ms> <handler_reads_body>
+// <stop_timeout_ms> <host>`: the host's server core reads
 // them where native's does, so the 413 / 503 answers and the address are the
 // same code. `host` is last, and the host takes the rest of the operand as
 // it, so a `host` holding a space is refused as the non-address it is.
 @implements("http.__serve_with")
-effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = __hs_serve(
-  "${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}",
-  f,
+effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int) -> Unit = __hs_serve(
+  "${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${body_timeout_ms} ${handler_reads_body} ${stop_timeout_ms} ${host}",
+  (req) => __hs_receiving(f, req)!,
 )!
+
+// `http.receive`: the bind op given `receive` has the host read the body of
+// the request in hand, which the next op then answers as its body cells. The
+// err "" says that the request came whole.
+@implements("http.receive")
+effect fn http_receive(req: List[String]) -> Result[List[String], String] = match __http_serve_bind("receive") {
+  err("") => ok(req),
+  err(e) => err(e),
+  ok(_) => {
+    let cells = __http_serve_next()!
+    ok(list.set(req, 2, list.get(cells, 0) ?? "") + list.drop(cells, 1))
+  },
+}
+
+// The handler of a server that may read the body itself. [] when the host has
+// answered: `http.receive` had no body to give, and the server's own 413 / 408
+// / 400 is the answer. `http.serve` has no such handler, and the stock export,
+// which serves that form alone, has no op to ask.
+effect fn __hs_receiving(f: effect (List[String]) -> List[String], req: List[String]) -> Result[List[String], String] = match f(req) {
+  ok(r) => ok(r),
+  err(e) => match __http_serve_bind("refuse") {
+    ok(_) => ok([]),
+    err(_) => err(e),
+  },
+}
 
 effect fn __hs_serve(bind: String, f: effect (List[String]) -> List[String]) -> Unit = {
   match __http_serve_bind(bind) {
@@ -195,18 +221,23 @@ effect fn __hs_loop(f: effect (List[String]) -> List[String]) -> Unit = {
           ["500", "Internal Server Error (request ${id})", "Content-Type", "text/plain"]
         },
       }
-      let answer = match __hs_refusal(resp) {
-        some(why) => {
-          eprintln("http.serve: refused the response: ${why}")
-          ["500", "Internal Server Error", "Content-Type", "text/plain"]
-        },
-        none => resp,
-      }
-      let shaped = __hs_shaped(answer)
-      __http_serve_reply(
-        __hs_frame([__hs_status(shaped), ""] + list.drop(shaped, 2)),
-        __hs_body(shaped),
-      )!
+      if not list.is_empty(resp) then __hs_answer(resp)!
+      else ()
     }
   }
+}
+
+effect fn __hs_answer(resp: List[String]) -> Unit = {
+  let answer = match __hs_refusal(resp) {
+    some(why) => {
+      eprintln("http.serve: refused the response: ${why}")
+      ["500", "Internal Server Error", "Content-Type", "text/plain"]
+    },
+    none => resp,
+  }
+  let shaped = __hs_shaped(answer)
+  __http_serve_reply(
+    __hs_frame([__hs_status(shaped), ""] + list.drop(shaped, 2)),
+    __hs_body(shaped),
+  )!
 }

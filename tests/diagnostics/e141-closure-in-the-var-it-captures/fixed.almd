@@ -1,0 +1,8 @@
+// A function that calls itself is a top-level `fn`; what the closure captured
+// is a parameter.
+fn from(xs: List[Int], i: Int) -> Int =
+  if i >= list.len(xs) then 0 else xs[i] + from(xs, i + 1)
+
+fn total(xs: List[Int]) -> Int = from(xs, 0)
+
+fn main() -> Unit = println(int.to_string(total([1, 2, 3])))

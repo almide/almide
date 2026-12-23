@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 54 stdlib modules, 1259 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 54 stdlib modules, 1262 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -12,7 +12,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [base64](#base64) | 4 | 0 |
 | [bigint](#bigint) | 24 | 1 |
 | [bool](#bool) | 3 | 0 |
-| [bytes](#bytes) | 86 | 3 |
+| [bytes](#bytes) | 88 | 3 |
 | [compute](#compute) | 7 | 0 |
 | [datetime](#datetime) | 18 | 0 |
 | [deque](#deque) | 60 | 0 |
@@ -27,7 +27,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [heap](#heap) | 16 | 0 |
 | [hex](#hex) | 3 | 0 |
 | [html](#html) | 8 | 0 |
-| [http](#http) | 39 | 5 |
+| [http](#http) | 40 | 5 |
 | [int](#int) | 45 | 0 |
 | [int16](#int16) | 37 | 0 |
 | [int32](#int32) | 37 | 0 |
@@ -162,6 +162,8 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `bytes.next_bytes(b: Bytes, pos: Int, n: Int) -> (Option[Bytes], Int)` — (the n bytes at pos, pos + n); (none, pos) unless they fit or if n < 0.
 - `bytes.append_bytes(mut b: Buf, src: Bytes) -> Unit` — Appends src's bytes to b in place.
 - `bytes.new() -> Bytes` — An empty byte buffer.
+- `bytes.try_grow(mut b: Buf, n: Int) -> Bool` — Adds n zero bytes at the end of b in place.
+- `bytes.zero(mut b: Buf, at: Int, n: Int) -> Unit` — Sets the n bytes at at to zero in place; a window outside 0..len stops.
 - `bytes.buf(n: Int) -> Buf` — A buffer of n zero bytes for writing in place; empty if n <= 0.
 - `bytes.new_buf() -> Buf` — An empty buffer for writing in place.
 - `bytes.freeze(own b: Buf) -> Bytes` — b's bytes as a value that can be shared; copies nothing.
@@ -543,7 +545,8 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 [http.md](http.md)
 
 - `effect http.serve(port: Int, handler: HttpHandler) -> Unit` — Serves 0.0.0.0:port until a stop signal; handler err is a 500.
-- `http.serve_limits() -> ServeLimits` — What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
+- `http.serve_limits() -> ServeLimits` — What `http.serve` runs under: 64 in flight, 30 s for a request and its body, 10 s for a stop, 1 MiB, every IPv4 interface, bodies read before the handler.
+- `effect http.receive(req: HttpRequest) -> HttpRequest` — The request with its body, read now: under `handler_reads_body` the handler is given the head alone.
 - `effect http.serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit` — `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
 - `effect http.serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit` — `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.
 - `http.response(status: Int, body: B) -> HttpResponse` — Reply with body; its type gives the Content-Type (String: text/plain; charset=utf-8).

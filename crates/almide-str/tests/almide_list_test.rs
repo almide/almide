@@ -765,3 +765,23 @@ fn in_place_edits_keep_a_unique_block_and_unwind_cleanly() {
     empty.retain(|_| false);
     assert!(empty.split_off(0).is_empty());
 }
+
+#[test]
+fn a_list_extended_with_zeros_keeps_its_elements_and_a_refused_size_leaves_it() {
+    let mut l: AlmideList<u8> = AlmideList::from(&[7u8, 8, 9][..]);
+    let shared = l.clone();
+    for extra in [0, 1, 40, 3, 5000, 100] {
+        let before = l.len();
+        l.push(5);
+        l.pop();
+        assert!(l.try_extend_zeroed(extra).is_ok());
+        assert_eq!(l.len(), before + extra);
+        assert_eq!(l[..3], [7, 8, 9]);
+        assert!(l[3..].iter().all(|&x| x == 0));
+    }
+    assert_eq!(shared[..], [7, 8, 9]);
+    let len = l.len();
+    assert!(l.try_extend_zeroed(usize::MAX - 64).is_err());
+    assert!(l.try_extend_zeroed(usize::MAX).is_err());
+    assert_eq!(l.len(), len);
+}

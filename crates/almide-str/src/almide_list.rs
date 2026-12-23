@@ -1215,6 +1215,37 @@ impl<T: AlmideZeroValid> AlmideList<T> {
         unsafe { block.as_ptr().write(AlmideListHeader { rc: AlmideListCount::new(1), len: n, cap: n }) };
         Ok(AlmideList { ptr: block, _elems: PhantomData })
     }
+
+    /// Adds `extra` elements that are all zero bytes at the end. A block without room moves to one the allocator hands
+    /// over zeroed, so its new pages are not written here. An allocation the system refuses is an `Err` that leaves the
+    /// list as it was.
+    pub fn try_extend_zeroed(&mut self, extra: usize) -> Result<(), std::collections::TryReserveError> where T: Clone {
+        let len = self.len();
+        let Some(need) = len.checked_add(extra) else { return Err(almide_list_reserve_error()) };
+        if extra == 0 {
+            return Ok(());
+        }
+        if !self.is_unique() || need > self.capacity() {
+            let roomy = need.max(self.capacity().saturating_add(self.capacity() / 8));
+            if let Ok(grown) = Self::try_zeroed(roomy).or_else(|_| Self::try_zeroed(need)) {
+                // SAFETY: the block is fresh, unique and has room for `need >= len` elements; the ones past the copied
+                // `len` are zero bytes, valid by `AlmideZeroValid`.
+                unsafe { (*grown.ptr.as_ptr()).len = 0 };
+                grown.fill_fresh(self.as_slice());
+                // SAFETY: as above: `len` copied elements, then zero bytes up to `need`.
+                unsafe { (*grown.ptr.as_ptr()).len = need };
+                *self = grown;
+                return Ok(());
+            }
+            self.try_reserve_exact(extra)?;
+        }
+        // SAFETY: the block is unique with room for `need` elements; `AlmideZeroValid` makes zero bytes valid ones.
+        unsafe {
+            std::ptr::write_bytes(self.data().add(len), 0, extra);
+            (*self.ptr.as_ptr()).len = need;
+        }
+        Ok(())
+    }
 }
 
 impl<T> AlmideList<T> {

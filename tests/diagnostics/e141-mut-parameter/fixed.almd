@@ -1,0 +1,11 @@
+// The closure captures the length, which is data.
+fn register(mut hooks: List[() -> Int]) -> Unit = {
+  let n = list.len(hooks)
+  list.push(hooks, () => n)
+}
+
+fn main() -> Unit = {
+  var hooks: List[() -> Int] = []
+  register(hooks)
+  println(int.to_string(hooks[0]()))
+}

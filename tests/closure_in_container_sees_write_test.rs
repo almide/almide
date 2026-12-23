@@ -146,11 +146,21 @@ routes! {
     returned_in_a_variant: "let v = filled(() => READ)", "(match v { Full(f) => f(), Empty => -1 })";
     kept_by_a_callee_in_a_module_variable: "kept = []\n  keep(() => READ)", "sum_kept()";
     kept_by_a_callee_in_its_mut_parameter: "var fs: List[() -> Int] = []\n  keep_in(fs, () => READ)", "sum(fs)";
-    kept_by_another_closure: "var fs: List[() -> Int] = []\n  hand((h) => { list.push(fs, h) }, () => READ)", "sum(fs)";
+    kept_by_another_closure: "kept = []\n  hand((h) => { list.push(kept, h) }, () => READ)", "sum_kept()";
     a_callback: "", "call(() => READ)";
     a_closure_that_makes_it: "let g = () => () => READ\n  let f = g()", "f()";
     from_a_branch: "let f = if 1 > 0 then () => READ else () => 0", "f()";
     a_rebound_variable: "var f = () => 0\n  f = () => READ", "f()";
+}
+
+fn refused(main: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.almd"), main).unwrap();
+    for args in [&["check", "main.almd"][..], &["run", "main.almd"], &["run", "main.almd", "--target", "wasm"]] {
+        let out = almide(dir.path(), args);
+        assert!(!out.status.success(), "{args:?}: {}", text(&out));
+        assert!(text(&out).contains("E141"), "{args:?}: {}", text(&out));
+    }
 }
 
 fn prints(main: &str, expected: &str) -> String {
@@ -234,4 +244,18 @@ fn a_fill_no_closure_can_miss_keeps_the_plain_list() {
     let cells: Vec<&str> = trace.lines().filter(|l| l.starts_with("[cells]")).collect();
     assert!(!cells.is_empty(), "no cell trace: {trace}");
     assert!(cells.iter().all(|l| l.ends_with("cells=[]")), "{cells:?}");
+}
+
+#[test]
+fn kept_by_another_closure_in_a_local() {
+    refused(
+        r#"fn hand(to: (() -> Int) -> Unit, f: () -> Int) -> Unit = to(f)
+
+effect fn main() -> Unit = {
+  var fs: List[() -> Int] = []
+  hand((h) => { list.push(fs, h) }, () => 1)
+  println("${list.len(fs)}")
+}
+"#,
+    );
 }

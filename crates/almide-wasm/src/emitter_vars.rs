@@ -4,6 +4,13 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
+    pub(crate) fn placed_mem(&self, e: &IrExpr) -> Option<u32> {
+        match &e.kind {
+            almide_ir::IrExprKind::Var { id } => self.work.placed.get(&(self.var_space, *id)).copied(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn emit_store_var(
         &mut self,
         id: VarId,

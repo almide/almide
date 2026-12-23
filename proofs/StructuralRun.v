@@ -79,22 +79,13 @@ Proof.
     specialize (Hl x Hx). rewrite rc_at_plain in Hl. exact Hl.
 Qed.
 
-(* `Z.land x (-4)` rounds down to a multiple of 4. *)
-Lemma land_m4 : forall x, Z.land x (-4) = x - x mod 4.
+(* `Z.land x (-16)` is a multiple of 16. *)
+Lemma land_m16_mod : forall x, Z.land x (-16) mod 16 = 0.
 Proof.
-  intros x. replace (-4) with (Z.lnot 3) by reflexivity.
+  intros x. replace (-16) with (Z.lnot 15) by reflexivity.
   rewrite <- Z.sub_land_same_l.
-  replace 3 with (Z.ones 2) by reflexivity. rewrite Z.land_ones by lia. reflexivity.
-Qed.
-
-(* An aligned base shifts out of the rounding: the bump's
-   `(g + 12 + len + 3) & -4` is `g + want`. *)
-Lemma land_m4_shift : forall g x, g mod 4 = 0 ->
-  Z.land (g + 12 + x + 3) (-4) = g + Z.land (x + 15) (-4).
-Proof.
-  intros g x Hg. rewrite !land_m4.
-  replace (g + 12 + x + 3) with (g + (x + 15)) by lia.
-  rewrite Z.add_mod by lia. rewrite Hg, Z.add_0_l, Z.mod_mod by lia. lia.
+  replace 15 with (Z.ones 4) by reflexivity. rewrite Z.land_ones by lia.
+  change (2 ^ 4) with 16. rewrite Zminus_mod, Z.mod_mod by lia. rewrite Z.sub_diag. reflexivity.
 Qed.
 
 Section Composition.
@@ -480,7 +471,7 @@ Definition out_val (o : aout) : Z :=
 (* ── alloc, the classed pop ── *)
 Lemma k_new_pop_ok : forall k lenv pages w cl h a' v c',
   KINV k ->
-  w = Z.land (lenv + 15) (-4) -> 16 <= w -> cl = class_of w -> cl < 13 ->
+  w = Z.land (lenv + 27) (-16) -> 16 <= w -> cl = class_of w -> cl < 13 ->
   h = rmem (krs k) (fbase + 4 * cl) -> h <> 0 ->
   freeS (ra (krs k)) h = true -> alloc (ra (krs k)) h = Some a' ->
   run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k))) = ARet v c' ->
@@ -528,9 +519,6 @@ Qed.
 Lemma pages_top : forall pages, pages <= 65536 -> Z.shiftl pages 16 <= MEMTOP.
 Proof. intros pages H. rewrite Z.shiftl_mul_pow2 by lia. unfold MEMTOP. lia. Qed.
 
-Lemma land_m4_mod : forall x, Z.land x (-4) mod 4 = 0.
-Proof. intros x. rewrite land_m4. rewrite Zminus_mod, Z.mod_mod by lia. rewrite Z.sub_diag. reflexivity. Qed.
-
 (* The memory after the large take, read through the step's own result. *)
 Lemma lalloc_shape : forall st w,
   snd (lalloc st w) =
@@ -549,7 +537,7 @@ Proof. intros st w. unfold lalloc. destruct (take (fl st) w (heap st)); split; r
    the possibly-lowered frontier ── *)
 Lemma k_new_take_ok : forall k lenv pages W n v c',
   KINV k ->
-  16 <= W -> W mod 4 = 0 -> 0 <= lenv ->
+  16 <= W -> W mod 16 = 0 -> 0 <= lenv ->
   pages <= 65536 -> khp k + W <= Z.shiftl pages 16 ->
   (forall q s', LargeTree.ltake_run lenv 0 n W 0 (rmem (krs k)) (khp k) = LargeTree.RRet q s' ->
      run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k)))
@@ -557,7 +545,6 @@ Lemma k_new_take_ok : forall k lenv pages W n v c',
                    (LargeTree.loc s' 4) (LargeTree.gh s') pages (LargeTree.mem s'))) ->
   (forall s', LargeTree.ltake_run lenv 0 n W 0 (rmem (krs k)) (khp k) = LargeTree.RNorm s' ->
      LargeTree.loc s' 3 = W -> LargeTree.gh s' + W <= Z.shiftl pages 16 ->
-     LargeTree.gh s' mod 4 = 0 ->
      run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k)))
      = ARet (LargeTree.gh s')
          (mkA (LargeTree.gh s') (LargeTree.gh s' + W) W (LargeTree.loc s' 4)
@@ -636,7 +623,7 @@ Proof.
     { rewrite Forall_forall in Hflo. apply (Hflo (p, sp)). rewrite Hfl. apply in_or_app. right. left. reflexivity. }
     assert (Htail : forall a, p <= a < hp -> cov (kfl k) a).
     { intros a Ha. rewrite Hfl. apply cov_app. right. apply cov_cons. left. unfold inside; cbn; lia. }
-    pose proof (Hbump s' Hrun0 Hl3 ltac:(rewrite Hgh; lia) ltac:(rewrite Hgh; exact Hp4)) as Hb.
+    pose proof (Hbump s' Hrun0 Hl3 ltac:(rewrite Hgh; lia)) as Hb.
     rewrite Hgh in Hb.
     rewrite Hb in Hrun.
     assert (Hmem := f_equal (out_mem m) Hrun). cbn [out_mem am] in Hmem.
@@ -676,7 +663,7 @@ Proof.
         -- exfalso. exact (Hd q0 (Htail q0 ltac:(lia)) Hqc).
         -- lia.
     + constructor; [ cbn; lia | exact (ki_live16 k HK) ].
-    + rewrite Z.add_mod by lia. rewrite Hp4, Hw4. reflexivity.
+    + rewrite Z.add_mod by lia. rewrite Hp4, (mod16_4 _ Hw4). reflexivity.
     + exact Hl'.
     + constructor; [ split; assumption | exact (ki_lal k HK) ].
     + lia.
@@ -684,7 +671,7 @@ Proof.
   - (* no fit and no tail at the frontier: bump fresh *)
     destruct Hres as [Hrun0 [Hgh Hsame]].
     assert (Hhp4 : hp mod 4 = 0) by exact (ki_hal k HK).
-    pose proof (Hbump s' Hrun0 Hl3 ltac:(rewrite Hgh; exact Hfit) ltac:(rewrite Hgh; exact Hhp4)) as Hb.
+    pose proof (Hbump s' Hrun0 Hl3 ltac:(rewrite Hgh; exact Hfit)) as Hb.
     rewrite Hgh in Hb.
     rewrite Hb in Hrun.
     assert (Hmem := f_equal (out_mem m) Hrun). cbn [out_mem am] in Hmem.
@@ -714,7 +701,7 @@ Proof.
         apply Forall_forall. intros [q0 z0] Hq0. destruct (Hlb q0 z0 Hq0) as [_ [_ [_ Hqc]]]. cbn.
         rewrite HM; [ rewrite Forall_forall in Hrc; exact (Hrc _ Hq0) | apply Hcovhp; right; exact Hqc ].
     + constructor; [ cbn; lia | exact (ki_live16 k HK) ].
-    + rewrite Z.add_mod by lia. rewrite Hhp4, Hw4. reflexivity.
+    + rewrite Z.add_mod by lia. rewrite Hhp4, (mod16_4 _ Hw4). reflexivity.
     + exact (ki_fal k HK).
     + constructor; [ split; assumption | exact (ki_lal k HK) ].
     + lia.
@@ -724,7 +711,7 @@ Qed.
 
 Lemma k_new_large_ok : forall k lenv pages w v c',
   KINV k ->
-  w = Z.land (lenv + 15) (-4) -> 16 <= w -> 13 <= class_of w -> 0 <= lenv ->
+  w = Z.land (lenv + 27) (-16) -> 16 <= w -> 13 <= class_of w -> 0 <= lenv ->
   pages <= 65536 -> khp k + w <= Z.shiftl pages 16 ->
   run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k))) = ARet v c' ->
   let st' := snd (lalloc (lst k) w) in
@@ -732,7 +719,7 @@ Lemma k_new_large_ok : forall k lenv pages w v c',
   KINV (mkK {| ra := ra (krs k); rmem := am c' |} (fl st') (live st') (heap st')).
 Proof.
   intros k lenv pages w v c' HK Hw H16 Hcl Hlen Hpg Hfit Hrun st'.
-  assert (Hw4 : w mod 4 = 0) by (rewrite Hw; apply land_m4_mod).
+  assert (Hw4 : w mod 16 = 0) by (rewrite Hw; apply land_m16_mod).
   assert (Hhit : forall q s', LargeTree.ltake_run lenv 0 (28 - clz32 (w - 1)) w 0 (rmem (krs k)) (khp k) = LargeTree.RRet q s' ->
      run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k)))
      = ARet q (mkA (LargeTree.loc s' 1) (LargeTree.loc s' 2) (LargeTree.loc s' 3)
@@ -740,7 +727,6 @@ Proof.
   { intros q s' Hrun0. exact (alloc_large_hit lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k))) w q s' Hw H16 Hcl Hrun0). }
   assert (Hbump : forall s', LargeTree.ltake_run lenv 0 (28 - clz32 (w - 1)) w 0 (rmem (krs k)) (khp k) = LargeTree.RNorm s' ->
      LargeTree.loc s' 3 = w -> LargeTree.gh s' + w <= Z.shiftl pages 16 ->
-     LargeTree.gh s' mod 4 = 0 ->
      run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k)))
      = ARet (LargeTree.gh s')
          (mkA (LargeTree.gh s') (LargeTree.gh s' + w) w (LargeTree.loc s' 4)
@@ -748,20 +734,14 @@ Proof.
               (upd (upd (upd (LargeTree.mem s') (LargeTree.gh s') 1)
                         (LargeTree.gh s' + 4) lenv)
                    (LargeTree.gh s' + 8) (w - 12)))).
-  { intros s' Hrun0 Hl3 Hf Hg4.
-    assert (Hnx : Z.land (LargeTree.gh s' + 12 + lenv + 3) (-4) = LargeTree.gh s' + w)
-      by (rewrite land_m4_shift by exact Hg4; rewrite <- Hw; reflexivity).
+  { intros s' Hrun0 Hl3 Hf.
     pose proof (alloc_large_bump lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k))) w s' Hw H16 Hcl Hrun0 Hl3) as Hb.
-    cbv zeta in Hb. rewrite Hnx in Hb.
-    exact (Hb ltac:(lia) ltac:(cbn [apages]; exact Hf)). }
+    cbv zeta in Hb.
+    exact (Hb ltac:(cbn [apages]; exact Hf)). }
   destruct (k_new_take_ok k lenv pages w (28 - clz32 (w - 1)) v c' HK H16 Hw4 Hlen Hpg Hfit Hhit Hbump Hrun)
     as [Hv [_ HK']].
   split; [ exact Hv | exact HK' ].
 Qed.
-
-Lemma lalloc_live_head : forall st W,
-  exists z, live (snd (lalloc st W)) = (fst (lalloc st W), z) :: live st.
-Proof. intros st W. unfold lalloc. destruct (take (fl st) W (heap st)); eexists; reflexivity. Qed.
 
 Lemma k_promote : forall a m f q W L h,
   KINV (mkK {| ra := a; rmem := m |} f ((q, W) :: L) h) -> 16 <= W -> m q = 1 ->
@@ -813,22 +793,25 @@ Proof.
   - exact (ki_floor _ HK).
 Qed.
 
+(* What the take hands out is exactly what was asked, so a class-sized
+   request leaves the large structures as a small block of its class and
+   its release files it by class: it never comes back to the large list. *)
+Lemma lalloc_exact : forall k W,
+  KINV k -> W mod 16 = 0 ->
+  live (snd (lalloc (lst k) W)) = (fst (lalloc (lst k) W), W) :: kll k.
+Proof.
+  intros k W HK HW. unfold lalloc. cbn [lst fl heap live].
+  destruct (take (kfl k) W (khp k)) as [ q z l' | p l' | ] eqn:Et; try reflexivity.
+  rewrite (take_exact _ _ _ _ _ _ (ki_fal k HK) HW Et). reflexivity.
+Qed.
+
 Definition knext_class (k : KState) (W : Z) (m' : Mem) : KState :=
-  match live (snd (lalloc (lst k) W)) with
-  | (q, z) :: l =>
-      if z =? W
-      then mkK {| ra := fresh (ra (krs k)) q; rmem := m' |}
-               (fl (snd (lalloc (lst k) W))) l (heap (snd (lalloc (lst k) W)))
-      else mkK {| ra := ra (krs k); rmem := m' |}
-               (fl (snd (lalloc (lst k) W))) (live (snd (lalloc (lst k) W)))
-               (heap (snd (lalloc (lst k) W)))
-  | [] => mkK {| ra := ra (krs k); rmem := m' |}
-              (fl (snd (lalloc (lst k) W))) [] (heap (snd (lalloc (lst k) W)))
-  end.
+  mkK {| ra := fresh (ra (krs k)) (fst (lalloc (lst k) W)); rmem := m' |}
+      (fl (snd (lalloc (lst k) W))) (kll k) (heap (snd (lalloc (lst k) W))).
 
 Lemma k_new_class_ok : forall k lenv pages w cl v c',
   KINV k ->
-  w = Z.land (lenv + 15) (-4) -> 16 <= w -> cl = class_of w -> cl < 13 ->
+  w = Z.land (lenv + 27) (-16) -> 16 <= w -> cl = class_of w -> cl < 13 ->
   rmem (krs k) (fbase + 4 * cl) = 0 -> 0 <= lenv -> pages <= 65536 ->
   khp k + 16 * 2 ^ cl <= Z.shiftl pages 16 ->
   run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k))) = ARet v c' ->
@@ -837,21 +820,18 @@ Proof.
   intros k lenv pages w cl v c' HK Hw H16 Hcl Hcl13 Hempty Hlen Hpg Hfit Hrun.
   assert (Hcl0 : 0 <= cl) by (rewrite Hcl; apply class_nonneg; exact H16).
   assert (Hpow : 1 <= 2 ^ cl) by (apply (Z.pow_le_mono_r 2 0 cl); lia).
-  assert (HW4 : (16 * 2 ^ cl) mod 4 = 0)
-    by (replace (16 * 2 ^ cl) with ((4 * 2 ^ cl) * 4) by lia; apply Z_mod_mult).
+  assert (HW4 : (16 * 2 ^ cl) mod 16 = 0)
+    by (replace (16 * 2 ^ cl) with (2 ^ cl * 16) by lia; apply Z_mod_mult).
   destruct (k_new_take_ok k lenv pages (16 * 2 ^ cl) cl v c' HK ltac:(lia) HW4 Hlen Hpg Hfit
               (fun q s' H => alloc_class_hit lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k)))
                                w cl q s' Hw H16 Hcl Hcl13 Hempty H)
-              (fun s' H Hl3 Hf _ => alloc_class_bump lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k)))
+              (fun s' H Hl3 Hf => alloc_class_bump lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k)))
                                       w cl s' Hw H16 Hcl Hcl13 Hempty H Hl3 Hf)
               Hrun) as [Hv [Hq1 HK']].
   cbv zeta in HK'.
-  destruct (lalloc_live_head (lst k) (16 * 2 ^ cl)) as [z Hz].
-  unfold knext_class. rewrite Hz. rewrite Hz in HK'. cbv beta iota.
-  destruct (Z.eqb_spec z (16 * 2 ^ cl)) as [E | E].
-  - subst z. apply (k_promote _ _ _ _ (16 * 2 ^ cl) _ _ HK' ltac:(lia)).
-    rewrite <- Hv. exact Hq1.
-  - exact HK'.
+  rewrite (lalloc_exact k _ HK HW4) in HK'.
+  apply (k_promote _ _ _ _ (16 * 2 ^ cl) _ _ HK' ltac:(lia)).
+  rewrite <- Hv. exact Hq1.
 Qed.
 
 (* ══ THE CONCRETE RUN RELATION ═════════════════════════════════════════
@@ -883,19 +863,19 @@ Inductive kstep : KState -> KState -> Prop :=
                     rmem := cm (run_dec p floor fbase (mkC 0 0 0 (rmem (krs k)))) |}
                  (ins (kfl k) (p, t)) (l1 ++ l2) (khp k))
 | k_new_pop : forall k lenv pages w cl h a' v c',
-    w = Z.land (lenv + 15) (-4) -> 16 <= w -> cl = class_of w -> cl < 13 ->
+    w = Z.land (lenv + 27) (-16) -> 16 <= w -> cl = class_of w -> cl < 13 ->
     h = rmem (krs k) (fbase + 4 * cl) -> h <> 0 ->
     freeS (ra (krs k)) h = true -> alloc (ra (krs k)) h = Some a' ->
     run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k))) = ARet v c' ->
     kstep k (setmem k a' (am c'))
 | k_new_bump : forall k lenv pages w cl v c',
-    w = Z.land (lenv + 15) (-4) -> 16 <= w -> cl = class_of w -> cl < 13 ->
+    w = Z.land (lenv + 27) (-16) -> 16 <= w -> cl = class_of w -> cl < 13 ->
     rmem (krs k) (fbase + 4 * cl) = 0 -> 0 <= lenv -> pages <= 65536 ->
     khp k + 16 * 2 ^ cl <= Z.shiftl pages 16 ->
     run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k))) = ARet v c' ->
     kstep k (knext_class k (16 * 2 ^ cl) (am c'))
 | k_new_large : forall k lenv pages w v c',
-    w = Z.land (lenv + 15) (-4) -> 16 <= w -> 13 <= class_of w -> 0 <= lenv ->
+    w = Z.land (lenv + 27) (-16) -> 16 <= w -> 13 <= class_of w -> 0 <= lenv ->
     pages <= 65536 -> khp k + w <= Z.shiftl pages 16 ->
     run_alloc lenv fbase (mkA 0 0 0 0 (khp k) pages (rmem (krs k))) = ARet v c' ->
     kstep k (mkK {| ra := ra (krs k); rmem := am c' |}
