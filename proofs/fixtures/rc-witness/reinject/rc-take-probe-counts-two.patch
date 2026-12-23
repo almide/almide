@@ -1,0 +1,12 @@
+diff --git a/crates/almide-wasm/src/list_take.rs b/crates/almide-wasm/src/list_take.rs
+--- a/crates/almide-wasm/src/list_take.rs
++++ b/crates/almide-wasm/src/list_take.rs
+@@ -68,7 +68,7 @@
+         {
+             let mut i = self.f.instructions();
+             i.local_get(bh).global_get(G_LINE_END).i32_ge_u();
+-            i.local_get(bh).i32_load(rc).i32_const(1).i32_eq();
++            i.local_get(bh).i32_load(rc).i32_const(2).i32_eq();
+             i.i32_and().local_set(flag);
+         }
+         crate::witness::rc::site_window(window, from, self.f.byte_len());

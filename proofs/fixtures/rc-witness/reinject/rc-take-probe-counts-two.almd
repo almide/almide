@@ -1,0 +1,4 @@
+// ADR-0034 drill: the probe accepts a list that one more holder can still read.
+effect fn main() -> Unit = {
+  println("${string.split(" a, b ,c", ",") |> list.map((p) => string.to_upper(string.trim(p)))}")
+}

@@ -1,0 +1,12 @@
+diff --git a/crates/almide-wasm/src/list_take.rs b/crates/almide-wasm/src/list_take.rs
+--- a/crates/almide-wasm/src/list_take.rs
++++ b/crates/almide-wasm/src/list_take.rs
+@@ -93,7 +93,7 @@
+             .i32_const(elem.slot_size() as i32)
+             .i32_mul()
+             .i32_add()
+-            .i32_const(0);
++            .local_get(param);
+         self.store_ty_slot(elem, 0);
+         crate::witness::rc::site_window(window, from, self.f.byte_len());
+         if let Some(w) = self.witness.as_mut() {
