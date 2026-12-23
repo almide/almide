@@ -489,10 +489,7 @@ impl Emitter<'_> {
             IrExprKind::Lambda { params: ps, .. } if consumed => ps.first().and_then(|(p, _)| self.sole_moved_read(body, *p)),
             _ => None,
         };
-        let take = match taken {
-            Some(read) => Some((read, self.list_take_open(bh)?)),
-            None => None,
-        };
+        let take = taken.map(|read| self.list_take_open(bh).map(|t| (read, t))).transpose()?;
         let rh = self.hold_i32()?;
         self.f
             .instructions()
