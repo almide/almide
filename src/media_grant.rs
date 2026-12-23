@@ -155,7 +155,7 @@ pub fn refusal(proj: &Project, deps: &[DepMedia]) -> Option<String> {
         ));
     }
     for g in proj.media_grants.iter().filter(|g| g.key == SELF_KEY) {
-        for t in &g.media {
+        for t in g.media.iter().filter(|t| *t != mo::ANY) {
             let why = if !mo::well_formed_pattern(t) {
                 Some("is not a media type (`type/subtype`)".to_string())
             } else if t.contains('*') && mo::is_script_capable(t) {
@@ -234,6 +234,9 @@ pub fn owner_lines(proj: &Project, deps: &[DepMedia]) -> Vec<String> {
             })
             .collect();
         out.push(format!("  {} ({}): {}", d.name, d.key, types.join(", ")));
+    }
+    if let Some(g) = proj.media_grants.iter().find(|g| g.key == SELF_KEY && g.media.iter().any(|m| m == mo::ANY)) {
+        out.push(format!("  this application: {}, computed or written, script included (granted at {}:{})", mo::ANY, manifest.display(), g.line));
     }
     let own = root_owns(proj);
     if !own.is_empty() {
