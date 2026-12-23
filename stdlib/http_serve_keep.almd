@@ -7,7 +7,7 @@ import http
 local effect fn __http_serve_bind(operand: String) -> Result[Unit, String] = _
 
 @implements("http.__serve_keep_alive")
-effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = {
+effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int, keep_alive_ms: Int) -> Unit = {
   __http_serve_bind("keep ${keep_alive_ms}")!
   http.serve_with_limits(
     port,
@@ -17,6 +17,9 @@ effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, r
       request_timeout_ms: request_timeout_ms,
       max_body_bytes: max_body_bytes,
       host: host,
+      body_timeout_ms: body_timeout_ms,
+      handler_reads_body: handler_reads_body,
+      stop_timeout_ms: stop_timeout_ms,
     },
   )!
 }

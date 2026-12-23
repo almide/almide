@@ -128,6 +128,7 @@ test "http.serve_limits is what http.serve runs under" {
   assert_eq(d.request_timeout_ms, 30000)
   assert_eq(d.max_body_bytes, 1048576)
   assert_eq(d.host, "0.0.0.0")
+  assert_eq((d.body_timeout_ms, d.handler_reads_body, d.stop_timeout_ms), (30000, false, 10000))
 }
 
 test "a ServeLimits with one field changed keeps the others" {
@@ -144,7 +145,21 @@ test "a ServeLimits is built field by field too" {
     request_timeout_ms: 500,
     max_body_bytes: 16,
     host: "::1",
+    body_timeout_ms: 100,
+    handler_reads_body: true,
+    stop_timeout_ms: 0,
   }
   assert_eq(tight.max_in_flight + tight.request_timeout_ms + tight.max_body_bytes, 520)
   assert_eq(tight.host, "::1")
+  assert_eq(
+    (tight.body_timeout_ms, tight.handler_reads_body, tight.stop_timeout_ms),
+    (100, true, 0),
+  )
+}
+
+// A request that no server handed over came whole: `receive` gives it back.
+effect fn received(body: String) -> String = http.body(http.receive(http.new_request("POST", "/x", body, [("Content-Length", "2")]))!)
+
+test "http.receive of a whole request is the request" {
+  assert_eq(received("hi"), ok("hi"))
 }

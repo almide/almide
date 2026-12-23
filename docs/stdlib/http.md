@@ -154,17 +154,59 @@ effect fn main() -> Unit = {
 | Field | `http.serve_limits()` | What it bounds |
 |---|---|---|
 | `max_in_flight` | `64` | connections accepted and not yet closed, and natively the handlers running at once; further connections wait in the backlog |
-| `request_timeout_ms` | `30000` | a request not read whole by then, or not answered by then, is `503`; a stop signal waits this long for the requests in flight |
+| `request_timeout_ms` | `30000` | a request not read whole by then, or not answered by then, is `503`; a stop signal waits no longer than this for the requests in flight (exit 1 when it does) |
 | `max_body_bytes` | `1048576` | a longer body, declared or chunked, is `413` and the handler is not called |
 | `host` | `"0.0.0.0"` | the address the server binds: `"127.0.0.1"` is reached from this machine only, `"0.0.0.0"` on every IPv4 interface, `"::1"` and `"::"` likewise for IPv6 |
+| `body_timeout_ms` | `30000` | a body not whole this long after its head arrived, or after the handler asked for it, is `408` |
+| `handler_reads_body` | `false` | `true`: the handler is called with the head alone and asks for the body with `http.receive` |
+| `stop_timeout_ms` | `10000` | a stop signal waits this long for the requests in flight, then closes their connections unanswered and `serve` returns; `0` waits for none |
 
 `host` is an IP address, not a name: nothing is looked up, and
 `"localhost"` stops the program before anything is served, with
 `Error: bind failed: the host is not an IP address: "localhost"` and exit code
-1. A `max_in_flight` or `request_timeout_ms` below 1 is 1, and a negative
-`max_body_bytes` is 0. Bind `"127.0.0.1"` when the server sits behind a proxy
+1. A `max_in_flight`, `request_timeout_ms` or `body_timeout_ms` below 1 is 1,
+and a negative `max_body_bytes` or `stop_timeout_ms` is 0. Bind `"127.0.0.1"` when the server sits behind a proxy
 on the same machine or serves a tool of your own; keep `"0.0.0.0"` in a
 container, whose port is reached from outside it.
+
+When `stop_timeout_ms` passes, a handler still running is not interrupted: its
+answer goes nowhere, and it ends with the process. The statements after `serve`
+run and the exit code is `main`'s. On `almide run --target wasm`, and where a
+served fn is called as a value, the handler runs on `serve`'s own thread, so
+the run ends there instead: stdout is flushed and the exit code is 0.
+
+### `http.receive(req: HttpRequest) -> Result[HttpRequest, String]`
+
+The request with its body, read now. Under `handler_reads_body` the handler is
+called as soon as the head has arrived, so it can refuse a caller before the
+body takes a place for longer (C-475).
+
+```almd check
+import http
+
+effect fn upload(req: HttpRequest) -> HttpResponse = {
+  guard http.header(req, "Authorization") == some("Bearer sesame") else http.response(401, "who are you?")
+  let whole = http.receive(req)!
+  http.response(200, "${bytes.len(http.body_bytes(whole))} bytes")
+}
+
+effect fn main() -> Unit = {
+  let limits = { ...http.serve_limits(), handler_reads_body: true, body_timeout_ms: 5000 }
+  http.serve_with_limits(8080, upload, limits)!
+}
+```
+
+Until then `http.body(req)` is `""`. A handler that answers without receiving
+closes the connection, for the body is still on its way. The err says why there
+is no body: it is larger than `max_body_bytes`, it came later than
+`body_timeout_ms` or the request's own deadline, or its framing is broken. A
+handler that gives up with that err (`!`) leaves the answer to the server:
+`413`, `408`, `503` or `400`. One that handles it answers as it likes, and the
+connection closes. A second `receive` of one request is an err. Natively it is
+called on the handler's own thread, not in a `fan` arm.
+
+Without `handler_reads_body` the request came whole and `receive` gives it
+back, so a handler that calls it works under both.
 
 ### `http.serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit`
 
@@ -195,7 +237,7 @@ program of your own. Clients that each ask once gain nothing from it.
 | The next request | its 10 s for the head and its `request_timeout_ms` count from its first byte; the first request's count from accept, as always |
 | A handler `err` or abort, or a refused response (`500`) | keeps the connection |
 | A `400`, `408`, `413`, `414`, `431`, `501` or `503` of the server's own | closes |
-| A body the handler never read | was read whole before the handler ran, so the next request starts where it should |
+| A body the handler never read | without `handler_reads_body`, was read whole before the handler ran, so the next request starts where it should; with it, closes |
 | A request read together with the one before it (pipelining) | is not run: the answer before it says `Connection: close`, and the client sends it again |
 | A request that arrives while the one before it is being answered | is answered next, on the same connection |
 | A stop signal | closes waiting connections at once; the request in flight is answered with `Connection: close` |
@@ -1321,16 +1363,20 @@ the two on different hosts (E081 names both).
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (39 functions)
+## Signature index (40 functions)
 
 ```
 // Serves 0.0.0.0:port until a stop signal; handler err is a 500. Up to 64 requests run at once natively.
 // @since 0.5.0 or earlier
 effect http.serve(port: Int, handler: HttpHandler) -> Unit
 
-// What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
+// What `http.serve` runs under: 64 in flight, 30 s for a request and its body, 10 s for a stop, 1 MiB, every IPv4 interface, bodies read before the handler.
 // @since unreleased
 http.serve_limits() -> ServeLimits
+
+// The request with its body, read now: under `handler_reads_body` the handler is given the head alone. err: too large (413), late (408) or malformed (400), which is the answer when the handler gives up with it.
+// @since unreleased
+effect http.receive(req: HttpRequest) -> HttpRequest
 
 // `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
 // @since unreleased
@@ -1485,9 +1531,9 @@ http.decode_json(req: HttpRequest) -> Result[T, HttpResponse]
 ## Type index (5 types)
 
 ```
-// The bounds of a server: requests in flight, ms per request, body bytes, the address bound.
+// The bounds of a server: requests in flight, ms per request, body bytes, the address bound, ms to read a body, whether the handler reads it (`http.receive`), and ms a stop waits for running requests (0: none).
 // @since unreleased
-type http.ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String }
+type http.ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int }
 
 // Per-call limits in ms; 0 = no limit.
 // @since unreleased

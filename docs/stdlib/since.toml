@@ -424,6 +424,7 @@
 "http.poll" = "unreleased"
 "http.query_params" = "<=0.6.0"
 "http.read_new" = "unreleased"
+"http.receive" = "unreleased"
 "http.redirect" = "<=0.6.0"
 "http.request" = "<=0.5.0"
 "http.response" = "<=0.5.0"
