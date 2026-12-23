@@ -1,0 +1,10 @@
+// E141 (#5620): a `mut` parameter is shared storage inside the function, as a
+// `var` is. The pushed closure would hold the list that holds it.
+fn register(mut hooks: List[() -> Int]) -> Unit =
+  list.push(hooks, () => list.len(hooks))
+
+fn main() -> Unit = {
+  var hooks: List[() -> Int] = []
+  register(hooks)
+  println(int.to_string(hooks[0]()))
+}

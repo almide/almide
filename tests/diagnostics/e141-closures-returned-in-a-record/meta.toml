@@ -1,0 +1,4 @@
+expects_code = "E141"
+expects_error = "a closure captures `var hooks`"
+hint_substring = "would never be freed"
+expects_line_col = "7:19"

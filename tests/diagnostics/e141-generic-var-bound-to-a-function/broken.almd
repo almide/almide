@@ -1,0 +1,13 @@
+// E141 (#5620): `collect` captures a `var` of `T` in a closure, which is fine
+// for data. This call makes `T` a function.
+effect fn collect[T](xs: List[T]) -> List[T] = {
+  var kept: List[T] = []
+  let keep = (x: T) => { list.push(kept, x) }
+  for x in xs { keep(x) }
+  kept
+}
+
+effect fn main() -> Unit = {
+  let fs: List[() -> Int] = [() => 1, () => 2]
+  println(int.to_string(list.len(collect(fs)!)))
+}

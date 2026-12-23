@@ -37,6 +37,16 @@ fn prints_everywhere(main: &str, expected: &str) {
     }
 }
 
+fn refused(main: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.almd"), main).unwrap();
+    for args in [&["check", "main.almd"][..], &["run", "main.almd"], &["run", "main.almd", "--target", "wasm"]] {
+        let out = almide(dir.path(), args);
+        assert!(!out.status.success(), "{args:?}: {}", text(&out));
+        assert!(text(&out).contains("E141"), "{args:?}: {}", text(&out));
+    }
+}
+
 #[test]
 fn over_itself_in_a_for() {
     prints_everywhere(
@@ -148,7 +158,7 @@ fn after_a_copy() {
 
 #[test]
 fn under_a_closure() {
-    prints_everywhere(
+    refused(
         r#"effect fn main() -> Unit = {
   var f = () => 1
   let h = () => f()
@@ -156,6 +166,5 @@ fn under_a_closure() {
   println("${h()} ${f()}")
 }
 "#,
-        "50 50\n",
     );
 }

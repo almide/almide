@@ -570,6 +570,11 @@ it (`(s |> h)!`), or pass it to an effect slot directly. A PURE named fn also
 fills an effect slot (its result is ok-wrapped). UFCS method syntax does not
 apply to fn values (`x.h()` is E002 — write `h(x)` or `x |> h`).
 
+A closure may not capture a `var` whose type can hold a function (E141): the
+closure could end up inside the `var` it holds, and that memory would never be
+freed. A function that calls itself is a top-level `fn`. To read such a `var`
+in a closure, bind it first (`let now = hooks`).
+
 ### Block (last expression is the value)
 ```
 {
