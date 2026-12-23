@@ -606,6 +606,7 @@ spec/wasm_cross/list_index_element_append.almd
 spec/wasm_cross/list_index_element_append_oob.almd
 spec/wasm_cross/list_insert_clamp.almd
 spec/wasm_cross/list_iter_tco.almd
+spec/wasm_cross/list_map_consumed_source.almd
 spec/wasm_cross/list_minmax_str.almd
 spec/wasm_cross/list_modify_heap.almd
 spec/wasm_cross/list_of_maps_loop_build.almd

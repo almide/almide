@@ -548,6 +548,7 @@ since     = "0.24.0"
 status    = "active"
 doc       = "C-033-cow-truth-table.md"
 evidence  = [
+  { path = "spec/wasm_cross/list_map_consumed_source.almd", class = "fixture" },
   { path = "spec/wasm_cross/string_upper_inplace_aliases.almd", class = "fixture" },
   { path = "spec/wasm_cross/string_reuse_pipeline.almd", class = "fixture" },
   { path = "spec/wasm_cross/alias_cow.almd", class = "fixture" },

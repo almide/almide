@@ -9,13 +9,17 @@ mod witness_inline;
 #[path = "witness_guard.rs"]
 mod witness_guard;
 
-fn node(e: &almide_ir::IrExpr) -> usize {
+pub(crate) fn node(e: &almide_ir::IrExpr) -> usize {
     e as *const almide_ir::IrExpr as usize
 }
 
 impl Emitter<'_> {
     pub(crate) fn witness_src_local(&self, e: &almide_ir::IrExpr) -> Option<u32> {
-        if let almide_ir::IrExprKind::Var { id } = &crate::rc_ownership::rc_tail(e).kind {
+        let tail = crate::rc_ownership::rc_tail(e);
+        if self.owned_call_marks.is_taken(tail) {
+            return None;
+        }
+        if let almide_ir::IrExprKind::Var { id } = &tail.kind {
             self.locals.get(id).map(|&(l, _)| l)
         } else {
             None
@@ -76,6 +80,12 @@ impl Emitter<'_> {
             None if view => w.view_share_move(),
             None => w.decline(reason),
             _ => w.poison(),
+        }
+    }
+
+    pub(crate) fn witness_convention(&mut self, c: char) {
+        if let Some(w) = self.witness.as_mut() {
+            w.convention(c);
         }
     }
 
@@ -458,6 +468,13 @@ impl Emitter<'_> {
         if let Some(w) = self.witness.as_mut() {
             w.loop_jump();
         }
+    }
+
+    pub(crate) fn witness_taking_callback_open(&mut self, cb: &almide_ir::IrExpr, param: u32) {
+        let Some(w) = self.witness.as_mut() else { return };
+        w.note_arg(node(cb));
+        w.loop_open();
+        w.held_nothing_yet(param);
     }
 
     pub(crate) fn witness_callback_open(&mut self, cb: &almide_ir::IrExpr, carried: Option<u32>) {
