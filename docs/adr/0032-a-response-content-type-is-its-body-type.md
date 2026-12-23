@@ -183,3 +183,22 @@ The owner ruled ○ on 2026-11-20: `Body`'s second requirement is `to_bytes(self
 ## Amendment (2026-11-20, #4868): a grant names the package's typed origin
 
 Q17 named a package by its source's `owner/repo` (github.com implied; `host/owner/repo` elsewhere). That is the host plus the first two path segments, so on a host with deeper paths a grant could not name one repository (`gitlab.example/g/s` covered every repository under `g/s/`), and the port was dropped. The key is now the dependency's typed origin as ADR-0035 defines identity: the host, the port when it is not the transport's default, and the full path, always with the host written — `"github.com/almide/svg"`, `"gitlab.example:8443/g/s/a"`. A path dependency is still named by its package name. A key in the old two-segment form (`"almide/svg"`) is refused on its line with the new form as the hint, so no existing grant silently widens or narrows. E118's hints print the new key (`src/media_grant.rs` `grant_key`, `check_grant_key`; `tests/media_grant_test.rs`).
+
+## Amendment (2026-12-22, owner ruling, #5606): an application may grant itself `"*/*"`
+
+The owner ruled on 2026-12-22 that an application, and never a dependency, may write `"*/*"` in its own grant:
+
+```toml
+[trust]
+media = { "self" = ["*/*"] }
+```
+
+With that entry `http.typed` takes a media type computed at run time, and any literal, script-capable types included. A CGI host or a proxy learns a response's type only from the program it runs or the server it forwards to (nautrahq/nautra#212), so it could not list the types it passes on.
+
+This supersedes, for this one entry only:
+
+- Q14: the media type is no longer always a literal, so a media type can exist at run time;
+- the 2026-11-24 ruling that `http.typed` accepts only the stdlib's closed table of non-script types without a grant (C-465, E117);
+- the rule that a self grant names exact types, never a pattern that reaches a script-capable type (E118).
+
+Everything else stands. Without the entry, a computed type is E117 and a script-capable type needs its exact grant. A dependency's own grant of `"*/*"` is refused, as its own grant of a script-capable type is (#5603). `almide deps` lists the entry as the application's. `typed` does not check a run-time value: one with a control character is answered `500` by the server, as any malformed header is.

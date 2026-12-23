@@ -22,8 +22,8 @@ and body of either kind of message: `header`, `header_values`, `headers`,
 request or a response and give back the same kind. A header list is
 `List[(String, String)]` everywhere — `with_headers`, `new_request`,
 `request` and what `headers` returns. Received headers preserve wire order
-and repeated fields. Builders such as `with_headers` instead upsert names
-case-insensitively, keeping the first spelling and last value.
+and repeated fields, and so does `with_headers`; `set_header` writes the one
+field of its name.
 
 The client functions are `effect fn`s that return `Result`. Propagation is
 explicit (ADR-0008): write `http.send(req)!` in an effect fn, or handle the
@@ -453,6 +453,11 @@ grants itself in `almide.toml`:
 media = { "self" = ["application/vnd.acme+json"] }
 ```
 
+An application that passes on types it cannot list (a CGI host, a proxy)
+grants itself `"*/*"`: the media type may then be computed, and any type is
+served as it is given, HTML and scripts included. `almide deps` lists that
+grant.
+
 A computed type, a malformed one, any other type, and one a browser runs
 script in — HTML and XHTML (owned by `html`), SVG (a granted package's), XML
 and `+xml` types, whatever the grant — is refused, so a String never reaches
@@ -511,8 +516,8 @@ application/json
 ### `http.with_headers[B: Body](status: Int, body: B, headers: List[(String, String)]) -> HttpResponse`
 
 Create a response with the body's `Content-Type` first, then EXACTLY the given
-headers, in list order (contract C-275). A name given twice, in any case,
-keeps its first spelling and its last value. `Content-Type` in the list is
+headers, in list order (contract C-275). A name given twice is two fields, as
+two `Set-Cookie` entries are two cookies. `Content-Type` in the list is
 refused: it is the body's (E116, or an abort for a computed name).
 
 ```almd run
@@ -1394,7 +1399,7 @@ http.response(status: Int, body: B) -> HttpResponse
 // @since 0.5.0 or earlier
 http.json(status: Int, body: String) -> HttpResponse
 
-// Reply with body and these headers in order after its Content-Type; a repeated name keeps its first spelling and last value.
+// Reply with body and these headers in order after its Content-Type; a repeated name is sent once for each entry (Set-Cookie).
 // @since 0.5.0 or earlier
 http.with_headers(status: Int, body: B, headers: List[(String, String)]) -> HttpResponse
 
