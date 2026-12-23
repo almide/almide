@@ -71,6 +71,7 @@ fn inert_ty(t: &almide_types::types::Ty) -> bool {
 #[derive(Default)]
 pub(crate) struct BlockMoves {
     pub(crate) temp: Option<VarId>,
+    pub(crate) walked: Option<VarId>,
     move_in: Option<MoveIn>,
 }
 
@@ -128,6 +129,20 @@ pub(crate) fn movable_temp(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) ->
     (bound_before && reads_in_block(stmts, tail, *id) == 1).then_some(*id)
 }
 
+fn walked_temp(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<VarId> {
+    let walk = match stmts.get(i).map(|s| &s.kind) {
+        Some(IrStmtKind::Expr { expr }) => expr,
+        Some(_) => return None,
+        None => tail?,
+    };
+    let IrExprKind::ForIn { iterable, .. } = &walk.kind else { return None };
+    let IrExprKind::Var { id } = &iterable.kind else { return None };
+    let bound_before = stmts[..i]
+        .iter()
+        .any(|s| matches!(&s.kind, IrStmtKind::Bind { var, mutability: almide_ir::Mutability::Let, .. } if var == id));
+    (bound_before && reads_in_block(stmts, tail, *id) == 1).then_some(*id)
+}
+
 pub(crate) fn reads_in_block(stmts: &[IrStmt], tail: Option<&IrExpr>, var: VarId) -> usize {
     struct Count(VarId, usize);
     impl IrVisitor for Count {
@@ -172,7 +187,7 @@ impl Emitter<'_> {
             {
                 settle = Some(m.clone());
             }
-            self.moves = BlockMoves { temp: movable_temp(stmts, tail, i), move_in: MoveIn::joined(site, &outer) };
+            self.moves = BlockMoves { temp: movable_temp(stmts, tail, i), walked: walked_temp(stmts, tail, i), move_in: MoveIn::joined(site, &outer) };
             self.ranges_enter_stmt(s);
             self.release_dead_binds_before_carrier(s);
             self.nulled_by_call.clear();
@@ -200,6 +215,7 @@ impl Emitter<'_> {
         self.known_empty.clear();
         self.judged_global = outer_judged;
         self.moves.move_in = outer;
+        self.moves.walked = walked_temp(stmts, tail, stmts.len());
         self.ranges_leave_list(stmts, tail);
         Ok(())
     }

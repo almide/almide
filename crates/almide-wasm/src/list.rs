@@ -484,12 +484,7 @@ impl Emitter<'_> {
         };
         let parked = self.borrowed_temps.len();
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
-        let consumed = self.borrowed_temps.len() > parked && self.rc_droppable(elem) && self.elem_is_handle(elem);
-        let taken = match &cb.kind {
-            IrExprKind::Lambda { params: ps, .. } if consumed => ps.first().and_then(|(p, _)| self.sole_moved_read(body, *p)),
-            _ => None,
-        };
-        let take = taken.map(|read| self.list_take_open(bh).map(|t| (read, t))).transpose()?;
+        let take = self.take_site_open((cb, 0), parked, elem, (bh, ih), params[0])?;
         let rh = self.hold_i32()?;
         self.f
             .instructions()
@@ -500,14 +495,8 @@ impl Emitter<'_> {
             .local_set(rh);
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
-        match take {
-            Some((read, t)) => {
-                self.witness_taking_callback_open(cb, params[0]);
-                self.list_take_elem(t, elem, (bh, ih), params[0]);
-                self.owned_call_marks.set_taken(read, params[0]);
-            }
-            None => self.witness_callback_open(cb, None),
-        }
+        self.witness_callback_open(cb, None);
+        self.take_site_enter(&take);
         self.f
             .instructions()
             .local_get(rh)
@@ -518,19 +507,13 @@ impl Emitter<'_> {
         self.lower(body, Some(u))?;
         self.rc_share_guard(body, u);
         self.witness_store(body, u);
-        if let Some((read, _)) = take
-            && self.owned_call_marks.end_taken(read) != 1
-        {
-            return unsup("list-map-take:read");
-        }
+        self.take_site_leave(&take)?;
         self.store_ty_slot(u, 0);
         self.witness_loop_close();
         self.hof_step(ih);
         self.f.instructions().local_get(rh);
         self.release_i32();
-        if take.is_some() {
-            self.release_i32();
-        }
+        self.take_site_close(take.is_some());
         self.release_i32();
         self.release_i32();
         self.release_i32();
@@ -543,7 +526,9 @@ impl Emitter<'_> {
         cb: &IrExpr,
     ) -> ArmResult {
         let (params, body) = self.hof_lambda(cb, 1)?;
+        let parked = self.borrowed_temps.len();
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
+        let take = self.keep_site_open(cb, parked, elem, bh)?;
         let stride = elem.slot_size() as i32;
         let rh = self.hold_i32()?;
         let hw = self.hold_i32()?;
@@ -559,8 +544,11 @@ impl Emitter<'_> {
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
         self.witness_callback_open(cb, None);
         self.lower(body, Some(BOOL))?;
-        self.witness_loop_close();
         self.f.instructions().if_(BlockType::Empty);
+        if let Some(take) = take {
+            self.keep_elem(take, elem, (bh, ih), params[0]);
+        }
+        self.witness_loop_close();
         self.f
             .instructions()
             .local_get(rh)
@@ -577,8 +565,11 @@ impl Emitter<'_> {
             let mut i = self.f.instructions();
             i.local_get(rh).local_get(hw).i32_const(stride).i32_mul().i32_store(len_memarg());
         }
-        self.emit_inc_elems(rh, elem);
+        if take.is_none() {
+            self.emit_inc_elems(rh, elem);
+        }
         self.f.instructions().local_get(rh);
+        self.take_site_close(take.is_some());
         self.release_i32();
         self.release_i32();
         self.release_i32();
@@ -598,7 +589,9 @@ impl Emitter<'_> {
         let Some(b) = slice_ty_of(&init.ty, self.types) else {
             return unsup(&format!("list-fold-acc:{}", ty_name(&init.ty)));
         };
+        let parked = self.borrowed_temps.len();
         let src = self.loop_src_open(xs, init)?;
+        let take = self.take_source_open((cb, 1), parked, src, x_p)?;
         self.lower_arg(init, Some(b), ArgMode::Retain)?;
         self.f.instructions().local_set(acc_p);
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
@@ -606,6 +599,7 @@ impl Emitter<'_> {
         self.loop_src_load(src);
         self.f.instructions().local_set(x_p);
         self.witness_callback_open(cb, Some(acc_p));
+        self.take_site_enter(&take);
         let acc_var = match &cb.kind {
             IrExprKind::Lambda { params, .. } => params.first().map(|(v, _)| *v),
             _ => None,
@@ -614,6 +608,7 @@ impl Emitter<'_> {
             Some(acc) => self.with_tomb_tail(acc, body, |em| em.lower_fold_body(cb, body, b))?,
             None => self.lower_fold_body(cb, body, b)?,
         }
+        self.take_site_leave(&take)?;
         self.rc_share_guard(body, b);
         if let Some(dec) = self.elem_is_handle(b).then(|| self.dec_fn_of(b)) {
             self.f.instructions().local_get(acc_p).call(dec);
@@ -626,6 +621,7 @@ impl Emitter<'_> {
         if let Some(acc) = acc_var {
             self.settle_tomb_read(&acc, b);
         }
+        self.take_site_close(take.is_some());
         self.loop_src_close(src);
         Ok(Some(Lowered::owned(b)))
     }

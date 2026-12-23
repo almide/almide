@@ -18,6 +18,14 @@ impl WitnessRecorder {
         crate::witness::rc::event_at('u', Some(local), window);
     }
 
+    pub(crate) fn probe_cursor(&mut self, local: u32, window: u64) {
+        if !self.held_ops(local, "u") {
+            self.poisoned = true;
+        } else if !self.branches.dead() {
+            crate::witness::rc::event_at('u', Some(local), window);
+        }
+    }
+
     pub(crate) fn held_nothing_yet(&mut self, local: u32) {
         self.fresh_obj(local, true);
     }

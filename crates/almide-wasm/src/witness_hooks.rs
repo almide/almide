@@ -470,13 +470,6 @@ impl Emitter<'_> {
         }
     }
 
-    pub(crate) fn witness_taking_callback_open(&mut self, cb: &almide_ir::IrExpr, param: u32) {
-        let Some(w) = self.witness.as_mut() else { return };
-        w.note_arg(node(cb));
-        w.loop_open();
-        w.held_nothing_yet(param);
-    }
-
     pub(crate) fn witness_callback_open(&mut self, cb: &almide_ir::IrExpr, carried: Option<u32>) {
         let Some(w) = self.witness.as_mut() else { return };
         w.note_arg(node(cb));
