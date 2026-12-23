@@ -79,7 +79,7 @@ impl Emitter<'_> {
 
     pub(crate) fn dying_subject(&self, subject: &IrExpr, ty: SliceTy) -> Option<u32> {
         let IrExprKind::Var { id } = &subject.kind else { return None };
-        if self.moves.walked != Some(*id) || self.metered || self.cells.contains(id) || !self.rc_droppable(ty) {
+        if self.moves.matched != Some(*id) || self.metered || self.cells.contains(id) || !self.rc_droppable(ty) {
             return None;
         }
         if matches!(ty, SliceTy::Named(t) if self.types.named_on_cycle(t)) || self.is_http_call(ty) {

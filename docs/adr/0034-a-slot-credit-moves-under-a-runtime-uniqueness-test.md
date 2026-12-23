@@ -217,6 +217,7 @@ The certificate alphabet and the kernel do not change: `X`'s line is `i u d`, ea
 - **R9 (left).** No local that holds `X` is read on any path after the block is freed.
 
 A part the body only looks at is taken as well and released at the end of the arm, by the mechanism that already holds a named list rest. The site is taken only when at least one part is handed on: moved into a parameter its callee owns, stored in a new value, or the arm's own value.
+The `let` must have been bound to a fresh value: one bound to another name's value shares that name's line, where the drain rule refuses a probe beside the other holder's later release, and it is shared at run time too.
 
 **Not covered, on purpose.** A `match` on a parameter would need the parameter to become owned. That gains 37% on a tree nothing else holds and loses 21% on one that is used again, so it needs a rule for choosing, which is a decision of its own. A type that contains itself has a release routine with a queue for deep values, which R8 does not read yet.
 

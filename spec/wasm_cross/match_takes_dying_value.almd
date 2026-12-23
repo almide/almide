@@ -82,7 +82,20 @@ fn left(i: Int) -> Result[Int, String] = {
   ok(n)
 }
 
+fn swapped(mut n: String?) -> String = match n {
+  some(v) => {
+    n = none
+    v
+  },
+  none => {
+    n = some("new")
+    "none"
+  },
+}
+
 effect fn main() -> Unit = {
+  var slot: String? = some("os")
+  println("${swapped(slot)} ${swapped(slot)} ${slot}")
   for i in 0..<6 {
     println("${opt(i)} ${plain(i)} ${res(i)} ${first(i)}")
     let it = item(i)
