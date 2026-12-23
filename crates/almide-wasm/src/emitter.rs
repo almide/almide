@@ -57,6 +57,7 @@ pub(crate) struct Emitter<'a> {
     pub(crate) raw_map_read: bool,
     pub(crate) tomb_tail: std::collections::HashSet<usize>,
     pub(crate) moves: crate::writeback_move::BlockMoves,
+    pub(crate) shell_source: Option<u32>,
     pub(crate) nulled_by_call: Vec<u32>,
     pub(crate) known_empty: std::collections::HashSet<u32>,
     pub(crate) once_bound: std::collections::HashSet<VarId>,

@@ -67,7 +67,7 @@ impl Reads {
     }
 }
 
-fn reads(e: &IrExpr, p: VarId) -> usize {
+pub(crate) fn reads(e: &IrExpr, p: VarId) -> usize {
     Reads::in_expr(e, p).count
 }
 
@@ -80,7 +80,7 @@ fn stmt_reading(stmts: &[IrStmt], p: VarId) -> Option<&IrExpr> {
     })
 }
 
-fn operand_reading(e: &IrExpr, p: VarId) -> Option<&IrExpr> {
+pub(crate) fn operand_reading(e: &IrExpr, p: VarId) -> Option<&IrExpr> {
     let one = |e: &&IrExpr| reads(e, p) == 1;
     match &e.kind {
         IrExprKind::BinOp { op, left, right } if !matches!(op, BinOp::And | BinOp::Or) => [&**left, &**right].into_iter().find(one),
@@ -149,7 +149,11 @@ impl Emitter<'_> {
         self.reads_once(&n).then(|| stmt_reading(body, p)).flatten().and_then(|e| self.moved_read_in(e, p))
     }
 
-    fn moved_read_in<'e>(&self, body: &'e IrExpr, p: VarId) -> Option<&'e IrExpr> {
+    pub(crate) fn read_once_in(&self, body: &IrExpr, p: VarId) -> bool {
+        self.reads_once(&Reads::in_expr(body, p))
+    }
+
+    pub(crate) fn moved_read_in<'e>(&self, body: &'e IrExpr, p: VarId) -> Option<&'e IrExpr> {
         let mut at = body;
         loop {
             if let Some(inner) = operand_reading(at, p) {
@@ -308,17 +312,22 @@ impl Emitter<'_> {
 
     fn list_take_open(&mut self, bh: u32) -> Result<ListTake, EmitError> {
         let flag = self.hold_i32()?;
+        let from = self.f.byte_len();
+        let window = self.uniqueness_test(bh);
+        self.f.instructions().local_set(flag);
+        crate::witness::rc::site_window(window, from, self.f.byte_len());
+        Ok(ListTake { flag, window })
+    }
+
+    pub(crate) fn uniqueness_test(&mut self, block: u32) -> u64 {
         let rc = wasm_encoder::MemArg { offset: u64::from(almide_layout::RC.offset), align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
         let window = crate::witness::rc::site_id();
         let from = self.f.byte_len();
-        {
-            let mut i = self.f.instructions();
-            i.local_get(bh).global_get(G_LINE_END).i32_ge_u();
-            i.local_get(bh).i32_load(rc).i32_const(1).i32_eq();
-            i.i32_and().local_set(flag);
-        }
+        let mut i = self.f.instructions();
+        i.local_get(block).global_get(G_LINE_END).i32_ge_u();
+        i.local_get(block).i32_load(rc).i32_const(1).i32_eq().i32_and();
         crate::witness::rc::site_window(window, from, self.f.byte_len());
-        Ok(ListTake { flag, window })
+        window
     }
 
     fn list_take_elem(&mut self, take: ListTake, elem: SliceTy, (bh, ih): (u32, u32), param: u32) {

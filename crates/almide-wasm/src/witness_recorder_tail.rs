@@ -27,7 +27,11 @@ impl WitnessRecorder {
     }
 
     pub(crate) fn held_nothing_yet(&mut self, local: u32) {
-        self.fresh_obj(local, true);
+        self.slot_unheld(local, true);
+    }
+
+    pub(crate) fn slot_unheld(&mut self, local: u32, owner: bool) {
+        self.fresh_obj(local, owner);
     }
 
     pub(crate) fn take_into(&mut self, local: u32, window: u64) {

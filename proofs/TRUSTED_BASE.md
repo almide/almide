@@ -184,7 +184,7 @@ the row lists where it does not hold yet.
 
 ## Axiom ledger (the "Print Assumptions ⊆ standard" gate)
 
-The spine has 180 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
+The spine has 184 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
 
 Every theorem rests on **nothing but the kernel** — `Print Assumptions` reports
 *Closed under the global context* for all of them (no `Admitted`, no extra
@@ -233,6 +233,10 @@ fabricated row fails the gate). The table is a representative sample of the spin
 | `retain_preserves` | UniqueTake.v | Closed under the global context |
 | `release_walk_once` | UniqueTake.v | Closed under the global context |
 | `take_then_release` | UniqueTake.v | Closed under the global context |
+| `shell_preserves` | UniqueTake.v | Closed under the global context |
+| `retain_all_preserves` | UniqueTake.v | Closed under the global context |
+| `shell_arms_join` | UniqueTake.v | Closed under the global context |
+| `a_slot_left_leaks` | UniqueTake.v | Closed under the global context |
 | `merge_subset_sound` | Subset.v | Closed under the global context |
 | `subset_check_fast_sound` | Subset.v | Closed under the global context |
 | `rc_inc_bytes_isa_effect` | WasmDecode.v | Closed under the global context |
@@ -370,6 +374,15 @@ arms leave the same credit, and the release walk frees each element once
 other arm retains the element, and the list is read nowhere else before its
 one release. What stays trusted: the release walk skips an emptied slot, and
 the compiled test is the model's.
+A `match` on a dying `let` takes every handle of its case at once and frees the
+block without a walk, or retains them all and releases the block when it is
+shared. What is proven: the free changes no element's count and loses no credit,
+both arms leave the frame the same credits, and a slot left behind would leak
+(`UniqueTake.v` `shell_preserves`, `retain_all_preserves`, `shell_arms_join`,
+`a_slot_left_leaks`). What is checked by `almide-anchor-check` (`rc/shell.rs`):
+the slots taken are the ones the block's own release routine releases, read off
+its shipped body, under the test of the case, and the block is not read after it
+is freed.
 
 **Region purity (#1961).** A region window (`consume(produce(scalars))` on
 the structural leg) parks its temporary and rewinds the allocator at its

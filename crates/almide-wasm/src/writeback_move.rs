@@ -131,11 +131,11 @@ pub(crate) fn movable_temp(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) ->
 
 fn walked_temp(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<VarId> {
     let walk = match stmts.get(i).map(|s| &s.kind) {
-        Some(IrStmtKind::Expr { expr }) => expr,
+        Some(IrStmtKind::Expr { expr } | IrStmtKind::Bind { value: expr, .. } | IrStmtKind::Assign { value: expr, .. }) => expr,
         Some(_) => return None,
         None => tail?,
     };
-    let IrExprKind::ForIn { iterable, .. } = &walk.kind else { return None };
+    let (IrExprKind::ForIn { iterable, .. } | IrExprKind::Match { subject: iterable, .. }) = &walk.kind else { return None };
     let IrExprKind::Var { id } = &iterable.kind else { return None };
     let bound_before = stmts[..i]
         .iter()

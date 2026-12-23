@@ -90,7 +90,7 @@ impl Emitter<'_> {
     }
 
     pub(crate) fn witness_store(&mut self, e: &almide_ir::IrExpr, ty: SliceTy) {
-        if self.witness.is_none() || ty.val_type() != wasm_encoder::ValType::I32 {
+        if self.settle_taken(e, 'm') || self.witness.is_none() || ty.val_type() != wasm_encoder::ValType::I32 {
             return;
         }
         if let almide_ir::IrExprKind::Var { .. } = &e.kind {

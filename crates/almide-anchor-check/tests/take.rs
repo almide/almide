@@ -51,7 +51,7 @@ fn judge(s: &Site<'_>, events: impl Fn(&str, &str, &str, &str) -> String) -> Res
     let probe = at(&|o| matches!(o, Op::GlobalGet { .. })) - 1;
     let (test, other) = (at(&|o| matches!(o, Op::If { .. })), at(&|o| matches!(o, Op::Else)));
     let releases = [2u32].into_iter().collect();
-    let fns = RcFns { inc: Some(1), releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: Some(0) };
+    let fns = RcFns { inc: Some(1), releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: Some(0), free: None };
     let line = events(
         &format!("@{probe}-{}", probe + 8),
         &format!("@{}-{}", test + 1, other - 1),

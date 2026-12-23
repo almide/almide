@@ -141,7 +141,8 @@ impl Frame<'_, '_> {
     }
 
     pub(super) fn takes(&self, rc_fns: RcFns<'_>, rep: &mut RcReport) -> Result<(), String> {
-        let of = |kind: char| self.ev.evs.iter().enumerate().filter(move |(_, ev)| ev.0 == kind).map(|(e, ev)| (e, ev.1));
+        let of = |kind: char| self.ev.evs.iter().enumerate().filter(move |(e, ev)| ev.0 == kind && !self.is_shell(*e)).map(|(e, ev)| (e, ev.1));
+        self.shells(rc_fns, rc_fns.flat.and_then(|f| self.line_end(f)), rep)?;
         let mut probes = Vec::new();
         for (e, local) in of('u') {
             let (Some(x), Some(window), Some(g)) = (local, self.ev.evwin[e], rc_fns.flat.and_then(|f| self.line_end(f))) else {

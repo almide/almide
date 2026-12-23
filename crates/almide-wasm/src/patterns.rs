@@ -29,6 +29,8 @@ impl Emitter<'_> {
             return unsup("match:no-arms");
         }
         let subj_ty = self.lower(subject, None)?;
+        let source = self.dying_subject(subject, subj_ty);
+        let outer = std::mem::replace(&mut self.shell_source, source);
         let guarded = arms.iter().any(|a| a.guard.is_some());
         let scr = if guarded {
             self.hold_val(subj_ty)?
@@ -43,6 +45,7 @@ impl Emitter<'_> {
         self.witness_branch_open();
         let mark = self.arm_rests.mark();
         let r = self.lower_arm_chain(arms, subj_ty, scr, result, tail);
+        self.shell_source = outer;
         if r.is_err() {
             self.arm_rests.truncate(mark);
         }
@@ -67,8 +70,10 @@ impl Emitter<'_> {
         if irrefutable && arm.guard.is_none() {
             self.emit_pattern_binds(&arm.pattern, subj_ty, scr)?;
             self.witness_pattern_views(&arm.pattern);
+            let shell = self.shell_open(arm, subj_ty, result.is_some());
             self.hold_arm_rests(&arm.pattern);
             self.lower_arm_body(&arm.body, result, tail)?;
+            self.shell_close(shell)?;
             self.release_arm_rests(&arm.pattern);
             return Ok(());
         }
@@ -126,12 +131,15 @@ impl Emitter<'_> {
         }
         self.shift_loop_labels(1);
         let r = (|| {
+            let mut shell = None;
             if arm.guard.is_none() {
                 self.emit_pattern_binds(&arm.pattern, subj_ty, scr)?;
                 self.witness_pattern_views(&arm.pattern);
+                shell = self.shell_open(arm, subj_ty, result.is_some());
                 self.hold_arm_rests(&arm.pattern);
             }
             self.lower_arm_body(&arm.body, result, tail)?;
+            self.shell_close(shell)?;
             self.release_arm_rests(&arm.pattern);
             self.f.instructions().else_();
             let else_at = self.arm_anchor_here();
@@ -625,7 +633,7 @@ impl Emitter<'_> {
                 Ok(())
     }
 
-    fn record_pattern_layout(&self, name: &str, ti: u32) -> Result<Vec<(String, SliceTy, u32)>, EmitError> {
+    pub(crate) fn record_pattern_layout(&self, name: &str, ti: u32) -> Result<Vec<(String, SliceTy, u32)>, EmitError> {
         match &self.types.def(ti) {
             NamedDef::Variant(v) => {
                 let Some(c) = v.cases.iter().find(|c| c.name == name) else {

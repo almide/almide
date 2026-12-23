@@ -89,14 +89,18 @@ impl Emitter<'_> {
 
     pub(crate) fn release_arm_rests(&mut self, p: &IrPattern) {
         for (idx, ty) in self.rest_locals(p) {
-            if let Some(k) = self.arm_rests.live.iter().rposition(|&(l, _)| l == idx) {
-                self.arm_rests.live.remove(k);
-            }
-            let dec = self.dec_fn_of(ty);
-            self.f.instructions().local_get(idx).call(dec);
-            if let Some(w) = self.witness.as_mut() {
-                w.rest_release(idx);
-            }
+            self.release_arm_rest(idx, ty);
+        }
+    }
+
+    pub(crate) fn release_arm_rest(&mut self, idx: u32, ty: SliceTy) {
+        if let Some(k) = self.arm_rests.live.iter().rposition(|&(l, _)| l == idx) {
+            self.arm_rests.live.remove(k);
+        }
+        let dec = self.dec_fn_of(ty);
+        self.f.instructions().local_get(idx).call(dec);
+        if let Some(w) = self.witness.as_mut() {
+            w.rest_release(idx);
         }
     }
 
