@@ -356,9 +356,10 @@ no certificate carries a trace yet, so the theorem the definition is for — `K(
 for a shipped artifact `a` — is still open (#4005, #4006, #1696). Until it is
 proven, "memory safe" is a claim about the trace model, not about the bytes.
 
-**Element takes (ADR-0034).** A wasm `list.map` over an owned temporary tests
-once that nothing else holds the list, then moves each element out of its slot
-into the callback, or retains it when the list is shared. The list's line
+**Element takes (ADR-0034).** A wasm `list.map`, `flat_map`, `filter_map`,
+`filter`, `fold` or `for` over an owned temporary tests once that nothing else
+holds the list, then moves each element out of its slot into the callback, the
+loop body or the filtered result, or retains it when the list is shared. The list's line
 records the probe `u`, the element's line the take `k`.
 What is proven: an owned credit plus a count of 1 leaves no other holder, both
 arms leave the same credit, and the release walk frees each element once

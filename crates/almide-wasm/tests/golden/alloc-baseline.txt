@@ -503,6 +503,7 @@
 66016	spec/wasm_cross/list_insert_clamp.almd
 65984	spec/wasm_cross/list_iter_tco.almd
 73776	spec/wasm_cross/list_map_consumed_source.almd
+114976	spec/wasm_cross/list_map_string_call_arguments.almd
 65920	spec/wasm_cross/list_minmax_str.almd
 66816	spec/wasm_cross/list_modify_heap.almd
 66208	spec/wasm_cross/list_of_maps_loop_build.almd
@@ -530,6 +531,7 @@
 67168	spec/wasm_cross/list_unique_by_str_key.almd
 67120	spec/wasm_cross/list_update_callback_result_ownership.almd
 67344	spec/wasm_cross/list_update_heap.almd
+74128	spec/wasm_cross/list_walks_consumed_source.almd
 65920	spec/wasm_cross/list_window_zero.almd
 65824	spec/wasm_cross/list_windows_zero.almd
 66176	spec/wasm_cross/list_with_capacity.almd
@@ -599,13 +601,13 @@
 69568	spec/wasm_cross/matrix_mul_no_fma.almd
 67248	spec/wasm_cross/matrix_neg_signed_zero.almd
 67616	spec/wasm_cross/matrix_pow_libm.almd
-68944	spec/wasm_cross/matrix_producers_uniform_rows.almd
+68656	spec/wasm_cross/matrix_producers_uniform_rows.almd
 67520	spec/wasm_cross/matrix_product_family.almd
 67216	spec/wasm_cross/matrix_select_rows.almd
 66192	spec/wasm_cross/matrix_select_rows_f32_dims_ceiling.almd
 67616	spec/wasm_cross/matrix_select_rows_oob.almd
 66864	spec/wasm_cross/matrix_select_rows_wrapped_rid.almd
-68624	spec/wasm_cross/matrix_shape_family.almd
+68560	spec/wasm_cross/matrix_shape_family.almd
 68432	spec/wasm_cross/matrix_shape_precondition_family.almd
 68224	spec/wasm_cross/matrix_slice_rows_domain.almd
 68320	spec/wasm_cross/matrix_zero_cols_rows.almd
@@ -780,7 +782,7 @@
 66112	spec/wasm_cross/record_default_field_omitted.almd
 72464	spec/wasm_cross/record_field_rust_keyword.almd
 65760	spec/wasm_cross/record_forms.almd
-105264	spec/wasm_cross/record_map_field_update.almd
+105232	spec/wasm_cross/record_map_field_update.almd
 68048	spec/wasm_cross/record_option_none_cells.almd
 67264	spec/wasm_cross/record_pair_result_return.almd
 66048	spec/wasm_cross/record_scalar_field_assign_alias.almd

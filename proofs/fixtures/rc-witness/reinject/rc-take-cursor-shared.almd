@@ -1,0 +1,7 @@
+// ADR-0034 drill: a `for` takes over the list a name holds and the name keeps
+// it too, so the list the loop empties is released twice.
+effect fn main() -> Unit = {
+  for p in string.split(" a, b ,c", ",") {
+    println(string.to_upper(string.trim(p)))
+  }
+}

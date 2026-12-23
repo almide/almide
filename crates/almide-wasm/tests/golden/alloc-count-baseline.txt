@@ -503,6 +503,7 @@
 16	7	166	16	spec/wasm_cross/list_insert_clamp.almd
 53	44	285	53	spec/wasm_cross/list_iter_tco.almd
 98	42	1010	98	spec/wasm_cross/list_map_consumed_source.almd
+1839	1719	15726	1839	spec/wasm_cross/list_map_string_call_arguments.almd
 9	3	60	9	spec/wasm_cross/list_minmax_str.almd
 27	20	300	27	spec/wasm_cross/list_modify_heap.almd
 11	3	232	11	spec/wasm_cross/list_of_maps_loop_build.almd
@@ -530,6 +531,7 @@
 21	11	791	21	spec/wasm_cross/list_unique_by_str_key.almd
 53	29	456	53	spec/wasm_cross/list_update_callback_result_ownership.almd
 39	25	460	39	spec/wasm_cross/list_update_heap.almd
+193	133	1623	193	spec/wasm_cross/list_walks_consumed_source.almd
 5	0	80	1	spec/wasm_cross/list_window_zero.almd
 1	0	24	0	spec/wasm_cross/list_windows_zero.almd
 5	0	32	5	spec/wasm_cross/list_with_capacity.almd
@@ -599,13 +601,13 @@
 222	171	8605	222	spec/wasm_cross/matrix_mul_no_fma.almd
 42	27	637	42	spec/wasm_cross/matrix_neg_signed_zero.almd
 50	34	1704	50	spec/wasm_cross/matrix_pow_libm.almd
-534	502	7472	534	spec/wasm_cross/matrix_producers_uniform_rows.almd
+534	509	7472	534	spec/wasm_cross/matrix_producers_uniform_rows.almd
 48	33	757	48	spec/wasm_cross/matrix_product_family.almd
 17	7	316	17	spec/wasm_cross/matrix_select_rows.almd
 11	2	175	8	spec/wasm_cross/matrix_select_rows_f32_dims_ceiling.almd
 43	25	764	43	spec/wasm_cross/matrix_select_rows_oob.almd
 12	5	128	12	spec/wasm_cross/matrix_select_rows_wrapped_rid.almd
-202	174	2585	202	spec/wasm_cross/matrix_shape_family.almd
+202	175	2585	202	spec/wasm_cross/matrix_shape_family.almd
 171	142	2411	171	spec/wasm_cross/matrix_shape_precondition_family.almd
 109	82	1424	109	spec/wasm_cross/matrix_slice_rows_domain.almd
 119	93	1674	119	spec/wasm_cross/matrix_zero_cols_rows.almd
@@ -780,7 +782,7 @@
 28	16	197	28	spec/wasm_cross/record_default_field_omitted.almd
 354	287	4298	354	spec/wasm_cross/record_field_rust_keyword.almd
 2	0	40	2	spec/wasm_cross/record_forms.almd
-625	68	22674	625	spec/wasm_cross/record_map_field_update.almd
+625	69	22674	625	spec/wasm_cross/record_map_field_update.almd
 20	0	192	20	spec/wasm_cross/record_option_none_cells.almd
 16033	15998	184308	16033	spec/wasm_cross/record_pair_result_return.almd
 13	4	168	13	spec/wasm_cross/record_scalar_field_assign_alias.almd
