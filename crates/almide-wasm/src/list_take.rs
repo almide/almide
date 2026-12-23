@@ -1,5 +1,6 @@
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
 use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrStmt, IrStmtKind, VarId};
+use almide_types::types::{Ty, TypeConstructorId};
 use wasm_encoder::BlockType;
 
 use crate::emitter::Emitter;
@@ -90,6 +91,14 @@ fn operand_reading(e: &IrExpr, p: VarId) -> Option<&IrExpr> {
     }
 }
 
+fn strict_ty(t: &Ty) -> bool {
+    match t {
+        Ty::Int | Ty::Float | Ty::Bool | Ty::String => true,
+        Ty::Applied(TypeConstructorId::List, _) => true,
+        _ => false,
+    }
+}
+
 impl Emitter<'_> {
     fn callee(&self, target: &CallTarget) -> Option<&FnInfo> {
         let at = match target {
@@ -108,12 +117,17 @@ impl Emitter<'_> {
         self.table.infos.get(at)
     }
 
-    fn lowers_args_once(&self, target: &CallTarget) -> bool {
-        match (self.callee(target), target) {
-            (Some(info), _) => !info.scoped_entry,
-            (None, CallTarget::Named { name }) => matches!(name.as_str(), "println" | "eprintln"),
-            (None, CallTarget::Module { module, func, .. }) => {
-                matches!((module.as_str(), func.as_str()), ("string" | "int", _) | ("list", "push" | "len"))
+    fn lowers_args_once(&self, target: &CallTarget, args: &[IrExpr]) -> bool {
+        match target {
+            CallTarget::Named { name } => match self.callee(target) {
+                Some(info) => !info.scoped_entry,
+                None => matches!(name.as_str(), "println" | "eprintln"),
+            },
+            CallTarget::Module { module, func, .. } => {
+                let body = self.resolve_qualified(&format!("{module}.{func}")).and_then(|at| self.table.infos.get(at));
+                almide_ir::fusion::stdlib_module_is_pure(module.as_str())
+                    && args.iter().all(|a| strict_ty(&a.ty))
+                    && body.is_none_or(|info| !info.scoped_entry)
             }
             _ => false,
         }
@@ -143,7 +157,7 @@ impl Emitter<'_> {
                 continue;
             }
             let IrExprKind::Call { target, args, .. } = &at.kind else { return None };
-            if !self.lowers_args_once(target) {
+            if !self.lowers_args_once(target, args) {
                 return None;
             }
             let (k, a) = args.iter().enumerate().find(|(_, a)| reads(a, p) == 1)?;
