@@ -152,7 +152,7 @@ fn response[B: Body](status: Int, body: B) -> HttpResponse = http.__http_respons
 @sized_by(body)
 fn json(status: Int, body: String) -> HttpResponse = _
 
-/// Reply with body and these headers in order after its Content-Type; a repeated name keeps its first spelling and last value.
+/// Reply with body and these headers in order after its Content-Type; a repeated name is sent once for each entry (Set-Cookie).
 @header_write(headers, owned="__http_response_body_headers")
 @sized_by(body, headers)
 fn with_headers[B: Body](status: Int, body: B, headers: List[(String, String)]) -> HttpResponse = {

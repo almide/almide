@@ -97,14 +97,12 @@ The diagnostic is the fix: the model's next turn is `Triangle(b, h) => 0.5 * b *
 
 **[Try it in your browser →](https://almide.github.io/playground/)** — no installation.
 
-Install the GitHub CLI (`gh`) first: the default installer verifies the release attestation and refuses installation without it. See [SECURITY.md](./SECURITY.md#release-integrity) for verification details.
-
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/almide/almide/main/tools/install.sh | sh   # macOS / Linux
 irm https://raw.githubusercontent.com/almide/almide/main/tools/install.ps1 | iex        # Windows (PowerShell)
 ```
 
-The installer checks the archive against the release's `almide-checksums.sha256`; every release asset is Sigstore-attested ([SECURITY.md](./SECURITY.md#release-integrity) shows how to verify one). Each archive also carries `almide-verify`, the certificate checker `almide verify` hands its witnesses to. From source, with [Rust](https://rustup.rs/) 1.97+: `make install`.
+Nothing else has to be installed first. The installer checks the archive against the release's `almide-checksums.sha256` and verifies its Sigstore attestation, and refuses to install if either fails ([SECURITY.md](./SECURITY.md#release-integrity)). Each archive also carries `almide-verify`, the certificate checker `almide verify` hands its witnesses to. From source, with [Rust](https://rustup.rs/) 1.97+: `make install`.
 
 ```almd
 fn main() -> Unit = {

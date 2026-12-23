@@ -1,8 +1,8 @@
 // @contract: C-275
 // ALS-R8 (docs/specs/als/runtime.md): the http response-header surface.
-// Field names are case-insensitive (RFC 9110 §5.1, ASCII fold), a response
-// carries at most one entry per field name, and set-then-get round-trips under
-// any spelling. ADR-0032: a response's Content-Type is its body's type —
+// Field names are case-insensitive (RFC 9110 §5.1, ASCII fold), `set_header`
+// writes one entry per field name, `with_headers` keeps every entry of its
+// list, and set-then-get round-trips under any spelling. ADR-0032: a response's Content-Type is its body's type —
 // `with_headers` writes it first, then exactly the caller's list. #1352 found
 // nine divergent cells here: native (runtime/rs/src/http.rs) seeded a
 // Content-Type in `with_headers` and matched case-insensitively in
@@ -19,7 +19,7 @@ effect fn main() -> Unit = {
   println("${hdr(a, "Content-Type")} ${hdr(a, "X-A")} ${hdr(a, "x-a")} ${hdr(a, "X-a")}")
   let empty: List[(String, String)] = []
   println("${hdr(http.with_headers(204, "", empty), "Content-Type")}")
-  // Two case-variant keys upsert into ONE entry (last value in list order wins).
+  // Two case-variant keys are two entries; `header` answers the first.
   let c = http.with_headers(200, "b", [("x-kind", "a/b"), ("X-Kind", "c/d")])
   println("${hdr(c, "x-kind")} ${hdr(c, "X-KIND")} ${list.len(http.headers(c))}")
   // Each body type writes its own Content-Type; all lookups case-insensitive,

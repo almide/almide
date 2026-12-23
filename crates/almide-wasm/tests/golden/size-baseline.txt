@@ -393,7 +393,7 @@
 5226	spec/wasm_cross/host_floor_string_alloc.almd
 51856	spec/wasm_cross/http_decode_json_input_type.almd
 14244	spec/wasm_cross/http_query_params_decoder.almd
-21261	spec/wasm_cross/http_response_headers.almd
+15504	spec/wasm_cross/http_response_headers.almd
 729	spec/wasm_cross/i64_min_literal.almd
 1206	spec/wasm_cross/if_block_forms.almd
 1751	spec/wasm_cross/if_let_forms.almd
@@ -838,7 +838,7 @@
 4744	spec/wasm_cross/result_uoe_float.almd
 6648	spec/wasm_cross/result_value_int_tuple.almd
 9512	spec/wasm_cross/result_wall_escalations.almd
-19780	spec/wasm_cross/runtime_backed_value_repr.almd
+13729	spec/wasm_cross/runtime_backed_value_repr.almd
 11693	spec/wasm_cross/runtime_backed_variant_repr.almd
 3145	spec/wasm_cross/scalar_if_arm_effects.almd
 3860	spec/wasm_cross/scan_heap_acc.almd

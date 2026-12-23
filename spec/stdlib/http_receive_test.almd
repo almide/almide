@@ -1,0 +1,8 @@
+import http
+
+// A request that no server handed over came whole: `receive` gives it back.
+effect fn received(body: String) -> String = http.body(http.receive(http.new_request("POST", "/x", body, [("Content-Length", "2")]))!)
+
+test "http.receive of a whole request is the request" {
+  assert_eq(received("hi"), ok("hi"))
+}

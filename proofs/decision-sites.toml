@@ -3410,10 +3410,10 @@ files = [
   "tools/install.ps1",
 ]
 keys = []
-decides = "the installers refuse a release without a verified gh attestation unless --skip-attestation, and refuse a bad checksum"
+decides = "the installers refuse a release whose attestation the pinned GitHub CLI does not verify unless --skip-attestation, and refuse a bad checksum"
 from = "declaration"
 unknown = "refuse"
-unknown_note = "no gh / failing gh refuses"
+unknown_note = "no attestation, a verifier off its pinned digest, or a failing verification refuses"
 routes = { check = "n.a.", check_json = "n.a.", check_effects = "n.a.", run = "n.a.", build = "n.a.", test = "n.a.", bench = "n.a.", native = "n.a.", wasm = "n.a.", wasi = "n.a.", component = "n.a.", lsp = "n.a.", mcp = "n.a.", emit = "n.a." }
 tests = [
   "scripts/check-installer-attestation.sh",
