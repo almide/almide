@@ -482,7 +482,17 @@ impl Emitter<'_> {
         let Some(u) = slice_ty_of(&body.ty, self.types) else {
             return unsup(&format!("list-map-ret:{}", ty_name(&body.ty)));
         };
+        let parked = self.borrowed_temps.len();
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
+        let consumed = self.borrowed_temps.len() > parked && self.rc_droppable(elem) && self.elem_is_handle(elem);
+        let taken = match &cb.kind {
+            IrExprKind::Lambda { params: ps, .. } if consumed => ps.first().and_then(|(p, _)| self.sole_moved_read(body, *p)),
+            _ => None,
+        };
+        let take = match taken {
+            Some(read) => Some((read, self.list_take_open(bh)?)),
+            None => None,
+        };
         let rh = self.hold_i32()?;
         self.f
             .instructions()
@@ -493,7 +503,14 @@ impl Emitter<'_> {
             .local_set(rh);
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
-        self.witness_callback_open(cb, None);
+        match take {
+            Some((read, t)) => {
+                self.witness_taking_callback_open(cb, params[0]);
+                self.list_take_elem(t, elem, (bh, ih), params[0]);
+                self.owned_call_marks.set_taken(read, params[0]);
+            }
+            None => self.witness_callback_open(cb, None),
+        }
         self.f
             .instructions()
             .local_get(rh)
@@ -504,11 +521,19 @@ impl Emitter<'_> {
         self.lower(body, Some(u))?;
         self.rc_share_guard(body, u);
         self.witness_store(body, u);
+        if let Some((read, _)) = take
+            && self.owned_call_marks.end_taken(read) != 1
+        {
+            return unsup("list-map-take:read");
+        }
         self.store_ty_slot(u, 0);
         self.witness_loop_close();
         self.hof_step(ih);
         self.f.instructions().local_get(rh);
         self.release_i32();
+        if take.is_some() {
+            self.release_i32();
+        }
         self.release_i32();
         self.release_i32();
         self.release_i32();

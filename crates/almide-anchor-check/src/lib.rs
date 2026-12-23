@@ -316,6 +316,21 @@ fn rc_frames_cover(bundle: &[u8], anchors: &str, frames: Option<&[(usize, String
     Ok(names.iter().filter(|(p, _)| p.is_none()).count())
 }
 
+fn take_letters_agree(bundle: &[u8], anchors: &str, frames: &[(usize, String)]) -> Result<(), String> {
+    let names = rc_names(anchors)?.unwrap_or_default();
+    for (function, cert) in bundle_records(bundle, "ownership")? {
+        let Some(at) = names.iter().find(|(_, n)| *n == function).and_then(|(p, _)| *p) else { continue };
+        let events = frames.iter().find(|(p, _)| *p == at).map_or("", |(_, e)| e.as_str());
+        for letter in ['k', 'u'] {
+            let certified = cert.contains([letter, letter.to_ascii_uppercase()]);
+            if certified != events.split_whitespace().any(|t| t.starts_with(letter)) {
+                return Err(format!("rc: function {at} (`{function}`): `{letter}` is on one of its certificate and its anchor line only"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The whole check: the shipped bytes, the bundle's two witnesses and the
 /// anchor file (whose `alloc` is a function index, as a `call` names it).
 pub fn check(wasm: &[u8], bundle: &[u8], anchors: &str) -> Result<Report, String> {
@@ -346,8 +361,9 @@ pub fn check(wasm: &[u8], bundle: &[u8], anchors: &str) -> Result<Report, String
     check_fields(&bodies, function_imports(wasm), alloc, &required_witness(bundle, "fields")?, &fields_anchors(anchors), &mut rep)?;
     if let Some((inc, decs, frames, arms, routines, helpers)) = rc_lines {
         let mut r = RcReport::default();
+        take_letters_agree(bundle, anchors, &frames)?;
         let sigs = helper_sigs(bundle, function_imports(wasm), &frames, &helpers)?;
-        check_rc(&bodies, function_imports(wasm), RcFns { inc, releases: &decs, sigs: &sigs, judges: &judges, alloc: Some(alloc) }, &frames, &[arms, routines], &mut r)?;
+        check_rc(&bodies, function_imports(wasm), RcFns { inc, releases: &decs, sigs: &sigs, judges: &judges, alloc: Some(alloc), flat: proved_line.and_then(|p| p.0) }, &frames, &[arms, routines], &mut r)?;
         rep.rc = Some(r);
     }
     Ok(rep)

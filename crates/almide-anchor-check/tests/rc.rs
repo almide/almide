@@ -8,7 +8,7 @@ fn rc(body: &str, events: &str) -> Result<RcReport, String> {
     let bodies = decode(&bytes)?;
     let mut r = RcReport::default();
     let releases = [0u32].into_iter().collect();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, events.to_string())], &[vec![], vec![]], &mut r).map(|()| r)
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, events.to_string())], &[vec![], vec![]], &mut r).map(|()| r)
 }
 
 #[test]
@@ -42,10 +42,10 @@ fn a_rebind_release_matches_a_release_or_the_judge_on_its_local() -> Result<(), 
     let bodies = decode(&bytes)?;
     let releases = std::collections::HashSet::new();
     let mut r = RcReport::default();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[At { func: 1, op: 1 }], alloc: None }, &[(1, "o0".into())], &[vec![], vec![]], &mut r)?;
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[At { func: 1, op: 1 }], alloc: None, flat: None }, &[(1, "o0".into())], &[vec![], vec![]], &mut r)?;
     assert_eq!((r.rebind_unmatched, r.judges_unmatched), (0, 0));
     let mut r = RcReport::default();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "o0".into())], &[vec![], vec![]], &mut r)?;
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "o0".into())], &[vec![], vec![]], &mut r)?;
     assert_eq!(r.rebind_unmatched, 1);
     Ok(())
 }
@@ -55,9 +55,9 @@ fn an_rc_call_inside_an_arm_window_needs_its_event() -> Result<(), String> {
     let bytes = module("(local i32 i32)", "local.get 0 call $alloc drop");
     let bodies = decode(&bytes)?;
     let releases = [0u32].into_iter().collect();
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, String::new())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "d-@0-2".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default())?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, String::new())], &[vec![(1, 2, 2)], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, String::new())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "d-@0-2".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default())?;
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, String::new())], &[vec![(1, 2, 2)], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -67,13 +67,13 @@ fn an_arm_share_out_takes_only_the_rc_inc_in_its_own_window_on_its_variable() ->
     let bodies = decode(&bytes)?;
     let none = std::collections::HashSet::new();
     let arms = [vec![(1, 0, 2)], vec![]];
-    let run = |events: &str| check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, events.to_string())], &arms, &mut RcReport::default());
+    let run = |events: &str| check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, events.to_string())], &arms, &mut RcReport::default());
     run("s0@0-2")?;
     assert!(run("s1@0-2").is_err());
     assert!(run("s0@2-2").is_err());
     assert!(run("s0").is_err());
     let gone = module("(local i32 i32)", "local.get 0 drop");
-    assert!(check_rc(&decode(&gone)?, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "s0@0-2".into())], &arms, &mut RcReport::default())
+    assert!(check_rc(&decode(&gone)?, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "s0@0-2".into())], &arms, &mut RcReport::default())
         .unwrap_err()
         .contains("no call [s0]"));
     Ok(())
@@ -85,8 +85,8 @@ fn a_variables_release_inside_its_judge_is_matched() -> Result<(), String> {
     let bodies = decode(&bytes)?;
     let releases = std::collections::HashSet::new();
     let mut r = RcReport::default();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[At { func: 1, op: 1 }], alloc: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut r)?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[At { func: 1, op: 1 }], alloc: None, flat: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut r)?;
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -105,16 +105,16 @@ fn an_unlogged_routine_or_element_release_is_refused() -> Result<(), String> {
     let bytes = module("(local i32 i32)", "local.get 0 call $alloc drop");
     let bodies = decode(&bytes)?;
     let mut r = RcReport::default();
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, String::new())], &[vec![], vec![(1, 0, 2)]], &mut r).is_err());
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, String::new())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, String::new())], &[vec![], vec![(1, 0, 2)]], &mut r).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, String::new())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
     let bytes = module("(local i32 i32)", "local.get 0 i32.load offset=12 call $alloc drop local.get 0 local.get 1 i32.store offset=12");
     let bodies = decode(&bytes)?;
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "r-@0-2".into())], &[vec![], vec![]], &mut RcReport::default())?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, String::new())], &[vec![], vec![]], &mut RcReport::default()).is_err());
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "r-@3-6".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "r-@0-2".into())], &[vec![], vec![]], &mut RcReport::default())?;
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, String::new())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "r-@3-6".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     let bytes = module("(local i32 i32)", "local.get 0 i32.load offset=12 call $alloc drop");
     let bodies = decode(&bytes)?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, String::new())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, String::new())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -142,8 +142,8 @@ fn a_release_an_arm_consumes_is_matched_inside_its_window() -> Result<(), String
     let bytes = module("(local i32 i32)", "local.get 0 call $alloc drop");
     let bodies = decode(&bytes)?;
     let none = std::collections::HashSet::new();
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "d0".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "d0".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -166,7 +166,7 @@ fn consuming(main: &str, events: &str, signed: &[u32]) -> Result<RcReport, Strin
     let releases = [0u32].into_iter().collect();
     let sigs: std::collections::HashMap<u32, Vec<bool>> = signed.iter().map(|&g| (g, vec![true])).collect();
     let mut r = RcReport::default();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &sigs, judges: &[], alloc: None }, &[(3, events.to_string())], &[vec![(3, 0, usize::MAX)], vec![]], &mut r).map(|()| r)
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &sigs, judges: &[], alloc: None, flat: None }, &[(3, events.to_string())], &[vec![(3, 0, usize::MAX)], vec![]], &mut r).map(|()| r)
 }
 
 #[test]
@@ -196,9 +196,9 @@ fn an_alias_release_does_not_steal_the_aliased_variables_call() -> Result<(), St
     let bodies = decode(&bytes)?;
     let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
     let mut r = RcReport::default();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "d0 d1".into())], &[vec![], vec![]], &mut r)?;
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "d0 d1".into())], &[vec![], vec![]], &mut r)?;
     assert_eq!(r.calls, 2);
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "d0 d1 d0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "d0 d1 d0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -207,8 +207,8 @@ fn an_unnamed_event_takes_the_call_outside_the_arm_window_first() -> Result<(), 
     let bytes = module("(local i32 i32)", "local.get 0 call $alloc drop local.get 0 call $alloc drop");
     let bodies = decode(&bytes)?;
     let none = std::collections::HashSet::new();
-    assert!(check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "a-".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
-    check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "a- a-@0-2".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default())?;
+    assert!(check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "a-".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
+    check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "a- a-@0-2".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default())?;
     Ok(())
 }
 
@@ -219,12 +219,12 @@ fn a_move_into_an_arm_accounts_for_one_release_inside_its_window() -> Result<(),
     let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
     let win = [vec![(1, 0, 2)], vec![]];
     let mut r = RcReport::default();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "m0@0-2".into())], &win, &mut r)?;
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "m0@0-2".into())], &win, &mut r)?;
     assert_eq!(r.calls, 1);
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "m0@5-9".into())], &win, &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "m0@5-9".into())], &win, &mut RcReport::default()).is_err());
     let bytes = module("(local i32 i32)", "local.get 0 call $alloc drop local.get 0 call $alloc drop");
     let bodies = decode(&bytes)?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "m0@0-5".into())], &[vec![(1, 0, 5)], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "m0@0-5".into())], &[vec![(1, 0, 5)], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -236,10 +236,10 @@ fn a_move_released_once_per_path_is_accounted_on_every_path() -> Result<(), Stri
         "local.get 1 (if (then local.get 0 call $alloc drop) (else local.get 0 call $alloc drop))",
     );
     let bodies = decode(&bytes)?;
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "m0@0-20".into())], &[vec![(1, 0, 20)], vec![]], &mut RcReport::default())?;
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "m0@0-20".into())], &[vec![(1, 0, 20)], vec![]], &mut RcReport::default())?;
     let bytes = module("(local i32 i32)", "local.get 1 (if (then local.get 0 call $alloc drop local.get 0 call $alloc drop))");
     let bodies = decode(&bytes)?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "m0@0-20".into())], &[vec![(1, 0, 20)], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "m0@0-20".into())], &[vec![(1, 0, 20)], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -251,11 +251,11 @@ fn an_event_outside_every_branch_site_accounts_for_one_release_per_path() -> Res
         "local.get 1 (if (then local.get 0 call $alloc drop) (else local.get 0 call $alloc drop))",
     );
     let bodies = decode(&bytes)?;
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default())?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "( d0 )".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default())?;
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "( d0 )".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     let bytes = module("(local i32 i32)", "local.get 0 call $alloc drop local.get 0 call $alloc drop");
     let bodies = decode(&bytes)?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -264,8 +264,8 @@ fn a_cell_variables_event_meets_a_call_through_its_cell() -> Result<(), String> 
     let bytes = module("(local i32 i32)", "local.get 0 i32.load offset=12 local.set 1 local.get 1 call $alloc drop");
     let bodies = decode(&bytes)?;
     let none = std::collections::HashSet::new();
-    check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "a0".into())], &[vec![], vec![]], &mut RcReport::default())?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "a0 a0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "a0".into())], &[vec![], vec![]], &mut RcReport::default())?;
+    assert!(check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "a0 a0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -277,13 +277,13 @@ fn code_past_an_if_whose_arms_both_leave_is_dead() -> Result<(), String> {
         "local.get 1 (if (then local.get 0 call $alloc drop return) (else local.get 0 call $alloc drop return)) local.get 0 call $alloc drop",
     );
     let bodies = decode(&bytes)?;
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "( d0 d0 )".into())], &[vec![], vec![]], &mut RcReport::default())?;
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "( d0 d0 )".into())], &[vec![], vec![]], &mut RcReport::default())?;
     let bytes = module(
         "(local i32 i32)",
         "local.get 1 (if (then local.get 0 call $alloc drop br 0) (else local.get 0 call $alloc drop return)) local.get 0 call $alloc drop",
     );
     let bodies = decode(&bytes)?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "( d0 d0 )".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "( d0 d0 )".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -298,7 +298,7 @@ fn a_call_result_names_the_argument_its_callee_may_return() -> Result<(), String
     .expect("wat");
     let bodies = decode(&bytes)?;
     let none = std::collections::HashSet::new();
-    check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(2, "a0".into())], &[vec![], vec![]], &mut RcReport::default())?;
+    check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(2, "a0".into())], &[vec![], vec![]], &mut RcReport::default())?;
     let bytes = wat::parse_str(
         r#"(module (memory 1)
              (func $inc (param i32))
@@ -307,7 +307,7 @@ fn a_call_result_names_the_argument_its_callee_may_return() -> Result<(), String
     )
     .expect("wat");
     let bodies = decode(&bytes)?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(2, "a0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    assert!(check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(2, "a0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -316,8 +316,8 @@ fn a_move_may_be_released_by_an_enclosing_window() -> Result<(), String> {
     let bytes = module("(local i32 i32)", "nop nop nop local.get 0 call $alloc drop");
     let bodies = decode(&bytes)?;
     let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "m0@0-2".into())], &[vec![(1, 0, 2), (1, 0, 6)], vec![]], &mut RcReport::default())?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "m0@0-2".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "m0@0-2".into())], &[vec![(1, 0, 2), (1, 0, 6)], vec![]], &mut RcReport::default())?;
+    assert!(check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "m0@0-2".into())], &[vec![(1, 0, 2)], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -326,8 +326,8 @@ fn events_in_two_arms_of_one_site_share_the_call_past_the_join() -> Result<(), S
     let bytes = module("(local i32 i32 i32)", "local.get 2 (if (result i32) (then local.get 0) (else local.get 0)) call $alloc drop");
     let bodies = decode(&bytes)?;
     let none = std::collections::HashSet::new();
-    check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "( a0 | a0 )".into())], &[vec![], vec![]], &mut RcReport::default())?;
-    assert!(check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "a0 a0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
+    check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "( a0 | a0 )".into())], &[vec![], vec![]], &mut RcReport::default())?;
+    assert!(check_rc(&bodies, 0, RcFns { inc: Some(0), releases: &none, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "a0 a0".into())], &[vec![], vec![]], &mut RcReport::default()).is_err());
     Ok(())
 }
 
@@ -336,8 +336,8 @@ fn an_unreachable_release_is_never_refused_and_may_carry_an_event() -> Result<()
     let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
     let bytes = module("(local i32 i32)", "unreachable local.get 0 call $alloc drop");
     let bodies = decode(&bytes)?;
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default())?;
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "".into())], &[vec![], vec![]], &mut RcReport::default())?;
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "d0".into())], &[vec![], vec![]], &mut RcReport::default())?;
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "".into())], &[vec![], vec![]], &mut RcReport::default())?;
     Ok(())
 }
 
@@ -363,7 +363,7 @@ fn an_anchored_if_pairs_each_arm_event_with_its_arm_value() -> Result<(), String
     let bytes = module("(local i32 i32 i32)", "local.get 2 (if (result i32) (then local.get 0) (else local.get 1)) call $alloc drop");
     let bodies = decode(&bytes)?;
     let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
-    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
     run("(@1-3 d0 |@1-3 d1 )")?;
     assert!(run("(@1-3 d1 |@1-3 d0 )").is_err(), "arms swapped");
     assert!(run("( d0 | d1 )").is_err(), "no anchor");
@@ -378,7 +378,7 @@ fn an_arm_pair_takes_the_join_call_from_a_temporary_that_fits_elsewhere() -> Res
     let bytes = module("(local i32 i32 i32 i32 i32)", body);
     let bodies = decode(&bytes)?;
     let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
-    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
     run("(@1-3 d0 |@1-3 d1 ) d-")?;
     run("d- (@1-3 d0 |@1-3 d1 )")?;
     assert!(run("(@1-3 d0 |@1-3 d1 )").is_err(), "the temporary's call has no event");
@@ -392,7 +392,7 @@ fn a_select_site_over_an_anchored_if_pairs_too() -> Result<(), String> {
     let bytes = module("(local i32 i32 i32)", "local.get 2 (if (result i32) (then local.get 0) (else local.get 1)) call $alloc drop");
     let bodies = decode(&bytes)?;
     let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
-    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
     run("(@1-3 |@1-3 ) (@1-3 d0 |@1-3 d1 )")?;
     assert!(run("(@1-3 |@1-3 ) (@1-3 d1 |@1-3 d0 )").is_err());
     Ok(())
@@ -404,7 +404,7 @@ fn a_nested_select_pairs_one_event_per_leaf_path() -> Result<(), String> {
     let bytes = module("(local i32 i32 i32 i32 i32)", body);
     let bodies = decode(&bytes)?;
     let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
-    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
     run("(@1-8 (@3-5 d0 |@3-5 d1 ) |@1-8 d4 )")?;
     assert!(run("(@1-8 (@3-5 d1 |@3-5 d0 ) |@1-8 d4 )").is_err(), "inner leaves swapped");
     assert!(run("(@1-8 d4 |@1-8 (@3-5 d0 |@3-5 d1 ) )").is_err(), "inner site under the other outer arm");
@@ -416,7 +416,7 @@ fn a_nested_select_pairs_one_event_per_leaf_path() -> Result<(), String> {
     let body = "local.get 2 (if (result i32) (then local.get 3 (if (result i32) (then local.get 0) (else local.get 1))) (else local.get 3 (if (result i32) (then local.get 4) (else local.get 0)))) call $alloc drop";
     let bytes = module("(local i32 i32 i32 i32 i32)", body);
     let bodies = decode(&bytes)?;
-    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
     run("(@1-8 (@3-5 d0 |@3-5 d1 ) |@1-8 (@10-12 d4 |@10-12 d0 ) )")?;
     assert!(run("(@1-8 (@10-12 d4 |@10-12 d0 ) |@1-8 (@3-5 d0 |@3-5 d1 ) )").is_err(), "inner sites crossed");
     assert!(run("(@1-8 (@3-5 d0 |@3-5 d1 ) |@1-8 (@10-12 d0 |@10-12 d4 ) )").is_err(), "second inner leaves swapped");
@@ -429,7 +429,7 @@ fn a_select_takes_back_leaves_a_later_site_can_replace() -> Result<(), String> {
     let bytes = module("(local i32 i32 i32)", body);
     let bodies = decode(&bytes)?;
     let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
-    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
     run("(@1-3 |@1-3 ) (@1-3 d0 |@1-3 d1 ) ( ^@9-9 d1 | ^@13-13 d0 )")?;
     assert!(run("(@1-3 |@1-3 ) (@1-3 d0 |@1-3 d1 ) ( ^@9-9 d0 | ^@13-13 d1 )").is_err(), "later arms swapped");
     assert!(run("(@1-3 |@1-3 ) (@1-3 d1 |@1-3 d0 ) ( ^@9-9 d1 | ^@13-13 d0 )").is_err(), "select leaves swapped");
@@ -453,7 +453,7 @@ fn an_anchored_arm_takes_only_calls_in_its_shipped_arm() -> Result<(), String> {
     let check = |body: &str, ev: &str| {
         let bytes = module("(local i32 i32 i32)", body);
         let bodies = decode(&bytes)?;
-        check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default())
+        check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default())
     };
     let both = "local.get 2 (if (then local.get 0 call $alloc drop) (else local.get 1 call $alloc drop))";
     check(both, "( ^@1-1 d0 | ^@5-5 d1 )")?;
@@ -521,7 +521,7 @@ fn replaced_through_a_global(between: &str) -> Result<RcReport, String> {
     let bodies = decode(&bytes)?;
     let releases = [0u32].into_iter().collect();
     let mut r = RcReport::default();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "r-@0-2".into())], &[vec![], vec![]], &mut r).map(|()| r)
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None }, &[(1, "r-@0-2".into())], &[vec![], vec![]], &mut r).map(|()| r)
 }
 
 #[test]
