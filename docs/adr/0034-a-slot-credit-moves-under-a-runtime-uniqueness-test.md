@@ -1,6 +1,6 @@
 # ADR-0034: A slot's credit may move out under a runtime uniqueness test — the take-or-retain site joins both arms at one ownership state, so the code after it is emitted and witnessed once
 
-- **Status**: Accepted (2026-11-15). The owner ruled that this, not the doubled body, is the fix for #4612's wasm `list.map` fast path, and answered ○ to all nine [Owner decisions](#owner-decisions-). Implemented for `list.map` (2026-12-23): steps 0–10 of D10, taken only where the element goes to a parameter the callee owns, because a borrowing callee gains nothing and pays the probe. Implemented under the same rule for `list.flat_map`, `list.filter_map`, `list.fold` and `for`, and for `list.filter`, whose kept elements move to the result; the checkers did not change. A `for` takes over a list bound by a `let` of its own block and read nowhere else. Implemented for `match` on a dying `let` (2026-12-23) in the shell form of D12, which hands the block straight back instead of emptying its slots. The other sites of D8 are not implemented: a `match` on a parameter, on a type that contains itself, and the last arm of an `ok`/`err` pair keep the old path. A container line with several paths (a check before the list that can abort) is written as one line per path, since the drain rule refuses a probe inside a branch.
+- **Status**: Accepted (2026-11-15). The owner ruled that this, not the doubled body, is the fix for #4612's wasm `list.map` fast path, and answered ○ to all nine [Owner decisions](#owner-decisions-). Implemented for `list.map` (2026-12-23): steps 0–10 of D10, taken only where the element goes to a parameter the callee owns, because a borrowing callee gains nothing and pays the probe. Implemented under the same rule for `list.flat_map`, `list.filter_map`, `list.fold` and `for`, and for `list.filter`, whose kept elements move to the result; the checkers did not change. A `for` takes over a list bound by a `let` of its own block and read nowhere else. Implemented for `match` on a dying `let` (2026-12-23) in the shell form of D12, which hands the block straight back instead of emptying its slots. Implemented for `match` on a parameter the function owns, with the rule of D13 for which parameters become owned (2026-12-24). The other sites of D8 are not implemented: a `match` on a type that contains itself and the last arm of an `ok`/`err` pair keep the old path. A container line with several paths (a check before the list that can abort) is written as one line per path, since the drain rule refuses a probe inside a branch.
 - **Date**: 2026-11-15
 - **Scope**: the ownership witness alphabet (format v8: two new letters), `proofs/OwnershipChecker.v` and its dependants, a new `proofs/UniqueTake.v`, `crates/almide-verify` (ownership), `crates/almide-anchor-check` (rc), the structural recorder (`crates/almide-wasm/src/witness*.rs`), and the emitter's take sites, starting with `lower_list_map` (`list.rs`, `list_take.rs`).
 - **Related**:
@@ -219,7 +219,37 @@ The certificate alphabet and the kernel do not change: `X`'s line is `i u d`, ea
 A part the body only looks at is taken as well and released at the end of the arm, by the mechanism that already holds a named list rest. The site is taken only when at least one part is handed on: moved into a parameter its callee owns, stored in a new value, or the arm's own value.
 The `let` must have been bound to a fresh value: one bound to another name's value shares that name's line, where the drain rule refuses a probe beside the other holder's later release, and it is shared at run time too.
 
-**Not covered, on purpose.** A `match` on a parameter would need the parameter to become owned. That gains 37% on a tree nothing else holds and loses 21% on one that is used again, so it needs a rule for choosing, which is a decision of its own. A type that contains itself has a release routine with a queue for deep values, which R8 does not read yet.
+**Not covered, on purpose.** A type that contains itself has a release routine with a queue for deep values, which R8 does not read yet.
+
+### D13. Which parameters a function owns so that its `match` can take them
+
+A parameter is borrowed unless something in the body consumes it, so a `match` on one has no credit to take. Owning it is not free: when the caller still holds the value, the probe fails and every part is retained. Measured with hand-edited wasm (CPU median, 2026-12-24), against borrowing:
+
+| program | value | owned | owned, with a borrowing twin to fall back to |
+|---|---|---|---|
+| a tree mirrored | not shared | −37% | −37% |
+| | still held by the caller | +21% | 0% |
+| an insert into a binary tree | not shared | −30% | −34% |
+| | still held by the caller | +4% | 0% |
+| | one version in ten kept | −7% | −4% |
+| a pair with its parts swapped | not shared | −48% | −48% |
+| | still held by the caller | +12% | +42% |
+
+The rule, for a type that does not contain itself:
+
+1. **A parameter the function owns already** is taken apart like a dying `let` (D12). Nothing changes at its callers.
+2. **A borrowed parameter becomes owned** when a `match` with at least one arm that hands a part on is its only read, and **every call hands the value over**: the argument is a fresh result, or a variable the existing move-in rules (`move_in_site`) empty at that call. A variable bound to another name or stored in a value in the same body does not count, because the sharing is in the source. A function used as a value, or one whose callers cannot all be named, keeps its parameters borrowed.
+3. **Every other parameter stays borrowed.**
+
+The choice is made per program in `param_take.rs`, after the ownership `param_borrow.rs` has inferred, and that inference is run again over the result, so the two agree at every call. It decides speed and nothing else: the witness and the checks of D12 hold the site to the same rules as a `let`, whatever was chosen.
+
+The `match` has to be on the function's own path (a statement, the tail, or an arm of one of those), never in a loop or a callback, and a `mut` parameter is left alone because the caller reads it back. When every arm takes the block and the `match` is on every path, the parameter is empty at the exit and its release is not emitted.
+
+The certificate alphabet, the kernel and R7–R9 do not change. The anchor check's comparison of two reads of one local (`Flow::unchanged`) now leaves out a write in the arm of an `if` that the second read is not in, as its search for the reaching write already did: a parameter has no write of its own before the arms, so emptying it in one arm made the other arm's block look like another one.
+
+**What is left of the cost.** Sharing the source does not show, such as a callee that returns its own argument, still pays the failed probe.
+
+**A type that contains itself** needs the twin of the table above and a reading of its release routine, and is a step of its own.
 
 ### D9. Cost
 

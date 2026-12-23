@@ -113,6 +113,7 @@ mod fan_par;
 pub mod decline_site;
 mod imports;
 mod param_borrow;
+mod param_take;
 mod borrow_need;
 mod bytes_rw;
 mod bytes_decl;

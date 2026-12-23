@@ -182,6 +182,8 @@ pub(crate) fn build_helper_body(
             tomb_tail: Default::default(),
             moves: Default::default(),
             shell_source: None,
+            matched_params: Default::default(),
+            spent_params: Default::default(),
             nulled_by_call: Vec::new(),
             known_empty: std::collections::HashSet::new(),
             once_bound: std::collections::HashSet::new(),

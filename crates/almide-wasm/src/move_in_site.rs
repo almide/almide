@@ -61,6 +61,10 @@ impl MoveIn {
         Some(m)
     }
 
+    pub(super) fn calls(self) -> Vec<(usize, Vec<Place>)> {
+        self.at
+    }
+
     pub(super) fn vars_at(&self, args: &[IrExpr]) -> Option<Vec<Place>> {
         let at = args.as_ptr() as usize;
         self.at.iter().find(|(p, _)| *p == at).map(|(_, v)| v.clone())

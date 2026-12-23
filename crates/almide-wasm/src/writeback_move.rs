@@ -89,7 +89,25 @@ pub(crate) enum Emptied {
 
 #[path = "move_in_site.rs"]
 mod move_in_site;
-use move_in_site::{move_in_site, MoveIn, Place, Subject};
+use move_in_site::{move_in_site, MoveIn, Subject};
+pub(crate) use move_in_site::Place;
+
+#[derive(Default)]
+pub(crate) struct MovedPlaces(std::collections::HashMap<usize, Vec<Place>>);
+
+impl MovedPlaces {
+    pub(crate) fn note(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) {
+        for i in 0..stmts.len() {
+            for (args, places) in move_in_site(stmts, tail, i).into_iter().flat_map(MoveIn::calls) {
+                self.0.entry(args).or_default().extend(places);
+            }
+        }
+    }
+
+    pub(crate) fn at(&self, args: &[IrExpr]) -> &[Place] {
+        self.0.get(&(args.as_ptr() as usize)).map_or(&[], Vec::as_slice)
+    }
+}
 
 pub(crate) fn once_bound(body: &IrExpr) -> std::collections::HashSet<VarId> {
     struct Count(std::collections::HashMap<VarId, (u32, bool)>);

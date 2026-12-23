@@ -34,6 +34,20 @@ const CASE: Site<'static> = Site {
 
 fn wasm(s: &Site<'_>) -> Vec<u8> {
     let Site { routine, test, loads, probe, freed, shared, after } = s;
+    let main = format!(
+        "(func $main (local i32 i32 i32 i32 i32)
+             call $make local.set 0
+             {test} if
+               {loads}
+               {probe} if {freed} else {shared} end {after}
+               local.get 2 call $flat local.get 3 call $flat
+             end
+             local.get 0 call $rel)"
+    );
+    module(routine, &main)
+}
+
+fn module(routine: &str, main: &str) -> Vec<u8> {
     wat::parse_str(format!(
         "(module (memory 1) (global (mut i32) (i32.const 0))
            (func $flat (param i32) local.get 0 global.get 0 i32.lt_u (if (then return)))
@@ -46,21 +60,17 @@ fn wasm(s: &Site<'_>) -> Vec<u8> {
              local.get 1 i32.eqz if {routine} local.get 0 call $free end)
            (func $make (result i32) i32.const 64)
            (func $free (param i32))
-           (func $main (local i32 i32 i32 i32 i32)
-             call $make local.set 0
-             {test} if
-               {loads}
-               {probe} if {freed} else {shared} end {after}
-               local.get 2 call $flat local.get 3 call $flat
-             end
-             local.get 0 call $rel))"
+           {main})"
     ))
     .expect("wat")
 }
 
 fn judge(s: &Site<'_>, free: Option<u32>, events: impl Fn(&str, &str, &str, &str) -> String) -> Result<RcReport, String> {
-    let bytes = wasm(s);
-    let bodies = decode(&bytes)?;
+    judge_wasm(&wasm(s), free, events)
+}
+
+fn judge_wasm(bytes: &[u8], free: Option<u32>, events: impl Fn(&str, &str, &str, &str) -> String) -> Result<RcReport, String> {
+    let bodies = decode(bytes)?;
     let ops = &bodies[5].ops;
     let probe = ops.iter().position(|o| matches!(o, Op::GlobalGet { .. })).expect("probe") - 1;
     let test = (probe..ops.len()).find(|&k| matches!(ops[k], Op::If { .. })).expect("if");
@@ -162,4 +172,32 @@ fn a_take_recorded_in_the_shared_arm_or_without_its_probe_is_refused() {
     assert!(no_probe.contains("follows no probe"), "{no_probe}");
     let one = judge(&SOUND, Some(4), |p, k, t, e| format!("u0{p} ( {t} k2{k} d0 | {e} a2 a3 d0 ) d2 d3 d0")).expect_err("one take");
     assert!(one.contains("the shell of local 0"), "{one}");
+}
+
+fn in_the_second_arm(before: &str, first: &str, (open, close): (&str, &str)) -> Result<RcReport, String> {
+    let Site { routine, probe, freed, shared, after, .. } = SOUND;
+    let loads = "local.get 1 i32.load offset=12 local.set 2 local.get 1 i32.load offset=16 local.set 3";
+    let main = format!(
+        "(func $main (param i32) (local i32 i32 i32 i32)
+           local.get 0 local.set 1 {before}
+           {open} local.get 4 if {first} else
+             {loads}
+             {probe} if {freed} else {shared} end {after}
+             local.get 2 call $flat local.get 3 call $flat
+           end {close}
+           local.get 0 call $rel)"
+    );
+    judge_wasm(&module(routine, &main), Some(4), recorded)
+}
+
+#[test]
+fn a_parameter_emptied_in_the_other_arm_still_names_its_block() -> Result<(), String> {
+    let empty = "i32.const 0 local.set 0";
+    assert_eq!(in_the_second_arm("", "nop", ("", ""))?.takes, 2);
+    assert_eq!(in_the_second_arm("", empty, ("", ""))?.takes, 2);
+    let earlier = in_the_second_arm(empty, "nop", ("", "")).expect_err("emptied before the arms");
+    assert!(earlier.contains("loaded from another block"), "{earlier}");
+    let looped = in_the_second_arm("", empty, ("loop", "local.get 4 br_if 0 end")).expect_err("emptied on the round before");
+    assert!(looped.contains("loaded from another block"), "{looped}");
+    Ok(())
 }

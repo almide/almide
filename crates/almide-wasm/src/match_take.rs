@@ -17,21 +17,32 @@ pub(crate) struct ShellTake<'e> {
     slots: Vec<Slot<'e>>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ShellSource {
+    local: u32,
+    taken: usize,
+}
+
 type Parts<'p> = Vec<(Option<&'p IrPattern>, SliceTy)>;
 
-impl Emitter<'_> {
-    fn stored_reading<'e>(&self, e: &'e IrExpr, p: VarId) -> Option<&'e IrExpr> {
+pub(crate) struct Hands<'h, 'e> {
+    pub(crate) ctor: &'h dyn Fn(&str, &IrExpr) -> bool,
+    pub(crate) moved: &'h dyn Fn(&'e IrExpr, VarId) -> Option<&'e IrExpr>,
+}
+
+impl<'e> Hands<'_, 'e> {
+    fn stored_reading(&self, e: &'e IrExpr, p: VarId) -> Option<&'e IrExpr> {
         let one = |e: &&IrExpr| reads(e, p) == 1;
         match &e.kind {
             IrExprKind::Tuple { elements } | IrExprKind::List { elements } => elements.iter().find(one),
             IrExprKind::Record { fields, .. } => fields.iter().map(|(_, f)| f).find(one),
             IrExprKind::OptionSome { expr } | IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr } => Some(expr),
-            IrExprKind::Call { target: CallTarget::Named { name }, args, .. } if self.is_variant_ctor(name.as_str(), e) => args.iter().find(one),
+            IrExprKind::Call { target: CallTarget::Named { name }, args, .. } if (self.ctor)(name.as_str(), e) => args.iter().find(one),
             _ => None,
         }
     }
 
-    fn handed_on_read<'e>(&self, body: &'e IrExpr, p: VarId, valued: bool) -> Option<&'e IrExpr> {
+    pub(crate) fn read_in(&self, body: &'e IrExpr, p: VarId, valued: bool) -> Option<&'e IrExpr> {
         let mut at = body;
         let mut lands = valued;
         loop {
@@ -49,13 +60,15 @@ impl Emitter<'_> {
                 continue;
             }
             return match operand_reading(at, p) {
-                Some(inner) if !matches!(inner.kind, IrExprKind::Var { .. }) => self.handed_on_read(inner, p, false),
+                Some(inner) if !matches!(inner.kind, IrExprKind::Var { .. }) => self.read_in(inner, p, false),
                 Some(_) => None,
-                None => self.moved_read_in(at, p),
+                None => (self.moved)(at, p),
             };
         }
     }
+}
 
+impl Emitter<'_> {
     fn pattern_parts<'p>(&self, p: &'p IrPattern, ty: SliceTy) -> Option<Parts<'p>> {
         let all = |ps: &'p [IrPattern], tys: Vec<SliceTy>| (ps.len() == tys.len()).then(|| ps.iter().map(Some).zip(tys).collect());
         match (p, ty) {
@@ -77,16 +90,24 @@ impl Emitter<'_> {
         }
     }
 
-    pub(crate) fn dying_subject(&self, subject: &IrExpr, ty: SliceTy) -> Option<u32> {
+    pub(crate) fn dying_subject(&self, subject: &IrExpr, ty: SliceTy) -> Option<ShellSource> {
         let IrExprKind::Var { id } = &subject.kind else { return None };
-        if self.moves.matched != Some(*id) || self.metered || self.cells.contains(id) || !self.rc_droppable(ty) {
+        let alone = self.moves.matched == Some(*id) || (self.tail_release_allowed && self.matched_params.contains_key(id));
+        if !alone || self.metered || self.cells.contains(id) || !self.rc_droppable(ty) {
             return None;
         }
         if matches!(ty, SliceTy::Named(t) if self.types.named_on_cycle(t)) || self.is_http_call(ty) {
             return None;
         }
         let &(idx, _) = self.locals.get(id)?;
-        (idx >= self.rc_param_ceiling && self.holds_credit(idx)).then_some(idx)
+        self.holds_credit(idx).then_some(ShellSource { local: idx, taken: 0 })
+    }
+
+    pub(crate) fn settle_shells(&mut self, subject: &IrExpr, arms: usize) {
+        let (Some(s), IrExprKind::Var { id }) = (self.shell_source, &subject.kind) else { return };
+        if s.taken == arms && self.matched_params.get(id) == Some(&true) {
+            self.spent_params.insert(s.local);
+        }
     }
 
     fn shell_plan<'e>(&self, arm: &'e IrMatchArm, ty: SliceTy, valued: bool) -> Option<Vec<Slot<'e>>> {
@@ -95,6 +116,9 @@ impl Emitter<'_> {
         if !parts.iter().all(|(p, _)| flat(p)) {
             return None;
         }
+        let ctor = |name: &str, e: &IrExpr| self.is_variant_ctor(name, e);
+        let moved = |e: &'e IrExpr, p: VarId| self.moved_read_in(e, p);
+        let hands = Hands { ctor: &ctor, moved: &moved };
         let slots: Option<Vec<_>> = parts
             .iter()
             .filter(|(_, fty)| self.elem_is_handle(*fty))
@@ -102,7 +126,7 @@ impl Emitter<'_> {
                 let Some(IrPattern::Bind { var, .. }) = p else { return None };
                 let &(local, _) = self.locals.get(var)?;
                 let once = self.read_once_in(&arm.body, *var);
-                let read = once.then(|| self.handed_on_read(&arm.body, *var, valued)).flatten();
+                let read = once.then(|| hands.read_in(&arm.body, *var, valued)).flatten();
                 (self.is_owned_handle(*fty) && !self.cells.contains(var)).then_some(Slot { local, ty: *fty, read })
             })
             .collect();
@@ -110,8 +134,11 @@ impl Emitter<'_> {
     }
 
     pub(crate) fn shell_open<'e>(&mut self, arm: &'e IrMatchArm, ty: SliceTy, valued: bool) -> Option<ShellTake<'e>> {
-        let source = self.shell_source?;
-        let slots = self.shell_plan(arm, ty, valued)?;
+        let slots = self.shell_source.and_then(|_| self.shell_plan(arm, ty, valued))?;
+        let source = self.shell_source.as_mut().map(|s| {
+            s.taken += 1;
+            s.local
+        })?;
         self.emit_shell(source, ty, &slots);
         for s in &slots {
             match s.read {

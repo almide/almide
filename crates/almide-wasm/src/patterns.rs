@@ -45,6 +45,7 @@ impl Emitter<'_> {
         self.witness_branch_open();
         let mark = self.arm_rests.mark();
         let r = self.lower_arm_chain(arms, subj_ty, scr, result, tail);
+        self.settle_shells(subject, arms.len());
         self.shell_source = outer;
         if r.is_err() {
             self.arm_rests.truncate(mark);

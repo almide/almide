@@ -374,7 +374,8 @@ arms leave the same credit, and the release walk frees each element once
 other arm retains the element, and the list is read nowhere else before its
 one release. What stays trusted: the release walk skips an emptied slot, and
 the compiled test is the model's.
-A `match` on a dying `let` takes every handle of its case at once and frees the
+A `match` on a dying `let`, or on a parameter the function owns, takes every
+handle of its case at once and frees the
 block without a walk, or retains them all and releases the block when it is
 shared. What is proven: the free changes no element's count and loses no credit,
 both arms leave the frame the same credits, and a slot left behind would leak
