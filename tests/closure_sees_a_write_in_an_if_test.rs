@@ -37,6 +37,16 @@ fn prints_everywhere(main: &str, expected: &str) {
     }
 }
 
+fn refused(main: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.almd"), main).unwrap();
+    for args in [&["check", "main.almd"][..], &["run", "main.almd"], &["run", "main.almd", "--target", "wasm"]] {
+        let out = almide(dir.path(), args);
+        assert!(!out.status.success(), "{args:?}: {}", text(&out));
+        assert!(text(&out).contains("E141"), "{args:?}: {}", text(&out));
+    }
+}
+
 #[test]
 fn string() {
     prints_everywhere(
@@ -211,7 +221,7 @@ effect fn main() -> Unit = {
 
 #[test]
 fn function() {
-    prints_everywhere(
+    refused(
         r#"fn t(on: Bool) -> Int = {
   var x = () => 1
   let see = () => x()
@@ -223,7 +233,6 @@ fn function() {
 
 effect fn main() -> Unit = println("${t(true)} ${t(false)}")
 "#,
-        "70 1\n",
     );
 }
 

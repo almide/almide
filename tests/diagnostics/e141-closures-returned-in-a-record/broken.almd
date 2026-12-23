@@ -1,0 +1,14 @@
+// E141 (#5620): no closure is stored where it is built, but a caller can hand
+// `size` to `add`, and then `hooks` holds a closure that captures `hooks`.
+type Registry = { add: (() -> Int) -> Unit, size: () -> Int }
+
+effect fn registry() -> Registry = {
+  var hooks: List[() -> Int] = []
+  Registry { add: (h) => { list.push(hooks, h) }, size: () => list.len(hooks) }
+}
+
+effect fn main() -> Unit = {
+  let r = registry()!
+  (r.add)(r.size)
+  println(int.to_string((r.size)()))
+}

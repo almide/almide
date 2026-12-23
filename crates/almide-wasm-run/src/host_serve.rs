@@ -19,6 +19,7 @@ pub(crate) struct ServeState {
     pub(crate) keep_alive_ms: i64,
     pending: Option<HttpServerConn>,
     pending_id: String,
+    received: Option<Vec<u8>>,
     watch: Option<HttpServerWatch>,
 }
 
@@ -26,7 +27,7 @@ pub(crate) type LiveOut = Arc<Mutex<BufWriter<Stdout>>>;
 
 static FORCE_OUT: Mutex<Option<LiveOut>> = Mutex::new(None);
 
-fn force_stop() {
+fn end(code: i32) {
     static STOPPING: OnceLock<()> = OnceLock::new();
     if STOPPING.set(()).is_err() {
         loop {
@@ -36,10 +37,10 @@ fn force_stop() {
     if let Some(out) = FORCE_OUT.lock().ok().and_then(|g| g.clone()) {
         let _ = out.lock().map(|mut w| w.flush());
     }
-    std::process::exit(1);
+    std::process::exit(code);
 }
 
-fn arm(listener: &TcpListener, drain_ms: u64, out: LiveOut) -> HttpServerWatch {
+fn arm(listener: &TcpListener, limits: HttpServerLimits, out: LiveOut) -> HttpServerWatch {
     static INSTALLED: OnceLock<bool> = OnceLock::new();
     if let Ok(mut g) = FORCE_OUT.lock() {
         *g = Some(out);
@@ -47,21 +48,24 @@ fn arm(listener: &TcpListener, drain_ms: u64, out: LiveOut) -> HttpServerWatch {
     INSTALLED.get_or_init(|| {
         ctrlc::set_handler(|| {
             if http_server_signal() >= 2 {
-                force_stop();
+                end(1);
             }
         })
         .is_ok()
     });
-    http_server_watch(listener, drain_ms, Box::new(force_stop))
+    http_server_watch(listener, limits, true, Box::new(end))
 }
 
 pub(crate) fn bind_operand(a: &str) -> (i64, HttpServerLimits, &str) {
-    let mut cells = a.splitn(5, ' ');
+    let mut cells = a.splitn(8, ' ');
     let port = cells.next().unwrap_or("");
     let mut int = || cells.next().and_then(|c| c.parse::<i64>().ok());
-    match (port.parse::<i64>(), int(), int(), int()) {
-        (Ok(port), Some(in_flight), Some(timeout_ms), Some(body)) => {
-            (port, HttpServerLimits::of(in_flight, timeout_ms, body), cells.next().unwrap_or(""))
+    match (port.parse::<i64>(), int(), int(), int(), int()) {
+        (Ok(port), Some(in_flight), Some(timeout_ms), Some(body), Some(body_ms)) => {
+            let handler_reads = cells.next() == Some("true");
+            let stop_ms = cells.next().and_then(|c| c.parse().ok()).unwrap_or(timeout_ms);
+            let limits = HttpServerLimits::of(in_flight, timeout_ms, body).reading(body_ms, handler_reads, stop_ms);
+            (port, limits, cells.next().unwrap_or(""))
         }
         _ => (a.trim().parse().unwrap_or(0), HTTP_SERVER_DEFAULT_LIMITS, HTTP_SERVER_DEFAULT_HOST),
     }
@@ -104,11 +108,26 @@ pub(crate) fn dispatch(
                 st.keep_alive_ms = ms.parse().unwrap_or(0);
                 return (pack(0, 0), Vec::new());
             }
+            if a == "receive" {
+                return match st.pending.as_mut().and_then(HttpServerConn::receive) {
+                    None => err_s(String::new()),
+                    Some(Err(why)) => err_s(why),
+                    Some(Ok(body)) => {
+                        st.received = Some(body);
+                        (pack(0, 0), Vec::new())
+                    }
+                };
+            }
+            if a == "refuse" {
+                let Some(conn) = st.pending.take_if(|conn| conn.refused().is_some()) else { return err_s(String::new()) };
+                let _ = almide_rt_core::http_server_core::http_server_refuse(conn);
+                return (pack(0, 0), Vec::new());
+            }
             let (port, limits, host) = bind_operand(a);
             let limits = limits.keeping(std::mem::take(&mut st.keep_alive_ms));
             match almide_rt_core::http_server_core::http_server_bind_on(host, port) {
                 Ok(l) => {
-                    st.watch = live.map(|out| arm(&l, limits.request_timeout_ms, out.clone()));
+                    st.watch = live.map(|out| arm(&l, limits, out.clone()));
                     st.pool = Some(http_server_pool(l, limits));
                     (pack(0, 0), Vec::new())
                 }
@@ -116,6 +135,11 @@ pub(crate) fn dispatch(
             }
         }
         OP_SERVE_NEXT => {
+            if let Some(body) = st.received.take() {
+                let (body, raw) = almide_rt_core::http_server_core::http_server_body_text(body);
+                let buf = frames(&[Some(body), raw.map(|b| raw_body_cell(&b))].into_iter().flatten().collect::<Vec<_>>());
+                return (pack(0, buf.len()), buf);
+            }
             let Some(pool) = st.pool.as_ref() else {
                 return err_s("http.serve: no listener bound".to_string());
             };

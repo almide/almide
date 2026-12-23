@@ -577,8 +577,10 @@ impl IterCollector {
 /// produces a new element (`Map` / `FlatMap` / `FilterMap` — a `Filter`
 /// passes the element on, a `Take` never sees it), then the collector's
 /// lambda when the element still reaches it (a fold's second param, the
-/// predicate of `any` / `all` / `count` / `find_index`, the `find_map`
-/// body). `None` when the element leaves the chain as a value (`Collect`, `Find`), is re-shaped before any lambda sees
+/// predicate of `any` / `all` / `count` / `find` / `find_index`, the
+/// `find_map` body). `find` hands back the one element it stops at, which a
+/// borrowed source clones alone. `None` when the element leaves the chain as
+/// a value (`Collect`), is re-shaped before any lambda sees
 /// it (`Enumerate`), or a callback is a stored closure value rather than a
 /// lambda literal: the source must then hand its elements over owned.
 ///
@@ -607,10 +609,10 @@ pub fn source_element_receivers<'a>(steps: &'a [IterStep], collector: &'a IterCo
     match collector {
         IterCollector::Fold { lambda, .. } => out.push((param(lambda, 1)?, &**lambda)),
         IterCollector::Any { lambda } | IterCollector::All { lambda } | IterCollector::Count { lambda }
-        | IterCollector::FindIndex { lambda } | IterCollector::FindMap { lambda } => {
+        | IterCollector::Find { lambda } | IterCollector::FindIndex { lambda } | IterCollector::FindMap { lambda } => {
             out.push((param(lambda, 0)?, &**lambda))
         }
-        IterCollector::Collect | IterCollector::Find { .. } => return None,
+        IterCollector::Collect => return None,
         IterCollector::Sum { .. } | IterCollector::Len => {}
     }
     Some(out)

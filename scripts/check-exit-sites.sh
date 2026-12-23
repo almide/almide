@@ -14,6 +14,7 @@ NOT_FRAMES=(
   display.rs
   display_helpers.rs
   runtime_push.rs
+  runtime_grow.rs
   value_set_path.rs
   region_export.rs
   deep_walk.rs

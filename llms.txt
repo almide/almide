@@ -1,7 +1,7 @@
 # Almide
 
-> A programming language designed so that LLM-written code survives modification. Pure-Rust
-> compiler, `.almd` source files, dual-target codegen (Rust, WASM).
+> Almide is a statically typed programming language for code that AI agents write and edit.
+> One source (`.almd`) compiles directly to WebAssembly and, through Rust, to native binaries.
 > The compiler catches invalid edits at author time and names a repair where
 > one is known. `almide verify` checks the shipped wasm module's certificate;
 > [proven vs trusted](docs/contracts/proven-vs-trusted.md) states its limits.
@@ -746,6 +746,7 @@ context-specific rules in [E022](docs/diagnostics/E022.md) and
 | [E138](docs/diagnostics/E138.md) | a `bytes` function Bytes 2.0 folded or removed (`get_u32_le`, `bytes.filter`, `get_bool` taken apart as an Option) |
 | [E139](docs/diagnostics/E139.md) | the form of a bytes number not written at the call |
 | [E140](docs/diagnostics/E140.md) | a span cut with `bytes.span` / `bytes.need` used other than read at constant positions inside its length |
+| [E141](docs/diagnostics/E141.md) | a closure captures a `var` that can hold a function |
 | [E420](docs/diagnostics/E420.md) | Function visibility violation |
 
 Retired codes: **E039** (`result.collect` / `collect_map`) and **E040**

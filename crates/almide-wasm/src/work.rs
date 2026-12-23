@@ -30,6 +30,7 @@ pub(crate) enum Helper {
     ScanDeep { key: crate::ETy },
     BytesToString { inv_pre: u32, inv_mid: u32, inc_pre: u32 },
     MapReserve,
+    BytesAppendZeros,
     ScanF64,
     ScanF64Key,
     StringSplit,
@@ -157,6 +158,10 @@ pub(crate) struct FnWork {
     pub(crate) deep_global_base: std::cell::Cell<u32>,
     pub(crate) deep_globals_used: std::cell::Cell<bool>,
     pub(crate) disp_tail: std::cell::RefCell<Option<Vec<&'static str>>>,
+    pub(crate) placed: HashMap<(u32, almide_ir::VarId), u32>,
+    pub(crate) placed_names: Vec<String>,
+    pub(crate) placed_wide: bool,
+    pub(crate) placed_len_base: u32,
 }
 
 pub(crate) enum DisplayBuild {

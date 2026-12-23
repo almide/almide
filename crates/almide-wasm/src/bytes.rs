@@ -467,6 +467,9 @@ impl Emitter<'_> {
         args: &[IrExpr],
         tail: bool,
     ) -> ArmResult {
+        if args.iter().any(|a| self.placed_mem(a).is_some()) {
+            return self.lower_placed_call(func, args);
+        }
         if copies_block(func) {
             crate::copy_sites::note(self.var_space, crate::copy_sites::Reason::BlockCopy);
         }
@@ -507,6 +510,7 @@ impl Emitter<'_> {
             ("freeze", [b]) => self.lower_bytes_freeze(b),
             ("clear", [b]) => self.lower_bytes_clear(b),
             ("push", [b, v]) | ("append_u8", [b, v]) => self.lower_bytes_push(b, v),
+            ("append_zeros", [b, n]) => self.lower_bytes_append_zeros(b, n),
             ("pad_start" | "pad_end", [b, target, v]) => {
                 let left = func == "pad_start";
                 self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
@@ -675,6 +679,19 @@ impl Emitter<'_> {
             }
             _ => self.lower_linked_call("bytes", func, args, tail),
         }
+    }
+
+    fn lower_bytes_append_zeros(&mut self, b: &IrExpr, n: &IrExpr) -> ArmResult {
+        let recv = self.bytes_recv("append-zeros", b)?;
+        self.emit_read_bytes_recv(&recv, b)?;
+        self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
+        let grow = self.work.helper(crate::work::Helper::BytesAppendZeros);
+        self.f.instructions().call(grow);
+        self.emit_bytes_writeback(&recv)?;
+        if let crate::bytes_recv::BytesRecv::Var { id, global, .. } = &recv {
+            self.witness_mut_rebind(*id, *global);
+        }
+        Ok(None)
     }
 
     fn lower_bytes_push(&mut self, b: &IrExpr, v: &IrExpr) -> ArmResult {

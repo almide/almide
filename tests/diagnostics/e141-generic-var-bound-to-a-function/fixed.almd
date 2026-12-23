@@ -1,0 +1,11 @@
+// `T` is data here.
+effect fn collect[T](xs: List[T]) -> List[T] = {
+  var kept: List[T] = []
+  let keep = (x: T) => { list.push(kept, x) }
+  for x in xs { keep(x) }
+  kept
+}
+
+effect fn main() -> Unit = {
+  println(int.to_string(list.len(collect([1, 2])!)))
+}

@@ -852,6 +852,11 @@ how = "host"
 ops = [56]
 
 [[fn]]
+id = "http.receive"
+how = "host"
+ops = [70, 71]
+
+[[fn]]
 id = "http.redirect"
 how = "construction"
 evidence = "spec/stdlib/utf8_http_producers_test.almd::http messages built from invalid bytes read back valid"

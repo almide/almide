@@ -1,0 +1,3 @@
+expects_code = "E141"
+expects_error = "`collect` keeps a `var` of its type parameter `T` in a closure"
+hint_substring = "a type that holds no function"

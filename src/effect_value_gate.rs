@@ -1,13 +1,49 @@
 use crate::diagnostic::Diagnostic;
 use crate::ir::IrProgram;
 
-/// The E109 diagnostics of `ir`, in function-name order (stable across runs).
+/// The E109, E110 and E141 diagnostics of `ir`, in function-name order (stable across runs).
 /// `file` names the entry source; a violation in an imported module names its
 /// module in the message and carries no span, since the span is that module's.
 pub fn effect_value_diagnostics(ir: &IrProgram, file: &str) -> Vec<Diagnostic> {
     let mut out = effect_fn_value_diagnostics(ir, file);
     out.extend(hand_decode_diagnostics(ir, file));
+    out.extend(closure_cell_diagnostics(ir, file));
     out
+}
+
+/// E141 (#5620): a closure captures a `var` whose type can hold a function.
+pub fn closure_cell_diagnostics(ir: &IrProgram, file: &str) -> Vec<Diagnostic> {
+    use almide_frontend::closure_cell::{closure_cell_violations, CellCapture, ClosureCellViolation};
+    closure_cell_violations(ir)
+        .into_iter()
+        .map(|v: ClosureCellViolation| {
+            let (message, hint) = match &v.what {
+                CellCapture::Var { keyword, var, ty } => (
+                    format!("a closure captures `{keyword} {var}`, and its type `{ty}` can hold a function"),
+                    format!(
+                        "A function stored in `{var}` could hold the closure that holds `{var}`, and that memory would never be freed. \
+                         For a function that calls itself, declare a top-level `fn` and pass what it captured as parameters. \
+                         To read `{var}` in the closure, bind its value first (`let now = {var}`) and capture that. \
+                         To add to `{var}`, write a `for` loop instead of a closure"
+                    ),
+                ),
+                CellCapture::Bound { callee, param, ty } => (
+                    format!("`{callee}` keeps a `var` of its type parameter `{param}` in a closure, and this call makes `{param}` hold a function (`{ty}`)"),
+                    format!(
+                        "A function stored in that `var` could hold the closure that holds it, and that memory would never be freed. \
+                         Call `{callee}` with a type that holds no function"
+                    ),
+                ),
+            };
+            let mut d = Diagnostic::error(message, hint, v.function.clone()).with_code("E141");
+            match (&v.module, v.site) {
+                (None, Some(span)) => d = d.at_span(file, span),
+                (Some(m), _) => d = d.with_note(format!("declared in module `{m}`")),
+                (None, None) => {}
+            }
+            d
+        })
+        .collect()
 }
 
 /// E110, flow half (#4232): request data reaching a hand-written decode into

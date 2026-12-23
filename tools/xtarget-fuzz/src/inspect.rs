@@ -10,6 +10,7 @@ use crate::oracle::sandbox::{self, World};
 use almide::stdlib_info::targets::{Targets, Wasm};
 
 mod aborts;
+mod buf;
 mod declared;
 mod serve;
 mod sink;
@@ -65,7 +66,7 @@ pub fn cmd_inspect(args: &[String]) {
         own_task_only: name == "process.spawn_detached",
     };
     let declared = declared::declared_targets(&repo, &name);
-    let is_served = serve::SERVED.contains(&name.as_str());
+    let is_served = serve::inspects(&name);
     ctx.targets = declared;
     if !declared.is_all() && !is_served {
         ctx.max_k = crate::generator::inspect_max_k(&name, true).unwrap_or(MAX_K);
@@ -77,6 +78,9 @@ pub fn cmd_inspect(args: &[String]) {
     }
     if is_served {
         return serve::inspect(&mut ctx, &engine, &name, args);
+    }
+    if buf::BUFS.contains(&name.as_str()) {
+        return buf::inspect(&mut ctx, &name, args);
     }
     if sink::SINKS.contains(&name.as_str()) {
         return sink::inspect(&mut ctx, &name, args);

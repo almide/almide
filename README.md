@@ -31,7 +31,7 @@
 
 ---
 
-Almide is a statically-typed language for code that AI writes and edits. The claim is not that the model gets it right. It is that **when the model is wrong, the compiler says so at author time and names the fix**. Programs compile to native binaries (via Rust) and to WebAssembly, with byte-identical output on every [contracted behaviour](./docs/contracts/). `almide verify` checks the ownership, bounds, name and capability witnesses of the wasm module `almide build` ships, pinned to that file by its SHA-256 ([what is proven, what is trusted](./docs/contracts/proven-vs-trusted.md)).
+Almide is a statically typed programming language for code that AI agents write and edit. One source compiles directly to WebAssembly and, through Rust, to native binaries. The claim is not that the model gets it right. It is that **when the model is wrong, the compiler says so at author time and names the fix**. The two builds print the same bytes on every [contracted behaviour](./docs/contracts/). `almide verify` checks the ownership, bounds, name and capability witnesses of the wasm module `almide build` ships, pinned to that file by its SHA-256 ([what is proven, what is trusted](./docs/contracts/proven-vs-trusted.md)).
 
 ## Almide at a glance
 

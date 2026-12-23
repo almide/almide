@@ -1057,6 +1057,10 @@ mod fn append_u32_be(mut b: Buf, x: Int) -> Unit = _
 @intrinsic("almide_rt_bytes_append_u32_le")
 mod fn append_u32_le(mut b: Buf, x: Int) -> Unit = _
 
+/// Appends n zero bytes, or leaves b as it was when they cannot be had.
+@intrinsic("almide_rt_bytes_append_zeros")
+mod fn append_zeros(mut b: Buf, n: Int) -> Unit = _
+
 /// Appends x's low 8 bits; 256 becomes 0.
 @intrinsic("almide_rt_bytes_append_u8")
 mod fn append_u8(mut b: Buf, x: Int) -> Unit = _
@@ -1995,6 +1999,25 @@ fn append_bytes(mut b: Buf, src: Bytes) -> Unit = {
 
 /// An empty byte buffer.
 fn new() -> Bytes = bytes.zeros(0)
+
+local fn max_len() -> Int = 2147418112
+
+/// Adds n zero bytes at the end of b in place. False, leaving b as it was, when
+/// it cannot: n is negative, memory runs out, or b would pass the length a Buf
+/// can hold.
+fn try_grow(mut b: Buf, n: Int) -> Bool = {
+  let before = bytes.len(b)
+  if n < 0 or n > max_len() - before then false
+  else {
+    bytes.append_zeros(b, n)
+    bytes.len(b) == before + n
+  }
+}
+
+/// Sets the n bytes at at to zero in place; a window outside 0..len stops.
+fn zero(mut b: Buf, at: Int, n: Int) -> Unit =
+  if n < 0 or at < 0 or at > bytes.len(b) - n then put_out_of_range("zero", b, at, n)
+  else bytes.copy_from(b, bytes.zeros(n), at, 0, n)
 
 /// A buffer of n zero bytes for writing in place; empty if n <= 0.
 fn buf(n: Int) -> Buf = bytes.zeros(n)
@@ -11389,16 +11412,26 @@ effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
 
 
 
-/// The bounds of a server: requests in flight, ms per request, body bytes, the address bound.
-type ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String }
+/// The bounds of a server: requests in flight, ms per request, body bytes, the address bound, ms to read a body, whether the handler reads it (`http.receive`), and ms a stop waits for running requests (0: none).
+type ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int }
 
-/// What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
+/// What `http.serve` runs under: 64 in flight, 30 s for a request and its body, 10 s for a stop, 1 MiB, every IPv4 interface, bodies read before the handler.
 fn serve_limits() -> ServeLimits = {
   max_in_flight: 64,
   request_timeout_ms: 30000,
   max_body_bytes: 1048576,
   host: "0.0.0.0",
+  body_timeout_ms: 30000,
+  handler_reads_body: false,
+  stop_timeout_ms: 10000,
 }
+
+/// The request with its body, read now: under `handler_reads_body` the handler is given the head alone. err: too large (413), late (408) or malformed (400), which is the answer when the handler gives up with it.
+@intrinsic("almide_rt_http_receive")
+@borrow_ref(req)
+@category("Net.listen")
+@targets(native, embedded)
+effect fn receive(req: HttpRequest) -> Result[HttpRequest, String] = _
 
 /// `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
 @concurrent(handler)
@@ -11412,6 +11445,9 @@ effect fn serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits
   limits.request_timeout_ms,
   limits.max_body_bytes,
   limits.host,
+  limits.body_timeout_ms,
+  limits.handler_reads_body,
+  limits.stop_timeout_ms,
 )
 
 @intrinsic("almide_rt_http___serve_with")
@@ -11419,11 +11455,7 @@ effect fn serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits
 @instance_closed(handler)
 @instance_factory(handler, "almide_http_app")
 @category("Net.listen")
-local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = _
-
-
-
-
+local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int) -> Unit = _
 
 
 /// `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.
@@ -11439,6 +11471,9 @@ effect fn serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits,
   limits.request_timeout_ms,
   limits.max_body_bytes,
   limits.host,
+  limits.body_timeout_ms,
+  limits.handler_reads_body,
+  limits.stop_timeout_ms,
   keep_alive_ms,
 )
 
@@ -11447,7 +11482,7 @@ effect fn serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits,
 @instance_closed(handler)
 @instance_factory(handler, "almide_http_app")
 @category("Net.listen")
-local effect fn __serve_keep_alive(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = _
+local effect fn __serve_keep_alive(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int, keep_alive_ms: Int) -> Unit = _
 
 
 
@@ -13066,11 +13101,37 @@ effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Uni
 
 
 
+
 @implements("http.__serve_with")
-effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = __hs_serve(
-  "${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}",
-  f,
+effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int) -> Unit = __hs_serve(
+  "${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${body_timeout_ms} ${handler_reads_body} ${stop_timeout_ms} ${host}",
+  (req) => __hs_receiving(f, req)!,
 )!
+
+
+
+
+@implements("http.receive")
+effect fn http_receive(req: List[String]) -> Result[List[String], String] = match __http_serve_bind("receive") {
+  err("") => ok(req),
+  err(e) => err(e),
+  ok(_) => {
+    let cells = __http_serve_next()!
+    ok(list.set(req, 2, list.get(cells, 0) ?? "") + list.drop(cells, 1))
+  },
+}
+
+
+
+
+
+effect fn __hs_receiving(f: effect (List[String]) -> List[String], req: List[String]) -> Result[List[String], String] = match f(req) {
+  ok(r) => ok(r),
+  err(e) => match __http_serve_bind("refuse") {
+    ok(_) => ok([]),
+    err(_) => err(e),
+  },
+}
 
 effect fn __hs_serve(bind: String, f: effect (List[String]) -> List[String]) -> Unit = {
   match __http_serve_bind(bind) {
@@ -13101,20 +13162,25 @@ effect fn __hs_loop(f: effect (List[String]) -> List[String]) -> Unit = {
           ["500", "Internal Server Error (request ${id})", "Content-Type", "text/plain"]
         },
       }
-      let answer = match __hs_refusal(resp) {
-        some(why) => {
-          eprintln("http.serve: refused the response: ${why}")
-          ["500", "Internal Server Error", "Content-Type", "text/plain"]
-        },
-        none => resp,
-      }
-      let shaped = __hs_shaped(answer)
-      __http_serve_reply(
-        __hs_frame([__hs_status(shaped), ""] + list.drop(shaped, 2)),
-        __hs_body(shaped),
-      )!
+      if not list.is_empty(resp) then __hs_answer(resp)!
+      else ()
     }
   }
+}
+
+effect fn __hs_answer(resp: List[String]) -> Unit = {
+  let answer = match __hs_refusal(resp) {
+    some(why) => {
+      eprintln("http.serve: refused the response: ${why}")
+      ["500", "Internal Server Error", "Content-Type", "text/plain"]
+    },
+    none => resp,
+  }
+  let shaped = __hs_shaped(answer)
+  __http_serve_reply(
+    __hs_frame([__hs_status(shaped), ""] + list.drop(shaped, 2)),
+    __hs_body(shaped),
+  )!
 }
 "#;
 pub const SRC_HTTP_SERVE_KEEP: &str = r#"
@@ -13126,7 +13192,7 @@ import http
 local effect fn __http_serve_bind(operand: String) -> Result[Unit, String] = _
 
 @implements("http.__serve_keep_alive")
-effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = {
+effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, body_timeout_ms: Int, handler_reads_body: Bool, stop_timeout_ms: Int, keep_alive_ms: Int) -> Unit = {
   __http_serve_bind("keep ${keep_alive_ms}")!
   http.serve_with_limits(
     port,
@@ -13136,6 +13202,9 @@ effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, r
       request_timeout_ms: request_timeout_ms,
       max_body_bytes: max_body_bytes,
       host: host,
+      body_timeout_ms: body_timeout_ms,
+      handler_reads_body: handler_reads_body,
+      stop_timeout_ms: stop_timeout_ms,
     },
   )!
 }

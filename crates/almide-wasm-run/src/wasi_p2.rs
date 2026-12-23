@@ -36,6 +36,7 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
         tables,
         old_mem_min,
         old_mem_max,
+        more_memories,
         parsed_globals,
         global_count,
         heap_global,
@@ -46,6 +47,9 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
         bodies,
         foreign_imports: _,
     } = parsed;
+    if !more_memories.is_empty() {
+        anyhow::bail!("a program built with --buf-memory keeps a Buf in a memory of its own, which a WASI component cannot hold yet: build it as a core module");
+    }
     let main_index = main_index.ok_or_else(|| anyhow::anyhow!("no main export"))?;
     let heap_global = heap_global.ok_or_else(|| anyhow::anyhow!("no __heap export"))?;
     let n_funcs = func_types.len() as u32;

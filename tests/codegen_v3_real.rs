@@ -42,8 +42,8 @@ fn test_emit_end_to_end_rust() {
     eprintln!("=== codegen::codegen Rust ===\n{}", output);
 
     assert!(output.contains("pub fn find_price"), "should have pub fn");
-    assert!(output.contains(".into_iter().find(") || output.contains("almide_rt_list_find"), "should have the find stage");
-    assert!(output.contains("AlmideList<Product>"), "should have AlmideList<Product>");
+    assert!(output.contains("pub fn find_price(products: &[Product]"), "find_price reads its list borrowed");
+    assert!(output.contains("(products).iter().find(") && output.contains("}).cloned()"), "should have the find stage, cloning only what it returns");
     assert!(output.contains("format!"), "should have format!");
 }
 

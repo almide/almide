@@ -1345,3 +1345,15 @@ id = "crates/almide-wasm/src/bytes.rs::copies_block::or-pattern"
 class = "justified"
 names = 2
 why = "Which Bytes 2.0 conversions (#5509) hand back a new block, so `almide build --explain-copies` lists the copy at the call that asks for it. The set is fixed by the design of Bytes and Buf (copy and to_bytes always copy; freeze never does; thaw copies only a shared block and is listed by its own arm, #5566), and only this report reads it."
+
+[[site]]
+id = "crates/almide-wasm/src/placed_bufs.rs::is_leaf::or-pattern"
+class = "justified"
+names = 3
+why = "Under --buf-memory (#5598) a module-level var Buf lives in a wasm memory of its own, and only the leaf bytes intrinsics whose lowering placed_lower.rs rewrites to name that memory may receive it; every other use is refused at build time because its lowering would read the first memory. Which leaves those are is a fact about placed_lower.rs, not a property of the functions: the same functions on a Buf in the first memory keep their ordinary lowering. tests/buf_memory_test.rs runs each leaf on a placed var against the plain build."
+
+[[site]]
+id = "crates/almide-wasm/src/placed_bufs.rs::is_mut_leaf::or-pattern"
+class = "justified"
+names = 2
+why = "The write side of the --buf-memory leaves (#5598): the in-place bytes intrinsics placed_lower.rs lowers into the var's own memory, after which the write-back to the var is the identity and is accepted. Like is_leaf, this follows the placed lowering, not the functions; tests/buf_memory_test.rs runs each against the plain build."
