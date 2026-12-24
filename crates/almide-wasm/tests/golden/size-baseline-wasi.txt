@@ -581,7 +581,7 @@
 6265	spec/wasm_cross/match_payload_string_literal.almd
 3131	spec/wasm_cross/match_result.almd
 8040	spec/wasm_cross/match_takes_dying_value.almd
-9624	spec/wasm_cross/match_takes_owned_parameter.almd
+9473	spec/wasm_cross/match_takes_owned_parameter.almd
 6343	spec/wasm_cross/math_atan_tanh.almd
 5870	spec/wasm_cross/math_choose_exact.almd
 7271	spec/wasm_cross/math_explog.almd
