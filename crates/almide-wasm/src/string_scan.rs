@@ -214,6 +214,8 @@ impl Emitter<'_> {
         i.local_set(hs);
         i.local_get(hs).i32_load(len_memarg()).local_set(hl);
         i.i32_const(0).call(F_ALLOC).local_set(hacc);
+        self.fw_empty_site();
+        i = self.f.instructions();
         i.i32_const(0).local_set(hk);
         i.block(BlockType::Empty).loop_(BlockType::Empty);
         i.local_get(hk).local_get(hl).i32_ge_u().br_if(1);
@@ -358,8 +360,10 @@ impl Emitter<'_> {
         i.local_get(hk).i32_const(1).i32_add().local_set(hk);
         i.br(0).end().end();
         i.i32_const(8).call(F_ALLOC).local_tee(hk);
-        i.local_get(hcp).i64_extend_i32_u();
-        i.i64_store(slot_memarg(almide_layout::OPTION_FIELD));
+        let built = self.fw_opt_site(INT);
+        self.f.instructions().local_get(hcp).i64_extend_i32_u();
+        self.store_built_opt(built, INT);
+        i = self.f.instructions();
         i.local_get(hk);
         i.end();
         i.end();

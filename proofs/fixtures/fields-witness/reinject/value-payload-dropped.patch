@@ -1,0 +1,14 @@
+diff --git a/crates/almide-wasm/src/value.rs b/crates/almide-wasm/src/value.rs
+--- a/crates/almide-wasm/src/value.rs
++++ b/crates/almide-wasm/src/value.rs
+@@ -397,8 +397,8 @@ impl Emitter<'_> {
+         self.fw_store(site, 0);
+         if let (Some(h), Some(k)) = (hv, payload_kind) {
+             self.f.instructions().local_get(hb).local_get(h);
+-            self.store_ty_slot(k, almide_layout::SUM_FIELD);
+-            self.fw_store(site, 1);
++            self.f.instructions().drop().drop();
++            let _ = k;
+         }
+         self.f.instructions().local_get(hb);
+         self.release_i32();

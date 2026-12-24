@@ -1,0 +1,7 @@
+// #4013 drill: a JSON value never stores its payload; the fields witness's
+// site then lacks `s1` and the checker must reject.
+import json
+
+fn main() -> Unit = {
+  println(json.stringify(value.int(list.len([1, 2]))))
+}

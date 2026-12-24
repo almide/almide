@@ -17,6 +17,7 @@ pub(crate) struct Layout {
 struct State {
     pass: usize,
     layouts: BTreeMap<Kind, Layout>,
+    shapes: Vec<Layout>,
     clash: bool,
     items: Vec<String>,
     anchors: Vec<String>,
@@ -45,6 +46,7 @@ pub(crate) fn armed() -> bool {
 impl State {
     fn flush(&mut self) {
         let layouts = std::mem::take(&mut self.layouts);
+        self.shapes.clear();
         let items = std::mem::take(&mut self.items);
         let anchors = std::mem::take(&mut self.anchors);
         let clash = std::mem::take(&mut self.clash);
@@ -61,6 +63,16 @@ impl State {
         }
         self.done.push((self.pass, text.join(";")));
         self.done_anchors.push((self.pass, anch.join(";")));
+    }
+
+    fn shape(&mut self, first: u32, l: &Layout) -> Kind {
+        let at = self.shapes.iter().position(|s| s == l).unwrap_or_else(|| {
+            self.shapes.push(l.clone());
+            self.shapes.len() - 1
+        });
+        let k = (3 * (first + at as u32), 0);
+        self.declare(k, l);
+        k
     }
 
     fn declare(&mut self, k: Kind, l: &Layout) {
@@ -91,6 +103,10 @@ pub(crate) fn begin_pass(pass: usize) {
 
 pub(crate) fn declare(k: Kind, l: &Layout) {
     with(|s| s.declare(k, l));
+}
+
+pub(crate) fn shape(first: u32, l: &Layout) -> Option<Kind> {
+    with(|s| s.shape(first, l))
 }
 
 pub(crate) fn site(k: Kind, at: &wasm_encoder::Function) -> Option<Site> {

@@ -25,12 +25,14 @@ impl Emitter<'_> {
         i.i32_const(0);
         i.else_();
         i.i32_const(stride).call(F_ALLOC).local_set(hr);
+        let site = self.fw_opt_site(elem);
+        let mut i = self.f.instructions();
         i.local_get(hr);
         i.local_get(hb).local_get(hb).i32_load(len_memarg()).i32_add().i32_const(stride).i32_sub();
         let _ = i;
         self.load_ty_slot(elem, 0);
         self.arm_share_handle_top(elem);
-        self.store_ty_slot(elem, almide_layout::OPTION_FIELD);
+        self.store_built_opt(site, elem);
         self.f.instructions().local_get(hr).end();
         self.release_i32();
         self.release_i32();

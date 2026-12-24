@@ -1,5 +1,5 @@
 diff --git a/crates/almide-wasm/src/sums.rs b/crates/almide-wasm/src/sums.rs
-index 44396c6..7cd7d68 100644
+index bf6fae2a85..c6f9cd6257 100644
 --- a/crates/almide-wasm/src/sums.rs
 +++ b/crates/almide-wasm/src/sums.rs
 @@ -197,7 +197,6 @@ impl Emitter<'_> {
@@ -18,15 +18,16 @@ index 44396c6..7cd7d68 100644
          self.store_ty_slot(e, 0);
          {
              let mut i = self.f.instructions();
-@@ -496,11 +494,9 @@ impl Emitter<'_> {
-                 }
+@@ -500,12 +498,10 @@ impl Emitter<'_> {
+                 let pair = self.fw_site(SliceTy::Tuple(ti), None);
                  self.f.instructions().local_get(hla);
                  self.load_ty_slot(a, almide_layout::OPTION_FIELD);
 -                self.arm_share_handle_top(a);
                  self.store_ty_slot(a, aoff);
+                 self.fw_store(pair, 0);
                  self.f.instructions().local_get(hp).local_get(hlb);
                  self.load_ty_slot(b, almide_layout::OPTION_FIELD);
 -                self.arm_share_handle_top(b);
                  self.store_ty_slot(b, boff);
+                 self.fw_store(pair, 1);
                  let hs = self.hold_i32()?;
-                 self.f

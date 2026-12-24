@@ -46,6 +46,8 @@ impl Emitter<'_> {
             i.local_get(hb).i32_load(len_memarg()).i32_const(sb).i32_div_u();
             i.i32_lt_u().select().local_set(hn);
             i.i32_const(0).call(F_ALLOC).local_set(hacc);
+            self.fw_empty_site();
+            let mut i = self.f.instructions();
             i.i32_const(0).local_set(hi);
             i.block(BlockType::Empty).loop_(BlockType::Empty);
             i.local_get(hi).local_get(hn).i32_ge_u().br_if(1);
@@ -70,16 +72,19 @@ impl Emitter<'_> {
             let def = self.types.tuple_def(ti);
             let hp = self.hold_i32()?;
             self.f.instructions().i32_const(def.size as i32).call(F_ALLOC).local_set(hp);
+            let site = self.fw_site(out_ty, None);
             self.f.instructions().local_get(hp);
             self.f.instructions().local_get(ha).local_get(hi).i32_const(sa).i32_mul().i32_add();
             self.load_ty_slot(ea, 0);
             self.arm_share_handle_top(ea);
             self.store_ty_slot(ea, def.fields[0].1);
+            self.fw_store(site, 0);
             self.f.instructions().local_get(hp);
             self.f.instructions().local_get(hb).local_get(hi).i32_const(sb).i32_mul().i32_add();
             self.load_ty_slot(eb, 0);
             self.arm_share_handle_top(eb);
             self.store_ty_slot(eb, def.fields[1].1);
+            self.fw_store(site, 1);
             self.f.instructions().local_get(hp);
             self.release_i32();
             out_ty

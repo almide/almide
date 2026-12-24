@@ -150,10 +150,11 @@ impl Emitter<'_> {
                     .i32_const(v.slot_size() as i32)
                     .call(F_ALLOC)
                     .local_tee(vh);
+                let site = self.fw_opt_site(v);
                 self.f.instructions().local_get(eh).i32_const(lay.1 as i32).i32_add();
                 self.load_ty_slot_at(v);
                 self.arm_share_handle_top(v);
-                self.store_ty_slot(v, almide_layout::OPTION_FIELD);
+                self.store_built_opt(site, v);
                 self.f.instructions().local_get(vh);
                 self.release_i32();
                 self.f.instructions().end();
@@ -317,7 +318,8 @@ impl Emitter<'_> {
                 self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                 self.f.instructions().local_get(hi).local_get(hn).i32_ge_u().br_if(1);
                 self.f.instructions().i32_const(psize as i32).call(F_ALLOC).local_set(hp);
-                for (src_off, dst_off, t) in [(offs[0], pk, k), (offs[1], pv, v)] {
+                let site = self.fw_shape_site(psize, &[(pk, Self::fw_slot_width(k)), (pv, Self::fw_slot_width(v))]);
+                for (at, (src_off, dst_off, t)) in [(offs[0], pk, k), (offs[1], pv, v)].into_iter().enumerate() {
                     self.f.instructions().local_get(hp);
                     self.f
                         .instructions()
@@ -329,6 +331,7 @@ impl Emitter<'_> {
                     self.load_ty_slot(t, src_off);
                     self.arm_share_handle_top(t);
                     self.store_ty_slot(t, dst_off);
+                    self.fw_store(site, at);
                 }
                 self.f
                     .instructions()
@@ -443,6 +446,7 @@ impl Emitter<'_> {
                     .i32_const(0)
                     .call(F_ALLOC)
                     .local_set(rh);
+                self.fw_empty_site();
                 self.witness_rc_hold_move(rh);
                 self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                 self.f.instructions().local_get(ih).local_get(ch).i32_ge_u().br_if(1);
