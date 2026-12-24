@@ -554,6 +554,7 @@ impl Emitter<'_> {
     ) -> Result<(), EmitError> {
         self.lower(expr, Some(side))?;
         self.rc_share_guard(expr, side);
+        self.witness_store(expr, side);
         let val = self.hold_val(side)?;
         self.f.instructions().local_set(val);
         let hold = self.hold_i32()?;
