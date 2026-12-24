@@ -76,11 +76,6 @@ fn guarded_option(s: String) -> String?! = ok(some({
   "b" + s
 }))
 
-fn guarded_argument(s: String) -> T! = ok(S(joined("a" + s, {
-  guard string.len(s) > 1 else err("guard " + s)
-  "b" + s
-})))
-
 fn line(name: String, got: Result[T, String]) -> Unit = match got {
   ok(t) => println(name + ": " + show(t)),
   err(e) => println(name + ": " + e),
@@ -112,7 +107,6 @@ effect fn main() -> Unit = {
     line("as_argument", as_argument(s))
     line("in_an_arm", in_an_arm(s))
     line("guarded", guarded(s))
-    line("guarded_argument", guarded_argument(s))
     line("guarded_list", guarded_list(s))
     record_line(guarded_record(s))
     tuple_line(guarded_tuple(s))

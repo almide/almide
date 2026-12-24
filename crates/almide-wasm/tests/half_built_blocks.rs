@@ -5,6 +5,10 @@ fn leaves_nothing_live(ret: &str, body: &str) {
     let src = format!(
         r#"type R = {{ a: String, b: String }}
 
+type T = | A | S(String)
+
+fn joined(a: String, b: String) -> String = a + b
+
 fn guarded(s: String) -> String! = {{
   guard s == "zz" else err("no")
   ok(s)
@@ -47,6 +51,11 @@ fn a_guard_in_a_map_value_leaves_no_half_built_map() {
 #[test]
 fn a_guard_in_a_spread_leaves_no_half_built_record() {
     leaves_nothing_live("R", &format!("{{ ...r, a: {GUARD} }}"));
+}
+
+#[test]
+fn a_guard_in_a_call_argument_leaves_no_half_built_variant() {
+    leaves_nothing_live("T", &format!("S(joined(\"a\" + s, {GUARD}))"));
 }
 
 #[test]
