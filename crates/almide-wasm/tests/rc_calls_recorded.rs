@@ -41,6 +41,15 @@ fn an_http_body_is_made_text_through_blocks_that_are_released() {
 }
 
 #[test]
+fn a_random_draw_releases_its_bytes_and_shares_what_it_picks() {
+    for draw in ["float.to_string(random.float())", "random.choice(xs) ?? \"none\"", "list.join(random.shuffle(xs), \" \")"] {
+        recorded(&format!(
+            "import random\n\neffect fn main() -> Unit = {{\n  let xs = [\"a\" + int.to_string(1), \"b\"]\n  println({draw})\n  println(list.join(xs, \" \"))\n}}\n"
+        ));
+    }
+}
+
+#[test]
 fn a_flattened_option_shares_what_it_hands_out() {
     recorded(
         "fn second(xs: List[String?]) -> String = option.flatten(list.get(xs, 1)) ?? \"\"\n\nfn main() -> Unit = println(second([some(\"a\"), some(\"b\" + int.to_string(1))]))\n",
