@@ -54,6 +54,9 @@ fn item(o: Order) -> String = match o {
   Down(it) => "down ${it.name} ${it.tags}",
 }
 
+fn above(i: Int, floor: Int) -> String? = if i > floor then some(int.to_string(i))
+else none
+
 fn label(o: String?, long: Bool) -> String = if long then match o {
   some(s) => mark(s),
   none => "none",
@@ -105,9 +108,7 @@ effect fn main() -> Unit = {
     println("${old} ${q} ${p}")
     o = flipped(o)
     println("${item(o)} ${show(remade(shape(i)))}")
-    let some_i = if i > 2 then some(int.to_string(i))
-    else none
-    println("${label(if i > 1 then some(int.to_string(i)) else none, i != 3)} ${label(some_i, true)}")
+    println("${label(above(i, 1), i != 3)} ${label(above(i, 2), true)}")
     println("${first(parsed(i), 9)} ${counted((([i, i]), "c" + int.to_string(i)), 3)}")
     let r = match checked((int.to_string(i), "e" + int.to_string(i)), i) {
       ok(s) => s,
@@ -116,7 +117,15 @@ effect fn main() -> Unit = {
     println(r)
   }
   let held = (int.to_string(7), int.to_string(8))
-  println("${kept(held)} ${held}")
+  let (k, l) = kept(held)
+  println("${k} ${l}")
   let pairs = [held, (int.to_string(9), "z")]
-  println("${pairs |> list.map(passed)} ${passed((int.to_string(1), "y"))} ${pairs}")
+  let turned = pairs |> list.map(passed)
+  for (a, b) in turned {
+    println("${a} ${b}")
+  }
+  let (c, d) = passed((int.to_string(1), "y"))
+  println("${c} ${d} ${list.len(pairs)}")
+  let (m, n) = held
+  println("${m} ${n}")
 }
