@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{IrVisitor, walk_expr, walk_pattern, walk_stmt};
@@ -74,10 +75,12 @@ struct Sites {
 struct Reader<'t> {
     names: Names<'t>,
     owned: &'t [Vec<bool>],
+    asked: &'t HashSet<(usize, usize)>,
+    body: &'t IrExpr,
     caller: Option<(usize, &'t IrFunction)>,
     moved: MovedPlaces,
-    held: Held<'t>,
-    last: HashSet<*const IrExpr>,
+    held: OnceCell<Held<'t>>,
+    last: OnceCell<HashSet<*const IrExpr>>,
     sites: &'t mut Sites,
 }
 
@@ -116,14 +119,29 @@ impl Reader<'_> {
         let Some(place) = Place::of(a) else { return makes_fresh(a) };
         let Place::Var(v) = place else { return false };
         let lent = self.caller.is_some_and(|(i, f)| f.params.iter().position(|p| p.var == v).is_some_and(|k| !self.owned[i][k]));
-        let emptied = self.moved.at(args).contains(&place) || (self.last.contains(&std::ptr::from_ref(a)) && !self.held.shared.contains(&v));
-        !lent && !self.held.named.contains(&v) && emptied
+        if lent {
+            return false;
+        }
+        let held = self.held.get_or_init(|| held_elsewhere(self.body, self.names.types));
+        !held.named.contains(&v) && (self.moved.at(args).contains(&place) || (!held.shared.contains(&v) && self.passes_last(a)))
+    }
+
+    fn passes_last(&self, a: &IrExpr) -> bool {
+        let last = self.last.get_or_init(|| {
+            let asked = |target: &CallTarget, k| matches!(self.names.target(target), Some(Ok(j)) if self.asked.contains(&(j, k)));
+            let mut out = HashSet::new();
+            crate::rebind_move::last_passes(self.body, &asked, |read| {
+                out.insert(std::ptr::from_ref(read));
+            });
+            out
+        });
+        last.contains(&std::ptr::from_ref(a))
     }
 
     fn call(&mut self, target: &CallTarget, args: &[IrExpr]) {
         match self.names.target(target) {
             Some(Ok(j)) => {
-                for (k, a) in args.iter().enumerate() {
+                for (k, a) in args.iter().enumerate().filter(|&(k, _)| self.asked.contains(&(j, k))) {
                     let side = if self.hands_over(args, a) { &mut self.sites.handed } else { &mut self.sites.lent };
                     side.insert((j, k));
                 }
@@ -196,14 +214,6 @@ fn held_elsewhere<'t>(body: &IrExpr, types: &'t TypeTable) -> Held<'t> {
     held
 }
 
-fn last_passes(body: &IrExpr) -> HashSet<*const IrExpr> {
-    let mut out = HashSet::new();
-    crate::rebind_move::last_passes(body, |read| {
-        out.insert(std::ptr::from_ref(read));
-    });
-    out
-}
-
 fn makes_fresh(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::Call { target, .. } => !matches!(target, CallTarget::Module { module, .. } if module.as_str() == "prim"),
@@ -234,11 +244,22 @@ pub(crate) struct Choice<'a> {
 }
 
 impl Choice<'_> {
-    fn sites(&self, owned: &[Vec<bool>]) -> Sites {
+    fn sites(&self, owned: &[Vec<bool>], asked: &HashSet<(usize, usize)>) -> Sites {
         let mut sites = Sites::default();
         for c in self.callers {
             let names = Names { table: self.table, types: self.types, module: c.module.as_deref() };
-            Reader { names, owned, caller: c.params, moved: MovedPlaces::default(), held: held_elsewhere(c.body, self.types), last: last_passes(c.body), sites: &mut sites }.visit_expr(c.body);
+            Reader {
+                names,
+                owned,
+                asked,
+                body: c.body,
+                caller: c.params,
+                moved: MovedPlaces::default(),
+                held: OnceCell::new(),
+                last: OnceCell::new(),
+                sites: &mut sites,
+            }
+            .visit_expr(c.body);
         }
         sites
     }
@@ -259,23 +280,24 @@ impl Choice<'_> {
     }
 
     pub(crate) fn worth_owning(&self, fixed: &[bool], owned: &[Vec<bool>]) -> Vec<(usize, usize)> {
-        let sites = self.sites(owned);
-        let mut out = Vec::new();
+        let mut asked = Vec::new();
         for c in self.callers {
-            let Some((i, f)) = c.params.filter(|&(i, _)| !fixed[i] && !sites.escaped.contains(&i)) else { continue };
-            if sites.unknown.contains(&last_segment(f.name.as_str())) {
-                continue;
-            }
+            let Some((i, f)) = c.params.filter(|&(i, _)| !fixed[i]) else { continue };
             let names = Names { table: self.table, types: self.types, module: c.module.as_deref() };
             for m in sole_reads(c.body) {
                 let Some(k) = f.params.iter().position(|p| p.var == m.subject && !p.is_mut) else { continue };
-                let every = sites.handed.contains(&(i, k)) && !sites.lent.contains(&(i, k));
-                if every && !owned[i][k] && self.flat_owner(i, k) && self.hands_a_part_on(&m, names, owned) {
-                    out.push((i, k));
+                if !owned[i][k] && self.flat_owner(i, k) && self.hands_a_part_on(&m, names, owned) {
+                    asked.push((i, k, last_segment(f.name.as_str())));
                 }
             }
         }
-        out
+        if asked.is_empty() {
+            return Vec::new();
+        }
+        let sites = self.sites(owned, &asked.iter().map(|&(i, k, _)| (i, k)).collect());
+        let every = |at: &(usize, usize)| sites.handed.contains(at) && !sites.lent.contains(at);
+        asked.retain(|(i, k, name)| every(&(*i, *k)) && !sites.escaped.contains(i) && !sites.unknown.contains(name));
+        asked.into_iter().map(|(i, k, _)| (i, k)).collect()
     }
 }
 
