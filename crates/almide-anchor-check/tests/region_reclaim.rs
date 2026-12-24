@@ -16,7 +16,7 @@ fn rc(body: &str, events: &str) -> Result<RcReport, String> {
     let bodies = decode(&bytes)?;
     let releases = [0u32].into_iter().collect();
     let mut r = RcReport::default();
-    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(2, events.to_string())], &[vec![], vec![]], &mut r).map(|()| r)
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None, free: None }, &[(2, events.to_string())], &[vec![], vec![]], &mut r).map(|()| r)
 }
 
 const RESTORE: &str = "i32.const 0 local.get 0 i32.const 4 i32.add i32.const 64 memory.copy \

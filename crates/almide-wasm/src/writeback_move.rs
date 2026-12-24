@@ -71,12 +71,20 @@ fn inert_ty(t: &almide_types::types::Ty) -> bool {
 #[derive(Default)]
 pub(crate) struct BlockMoves {
     pub(crate) temp: Option<VarId>,
+    pub(crate) walked: Option<VarId>,
+    pub(crate) matched: Option<VarId>,
     move_in: Option<MoveIn>,
 }
 
 pub(crate) enum MoveSet {
     Vars(Vec<Place>),
     Any,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Window {
+    Open,
+    Closed,
 }
 
 pub(crate) enum Emptied {
@@ -87,7 +95,25 @@ pub(crate) enum Emptied {
 
 #[path = "move_in_site.rs"]
 mod move_in_site;
-use move_in_site::{move_in_site, MoveIn, Place, Subject};
+use move_in_site::{move_in_site, MoveIn, Subject};
+pub(crate) use move_in_site::Place;
+
+#[derive(Default)]
+pub(crate) struct MovedPlaces(std::collections::HashMap<usize, Vec<Place>>);
+
+impl MovedPlaces {
+    pub(crate) fn note(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) {
+        for i in 0..stmts.len() {
+            for (args, places) in move_in_site(stmts, tail, i).into_iter().flat_map(MoveIn::calls) {
+                self.0.entry(args).or_default().extend(places);
+            }
+        }
+    }
+
+    pub(crate) fn at(&self, args: &[IrExpr]) -> &[Place] {
+        self.0.get(&(args.as_ptr() as usize)).map_or(&[], Vec::as_slice)
+    }
+}
 
 pub(crate) fn once_bound(body: &IrExpr) -> std::collections::HashSet<VarId> {
     struct Count(std::collections::HashMap<VarId, (u32, bool)>);
@@ -128,6 +154,35 @@ pub(crate) fn movable_temp(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) ->
     (bound_before && reads_in_block(stmts, tail, *id) == 1).then_some(*id)
 }
 
+fn walked_temp(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<VarId> {
+    let walk = match stmts.get(i).map(|s| &s.kind) {
+        Some(IrStmtKind::Expr { expr }) => expr,
+        Some(_) => return None,
+        None => tail?,
+    };
+    let IrExprKind::ForIn { iterable, .. } = &walk.kind else { return None };
+    let IrExprKind::Var { id } = &iterable.kind else { return None };
+    let bound_before = stmts[..i]
+        .iter()
+        .any(|s| matches!(&s.kind, IrStmtKind::Bind { var, mutability: almide_ir::Mutability::Let, .. } if var == id));
+    (bound_before && reads_in_block(stmts, tail, *id) == 1).then_some(*id)
+}
+
+fn matched_temp<'s>(stmts: &'s [IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<(VarId, &'s IrExpr)> {
+    let taken = match stmts.get(i).map(|s| &s.kind) {
+        Some(IrStmtKind::Expr { expr } | IrStmtKind::Bind { value: expr, .. } | IrStmtKind::Assign { value: expr, .. }) => expr,
+        Some(_) => return None,
+        None => tail?,
+    };
+    let IrExprKind::Match { subject, .. } = &taken.kind else { return None };
+    let IrExprKind::Var { id } = &subject.kind else { return None };
+    let bound = stmts[..i].iter().find_map(|s| match &s.kind {
+        IrStmtKind::Bind { var, mutability: almide_ir::Mutability::Let, value, .. } if var == id => Some(value),
+        _ => None,
+    })?;
+    (reads_in_block(stmts, tail, *id) == 1).then_some((*id, bound))
+}
+
 pub(crate) fn reads_in_block(stmts: &[IrStmt], tail: Option<&IrExpr>, var: VarId) -> usize {
     struct Count(VarId, usize);
     impl IrVisitor for Count {
@@ -149,6 +204,10 @@ pub(crate) fn reads_in_block(stmts: &[IrStmt], tail: Option<&IrExpr>, var: VarId
 }
 
 impl Emitter<'_> {
+    fn matched_fresh(&self, stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<VarId> {
+        matched_temp(stmts, tail, i).filter(|(_, bound)| self.rc_owned_result(bound)).map(|(id, _)| id)
+    }
+
     pub(crate) fn lower_block_stmts(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) -> Result<(), crate::EmitError> {
         self.lower_stmts_moving(stmts, tail, Self::lower_stmt)
     }
@@ -172,7 +231,7 @@ impl Emitter<'_> {
             {
                 settle = Some(m.clone());
             }
-            self.moves = BlockMoves { temp: movable_temp(stmts, tail, i), move_in: MoveIn::joined(site, &outer) };
+            self.moves = BlockMoves { temp: movable_temp(stmts, tail, i), walked: walked_temp(stmts, tail, i), matched: self.matched_fresh(stmts, tail, i), move_in: MoveIn::joined(site, &outer) };
             self.ranges_enter_stmt(s);
             self.release_dead_binds_before_carrier(s);
             self.nulled_by_call.clear();
@@ -200,6 +259,8 @@ impl Emitter<'_> {
         self.known_empty.clear();
         self.judged_global = outer_judged;
         self.moves.move_in = outer;
+        self.moves.walked = walked_temp(stmts, tail, stmts.len());
+        self.moves.matched = self.matched_fresh(stmts, tail, stmts.len());
         self.ranges_leave_list(stmts, tail);
         Ok(())
     }
@@ -308,11 +369,16 @@ impl Emitter<'_> {
         args: &[IrExpr],
         (i, k): (usize, usize),
         want: crate::SliceTy,
+        window: Window,
     ) -> Result<Option<Emptied>, crate::EmitError> {
         let info = &self.table.infos[i];
         let is_mut = info.param_mut_decl.get(k) == Some(&true);
-        if matches!(move_in, MoveSet::Vars(v) if v.is_empty())
-            || (!is_mut && !matches!(move_in, MoveSet::Vars(_)))
+        let last = !is_mut && window == Window::Open && self.owned_call_marks.is_last_pass(&args[k]);
+        let sited = match move_in {
+            MoveSet::Vars(v) => !v.is_empty(),
+            MoveSet::Any => is_mut,
+        };
+        if !(last || sited)
             || info.param_owned.get(k) != Some(&true)
             || !self.rc_droppable(want)
         {
@@ -326,6 +392,7 @@ impl Emitter<'_> {
             return self.try_move_in_global(move_in, args, (i, k), place, want);
         };
         let listed = match move_in {
+            _ if last && !self.cells.contains(&root) => true,
             MoveSet::Vars(v) => v.contains(&place),
             MoveSet::Any => matches!(place, Place::Var(_)) && !self.cells.contains(&root),
         };

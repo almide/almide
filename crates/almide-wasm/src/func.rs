@@ -271,6 +271,9 @@ pub(crate) fn lower_fn(
             raw_map_read: false,
             tomb_tail: Default::default(),
             moves: Default::default(),
+            shell_source: None,
+            matched_params: matched_params(params, self_index, body, ctx),
+            spent_params: Default::default(),
             nulled_by_call: Vec::new(),
             known_empty: std::collections::HashSet::new(),
             once_bound: std::collections::HashSet::new(),
@@ -577,6 +580,11 @@ fn hand_over_tail(em: &mut Emitter<'_>, body: &IrExpr, handed: &mut Option<u32>)
     if em.witness.is_some() {
         em.witness_tail_var(crate::rc_ownership::rc_tail(body));
     }
+}
+
+fn matched_params(params: &[(VarId, SliceTy)], self_index: Option<u32>, body: &IrExpr, ctx: &Ctx) -> HashMap<VarId, bool> {
+    let own = self_index.and_then(|at| ctx.table.infos.iter().find(|i| i.wasm_index == at));
+    own.map(|info| crate::param_take::matched_params(params, &info.param_mut_decl, body)).unwrap_or_default()
 }
 
 fn param_is_owned(param_owned: &Option<Vec<bool>>, k: usize) -> bool {

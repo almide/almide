@@ -219,6 +219,71 @@ Corollary take_unobservable :
   forall s, HS s -> 1 <= fX s -> rcX s = 1 -> oX s = 0.
 Proof. intros s Hs Hf Hr. exact (proj1 (probe_exclusive s Hs Hf Hr)). Qed.
 
+(* ── T7: the SHELL release — every slot taken at once, the block handed straight
+   back to the allocator ──
+
+   A `match` on a dying value takes every handle its case holds. Clearing the
+   slots one by one and then walking them releases nothing (T5 on cleared
+   slots), so the site skips both: under the probe it frees the block as it is
+   and the frame's account gains each slot's credit. The shared arm retains
+   every slot's handle and drops the frame's one credit on X. *)
+Definition gain (f : Z -> Z) (l : list Z) : Z -> Z := fun h => f h + cnt h l.
+
+Definition shell (s : St) : St :=
+  {| rcX := 0; fX := 0; oX := 0; slots := [];
+     rcE := rcE s; fE := gain (fE s) (slots s); oE := oE s |}.
+
+Definition retain_all (s : St) : St :=
+  {| rcX := rcX s - 1; fX := fX s - 1; oX := oX s; slots := slots s;
+     rcE := gain (rcE s) (slots s); fE := gain (fE s) (slots s); oE := oE s |}.
+
+(* The unique arm: no element count changes, and every credit a slot held is
+   the frame's now — none is lost with the block and none is released. *)
+Theorem shell_preserves :
+  forall s, HS s -> rcX s = 1 -> 1 <= fX s ->
+    HS (shell s) /\ rcE (shell s) = rcE s /\ oX s = 0.
+Proof.
+  intros s Hs Hr Hf. destruct (probe_exclusive s Hs Hf Hr) as [Ho _].
+  destruct Hs as [H1 [H2 [H3 H4]]].
+  split; [| split; [reflexivity | exact Ho]].
+  unfold HS, shell, gain; cbn [rcX fX oX slots rcE fE oE cnt].
+  split; [lia |]. split; [lia |]. split; [lia |].
+  intros h Hh. destruct (H4 h Hh) as [Ha [Hb Hc]].
+  pose proof (cnt_nonneg h (slots s)). repeat split; lia.
+Qed.
+
+(* The shared arm. *)
+Theorem retain_all_preserves :
+  forall s, HS s -> 1 <= fX s -> HS (retain_all s).
+Proof.
+  intros s [H1 [H2 [H3 H4]]] Hf.
+  unfold HS, retain_all, gain; cbn [rcX fX oX slots rcE fE oE].
+  split; [lia |]. split; [lia |]. split; [lia |].
+  intros h Hh. destruct (H4 h Hh) as [Ha [Hb Hc]].
+  pose proof (cnt_nonneg h (slots s)). repeat split; lia.
+Qed.
+
+(* Both arms leave the frame the same accounts on the elements, so the code
+   after the site is emitted and checked once (T4 for the whole block). *)
+Theorem shell_arms_join :
+  forall s, fE (shell s) = fE (retain_all s).
+Proof. reflexivity. Qed.
+
+(* Why every slot must be taken: a handle left in the block when it is freed
+   as it is keeps a credit nobody holds. [left] is what the frame did not
+   take. *)
+Definition shell_leaving (s : St) (left : list Z) : St :=
+  {| rcX := 0; fX := 0; oX := 0; slots := [];
+     rcE := rcE s; fE := fun h => fE s h + cnt h (slots s) - cnt h left; oE := oE s |}.
+
+Theorem a_slot_left_leaks :
+  forall s left h, HS s -> 0 < h -> 0 < cnt h left -> ~ HS (shell_leaving s left).
+Proof.
+  intros s left h [_ [_ [_ H4]]] Hh Hl [_ [_ [_ L4]]].
+  destruct (H4 h Hh) as [Ha _]. destruct (L4 h Hh) as [La _].
+  unfold shell_leaving in La; cbn [slots rcE fE oE cnt] in La. lia.
+Qed.
+
 (* AXIOM AUDIT *)
 Print Assumptions probe_exclusive.
 Print Assumptions take_preserves.
@@ -227,3 +292,7 @@ Print Assumptions arms_join.
 Print Assumptions release_walk_once.
 Print Assumptions take_then_release.
 Print Assumptions take_unobservable.
+Print Assumptions shell_preserves.
+Print Assumptions retain_all_preserves.
+Print Assumptions shell_arms_join.
+Print Assumptions a_slot_left_leaks.

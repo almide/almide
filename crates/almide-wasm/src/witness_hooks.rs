@@ -9,13 +9,17 @@ mod witness_inline;
 #[path = "witness_guard.rs"]
 mod witness_guard;
 
-fn node(e: &almide_ir::IrExpr) -> usize {
+pub(crate) fn node(e: &almide_ir::IrExpr) -> usize {
     e as *const almide_ir::IrExpr as usize
 }
 
 impl Emitter<'_> {
     pub(crate) fn witness_src_local(&self, e: &almide_ir::IrExpr) -> Option<u32> {
-        if let almide_ir::IrExprKind::Var { id } = &crate::rc_ownership::rc_tail(e).kind {
+        let tail = crate::rc_ownership::rc_tail(e);
+        if self.owned_call_marks.is_taken(tail) {
+            return None;
+        }
+        if let almide_ir::IrExprKind::Var { id } = &tail.kind {
             self.locals.get(id).map(|&(l, _)| l)
         } else {
             None
@@ -79,8 +83,14 @@ impl Emitter<'_> {
         }
     }
 
+    pub(crate) fn witness_convention(&mut self, c: char) {
+        if let Some(w) = self.witness.as_mut() {
+            w.convention(c);
+        }
+    }
+
     pub(crate) fn witness_store(&mut self, e: &almide_ir::IrExpr, ty: SliceTy) {
-        if self.witness.is_none() || ty.val_type() != wasm_encoder::ValType::I32 {
+        if self.settle_taken(e, 'm') || self.witness.is_none() || ty.val_type() != wasm_encoder::ValType::I32 {
             return;
         }
         if let almide_ir::IrExprKind::Var { .. } = &e.kind {

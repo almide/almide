@@ -4,6 +4,7 @@ use wasm_encoder::BlockType;
 
 use crate::emitter::Emitter;
 use crate::list_range_head::LoopSrc;
+use crate::list_take::TakeSite;
 use crate::*;
 
 enum Stage<'a> {
@@ -27,6 +28,7 @@ struct FusedEl<'s, 'e> {
     xs: &'e IrExpr,
     noted: bool,
     head: &'e IrExpr,
+    take: Option<TakeSite<'e>>,
 }
 
 fn fused_stride(stages: &[&Stage]) -> Option<(usize, bool)> {
@@ -213,6 +215,7 @@ impl Emitter<'_> {
             Some((params, _)) => (params[0], params[1]),
             None => (self.hold_val(acc_ty)?, self.hold_val(acc_ty)?),
         };
+        let parked = self.borrowed_temps.len();
         let src = match (enumerated, &walk) {
             (Some(inner), _) => self.loop_src_open_block(inner, init)?,
             (None, Some((block, consumed))) => {
@@ -223,6 +226,7 @@ impl Emitter<'_> {
             }
             (None, None) => self.loop_src_open(cur, init)?,
         };
+        let take = self.fused_take(stages.first().filter(|_| enumerated.is_none()), parked, src)?;
         self.lower_arg(init, Some(acc_ty), ArgMode::Retain)?;
         self.f.instructions().local_set(acc);
 
@@ -238,7 +242,7 @@ impl Emitter<'_> {
             }
             _ => None,
         };
-        let el = FusedEl { stages: &stages, drop: None, from: 0, src, pair, elem0, acc, item, acc_ty, cb, fold: fold.as_ref(), xs, noted: false, head: cur };
+        let el = FusedEl { stages: &stages, drop: None, from: 0, src, pair, elem0, acc, item, acc_ty, cb, fold: fold.as_ref(), xs, noted: false, head: cur, take };
         match (src, pair, fused_stride(&stages)) {
             (LoopSrc::Count { cur, end }, None, Some((drop, keep))) => {
                 self.fused_strided(&FusedEl { drop: Some(drop), ..el }, cur, end, keep)?;
@@ -255,6 +259,7 @@ impl Emitter<'_> {
             self.release_i32();
         }
         self.f.instructions().local_get(acc);
+        self.take_site_close(take.is_some());
         self.loop_src_close(src);
         if cb.is_none() {
             self.release_val(acc_ty);
@@ -262,6 +267,13 @@ impl Emitter<'_> {
         }
         Ok(Some(Some(Lowered::owned(acc_ty))))
     }
+
+    fn fused_take<'e>(&mut self, first: Option<&&Stage<'e>>, parked: usize, src: LoopSrc) -> Result<Option<TakeSite<'e>>, EmitError> {
+        let Some(Stage::Map(f)) = first else { return Ok(None) };
+        let (p, _) = self.hof_lambda(f, 1)?;
+        self.take_source_open((f, 0), parked, src, p[0])
+    }
+
     fn fused_strided(&mut self, x: &FusedEl<'_, '_>, cur: u32, end: u32, keep: bool) -> Result<(), EmitError> {
         let n = self.strided_header(cur, end, false, keep)?;
         let affine = match x.stages.first() {
@@ -294,7 +306,7 @@ impl Emitter<'_> {
     }
 
     fn fused_element(&mut self, x: &FusedEl<'_, '_>) -> Result<(), EmitError> {
-        let FusedEl { stages, drop, from, src, pair, elem0, acc, item, acc_ty, cb, fold, xs, noted, head } = *x;
+        let FusedEl { stages, drop, from, src, pair, elem0, acc, item, acc_ty, cb, fold, xs, noted, head, take } = *x;
         if noted {
             self.witness_fused_reopen(acc, acc_ty);
         } else {
@@ -326,10 +338,13 @@ impl Emitter<'_> {
                     self.f.instructions().local_set(p[0]);
                     self.witness_stage_param(p[0], cur_ty, pending.is_some());
                     owners.extend(pending.take().map(|t| (p[0], t)));
+                    let site = take.filter(|_| k == 0);
+                    self.take_site_enter(&site);
                     let Some(u) = slice_ty_of(&body.ty, self.types) else {
                         return unsup(&format!("fuse-map-ret:{}", ty_name(&body.ty)));
                     };
                     self.lower(body, Some(u))?;
+                    self.take_site_leave(&site)?;
                     if self.elem_is_handle(u) && self.rc_owned_result(body) {
                         pending = Some(u);
                     }

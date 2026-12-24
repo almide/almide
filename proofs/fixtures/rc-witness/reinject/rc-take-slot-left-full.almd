@@ -1,0 +1,5 @@
+// ADR-0034 drill: a taken element stays in its slot, so the release of the
+// source list would free it a second time.
+effect fn main() -> Unit = {
+  println("${string.split(" a, b ,c", ",") |> list.map((p) => string.to_upper(string.trim(p)))}")
+}

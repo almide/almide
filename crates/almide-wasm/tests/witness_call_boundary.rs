@@ -40,11 +40,11 @@ fn witnesses() -> std::collections::BTreeMap<String, String> {
 fn the_call_boundary_shapes_witness_exactly_and_balance() {
     let w = witnesses();
     let expect = [
-        ("pass", "ibamd\n"),
-        ("both", "ibamd\nibamd\n"),
+        ("pass", "ibm\n"),
+        ("both", "ibm\nibm\n"),
         ("owned_tail", "\n"),
         ("fresh_tail", "im\n"),
-        ("bind_then_pass", "ibamd\n"),
+        ("bind_then_pass", "ibm\n"),
         ("temp_arg", "im\n"),
     ];
     for (name, cert) in expect {

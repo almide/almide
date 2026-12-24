@@ -1,0 +1,114 @@
+// @contract: C-033
+// A match on a value nothing else holds hands its parts on; a value held elsewhere keeps them.
+type Item = { name: String, tags: List[Int] }
+
+type Shape =
+  | Empty
+  | Named(String, List[Int])
+  | Pair(Item, Int)
+
+fn mark(s: String) -> String = s + "!"
+
+fn grow(xs: List[Int], i: Int) -> List[Int] = list.set(xs, 0, i)
+
+fn label(i: Int) -> String? = if i % 3 == 0 then none else some("n" + int.to_string(i))
+
+fn parsed(i: Int) -> Result[List[Int], String] = if i % 2 == 0 then ok([i, i + 1])
+else err("odd " + int.to_string(i))
+
+fn both(i: Int) -> (List[Int], String) = ([i, i], "k" + int.to_string(i))
+
+fn shape(i: Int) -> Shape =
+  if i % 3 == 0 then Empty
+  else if i % 3 == 1 then Named("s" + int.to_string(i), [i, i, i])
+  else Pair(Item { name: "p" + int.to_string(i), tags: [i] }, i)
+
+fn opt(i: Int) -> String = match label(i) {
+  some(s) => mark(s),
+  none => "none",
+}
+
+fn plain(i: Int) -> String = match label(i) {
+  some(s) => s,
+  none => "",
+}
+
+fn res(i: Int) -> List[Int] = match parsed(i) {
+  ok(xs) => grow(xs, 9),
+  err(e) => [string.len(e)],
+}
+
+fn item(i: Int) -> Item = match both(i) {
+  (xs, s) => Item { name: s, tags: xs }
+}
+
+fn first(i: Int) -> Int = match both(i) {
+  (xs, s) => list.len(grow(xs, i)) + string.len(s)
+}
+
+fn remade(i: Int) -> Shape = match shape(i) {
+  Empty => Empty,
+  Named(s, xs) => Pair(Item { name: s, tags: xs }, 0),
+  Pair(it, n) => Named(it.name + int.to_string(n), it.tags),
+}
+
+fn show(s: Shape) -> String = match s {
+  Empty => "empty",
+  Named(n, xs) => "${n} ${xs}",
+  Pair(it, n) => "${it.name} ${it.tags} ${n}",
+}
+
+fn shared(i: Int) -> String = {
+  let held = ([i, i + 1], "h" + int.to_string(i))
+  let cells = [held, held]
+  let r = match list.get(cells, 0) {
+    some(p) => match p {
+      (xs, s) => "${grow(xs, 7)} ${mark(s)}"
+    },
+    none => "",
+  }
+  "${r} ${held}"
+}
+
+fn left(i: Int) -> Result[Int, String] = {
+  let n = match both(i) {
+    (xs, s) => {
+      let ys = grow(xs, i)
+      let k = if i > 2 then err(s)!
+      else string.len(s)
+      list.len(ys) + k
+    }
+  }
+  ok(n)
+}
+
+fn swapped(mut n: String?) -> String = match n {
+  some(v) => {
+    n = none
+    v
+  },
+  none => {
+    n = some("new")
+    "none"
+  },
+}
+
+effect fn main() -> Unit = {
+  var slot: String? = some("os")
+  println("${swapped(slot)} ${swapped(slot)} ${slot}")
+  for i in 0..<6 {
+    println("${opt(i)} ${plain(i)} ${res(i)} ${first(i)}")
+    let it = item(i)
+    println("${it.name} ${it.tags} ${show(remade(i))}")
+    println(shared(i))
+    let r = match left(i) {
+      ok(n) => int.to_string(n),
+      err(e) => mark(e),
+    }
+    println(r)
+    match label(i) {
+      some(s) => println(mark(s)),
+      none => println("-"),
+    }
+  }
+}

@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
-use almide_ir::{IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, Mutability, VarId};
+use almide_ir::{CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, Mutability, VarId};
+use almide_types::types::Ty;
 
 use crate::emitter::Emitter;
 use crate::SliceTy;
@@ -99,13 +100,14 @@ fn keys(c: &Counts) -> HashSet<VarId> {
     c.keys().copied().collect()
 }
 
-#[derive(Default)]
-struct Survey {
+struct Survey<'o> {
+    owns: &'o dyn Fn(&CallTarget, usize) -> bool,
     sources: HashSet<VarId>,
+    passed: HashSet<VarId>,
     viewed: HashSet<VarId>,
 }
 
-impl Survey {
+impl Survey<'_> {
     fn view(&mut self, root: &IrExpr) {
         struct Vars<'s>(&'s mut HashSet<VarId>);
         impl IrVisitor for Vars<'_> {
@@ -121,7 +123,7 @@ impl Survey {
 }
 
 fn thawed(e: &IrExpr) -> Option<VarId> {
-    let IrExprKind::Call { target: almide_ir::CallTarget::Module { module, func, .. }, args, .. } = &e.kind else {
+    let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &e.kind else {
         return None;
     };
     if module.as_str() != "bytes" || !matches!(func.as_str(), "thaw" | "freeze") {
@@ -133,12 +135,18 @@ fn thawed(e: &IrExpr) -> Option<VarId> {
     }
 }
 
-impl IrVisitor for Survey {
+impl IrVisitor for Survey<'_> {
     fn visit_expr(&mut self, e: &IrExpr) {
         match &e.kind {
             IrExprKind::Match { subject, .. } => self.view(subject),
             IrExprKind::ForIn { iterable, .. } => self.view(iterable),
-            _ => {}
+            _ => {
+                for p in passed(e) {
+                    if !self.passed.contains(&p.var) && (self.owns)(p.target, p.k) {
+                        self.passed.insert(p.var);
+                    }
+                }
+            }
         }
         if let Some(id) = thawed(e) {
             self.sources.insert(id);
@@ -155,6 +163,27 @@ impl IrVisitor for Survey {
         }
         walk_stmt(self, s);
     }
+}
+
+struct Pass<'e> {
+    target: &'e CallTarget,
+    k: usize,
+    var: VarId,
+    read: &'e IrExpr,
+}
+
+fn passed(e: &IrExpr) -> impl Iterator<Item = Pass<'_>> {
+    let call = match &e.kind {
+        IrExprKind::Call { target: target @ (CallTarget::Named { .. } | CallTarget::Module { .. }), args, .. }
+        | IrExprKind::TailCall { target: target @ (CallTarget::Named { .. } | CallTarget::Module { .. }), args } => Some((target, args)),
+        _ => None,
+    };
+    call.into_iter().flat_map(|(target, args)| {
+        args.iter().enumerate().filter_map(move |(k, read)| match read.kind {
+            IrExprKind::Var { id: var } if !matches!(read.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit) => Some(Pass { target, k, var, read }),
+            _ => None,
+        })
+    })
 }
 
 struct Declared<'t> {
@@ -202,14 +231,20 @@ enum Ctx {
     Siblings { live: HashSet<VarId>, all: Counts },
 }
 
-struct Liveness<'t, F: FnMut(&IrExpr, Mutability)> {
+#[derive(Clone, Copy)]
+enum Last {
+    Rebound(Mutability),
+    Passed,
+}
+
+struct Liveness<'t, F: FnMut(&IrExpr, Last)> {
     tracked: &'t HashSet<VarId>,
     counted: &'t Counted,
     ctx: Vec<Ctx>,
     found: F,
 }
 
-impl<F: FnMut(&IrExpr, Mutability)> Liveness<'_, F> {
+impl<F: FnMut(&IrExpr, Last)> Liveness<'_, F> {
     fn given(&mut self, live: HashSet<VarId>, e: &IrExpr) {
         self.ctx.push(Ctx::Given(live));
         self.visit_expr(e);
@@ -234,7 +269,7 @@ impl<F: FnMut(&IrExpr, Mutability)> Liveness<'_, F> {
             && self.tracked.contains(id)
             && !live.contains(id)
         {
-            (self.found)(value, *mutability);
+            (self.found)(value, Last::Rebound(*mutability));
         }
         let all = self.counted.stmt(s).clone();
         self.ctx.push(Ctx::Siblings { live, all });
@@ -310,7 +345,7 @@ impl<F: FnMut(&IrExpr, Mutability)> Liveness<'_, F> {
     }
 }
 
-impl<F: FnMut(&IrExpr, Mutability)> IrVisitor for Liveness<'_, F> {
+impl<F: FnMut(&IrExpr, Last)> IrVisitor for Liveness<'_, F> {
     fn visit_expr(&mut self, e: &IrExpr) {
         let counted = self.counted;
         let here = counted.expr(e);
@@ -331,7 +366,12 @@ impl<F: FnMut(&IrExpr, Mutability)> IrVisitor for Liveness<'_, F> {
             && !live.contains(&id)
             && let IrExprKind::Call { args, .. } = &e.kind
         {
-            (self.found)(&args[0], Mutability::Let);
+            (self.found)(&args[0], Last::Rebound(Mutability::Let));
+        }
+        for p in passed(e) {
+            if here.get(&p.var) == Some(&1) && !live.contains(&p.var) {
+                (self.found)(p.read, Last::Passed);
+            }
         }
         self.expr(e, live);
     }
@@ -339,9 +379,27 @@ impl<F: FnMut(&IrExpr, Mutability)> IrVisitor for Liveness<'_, F> {
 }
 
 pub(crate) fn dying_rebinds(body: &IrExpr, mut found: impl FnMut(&IrExpr, Mutability)) {
-    let mut survey = Survey::default();
+    last_reads(body, &|_, _| false, |read, last| {
+        if let Last::Rebound(m) = last {
+            found(read, m);
+        }
+    });
+}
+
+pub(crate) fn last_passes(body: &IrExpr, owns: &dyn Fn(&CallTarget, usize) -> bool, mut found: impl FnMut(&IrExpr)) {
+    last_reads(body, owns, |read, last| {
+        if matches!(last, Last::Passed) {
+            found(read);
+        }
+    });
+}
+
+fn last_reads(body: &IrExpr, owns: &dyn Fn(&CallTarget, usize) -> bool, mut found: impl FnMut(&IrExpr, Last)) {
+    let mut survey = Survey { owns, sources: HashSet::new(), passed: HashSet::new(), viewed: HashSet::new() };
     survey.visit_expr(body);
-    let tracked: HashSet<VarId> = survey.sources.difference(&survey.viewed).copied().collect();
+    let Survey { sources: mut tracked, passed, viewed, .. } = survey;
+    tracked.extend(passed);
+    tracked.retain(|v| !viewed.contains(v));
     if tracked.is_empty() {
         return;
     }
@@ -355,8 +413,21 @@ impl Emitter<'_> {
         if self.metered {
             return;
         }
-        let marks = &mut self.owned_call_marks;
-        dying_rebinds(body, |read, _| marks.set_dying(read, true));
+        let mut marks = std::mem::take(&mut self.owned_call_marks);
+        last_reads(body, &|target, k| self.owns_param(target, k), |read, last| match last {
+            Last::Rebound(_) => marks.set_dying(read, true),
+            Last::Passed => marks.set_last_pass(read),
+        });
+        self.owned_call_marks = marks;
+    }
+
+    fn owns_param(&self, target: &CallTarget, k: usize) -> bool {
+        let at = match target {
+            CallTarget::Named { name } => self.resolve_named_fn(name.as_str()),
+            CallTarget::Module { module, func, .. } => self.resolve_qualified(&format!("{module}.{func}")),
+            _ => None,
+        };
+        at.is_none_or(|i| self.table.infos[i].param_owned.get(k) == Some(&true))
     }
 
     pub(crate) fn take_rebind_move(&mut self, value: &IrExpr, declared: SliceTy) -> Option<(VarId, u32)> {

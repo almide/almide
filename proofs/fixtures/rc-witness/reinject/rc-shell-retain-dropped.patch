@@ -1,0 +1,11 @@
+diff --git a/crates/almide-wasm/src/match_take.rs b/crates/almide-wasm/src/match_take.rs
+--- a/crates/almide-wasm/src/match_take.rs
++++ b/crates/almide-wasm/src/match_take.rs
+@@ -154,7 +154,6 @@
+         self.f.instructions().else_();
+         self.shell_arm(false);
+         for l in slots.iter().map(|s| s.local) {
+-            self.f.instructions().local_get(l).call(F_INC);
+             if let Some(w) = self.witness.as_mut()
+                 && !w.share_local(l)
+             {
