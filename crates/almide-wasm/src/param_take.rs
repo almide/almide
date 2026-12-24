@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use almide_ir::visit::{IrVisitor, walk_expr, walk_stmt};
+use almide_ir::visit::{IrVisitor, walk_expr, walk_pattern, walk_stmt};
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrMatchArm, IrPattern, IrStmt, IrStmtKind, VarId};
 
 use crate::list_take::{operand_reading, reads};
@@ -76,7 +76,8 @@ struct Reader<'t> {
     owned: &'t [Vec<bool>],
     caller: Option<(usize, &'t IrFunction)>,
     moved: MovedPlaces,
-    held: HashSet<VarId>,
+    held: Held<'t>,
+    last: HashSet<*const IrExpr>,
     sites: &'t mut Sites,
 }
 
@@ -115,7 +116,8 @@ impl Reader<'_> {
         let Some(place) = Place::of(a) else { return makes_fresh(a) };
         let Place::Var(v) = place else { return false };
         let lent = self.caller.is_some_and(|(i, f)| f.params.iter().position(|p| p.var == v).is_some_and(|k| !self.owned[i][k]));
-        !lent && !self.held.contains(&v) && self.moved.at(args).contains(&place)
+        let emptied = self.moved.at(args).contains(&place) || (self.last.contains(&std::ptr::from_ref(a)) && !self.held.shared.contains(&v));
+        !lent && !self.held.named.contains(&v) && emptied
     }
 
     fn call(&mut self, target: &CallTarget, args: &[IrExpr]) {
@@ -143,12 +145,13 @@ impl Reader<'_> {
 
 struct Held<'t> {
     types: &'t TypeTable,
-    vars: HashSet<VarId>,
+    named: HashSet<VarId>,
+    shared: HashSet<VarId>,
 }
 
 impl Held<'_> {
     fn keep<'e>(&mut self, values: impl IntoIterator<Item = &'e IrExpr>) {
-        self.vars.extend(values.into_iter().filter_map(|e| match &e.kind {
+        self.named.extend(values.into_iter().filter_map(|e| match &e.kind {
             IrExprKind::Var { id } => Some(*id),
             _ => None,
         }));
@@ -162,23 +165,43 @@ impl IrVisitor for Held<'_> {
             IrExprKind::Record { fields, .. } | IrExprKind::SpreadRecord { fields, .. } => self.keep(fields.iter().map(|(_, f)| f)),
             IrExprKind::OptionSome { expr } | IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr } => self.keep([&**expr]),
             IrExprKind::Call { target: CallTarget::Named { name }, args, .. } if self.types.ctors.contains_key(name.as_str()) => self.keep(args),
+            IrExprKind::ForIn { var, var_tuple, .. } => self.shared.extend(var_tuple.iter().flatten().chain([var])),
+            IrExprKind::Lambda { params, .. } => self.shared.extend(params.iter().map(|(v, _)| *v)),
             _ => {}
         }
         walk_expr(self, e);
     }
 
     fn visit_stmt(&mut self, s: &IrStmt) {
-        if let IrStmtKind::Bind { value, .. } | IrStmtKind::Assign { value, .. } = &s.kind {
+        if let IrStmtKind::Bind { var, value, .. } | IrStmtKind::Assign { var, value } = &s.kind {
             self.keep([value]);
+            if !makes_fresh(value) {
+                self.shared.insert(*var);
+            }
         }
         walk_stmt(self, s);
     }
+
+    fn visit_pattern(&mut self, p: &IrPattern) {
+        if let IrPattern::Bind { var, .. } | IrPattern::As { var, .. } = p {
+            self.shared.insert(*var);
+        }
+        walk_pattern(self, p);
+    }
 }
 
-fn held_elsewhere(body: &IrExpr, types: &TypeTable) -> HashSet<VarId> {
-    let mut held = Held { types, vars: HashSet::new() };
+fn held_elsewhere<'t>(body: &IrExpr, types: &'t TypeTable) -> Held<'t> {
+    let mut held = Held { types, named: HashSet::new(), shared: HashSet::new() };
     held.visit_expr(body);
-    held.vars
+    held
+}
+
+fn last_passes(body: &IrExpr) -> HashSet<*const IrExpr> {
+    let mut out = HashSet::new();
+    crate::rebind_move::last_passes(body, |read| {
+        out.insert(std::ptr::from_ref(read));
+    });
+    out
 }
 
 fn makes_fresh(e: &IrExpr) -> bool {
@@ -215,7 +238,7 @@ impl Choice<'_> {
         let mut sites = Sites::default();
         for c in self.callers {
             let names = Names { table: self.table, types: self.types, module: c.module.as_deref() };
-            Reader { names, owned, caller: c.params, moved: MovedPlaces::default(), held: held_elsewhere(c.body, self.types), sites: &mut sites }.visit_expr(c.body);
+            Reader { names, owned, caller: c.params, moved: MovedPlaces::default(), held: held_elsewhere(c.body, self.types), last: last_passes(c.body), sites: &mut sites }.visit_expr(c.body);
         }
         sites
     }

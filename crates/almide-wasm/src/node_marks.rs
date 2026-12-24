@@ -19,6 +19,7 @@ pub(crate) struct NodeMarks {
     pinned: Vec<Rc<IrExpr>>,
     pinned_args: Vec<Rc<[IrExpr]>>,
     dying: HashSet<usize>,
+    last_passes: HashSet<usize>,
     moving: Option<usize>,
     takes: std::collections::HashMap<usize, u32>,
     taken: std::collections::HashMap<usize, (u32, u32)>,
@@ -105,6 +106,16 @@ impl NodeMarks {
 
     pub(crate) fn is_dying(&self, e: &IrExpr) -> bool {
         self.dying.contains(&expr_key(e))
+    }
+
+    pub(crate) fn set_last_pass(&mut self, e: &IrExpr) {
+        if self.accept(expr_key(e), "last pass") {
+            self.last_passes.insert(expr_key(e));
+        }
+    }
+
+    pub(crate) fn is_last_pass(&self, e: &IrExpr) -> bool {
+        self.last_passes.contains(&expr_key(e))
     }
 
     pub(crate) fn set_take(&mut self, key: usize, off: Option<u32>) {

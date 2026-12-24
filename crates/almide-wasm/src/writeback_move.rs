@@ -81,6 +81,12 @@ pub(crate) enum MoveSet {
     Any,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Window {
+    Open,
+    Closed,
+}
+
 pub(crate) enum Emptied {
     Var(VarId, u32, crate::SliceTy),
     Slot(u32, u32, bool),
@@ -363,11 +369,16 @@ impl Emitter<'_> {
         args: &[IrExpr],
         (i, k): (usize, usize),
         want: crate::SliceTy,
+        window: Window,
     ) -> Result<Option<Emptied>, crate::EmitError> {
         let info = &self.table.infos[i];
         let is_mut = info.param_mut_decl.get(k) == Some(&true);
-        if matches!(move_in, MoveSet::Vars(v) if v.is_empty())
-            || (!is_mut && !matches!(move_in, MoveSet::Vars(_)))
+        let last = !is_mut && window == Window::Open && self.owned_call_marks.is_last_pass(&args[k]);
+        let sited = match move_in {
+            MoveSet::Vars(v) => !v.is_empty(),
+            MoveSet::Any => is_mut,
+        };
+        if !(last || sited)
             || info.param_owned.get(k) != Some(&true)
             || !self.rc_droppable(want)
         {
@@ -381,6 +392,7 @@ impl Emitter<'_> {
             return self.try_move_in_global(move_in, args, (i, k), place, want);
         };
         let listed = match move_in {
+            _ if last && !self.cells.contains(&root) => true,
             MoveSet::Vars(v) => v.contains(&place),
             MoveSet::Any => matches!(place, Place::Var(_)) && !self.cells.contains(&root),
         };
