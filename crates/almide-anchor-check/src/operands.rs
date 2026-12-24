@@ -485,9 +485,16 @@ impl<'b, 'a> Flow<'b, 'a> {
         }
     }
 
+    fn reused_after(&self, t: &T, blk: &T) -> bool {
+        let (ct, cb) = (chain(t), chain(blk));
+        let (Some(&(Src::Local(l), u)), Some(&(_, v))) = (ct.last(), cb.last()) else { return false };
+        let Some(q) = self.reaching_def(l, u).filter(|_| matches!(pl(t), T::Call { .. } | T::Op(..))) else { return false };
+        q > v && !(0..v).any(|s| matches!(self.b.ops[s], Op::Loop { .. }) && q < self.close[s])
+    }
+
     fn mentions(&self, t: &T, blk: &T) -> bool {
         let root = |v: &T| chain(v).last().map(|&(s1, _)| s1);
-        let hit = matches!((root(t), root(blk)), (Some(a), Some(b)) if a == b)
+        let hit = matches!((root(t), root(blk)), (Some(a), Some(b)) if a == b && !self.reused_after(t, blk))
             || matches!((site_id(t), site_id(blk)), (Some(a), Some(b)) if a == b)
             || covers::may_be_its_variable(t, blk);
         hit || match pl(t) {
