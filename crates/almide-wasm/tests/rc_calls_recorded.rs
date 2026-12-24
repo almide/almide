@@ -50,6 +50,14 @@ fn a_random_draw_releases_its_bytes_and_shares_what_it_picks() {
 }
 
 #[test]
+fn nested_map_sets_each_release_the_key_they_do_not_store() {
+    for depth in 2..=5 {
+        let built = (0..depth).fold("map.new()".to_string(), |m, i| format!("map.set({m}, \"k{i}\", {i})"));
+        recorded(&format!("fn main() -> Unit = {{\n  let m = {built}\n  println(int.to_string(map.len(m)))\n}}\n"));
+    }
+}
+
+#[test]
 fn a_flattened_option_shares_what_it_hands_out() {
     recorded(
         "fn second(xs: List[String?]) -> String = option.flatten(list.get(xs, 1)) ?? \"\"\n\nfn main() -> Unit = println(second([some(\"a\"), some(\"b\" + int.to_string(1))]))\n",
