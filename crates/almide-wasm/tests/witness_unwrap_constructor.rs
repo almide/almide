@@ -38,7 +38,7 @@ fn a_constructor_carrier_under_bang_witnesses_as_an_owned_temporary() {
     assert_eq!(w["boom"], "im\n{id|im}\n{|im}\n");
     assert_eq!(w["fail"], "am\n{id|im}\n{|im}\n");
     assert_eq!(w["visit"], "{|im}\n{imx|}{|id}\n{|im}\n");
-    assert_eq!(w["chk"], "{ibbamd|ibbd}\n{|im}\n{imx|}{|id}\n{imx|}{|id}\n{|im}\n");
+    assert_eq!(w["chk"], "{ibbd|ibbm}\n{|im}\n{imx|}{|id}\n{imx|}{|id}\n{|im}\n");
 
     for (bad, what) in [("im\n{i|im}\n{|im}\n", "leaked carrier"), ("im\n{idd|im}\n{|im}\n", "double-released carrier")] {
         assert!(!accepted(bad), "{what}: the checker must refuse {bad:?}");

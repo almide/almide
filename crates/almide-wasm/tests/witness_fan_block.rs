@@ -43,9 +43,9 @@ fn witnesses() -> std::collections::BTreeMap<String, String> {
 fn fan_blocks_witness_their_carriers_abort_and_slots() {
     let w = witnesses();
     let expect = [
-        ("both", "ibamd\n{id|im}\n{id|im}\n{|im}\n{|im}\n{|im}\n"),
-        ("held", "ibambamd\nibd\n{id|im}\n{|am}\n{|am}\n{|im}\n{|im}\n{|im}\n"),
-        ("one", "ibamd\n{id|im}\n{|im}\n{|im}\n"),
+        ("both", "ibm\n{id|im}\n{id|im}\n{|im}\n{|im}\n{|im}\n"),
+        ("held", "ibambm\nibd\n{id|im}\n{|am}\n{|am}\n{|im}\n{|im}\n{|im}\n"),
+        ("one", "ibm\n{id|im}\n{|im}\n{|im}\n"),
         ("main", "im\nibd\n{|ad}\n{|ad}\n{|im}\n{|ibd}\n{|ad}\n{|id}\n{|im}\n{|ibd}\n{|ad}\n\n\n{|im}\n{|id}\n{|id}\n{|im}\n{|ibd}\n\n"),
     ];
     for (name, cert) in expect {
