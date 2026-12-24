@@ -6,5 +6,3 @@
 # SHRINK-ONLY: the leg fails on a rejection no row names AND on a row that no
 # longer rejects. A row is a known defect, never a way to make a new one green.
 # Seeded by the leg's first run (2026-11-01, f2f325292 + the leg's fixes).
-spec/stdlib/pipe_chain_test.almd	anchors	-	#4005: an rc call the ownership witness records no event for (or an event with no call)
-spec/stdlib/stdlib_smoke_test.almd	anchors	-	#4005: an rc call the ownership witness records no event for (or an event with no call)
