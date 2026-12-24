@@ -1,6 +1,6 @@
 # ADR-0034: A slot's credit may move out under a runtime uniqueness test — the take-or-retain site joins both arms at one ownership state, so the code after it is emitted and witnessed once
 
-- **Status**: Accepted (2026-11-15). The owner ruled that this, not the doubled body, is the fix for #4612's wasm `list.map` fast path, and answered ○ to all nine [Owner decisions](#owner-decisions-). Implemented for `list.map` (2026-12-23): steps 0–10 of D10, taken only where the element goes to a parameter the callee owns, because a borrowing callee gains nothing and pays the probe. Implemented under the same rule for `list.flat_map`, `list.filter_map`, `list.fold` and `for`, and for `list.filter`, whose kept elements move to the result; the checkers did not change. A `for` takes over a list bound by a `let` of its own block and read nowhere else. Implemented for `match` on a dying `let` (2026-12-23) in the shell form of D12, which hands the block straight back instead of emptying its slots. Implemented for `match` on a parameter the function owns, with the rule of D13 for which parameters become owned (2026-12-24). The other sites of D8 are not implemented: a `match` on a type that contains itself and the last arm of an `ok`/`err` pair keep the old path. A container line with several paths (a check before the list that can abort) is written as one line per path, since the drain rule refuses a probe inside a branch.
+- **Status**: Accepted (2026-11-15). The owner ruled that this, not the doubled body, is the fix for #4612's wasm `list.map` fast path, and answered ○ to all nine [Owner decisions](#owner-decisions-). Implemented for `list.map` (2026-12-23): steps 0–10 of D10, taken only where the element goes to a parameter the callee owns, because a borrowing callee gains nothing and pays the probe. Implemented under the same rule for `list.flat_map`, `list.filter_map`, `list.fold` and `for`, and for `list.filter`, whose kept elements move to the result; the checkers did not change. A `for` takes over a list bound by a `let` of its own block and read nowhere else. Implemented for `match` on a dying `let` (2026-12-23) in the shell form of D12, which hands the block straight back instead of emptying its slots. Implemented for `match` on a parameter the function owns, with the rule of D13 for which parameters become owned (2026-12-24). A variable is handed over at its last read by the rule of D14 (2026-12-24). The other sites of D8 are not implemented: a `match` on a type that contains itself and the last arm of an `ok`/`err` pair keep the old path. A container line with several paths (a check before the list that can abort) is written as one line per path, since the drain rule refuses a probe inside a branch.
 - **Date**: 2026-11-15
 - **Scope**: the ownership witness alphabet (format v8: two new letters), `proofs/OwnershipChecker.v` and its dependants, a new `proofs/UniqueTake.v`, `crates/almide-verify` (ownership), `crates/almide-anchor-check` (rc), the structural recorder (`crates/almide-wasm/src/witness*.rs`), and the emitter's take sites, starting with `lower_list_map` (`list.rs`, `list_take.rs`).
 - **Related**:
@@ -238,7 +238,7 @@ A parameter is borrowed unless something in the body consumes it, so a `match` o
 The rule, for a type that does not contain itself:
 
 1. **A parameter the function owns already** is taken apart like a dying `let` (D12). Nothing changes at its callers.
-2. **A borrowed parameter becomes owned** when a `match` with at least one arm that hands a part on is its only read, and **every call hands the value over**: the argument is a fresh result, or a variable the existing move-in rules (`move_in_site`) empty at that call. A variable bound to another name or stored in a value in the same body does not count, because the sharing is in the source. A function used as a value, or one whose callers cannot all be named, keeps its parameters borrowed.
+2. **A borrowed parameter becomes owned** when a `match` with at least one arm that hands a part on is its only read, and **every call hands the value over**: the argument is a fresh result, or a variable the call empties, by the existing move-in rules (`move_in_site`) or at its last read (D14). A variable bound from a value that is read out of another one, bound to another name or stored in a value in the same body does not count, because the sharing is in the source. A function used as a value, or one whose callers cannot all be named, keeps its parameters borrowed.
 3. **Every other parameter stays borrowed.**
 
 The choice is made per program in `param_take.rs`, after the ownership `param_borrow.rs` has inferred, and that inference is run again over the result, so the two agree at every call. It decides speed and nothing else: the witness and the checks of D12 hold the site to the same rules as a `let`, whatever was chosen.
@@ -247,9 +247,37 @@ The `match` has to be on the function's own path (a statement, the tail, or an a
 
 The certificate alphabet, the kernel and R7–R9 do not change. The anchor check's comparison of two reads of one local (`Flow::unchanged`) now leaves out a write in the arm of an `if` that the second read is not in, as its search for the reaching write already did: a parameter has no write of its own before the arms, so emptying it in one arm made the other arm's block look like another one.
 
-**What is left of the cost.** Sharing the source does not show, such as a callee that returns its own argument, still pays the failed probe.
+**What is left of the cost.** Sharing that the source does not show, such as a callee that returns its own argument, still pays the failed probe.
 
 **A type that contains itself** needs the twin of the table above and a reading of its release routine, and is a step of its own.
+
+### D14. A variable is handed over at its last read
+
+A callee that owns its parameter releases it, so the caller has to give it a credit. Until now a caller that held a variable retained it for the call and released its own credit at the end of the body, even when nothing read the variable again. The callee then met a count of 2, and its copy-on-write judge copied a value that was about to die.
+
+The rule: a call to a named or module function passes the variable's own credit and empties the variable, with no retain, when all of these hold.
+
+1. The parameter is owned by the callee and is not `mut`.
+2. The frame holds the variable's credit, and the variable is not a captured cell.
+3. The call reads the variable exactly once, and nothing reads it afterwards. Inside a loop or a callback every read counts as repeated, unless the variable is declared there.
+4. The variable is never the subject of a `match`, the list of a `for` or the source of a destructuring, whose parts may still be in use.
+5. No region window is open around the call, the call is not the function's own loop form, and the build is not metered.
+
+`rebind_move.rs` finds the reads, with the walk that already found dying rebinds, and `try_move_in_arg` moves the credit as it did for the older sites. The certificate, the kernel, `almide-verify` and `almide-anchor-check` do not change: the witness records the same move as before.
+
+For D13 rule 2 a last read counts as handing the value over only when the value is known to be unshared. A variable bound from a field, by a pattern, by a `for` or as a callback's parameter may have another holder, so it still moves its credit but does not make the parameter owned.
+
+Measured on wasm (2026-12-24), against D13 without this rule:
+
+| program | time | size |
+|---|---|---|
+| a list of 1,000 updated through a function | 184 → 10 ms | 2492 → 2473 B |
+| a map updated through a function | 258 → 6 ms | 5931 → 5919 B |
+| a value passed to a function that rebuilds it with `match` | −26% | 2152 → 2200 B |
+| a `match` with several arms on the right of a `let` | −20% | 2078 → 2130 B |
+| a string passed on unchanged | 0% | 2012 → 2002 B |
+
+The first two change from a copy at every call to an update in place.
 
 ### D9. Cost
 
