@@ -432,6 +432,11 @@ pub(crate) fn expr_leaves_frame(e: &IrExpr) -> bool {
             }
             almide_ir::visit::walk_expr(self, e);
         }
+
+        fn visit_stmt(&mut self, s: &almide_ir::IrStmt) {
+            self.0 |= matches!(s.kind, almide_ir::IrStmtKind::Guard { .. });
+            almide_ir::visit::walk_stmt(self, s);
+        }
     }
     let mut s = Scan(false);
     almide_ir::visit::IrVisitor::visit_expr(&mut s, e);

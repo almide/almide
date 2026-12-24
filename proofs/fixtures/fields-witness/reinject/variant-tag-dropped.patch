@@ -1,7 +1,7 @@
 diff --git a/crates/almide-wasm/src/calls.rs b/crates/almide-wasm/src/calls.rs
 --- a/crates/almide-wasm/src/calls.rs
 +++ b/crates/almide-wasm/src/calls.rs
-@@ -336,8 +336,8 @@ impl Emitter<'_> {
+@@ -351,8 +351,8 @@ impl Emitter<'_> {
          self.emit_alloc_fixed(size, hold);
          self.f.instructions().local_tee(hold);
          let site = self.fw_site(SliceTy::Named(ti), Some(ci as usize));
@@ -11,4 +11,4 @@ diff --git a/crates/almide-wasm/src/calls.rs b/crates/almide-wasm/src/calls.rs
 +        let _ = tag;
          for (k, (a, (fty, off))) in args.iter().zip(fields).enumerate() {
              self.f.instructions().local_get(hold);
-             self.lower(a, Some(fty))?;
+             self.lower_part(a, fty)?;
