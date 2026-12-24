@@ -91,6 +91,9 @@ verdict() {
         if [ -f "$DIR/$1.sig" ] && grep -E '^REJECT +rc-sig ' "$wt/verify.out" > "$wt/witness.w"; then
           echo 1; return
         fi
+        if [ -f "$DIR/$1.own" ] && grep -E '^REJECT +ownership ' "$wt/verify.out" > "$wt/witness.w"; then
+          echo 1; return
+        fi
         echo "bundle-rejected"; return ;;
     esac
     "$TARGET/debug/almide-anchor-check" "$wt/a.anchors.wasm" "$wt/a.bundle" "$wt/a.anchors" > "$wt/witness.w" 2>&1

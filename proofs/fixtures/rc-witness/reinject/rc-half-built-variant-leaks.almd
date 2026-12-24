@@ -1,0 +1,12 @@
+// #5637 drill: a variant's block is allocated before the argument whose `!`
+// fails; the exit leaves it live and the ownership record must say so.
+type T = | A | S(String)
+
+fn str(s: String) -> String! = if string.len(s) > 1 then ok(s + "!") else err("short " + s)
+
+fn make(s: String) -> T! = ok(S(str(s)!))
+
+effect fn main() -> Unit = match make("q") {
+  ok(_) => println("ok"),
+  err(e) => println(e),
+}

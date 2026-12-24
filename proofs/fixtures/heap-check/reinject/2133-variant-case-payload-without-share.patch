@@ -1,19 +1,19 @@
 diff --git a/crates/almide-wasm/src/data.rs b/crates/almide-wasm/src/data.rs
-index 7091fc7..5c5ba78 100644
+index 61f4a4c46a..930ebba2aa 100644
 --- a/crates/almide-wasm/src/data.rs
 +++ b/crates/almide-wasm/src/data.rs
-@@ -439,7 +439,6 @@ impl Emitter<'_> {
+@@ -441,7 +441,6 @@ impl Emitter<'_> {
                          self.f.instructions().local_get(hold);
                          self.witness_record_default(&d);
-                         self.lower(&d, Some(fty))?;
+                         self.lower_part(&d, fty)?;
 -                        self.rc_share_guard(&d, fty);
                          self.witness_store(&d, fty);
                          self.store_ty_slot(fty, off);
                          self.fw_store(site, k + 1);
-@@ -447,7 +446,6 @@ impl Emitter<'_> {
+@@ -449,7 +448,6 @@ impl Emitter<'_> {
                      for ((_, fexpr), (fty, off, k)) in fields.iter().zip(slots) {
                          self.f.instructions().local_get(hold);
-                         self.lower(fexpr, Some(fty))?;
+                         self.lower_part(fexpr, fty)?;
 -                        self.rc_share_guard(fexpr, fty);
                          self.witness_store(fexpr, fty);
                          self.store_ty_slot(fty, off);

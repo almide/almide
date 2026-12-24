@@ -1,7 +1,7 @@
 diff --git a/crates/almide-wasm/src/data.rs b/crates/almide-wasm/src/data.rs
 --- a/crates/almide-wasm/src/data.rs
 +++ b/crates/almide-wasm/src/data.rs
-@@ -480,7 +480,8 @@ impl Emitter<'_> {
+@@ -482,7 +482,8 @@ impl Emitter<'_> {
                  let hold = self.hold_i32()?;
                  self.f.instructions().i32_const(size as i32).call(F_ALLOC).local_set(hold);
                  let site = self.fw_site(ty, None);
@@ -9,5 +9,5 @@ diff --git a/crates/almide-wasm/src/data.rs b/crates/almide-wasm/src/data.rs
 +                let last = fields.len().saturating_sub(1);
 +                for ((_, fexpr), (fty, off, k)) in fields.iter().zip(slots).take(last) {
                      self.f.instructions().local_get(hold);
-                     self.lower(fexpr, Some(fty))?;
+                     self.lower_part(fexpr, fty)?;
                      self.rc_share_guard(fexpr, fty);
