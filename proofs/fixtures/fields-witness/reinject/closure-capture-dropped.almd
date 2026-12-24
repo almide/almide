@@ -1,0 +1,8 @@
+// #4013 drill: a closure never stores its first capture; the fields
+// witness's site then lacks `s2` and the checker must reject.
+fn adder(n: Int) -> (Int) -> Int = (x) => x + n
+
+fn main() -> Unit = {
+  let f = adder(list.len([1, 2]))
+  println(int.to_string(f(1)))
+}

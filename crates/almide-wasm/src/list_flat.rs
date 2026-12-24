@@ -136,6 +136,7 @@ impl Emitter<'_> {
             }
             None => {
                 self.f.instructions().i32_const(0).call(F_ALLOC).local_set(hacc);
+                self.fw_empty_site();
             }
         }
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);

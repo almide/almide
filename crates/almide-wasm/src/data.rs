@@ -150,13 +150,14 @@ impl Emitter<'_> {
                         .else_()
                         .i32_const(et.slot_size() as i32)
                         .call(F_ALLOC)
-                        .local_tee(hc)
-                        .local_get(hr);
+                        .local_tee(hc);
+                    let site = self.fw_opt_site(et);
+                    self.f.instructions().local_get(hr);
                     self.load_res_slot(et);
                     if !owned_carrier {
                         self.share_handle_top(et);
                     }
-                    self.store_opt_slot(et);
+                    self.store_built_opt(site, et);
                     if owned_carrier {
                         self.f.instructions().local_get(hr).call(F_DEC_FLAT);
                     }

@@ -346,10 +346,11 @@ emits the `init` witness per build for every list literal and every range
 list (a loop fill) (crates/almide-wasm/src/witness_init.rs) and proofs/structural-wall.sh
 judges it with the extracted checker, the kernel and almide-verify (on the
 certified corpus, trust-spine run 44227745821: 3655 sites in 640 non-empty
-witnesses, all accepted). Record, tuple and variant construction is recorded
-by the fields witness below, not by this one; every other allocation site
-(strings, Option and Result blocks, maps, the runtime's routines)
-records nothing yet, so `sited` — every allocation a recorded site — holds of
+witnesses, all accepted). Blocks of a fixed size (records, tuples, variants,
+Option and Result blocks, JSON values, closures) are recorded by the fields
+witness below, not by this one. Blocks sized at run time (strings, copies,
+the results of `list.map` and its kin, map storage), the runtime's own
+routines and some fixed-size sites record nothing yet, so `sited` — every allocation a recorded site — holds of
 a run only when all its allocations are list literals or ranges. TRUSTED: the recording
 discipline, and that a site's block stays private until its last store. And
 no certificate carries a trace yet, so the theorem the definition is for — `K(c, a) accepts ⟹ MemorySafe a`
@@ -396,8 +397,14 @@ certificates' clauses for every other block into `MemorySafe`;
 `check_fields_cert_sound` puts the byte parser inside the proof (driver mode
 `fields`). The structural leg emits the witness per build
 (crates/almide-wasm/src/witness_fields.rs) for record, tuple and variant
-literals and constructors, member and positional reads, a dying read's slot
-take, pattern tests and binds and spread overwrites, and
+literals and constructors, Option and Result blocks, member and positional
+reads, a dying read's slot take, pattern tests and binds and spread
+overwrites, and for the CONSTRUCTION only of JSON values, closures, the
+Options and pairs the list, map and option functions build, and accumulators
+that start empty (a site with no fields; it says nothing about what is
+appended later). A site whose stores sit in the two arms of an `if` (a JSON
+value read as another type) and a block left on the stack without a local
+(`map.new`) do not fit the format and stay unrecorded.
 `almide-anchor-check` holds every located event to the shipped bytes against
 the SAME layout table: the allocation's payload size, each store's and each
 access's width and offset, a variant site's tag store of its own case, and

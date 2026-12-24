@@ -125,12 +125,14 @@ impl Emitter<'_> {
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.f.instructions().local_get(ih).local_get(ch).i32_ge_u().br_if(1);
         self.f.instructions().i32_const(psize as i32).call(F_ALLOC).local_set(ph);
+        let site = self.fw_site(SliceTy::Tuple(pair_ti), None);
         self.f
             .instructions()
             .local_get(ph)
             .local_get(ih)
             .i64_extend_i32_u();
         self.store_ty_slot(INT, ioff);
+        self.fw_store(site, 0);
         self.f.instructions().local_get(ph);
         self.f
             .instructions()
@@ -142,6 +144,7 @@ impl Emitter<'_> {
         self.load_ty_slot(elem, 0);
         self.arm_share_handle_top(elem);
         self.store_ty_slot(elem, eoff);
+        self.fw_store(site, 1);
         self.f
             .instructions()
             .local_get(rh)
@@ -257,10 +260,11 @@ impl Emitter<'_> {
             .instructions()
             .i32_const(elem.slot_size() as i32)
             .call(F_ALLOC)
-            .local_tee(rh)
-            .local_get(params[0]);
+            .local_tee(rh);
+        let site = self.fw_opt_site(elem);
+        self.f.instructions().local_get(params[0]);
         self.share_handle_top(elem);
-        self.store_ty_slot(elem, almide_layout::OPTION_FIELD);
+        self.store_built_opt(site, elem);
         self.f.instructions().br(2);
         self.f.instructions().end();
         self.hof_step(ih);
