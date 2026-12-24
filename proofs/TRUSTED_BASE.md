@@ -51,8 +51,8 @@ but not listed fails, and so does a version listed but no longer used.
 | rustc (stable, perf) | **1.99.1** (`RUST_STABLE_TOOLCHAIN`) | builds the handwritten-Rust side of the perf ratio in `perf-ratchet` and `perf-profile-arm`; nothing shipped is built with it | the ratio gates themselves; pinning it keeps their baseline still |
 | rustc nightly | **nightly-2026-08-01**, **nightly-2025-06-01** | coverage instrumentation (branch coverage, MC/DC) and Miri over `almide-str`; nothing shipped is built with them | — |
 | zig, cargo-zigbuild | **0.17.1**, **0.25.0** | build the Linux release archives: `almide-linux-<arch>` linked against glibc 2.28, and `almide-linux-<arch>-musl` linked statically for musl with mimalloc as the allocator (#5411); nothing else is built with them | `scripts/check-glibc-floor.sh` refuses a glibc binary that needs a newer glibc, `scripts/check-static-linux.sh` refuses a musl binary that loads a shared library, and `linux-portability.yml` runs both in Alpine and four glibc distributions and over the spec corpus |
-| wasmtime (embedded crate) | **51.0.1** | `almide run` / `almide test` on wasm, the fan workers | the stock CLI runs below |
-| wasmtime (stock CLI in CI) | **51.0.1** | runs built `.wasm` artifacts in the CI gates, one version everywhere | the runtime `tests/wasm_vm_parity_test.rs` (REQ-VM-9) compares `almide-wasm-vm` against |
+| wasmtime (embedded crate) | **51.0.2** | `almide run` / `almide test` on wasm, the fan workers | the stock CLI runs below |
+| wasmtime (stock CLI in CI) | **51.0.2** | runs built `.wasm` artifacts in the CI gates, one version everywhere | the runtime `tests/wasm_vm_parity_test.rs` (REQ-VM-9) compares `almide-wasm-vm` against |
 | almide-wasm-vm | this tree | a second, independent wasm interpreter (standard library only, no `unsafe`) for the Critical-profile surface | REQ-VM-9: every `spec/wasm_cross` fixture inside its five WASI imports runs equal to the stock runtime, and to native when it passes `--profile critical` |
 | OS, libc, CPU | the CI runners' and the user's | everything | accepted, not checked |
 
