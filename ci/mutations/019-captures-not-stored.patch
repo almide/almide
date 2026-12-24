@@ -1,10 +1,10 @@
 diff --git a/crates/almide-wasm/src/emitter_values.rs b/crates/almide-wasm/src/emitter_values.rs
-index 2aa44f4..e009727 100644
+index 271bfa76d6..5548461a7d 100644
 --- a/crates/almide-wasm/src/emitter_values.rs
 +++ b/crates/almide-wasm/src/emitter_values.rs
-@@ -121,15 +121,7 @@ impl Emitter<'_> {
-                         .i32_store(slot_memarg(ENV_DROP_OFF));
-                     for (v, t, off, is_cell) in &captures {
+@@ -127,15 +127,7 @@ impl Emitter<'_> {
+                     self.fw_store(site, 1);
+                     for (at, (v, t, off, is_cell)) in captures.iter().enumerate() {
                          let (idx, _) = self.locals[v];
 -                        self.f.instructions().local_get(hb).local_get(idx);
 -                        self.witness_capture(idx, *t, *is_cell);
@@ -16,6 +16,6 @@ index 2aa44f4..e009727 100644
 -                            self.store_ty_slot(*t, *off);
 -                        }
 +                        let _ = (idx, t, off, is_cell);
+                         self.fw_store(site, at + 2);
                      }
                      self.f.instructions().local_get(hb);
-                     self.release_i32();
