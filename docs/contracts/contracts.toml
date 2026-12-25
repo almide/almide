@@ -4222,6 +4222,7 @@ evidence  = [
   { path = "spec/wasm_cross/float_signed_zero_minmax.almd", class = "fixture" },
   { path = "spec/wasm_cross/float_to_int_edges.almd", class = "fixture" },
   { path = "spec/wasm_cross/accum_recursion_declined.almd", class = "fixture" },
+  { path = "spec/wasm_cross/float_doubled_edges.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-303"
@@ -4270,6 +4271,7 @@ evidence  = [
   { path = "spec/stdlib/float_determinism_test.almd", class = "fixture" },
   { path = "spec/stdlib/float_minmax_zero_order_test.almd", class = "fixture" },
   { path = "spec/stdlib/float_signed_zero_sum_test.almd", class = "fixture" },
+  { path = "spec/wasm_cross/float_doubled_edges.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-307"
@@ -5061,6 +5063,7 @@ since     = "0.66.0"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/float32_arithmetic_rounds.almd", class = "fixture" },
+  { path = "spec/wasm_cross/float_doubled_edges.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-372"
