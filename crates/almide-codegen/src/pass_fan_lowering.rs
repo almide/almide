@@ -107,10 +107,19 @@ fn unit_placeholder() -> IrExpr {
 /// order, on every target: wasm already evaluates arms in order, and this is
 /// what makes native agree with it (C-004).
 pub fn mark_inline_fans(program: &mut IrProgram) {
+    mark(program, true)
+}
+
+pub fn mark_inline_fans_with_shared_bytes(program: &mut IrProgram) {
+    mark(program, false)
+}
+
+fn mark(program: &mut IrProgram, owned_bytes: bool) {
     use almide_ir::visit::{IrVisitor, walk_expr};
     struct Scan<'a> {
         decls: Vec<&'a IrTypeDecl>,
         vt: &'a VarTable,
+        owned_bytes: bool,
         reach: OrderedReach<'a>,
         waits: OrderedReach<'a>,
         module: Option<Sym>,
@@ -136,7 +145,7 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
     }
     impl Scan<'_> {
         fn arm_holds_rc(&self, arm: &IrExpr) -> bool {
-            almide_ir::free_vars::free_vars(arm, &std::collections::HashSet::new())
+            (!self.owned_bytes && ty_holds_rc(&arm.ty, &self.decls, &mut Vec::new())) || almide_ir::free_vars::free_vars(arm, &std::collections::HashSet::new())
                 .into_iter()
                 .any(|v| ty_holds_rc(&self.vt.get(v).ty, &self.decls, &mut Vec::new()))
         }
@@ -147,6 +156,7 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
     let mut scan = Scan {
         decls,
         vt: &program.var_table,
+        owned_bytes,
         reach: OrderedReach::new(program),
         waits: OrderedReach::asking(program, Reach::Waiting),
         module: None,
@@ -522,7 +532,7 @@ fn rewrite_fan_arg(arg: IrExpr) -> IrExpr {
     let ty = arg.ty.clone();
     let span = arg.span;
     match arg.kind {
-        IrExprKind::Lambda { params, body, lambda_id } => IrExpr {
+        IrExprKind::Lambda { params, body, lambda_id } if params.is_empty() => IrExpr {
             kind: IrExprKind::Lambda {
                 params,
                 body: Box::new(rewrite_expr(*body, true)),

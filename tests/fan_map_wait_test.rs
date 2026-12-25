@@ -6,11 +6,20 @@ struct Built {
 }
 
 fn build(source: &str) -> Built {
+    build_with(source, &[])
+}
+
+fn build_standard(source: &str) -> Built {
+    build_with(source, &["--no-verified"])
+}
+
+fn build_with(source: &str, args: &[&str]) -> Built {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("main.almd");
     std::fs::write(&file, source).expect("source");
     let bin = dir.path().join("main.bin");
-    let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg("build").arg(&file).arg("-o").arg(&bin).output().expect("almide");
+    let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg("build").arg(&file).arg("-o").arg(&bin).args(args)
+        .env("ALMIDE_NO_VERIFIED_OK", "1").output().expect("almide");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     Built { _dir: dir, bin }
 }
@@ -260,4 +269,43 @@ fn a_settle_answers_as_its_sequential_run_and_wasm_do() {
     let wasm = Command::new(env!("CARGO_BIN_EXE_almide")).args(["run", "main.almd", "--target", "wasm"])
         .current_dir(program._dir.path()).output().expect("wasm run");
     assert_eq!(String::from_utf8_lossy(&wasm.stdout), out, "{}", String::from_utf8_lossy(&wasm.stderr));
+}
+
+const BANGS: &str = r#"import env
+effect fn slow(n: Int) -> Result[Int, String] = {
+  env.sleep_ms(1)
+  if n == 9 then err("nine") else ok(n)
+}
+fn pure_one(n: Int) -> Result[Int, String] = if n == 9 then err("nine") else ok(n)
+effect fn main() -> Unit = {
+  let a = fan.map([1, 2], (n) => slow(n)!)!
+  let b = fan.map([1, 2], (n) => pure_one(n)!)!
+  let c = fan.map([1, 2], (n) => ok(slow(n)! + 1))!
+  let d = fan.settle([1, 9], (n) => slow(n)!)
+  println("${a} ${b} ${c} ${d}")
+}
+
+"#;
+
+const BYTES_ARMS: &str = r#"import env
+
+effect fn blob(n: Int) -> Result[Bytes, String] = {
+  env.sleep_ms(1)
+  ok(bytes.from_list([n, n]))
+}
+
+effect fn main() -> Unit = {
+  let (a, b) = fan { blob(1)!, blob(2)! }
+  let (c, d) = fan.settle { blob(3), blob(4) }
+  println("${bytes.len(a) + bytes.len(b)} ${bytes.len(c!) + bytes.len(d!)}")
+}
+"#;
+
+#[test]
+fn the_standard_native_route_answers_as_the_verified_one_does() {
+    for source in [SETTLES, BANGS, BYTES_ARMS] {
+        let verified = build(source).agrees_with_sequential();
+        assert_eq!(verified.2, Some(0), "{}", verified.1);
+        assert_eq!(build_standard(source).agrees_with_sequential(), verified);
+    }
 }
