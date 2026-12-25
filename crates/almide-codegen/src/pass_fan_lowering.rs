@@ -110,7 +110,7 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
     mark(program, true)
 }
 
-pub fn mark_inline_fans_with_shared_bytes(program: &mut IrProgram) {
+pub(crate) fn mark_inline_fans_with_shared_bytes(program: &mut IrProgram) {
     mark(program, false)
 }
 
