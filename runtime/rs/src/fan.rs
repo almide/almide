@@ -64,38 +64,9 @@ pub fn almide_rt_fan_map_par<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) -
     __almide_r.map_err(Into::into)
 }
 
-const ALMIDE_FAN_IN_FLIGHT: usize = 64;
-
-fn almide_fan_in_flight_max() -> usize {
-    static MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *MAX.get_or_init(|| {
-        std::env::var("ALMIDE_FAN_THREADS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 0)
-            .map_or(ALMIDE_FAN_IN_FLIGHT, |n| n.min(ALMIDE_FAN_IN_FLIGHT))
-    })
-}
-
-static ALMIDE_FAN_WAITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-struct AlmideFanWaiter;
-
-impl AlmideFanWaiter {
-    fn take() -> Option<Self> {
-        use std::sync::atomic::Ordering;
-        let max = almide_fan_in_flight_max() - 1;
-        ALMIDE_FAN_WAITERS.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < max).then_some(n + 1))
-            .ok().map(|_| AlmideFanWaiter)
-    }
-}
-
-impl Drop for AlmideFanWaiter {
-    fn drop(&mut self) {
-        ALMIDE_FAN_WAITERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
 fn almide_fan_wait_workers<'s, 'e>(s: &'s std::thread::Scope<'s, 'e>, more: &'s (dyn Fn() -> bool + Sync), work: &'s (dyn Fn() + Sync)) {
     if more() {
-        if let Some(slot) = AlmideFanWaiter::take() {
+        if let Some(slot) = almide_fan_arm_slot(almide_fan_wait_threads_max().saturating_sub(1)) {
             let _ = almide_worker_thread().spawn_scoped(s, move || {
                 let _slot = slot;
                 almide_fan_wait_workers(s, more, work);
@@ -111,15 +82,17 @@ pub fn almide_rt_fan_map_wait<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) 
     items: AlmideList<A>,
     f: F,
 ) -> Result<AlmideList<B>, AlmideString> {
+    let slots = almide_fan_wait_each(items, |item| f(item).map_err(String::from));
+    almide_fan_map_settle_slots(slots).map_err(Into::into)
+}
+
+fn almide_fan_wait_each<A: Send + Sync + Clone, R: Send>(items: AlmideList<A>, f: impl Fn(A) -> R + Send + Sync) -> std::vec::Vec<Option<R>> {
     items.almide_share();
     let n = items.len();
-    let mut slots: std::vec::Vec<Option<Result<B, String>>> = (0..n).map(|_| None).collect();
     if n < 2 || almide_rt_list_par_sequential() {
-        for (slot, item) in slots.iter_mut().zip(items) {
-            *slot = Some(f(item).map_err(String::from));
-        }
-        return almide_fan_map_settle_slots(slots).map_err(Into::into);
+        return items.into_iter().map(|item| Some(f(item))).collect();
     }
+    let mut slots: std::vec::Vec<Option<R>> = (0..n).map(|_| None).collect();
     let group = almide_fan_group(n);
     let queue = AlmideFanBlocks::new(items.iter().zip(slots.iter_mut()).collect());
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -128,14 +101,18 @@ pub fn almide_rt_fan_map_wait<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) 
         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some((item, slot)) = queue.take(i) else { return };
         let _elem = almide_fan_enter(&group, i);
-        *slot = Some(f(item.clone()).map_err(String::from));
+        *slot = Some(f(item.clone()));
     };
     std::thread::scope(|s| {
         let (more, work): (&(dyn Fn() -> bool + Sync), &(dyn Fn() + Sync)) = (&more, &work);
         almide_fan_wait_workers(s, more, work);
     });
     drop(queue);
-    almide_fan_map_settle_slots(slots).map_err(Into::into)
+    slots
+}
+
+pub fn almide_rt_list_wait_map<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) -> B + Send + Sync>(xs: AlmideList<A>, f: F) -> AlmideList<B> {
+    almide_fan_wait_each(xs, f).into_iter().map(|b| b.expect("list.wait_map: every slot is written by its worker")).collect()
 }
 
 fn almide_fan_map_settle_slots<B: Clone>(slots: std::vec::Vec<Option<Result<B, String>>>) -> Result<AlmideList<B>, String> {

@@ -16,6 +16,33 @@ pub fn strip_fan_auto_try(program: &mut IrProgram) {
     }
 }
 
+pub fn open_settle_fans(program: &mut IrProgram) {
+    use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
+    struct Open;
+    impl IrMutVisitor for Open {
+        fn visit_expr_mut(&mut self, e: &mut IrExpr) {
+            walk_expr_mut(self, e);
+            let IrExprKind::Fan { exprs } = &mut e.kind else { return };
+            let [IrExpr { kind: IrExprKind::Tuple { elements }, .. }] = exprs.as_mut_slice() else { return };
+            if elements.len() < 2 || !elements.iter().all(|a| a.ty.is_result()) { return; }
+            *exprs = std::mem::take(elements).into_iter().map(|a| {
+                let ty = almide_lang::types::Ty::result(a.ty.clone(), almide_lang::types::Ty::String);
+                IrExpr { span: a.span, def_id: None, ty, kind: IrExprKind::ResultOk { expr: Box::new(a) } }
+            }).collect();
+        }
+    }
+    for f in program.functions.iter_mut().chain(program.modules.iter_mut().flat_map(|m| m.functions.iter_mut())) {
+        Open.visit_expr_mut(&mut f.body);
+    }
+}
+
+pub(super) fn settled_arm(arm: &IrExpr) -> Option<&IrExpr> {
+    match &arm.kind {
+        IrExprKind::ResultOk { expr } if expr.ty.is_result() => Some(expr),
+        _ => None,
+    }
+}
+
 fn adapt_var_thunk_lists(body: &mut IrExpr) {
     use almide_ir::visit::{IrVisitor, walk_expr};
     use almide_ir::visit_mut::{IrMutVisitor, walk_stmt_mut};
@@ -85,17 +112,24 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
         decls: Vec<&'a IrTypeDecl>,
         vt: &'a VarTable,
         reach: OrderedReach<'a>,
+        waits: OrderedReach<'a>,
         module: Option<Sym>,
         out: std::collections::HashSet<(usize, usize, usize)>,
+        waiting: std::collections::HashSet<(usize, usize, usize)>,
     }
     impl IrVisitor for Scan<'_> {
         fn visit_expr(&mut self, e: &IrExpr) {
             if let (IrExprKind::Fan { exprs }, Some(span)) = (&e.kind, e.span)
                 && exprs.len() > 1
-                && (exprs.iter().any(|arm| self.arm_holds_rc(arm))
-                    || exprs.iter().any(|arm| self.reach.expr_reaches_ordered(arm, self.module)))
             {
-                self.out.insert(almide_ir::annotations::CodegenAnnotations::fan_key(span));
+                let key = almide_ir::annotations::CodegenAnnotations::fan_key(span);
+                if exprs.iter().any(|arm| self.arm_holds_rc(arm))
+                    || exprs.iter().any(|arm| self.reach.expr_reaches_ordered(arm, self.module))
+                {
+                    self.out.insert(key);
+                } else if exprs.iter().any(|arm| self.waits.expr_reaches_ordered(arm, self.module)) {
+                    self.waiting.insert(key);
+                }
             }
             walk_expr(self, e);
         }
@@ -114,8 +148,10 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
         decls,
         vt: &program.var_table,
         reach: OrderedReach::new(program),
+        waits: OrderedReach::asking(program, Reach::Waiting),
         module: None,
         out: std::collections::HashSet::new(),
+        waiting: std::collections::HashSet::new(),
     };
     for func in &program.functions {
         scan.module = None;
@@ -127,8 +163,9 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
             scan.visit_expr(&func.body);
         }
     }
-    let out = scan.out;
+    let Scan { out, waiting, .. } = scan;
     program.codegen_annotations.inline_fans = out;
+    program.codegen_annotations.waiting_fans = waiting;
 }
 
 pub(super) struct WaitReach<'a> {
@@ -348,17 +385,26 @@ fn decl_holds_rc(kind: &IrTypeDeclKind, decls: &[&IrTypeDecl], seen: &mut Vec<al
     }
 }
 
+fn rewrite_arm(arm: IrExpr) -> IrExpr {
+    let arm = strip_try_top(arm);
+    if is_arm_thunk(&arm) { rewrite_expr(peel_arm_thunk(arm), false) }
+    else { strip_try_top(rewrite_expr(arm, true)) }
+}
+
 fn rewrite_expr(expr: IrExpr, inside_fan: bool) -> IrExpr {
     let ty = expr.ty.clone();
     let span = expr.span;
 
     let kind = match expr.kind {
         IrExprKind::Fan { exprs } => IrExprKind::Fan {
-            exprs: exprs.into_iter().map(|e| {
-                let e = strip_try_top(e);
-                if is_arm_thunk(&e) { rewrite_expr(peel_arm_thunk(e), false) }
-                else { strip_try_top(rewrite_expr(e, true)) }
+            exprs: exprs.into_iter().map(|e| match e.kind {
+                IrExprKind::ResultOk { expr } if expr.ty.is_result() =>
+                    IrExpr { kind: IrExprKind::ResultOk { expr: Box::new(rewrite_arm(*expr)) }, ..e },
+                _ => rewrite_arm(e),
             }).collect(),
+        },
+        IrExprKind::Lambda { params, body, lambda_id } => IrExprKind::Lambda {
+            params, body: Box::new(rewrite_expr(*body, false)), lambda_id,
         },
 
         IrExprKind::Call { target: CallTarget::Module { ref module, ref func, .. }, .. }

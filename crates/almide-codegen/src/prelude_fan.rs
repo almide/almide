@@ -91,14 +91,29 @@ fn almide_fan_arm_threads_max() -> usize {
         std::thread::available_parallelism().map_or(1, |n| n.get()).saturating_mul(ALMIDE_FAN_ARM_THREADS_PER_CPU).min(cap).max(1)
     })
 }
-struct AlmideFanArmSlot;
-impl Drop for AlmideFanArmSlot { fn drop(&mut self) { ALMIDE_FAN_ARM_THREADS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); } }
-VIS fn almide_fan_spawn<'s, 'e, T: Send + 's, F: FnOnce() -> T + Send + 's>(s: &'s std::thread::Scope<'s, 'e>, f: F) -> AlmideFanArm<'s, T> {
-    if ALMIDE_FAN_ARM_THREADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= almide_fan_arm_threads_max() { // sanctioned: the emitted program's, never the compiler's
+VIS fn almide_fan_wait_threads_max() -> usize {
+    static MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| {
+        let arms = almide_fan_arm_threads_max();
+        if arms == 0 { return 0; }
+        const ALMIDE_FAN_THREADS_ENV: &str = "ALMIDE_FAN_THREADS";
+        let capped = std::env::var(ALMIDE_FAN_THREADS_ENV).ok().and_then(|v| v.parse::<usize>().ok()).is_some_and(|n| n > 0);
+        if capped { arms } else { arms.max(ALMIDE_FAN_IN_FLIGHT) }
+    })
+}
+VIS struct AlmideFanArmSlot;
+VIS fn almide_fan_arm_slot(max: usize) -> Option<AlmideFanArmSlot> {
+    if ALMIDE_FAN_ARM_THREADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= max { // sanctioned: the emitted program's, never the compiler's
         drop(AlmideFanArmSlot);
-        return AlmideFanArm::Ran(f());
+        return None;
     }
-    let slot = AlmideFanArmSlot;
+    Some(AlmideFanArmSlot)
+}
+impl Drop for AlmideFanArmSlot { fn drop(&mut self) { ALMIDE_FAN_ARM_THREADS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); } }
+VIS fn almide_fan_spawn<'s, 'e, T: Send + 's, F: FnOnce() -> T + Send + 's>(s: &'s std::thread::Scope<'s, 'e>, f: F) -> AlmideFanArm<'s, T> { almide_fan_spawn_under(s, almide_fan_arm_threads_max(), f) }
+VIS fn almide_fan_spawn_wait<'s, 'e, T: Send + 's, F: FnOnce() -> T + Send + 's>(s: &'s std::thread::Scope<'s, 'e>, f: F) -> AlmideFanArm<'s, T> { almide_fan_spawn_under(s, almide_fan_wait_threads_max(), f) }
+fn almide_fan_spawn_under<'s, 'e, T: Send + 's, F: FnOnce() -> T + Send + 's>(s: &'s std::thread::Scope<'s, 'e>, max: usize, f: F) -> AlmideFanArm<'s, T> {
+    let Some(slot) = almide_fan_arm_slot(max) else { return AlmideFanArm::Ran(f()) };
     let cell = std::sync::Arc::new(std::sync::Mutex::new(Some(f)));
     let theirs = cell.clone();
     let spawned = almide_worker_thread().spawn_scoped(s, move || {
@@ -135,11 +150,13 @@ VIS fn almide_fan_take<T>(arm: AlmideFanArm<'_, T>) -> T { match arm { AlmideFan
 
 const ALMIDE_FAN_ARM_THREADS_PER_CPU: usize = 1;
 
+const ALMIDE_FAN_IN_FLIGHT: usize = 64;
+
 const ALMIDE_WORKER_STACK_MAX: usize = 1 << 30;
 
 pub(crate) fn fan_timeline_prelude(vis: &str) -> String {
     let per_cpu = format!(
-        "const ALMIDE_FAN_ARM_THREADS_PER_CPU: usize = {ALMIDE_FAN_ARM_THREADS_PER_CPU};\nconst ALMIDE_WORKER_STACK_MAX: usize = {ALMIDE_WORKER_STACK_MAX};\n"
+        "const ALMIDE_FAN_ARM_THREADS_PER_CPU: usize = {ALMIDE_FAN_ARM_THREADS_PER_CPU};\nconst ALMIDE_FAN_IN_FLIGHT: usize = {ALMIDE_FAN_IN_FLIGHT};\nconst ALMIDE_WORKER_STACK_MAX: usize = {ALMIDE_WORKER_STACK_MAX};\n"
     );
     per_cpu + &FAN_PRELUDE.replace("VIS ", vis)
 }

@@ -32,24 +32,15 @@ impl Built {
     }
 }
 
-#[test]
-fn every_element_is_in_flight_at_once_beyond_the_core_count() {
+const PEERS: usize = 40;
+
+fn finishes_only_if_every_request_overlaps(body: impl Fn(u16) -> String) {
     use std::io::{Read, Write};
-    const N: usize = 40;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
-    let program = build(&format!(
-        r#"import http
-
-effect fn main() -> Unit = {{
-  let urls = list.map(list.range(0, {N}), (i) => "http://127.0.0.1:{port}/${{i}}")
-  let xs = fan.map(urls, (u) => http.get(u))!
-  println("${{list.len(xs)}}")
-}}
-"#
-    ));
+    let program = build(&format!("import http\n\neffect fn main() -> Unit = {{\n{}\n}}\n", body(port)));
     let peer = std::thread::spawn(move || {
-        let mut open: Vec<_> = (0..N).map(|_| listener.accept().expect("accept").0).collect();
+        let mut open: Vec<_> = (0..PEERS).map(|_| listener.accept().expect("accept").0).collect();
         for s in &mut open {
             let mut buf = [0u8; 4096];
             let mut seen = Vec::new();
@@ -62,8 +53,40 @@ effect fn main() -> Unit = {{
         }
     });
     let (out, err, code) = program.run(&[("ALMIDE_HTTP_TIMEOUT_SECS", "20")]);
-    assert_eq!((out.as_str(), code), ("40\n", Some(0)), "{err}");
+    assert_eq!((out.as_str(), code), ("ok\n", Some(0)), "{err}");
     peer.join().expect("peer");
+}
+
+fn arms(port: u16) -> String {
+    (0..PEERS).map(|i| format!("    http.get(\"http://127.0.0.1:{port}/{i}\"),\n")).collect()
+}
+
+fn names() -> String {
+    (0..PEERS).map(|i| format!("r{i}")).collect::<Vec<_>>().join(", ")
+}
+
+#[test]
+fn a_map_has_more_elements_in_flight_than_cores() {
+    finishes_only_if_every_request_overlaps(|port| format!(
+        "  let xs = fan.map(list.range(0, {PEERS}), (i) => http.get(\"http://127.0.0.1:{port}/${{i}}\"))!\n  println(xs[{}])", PEERS - 1));
+}
+
+#[test]
+fn a_settle_over_a_list_has_more_elements_in_flight_than_cores() {
+    finishes_only_if_every_request_overlaps(|port| format!(
+        "  let xs = fan.settle(list.range(0, {PEERS}), (i) => http.get(\"http://127.0.0.1:{port}/${{i}}\"))\n  println(xs[{}] ?? \"lost\")", PEERS - 1));
+}
+
+#[test]
+fn a_settle_block_has_more_arms_in_flight_than_cores() {
+    finishes_only_if_every_request_overlaps(|port| format!(
+        "  let ({}) = fan.settle {{\n{}  }}\n  println(if [{}] |> list.all((r) => (r ?? \"\") == \"ok\") then \"ok\" else \"lost\")", names(), arms(port), names()));
+}
+
+#[test]
+fn a_fan_block_has_more_arms_in_flight_than_cores() {
+    finishes_only_if_every_request_overlaps(|port| format!(
+        "  let ({}) = fan {{\n{}  }}\n  println(if [{}] |> list.all((r) => r == \"ok\") then \"ok\" else \"lost\")", names(), arms(port).replace("\"),", "\")!,"), names()));
 }
 
 #[test]
@@ -161,4 +184,80 @@ effect fn main() -> Unit = {
     );
     let (out, err, code) = program.run(&[]);
     assert_eq!((out.as_str(), code), ("118000\n", Some(0)), "{err}");
+}
+
+const SETTLES: &str = r#"import fs
+import env
+
+type Shape = | Dot(Int) | Named(String)
+
+effect fn nap(n: Int) -> Result[Int, String] = {
+  env.sleep_ms(200)
+  if n == 99 then err("bad") else ok(n)
+}
+effect fn plain(n: Int) -> Int = {
+  env.sleep_ms(200)
+  n
+}
+effect fn blob(n: Int) -> Result[Bytes, String] = {
+  env.sleep_ms(200)
+  ok(bytes.from_list([n, n]))
+}
+effect fn shape(n: Int) -> Result[Shape, String] = {
+  env.sleep_ms(200)
+  ok(Dot(n))
+}
+
+
+type Tree = | Leaf(String) | Node(List[Tree])
+
+effect fn grow(t: Tree, n: Int) -> Result[Tree, String] = {
+  env.sleep_ms(60 - n * 10)
+  println("grow ${n}")
+  if n == 4 then err("no ${n}") else ok(Node([t, Leaf("n${n}")]))
+}
+
+effect fn save(n: Int) -> Result[Int, String] = {
+  env.sleep_ms(20 - n * 5)
+  fs.write_text("order.txt", "${n}")!
+  println("save ${n}")
+  ok(n)
+}
+
+fn show(r: Result[Tree, String]) -> String = match r {
+  ok(Node(xs)) => "node ${list.len(xs)}",
+  ok(Leaf(s)) => "leaf ${s}",
+  err(e) => "err ${e}",
+}
+
+effect fn main() -> Unit = {
+  let word = "w" + int.to_string(string.len("abc"))
+  let t = Node([Leaf(word), Leaf("b")])
+  let rs = fan.settle(list.range(0, 6), (n) => grow(t, n))
+  println(list.join(list.map(rs, (r) => show(r)), ","))
+  let (a, b, c) = fan.settle { grow(t, 1), grow(Leaf(word), 4), plain(3) }
+  println("${show(a)} ${show(b)} ${c} ${word}")
+  let (x, y, z) = fan.settle { save(1), save(2), save(3) }
+  println("${x} ${y} ${z} ${fs.read_text("order.txt")!}")
+  let ss = fan.settle([1, 2, 3], (n) => save(n)!)
+  println("${ss} ${fs.read_text("order.txt")!}")
+  let inner = fan.settle([1, 2], (n) => {
+    let (p, q) = fan.settle { nap(n), nap(99) }
+    ok("${p}${q}")
+  })
+  println("${inner}")
+  match t { Node(xs) => println("${list.len(xs)}"), Leaf(s) => println(s) }
+  let bs = fan.map([1, 2, 3], (n) => blob(n))!
+  println("${list.map(bs, (b) => bytes.len(b))}")
+}
+"#;
+
+#[test]
+fn a_settle_answers_as_its_sequential_run_and_wasm_do() {
+    let program = build(SETTLES);
+    let (out, _, code) = program.agrees_with_sequential();
+    assert_eq!(code, Some(0));
+    let wasm = Command::new(env!("CARGO_BIN_EXE_almide")).args(["run", "main.almd", "--target", "wasm"])
+        .current_dir(program._dir.path()).output().expect("wasm run");
+    assert_eq!(String::from_utf8_lossy(&wasm.stdout), out, "{}", String::from_utf8_lossy(&wasm.stderr));
 }

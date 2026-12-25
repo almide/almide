@@ -34,6 +34,7 @@ pub(crate) fn render_fan_group<'f>(
         return Err(wall(format!("native: fan arm `{name}` reached before its group's first arm")));
     }
     let k = arm.count;
+    let spawn = if arm.waits { "almide_fan_spawn_wait" } else { "almide_fan_spawn" };
     let mut handles = Vec::new();
     let mut spawns = String::new();
     let mut marks = String::new();
@@ -61,7 +62,7 @@ pub(crate) fn render_fan_group<'f>(
         };
         writeln!(
             spawns,
-            "let __almide_fan_h{j} = almide_fan_spawn(__almide_s, || {{ let __almide_fan_e = almide_fan_enter(__almide_fan_g, {j}); {expr} }});"
+            "let __almide_fan_h{j} = {spawn}(__almide_s, || {{ let __almide_fan_e = almide_fan_enter(__almide_fan_g, {j}); {expr} }});"
         )
         .expect("writing to a String cannot fail");
         handles.push((v, t));

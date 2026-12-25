@@ -246,6 +246,7 @@ pub fn program_uses_native_only_matrix_on_wasm(program: &IrProgram) -> Option<&'
 }
 
 pub fn codegen_with(program: &mut IrProgram, target: Target, options: &CodegenOptions) -> CodegenOutput {
+    if target == Target::Rust { pass_fan_lowering::open_settle_fans(program); }
     let config = target::configure(target);
     let prof = almide_base::env::flag("ALMIDE_PROFILE");
     let pt = almide_base::profile::ProfileTimer::start(prof);

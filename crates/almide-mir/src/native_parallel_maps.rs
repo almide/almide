@@ -4,6 +4,7 @@ use almide_ir::*;
 use almide_lang::types::Ty;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
+use almide_codegen::pass_rust_lowering_fan::LIST_WAIT_MAP;
 use crate::lower::LowerError;
 
 #[derive(Clone)]
@@ -44,7 +45,7 @@ pub(crate) fn float_lanes(function: &str) -> Option<usize> {
 pub(crate) fn prepare(ir: &mut IrProgram) -> Result<(), LowerError> {
     MAPS.with(|m| m.borrow_mut().clear());
     if !has_fan(ir) { return Ok(()); }
-    if !almide_codegen::pass_rust_lowering_fan::route_fan_parallel(ir) { return Ok(()); }
+    if !almide_codegen::pass_rust_lowering_fan::route_fan_parallel_with_owned_bytes(ir) { return Ok(()); }
     if almide_ir::meter_plan::program_has_regions(ir) {
         return Err(LowerError::at(None, "native: parallel map in a metered region requires per-thread budgets"));
     }
@@ -94,7 +95,9 @@ impl IrMutVisitor for Lift<'_> {
         if self.error.is_some() { return; }
         let declared = if let IrExprKind::RuntimeCall { symbol, args } = &e.kind {
             let Some((module, func, _, parallel)) = almide_codegen::pass_rust_lowering_fan::parallel_declarations()
-                .iter().find(|(_, _, _, p)| *p == symbol.as_str()) else { return };
+                .iter().find(|(_, _, _, p)| *p == symbol.as_str()
+                    || (symbol.as_str() == LIST_WAIT_MAP && *p == "almide_rt_list_par_map")) else { return };
+            let parallel = if symbol.as_str() == LIST_WAIT_MAP { LIST_WAIT_MAP } else { parallel };
             let declared = Some((module.to_string(), func.clone(), parallel.to_string()));
             e.kind = IrExprKind::Call { target: CallTarget::Module { module: sym(module), func: sym(func), def_id: None },
                 args: args.clone(), type_args: Vec::new() };

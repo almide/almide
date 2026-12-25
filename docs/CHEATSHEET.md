@@ -860,9 +860,9 @@ All `fan.*` forms require an `effect fn` context. There is NO `async`/`await` in
 // Dynamic mappers — a list + one callback returning Result (the mapper matrix
 // covers every A→B pairing with A, B in {Int, Float, String}):
 let results = fan.map(urls, (u) => http.get(u))!          // Result[List[B], String]: EVERY element runs, the lowest-index Err propagates
-// Natively up to 64 elements wait at once (http, net, fs reads, env.sleep_ms). A callback that writes a
-// file, reads stdin, uses kv or starts a process runs one element at a time, in list order; so does
-// every fan.settle today, and every effect callback on wasm (except simple prefetched reads).
+// Natively up to 64 elements or arms wait at once, in every form: fan { }, fan.map, fan.settle (http, net, fs
+// reads, env.sleep_ms). A fan that writes a file, reads stdin, uses kv or starts a process runs one element
+// at a time, in list order; so does an effect callback on wasm (except simple prefetched reads).
 let report  = fan.settle(jobs, (j) => run(j))             // List[Result[B, String]]: EVERY element's Result, Errs captured
 // The first Ok in LIST order is NOT a fan form: it is sequential, so it is list.find_map
 // (`?` turns an element's Err into none, so the element is skipped; later elements never run)
@@ -878,8 +878,8 @@ let sums = fan.map(chunks, (c) => ok(heavy(c)))!            // parallel natively
 
 // fan { } — named arms run in parallel natively; the value is a record read by name
 // (see the record form below). Unnamed arms give a tuple: `let (a, b) = fan { f()!, g()! }`
-// Block heads — arms separated by `,` or newline (`fan { }` runs them in parallel natively;
-// fan.settle / fan.min run them in source order)
+// Block heads — arms separated by `,` or newline (`fan { }` and fan.settle run them in parallel natively;
+// fan.min runs them in source order)
 // (`;` between arms is an error: it means sequencing, and stays legal only
 //  INSIDE a block arm — `{ let x = f(); g(x) }`)
 let all   = fan.settle { job_a(), job_b() }               // TUPLE of per-arm Results (heterogeneous arms allowed)

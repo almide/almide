@@ -13,6 +13,7 @@ pub(crate) struct Arm {
     pub group: usize,
     pub index: usize,
     pub count: usize,
+    pub waits: bool,
 }
 
 thread_local! {
@@ -71,6 +72,7 @@ fn reaches_slot_range<'a>(functions: &'a [crate::MirFunction], mut todo: Vec<&'a
 
 pub(crate) fn lift_fan_arms(mut ir: IrProgram) -> Result<IrProgram, LowerError> {
     ARMS.with(|a| a.borrow_mut().clear());
+    almide_codegen::pass_fan_lowering::open_settle_fans(&mut ir);
     crate::native_parallel_maps::prepare(&mut ir)?;
     almide_codegen::pass_fan_lowering::mark_inline_fans(&mut ir);
     let fans = Fans::of(&ir);
@@ -194,8 +196,9 @@ impl IrMutVisitor for Lift<'_> {
         let group = self.next_group;
         self.next_group += 1;
         let count = exprs.len();
+        let waits = self.inline.is_waiting_fan(span);
         for (index, arm) in exprs.iter_mut().enumerate() {
-            if let Err(why) = self.lift_arm(arm, Arm { group, index, count }) {
+            if let Err(why) = self.lift_arm(arm, Arm { group, index, count, waits }) {
                 self.err = Some(LowerError::at(span, format!("{DECLINE} ({why})")));
                 return;
             }
@@ -447,7 +450,7 @@ mod tests {
         )
         .expect("lifts");
         assert!(ir.functions.iter().any(|f| f.name.as_str() == "__fan_arm_0_0"));
-        assert_eq!(arm("__fan_arm_0_1"), Some(Arm { group: 0, index: 1, count: 2 }));
+        assert_eq!(arm("__fan_arm_0_1"), Some(Arm { group: 0, index: 1, count: 2, waits: false }));
         assert_eq!(groups().get(&0).map(Vec::len), Some(2));
     }
 

@@ -1,5 +1,7 @@
 fn render_fan(ctx: &RenderContext, span: Option<almide_base::span::Span>, exprs: &[IrExpr]) -> String {
+    let settled = |e: &IrExpr| crate::pass_fan_lowering::settled_arm(e).is_some();
     let rendered: Vec<String> = exprs.iter().map(|e| {
+        let e = crate::pass_fan_lowering::settled_arm(e).unwrap_or(e);
         let mut body = match e.ty.result_err_ty() {
             Some(err) => render_expr(&super::with_fn_err_ty(ctx, Some(err)), e),
             None => render_expr(ctx, e),
@@ -16,10 +18,11 @@ fn render_fan(ctx: &RenderContext, span: Option<almide_base::span::Span>, exprs:
     let exprs_s = rendered.join(", ");
     let count_s = format!("{}", exprs.len());
     let handles: Vec<String> = (0..exprs.len()).map(|i| format!("__almide_fan_h{}", i)).collect();
+    let spawn = if ctx.ann.is_waiting_fan(span) { "almide_fan_spawn_wait" } else { "almide_fan_spawn" };
     let spawns: Vec<String> = rendered.iter().enumerate()
-        .map(|(i, body)| format!("let {} = almide_fan_spawn(__almide_s, move || {{ let __almide_fan_e = almide_fan_enter(__almide_fan_g, {}); {} }});", handles[i], i, body))
+        .map(|(i, body)| format!("let {} = {spawn}(__almide_s, move || {{ let __almide_fan_e = almide_fan_enter(__almide_fan_g, {}); {} }});", handles[i], i, body))
         .collect();
-    let any_result = exprs.iter().any(|e| e.ty.is_result());
+    let any_result = exprs.iter().any(|e| e.ty.is_result() && !settled(e));
     let joins: Vec<String> = exprs.iter().enumerate()
         .map(|(i, e)| fan_join_tail(ctx, e, format!("almide_fan_take({})", handles[i])))
         .collect();
@@ -37,6 +40,7 @@ fn fan_err_ty(ctx: &RenderContext) -> Ty {
 }
 
 fn fan_join_suffix(ctx: &RenderContext, e: &IrExpr) -> &'static str {
+    if crate::pass_fan_lowering::settled_arm(e).is_some() { return ""; }
     match (e.ty.result_err_ty(), ctx.auto_unwrap) {
         (Some(err), true) if err != fan_err_ty(ctx) && fan_err_ty(ctx) == Ty::String => {
             if matches!(&err, Ty::Applied(TypeConstructorId::List, a) if matches!(a.as_slice(), [Ty::String])) {

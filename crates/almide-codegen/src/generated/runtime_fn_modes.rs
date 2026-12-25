@@ -14,6 +14,7 @@ pub fn takes_raw_fn_last_arg(name: &str) -> bool {
         "almide_rt_list_par_any" |
         "almide_rt_list_par_filter" |
         "almide_rt_list_par_map" |
+        "almide_rt_list_wait_map" |
         "almide_rt_map_upsert_fn" |
         "almide_rt_map_upsert_str_fn" |
         "almide_rt_value_decode_list" |
@@ -486,6 +487,7 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_list_unique" => &[false],
         "almide_rt_list_unique_by" => &[false, false],
         "almide_rt_list_update" => &[false, false, false],
+        "almide_rt_list_wait_map" => &[false, false],
         "almide_rt_list_window" => &[false, false],
         "almide_rt_list_with_capacity" => &[false],
         "almide_rt_list_zip" => &[false, false],
@@ -844,6 +846,7 @@ pub fn crosses_threads(name: &str) -> bool {
         "almide_rt_list_par_all" |
         "almide_rt_list_par_any" |
         "almide_rt_list_par_filter" |
-        "almide_rt_list_par_map"
+        "almide_rt_list_par_map" |
+        "almide_rt_list_wait_map"
     )
 }
