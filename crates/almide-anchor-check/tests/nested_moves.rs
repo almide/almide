@@ -22,7 +22,7 @@ fn judged(steps: &[String]) -> Result<usize, String> {
     let bytes = common::module("(local i32 i32)", &steps.join(" "));
     let bodies = decode(&bytes)?;
     let releases = [0u32].into_iter().collect();
-    let fns = RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None };
+    let fns = RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None, flat: None, free: None };
     let mut r = RcReport::default();
     check_rc(&bodies, 0, fns, &[(1, events.trim_end().to_string())], &[windows, vec![]], &mut r).map(|()| r.calls)
 }
