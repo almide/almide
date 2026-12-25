@@ -1165,8 +1165,8 @@ let first   = fetch_a() ?? fetch_b() ?? fallback    // NOT a fan form: first Ok 
 
 - `fan.map(xs, f)` runs every element; the result is in list order, and the
   first `Err` in list order is the whole map's `Err`.
-- `fan.settle { ... }` — every arm runs to completion, in arm order on every
-  target (it lowers to a tuple); the result is the tuple of per-arm Results.
+- `fan.settle { ... }` — every arm runs to completion, scheduled as `fan { }`
+  is; the result is the tuple of per-arm Results, in arm order.
 - The first `Ok` in source order is a `??` chain (the right side is evaluated
   only when the left side failed, so candidates after the winner never run);
   over a list it is `list.find_map(xs, (x) => f(x)?) ?? fallback`. Neither is a

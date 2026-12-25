@@ -4,10 +4,11 @@ use almide_ir::*;
 use almide_lang::types::Ty;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
+use almide_codegen::pass_rust_lowering_fan::LIST_WAIT_MAP;
 use crate::lower::LowerError;
 
 #[derive(Clone)]
-struct MapSite { source: String, base: String, floats: usize, declared: Option<(String, String, String)> }
+struct MapSite { source: String, base: String, floats: usize, waits: bool, declared: Option<(String, String, String)> }
 thread_local! {
     static MAPS: RefCell<BTreeMap<String, MapSite>> = const { RefCell::new(BTreeMap::new()) };
 }
@@ -32,6 +33,11 @@ pub(crate) fn declaration(function: &str) -> Option<(String, String, String)> {
     MAPS.with(|m| m.borrow().get(function).and_then(|site| site.declared.clone()))
 }
 
+pub(crate) fn fan_symbol(function: &str) -> &'static str {
+    let waits = MAPS.with(|m| m.borrow().get(function).is_some_and(|site| site.waits));
+    if waits { "almide_rt_fan_map_wait" } else { "almide_rt_fan_map_par" }
+}
+
 pub(crate) fn float_lanes(function: &str) -> Option<usize> {
     MAPS.with(|m| m.borrow().get(function).map(|site| site.floats))
 }
@@ -39,7 +45,7 @@ pub(crate) fn float_lanes(function: &str) -> Option<usize> {
 pub(crate) fn prepare(ir: &mut IrProgram) -> Result<(), LowerError> {
     MAPS.with(|m| m.borrow_mut().clear());
     if !has_fan(ir) { return Ok(()); }
-    if !almide_codegen::pass_rust_lowering_fan::route_fan_parallel(ir) { return Ok(()); }
+    if !almide_codegen::pass_rust_lowering_fan::route_fan_parallel_with_owned_bytes(ir) { return Ok(()); }
     if almide_ir::meter_plan::program_has_regions(ir) {
         return Err(LowerError::at(None, "native: parallel map in a metered region requires per-thread budgets"));
     }
@@ -89,14 +95,16 @@ impl IrMutVisitor for Lift<'_> {
         if self.error.is_some() { return; }
         let declared = if let IrExprKind::RuntimeCall { symbol, args } = &e.kind {
             let Some((module, func, _, parallel)) = almide_codegen::pass_rust_lowering_fan::parallel_declarations()
-                .iter().find(|(_, _, _, p)| *p == symbol.as_str()) else { return };
+                .iter().find(|(_, _, _, p)| *p == symbol.as_str()
+                    || (symbol.as_str() == LIST_WAIT_MAP && *p == "almide_rt_list_par_map")) else { return };
+            let parallel = if symbol.as_str() == LIST_WAIT_MAP { LIST_WAIT_MAP } else { parallel };
             let declared = Some((module.to_string(), func.clone(), parallel.to_string()));
             e.kind = IrExprKind::Call { target: CallTarget::Module { module: sym(module), func: sym(func), def_id: None },
                 args: args.clone(), type_args: Vec::new() };
             declared
         } else {
             let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } = &e.kind else { return };
-            if module.as_str() != "fan" || func.as_str() != "map_par" { return; }
+            if module.as_str() != "fan" || !matches!(func.as_str(), "map_par" | "map_wait") { return; }
             None
         };
         if let Err(why) = self.map(e, declared) { self.error = Some(LowerError::at(e.span, why)); }
@@ -109,6 +117,7 @@ impl Lift<'_> {
         if args.len() != 2 || !matches!(args[1].kind, IrExprKind::Lambda { .. }) {
             return Err("native: selected parallel map lost its literal callback".into());
         }
+        let waits = declared.is_none() && func.as_str() == "map_wait";
         let arg_tys = args.iter().map(|a| a.ty.clone()).collect::<Vec<_>>();
         let call = if let Some((module, function, _)) = &declared {
             crate::lower::list_heap_call_name(module, function, &arg_tys, &e.ty, Default::default())
@@ -150,7 +159,7 @@ impl Lift<'_> {
             mutated_params: Vec::new(), module_origin: None, // fresh-fn: a lifted map site whose params are all fresh `let` binds (a `var` capture is refused above)
         });
         let base = declared.as_ref().map(|(module, func, _)| format!("{module}.{func}")).unwrap_or_else(|| "fan.map".into());
-        self.sites.insert(name.to_string(), MapSite { source: call, base, floats, declared });
+        self.sites.insert(name.to_string(), MapSite { source: call, base, floats, waits, declared });
         e.kind = IrExprKind::Call { target: CallTarget::Named { name }, args: outer, type_args: Vec::new() };
         Ok(())
     }
@@ -233,6 +242,26 @@ effect fn main() -> Unit = {
         crate::pipeline::try_render_rust_source_certified("effect fn main() -> Unit = println(\"plain\")").unwrap();
         assert!(wrappers.iter().all(|name| !is_wrapper(name)), "registry resets between renders");
     }
+    #[test]
+    fn a_waiting_callback_is_served_by_the_overlapping_runtime() {
+        let source = r#"
+import env
+import fs
+effect fn nap(x: Int) -> Result[Int, String] = { env.sleep_ms(1); ok(x) }
+effect fn save(x: Int) -> Result[Int, String] = { env.sleep_ms(1); fs.write_text("t", "x")!; ok(x) }
+effect fn main() -> Unit = {
+  let a = fan.map([1, 2], (x) => nap(x))!
+  let b = fan.map([1, 2], (x) => save(x))!
+  println("${a} ${b}")
+}
+"#;
+        let (rust, certs) = crate::pipeline::try_render_rust_source_certified(source).expect("both maps render");
+        let sites = crate::native_hof::sites();
+        assert_eq!(sites.values().filter(|s| s.as_str() == "almide_rt_fan_map_wait").count(), 1, "nap overlaps, save writes a file");
+        assert!(rust.contains("almide_rt_fan_map_wait("));
+        assert!(certs.iter().any(|(property, _, _)| property == "native-calls"));
+    }
+
     #[test]
     fn unselected_heap_pairings_ride_the_sequential_runtime_body() {
         let render = |callback: &str, shown: &str| crate::pipeline::try_render_rust_source_certified(&format!(r#"

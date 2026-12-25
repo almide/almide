@@ -3,16 +3,16 @@
 diff --git a/crates/almide-codegen/src/pass_fan_lowering.rs b/crates/almide-codegen/src/pass_fan_lowering.rs
 --- a/crates/almide-codegen/src/pass_fan_lowering.rs
 +++ b/crates/almide-codegen/src/pass_fan_lowering.rs
-@@ -188,11 +188,11 @@ impl<'a> OrderedReach<'a> {
+@@ -233,11 +233,11 @@
                          }
                      }
                      (Some(CallTarget::Computed { callee }), _)
 -                        if !matches!(callee.kind, IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }) =>
 +                        if !matches!(callee.kind, IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }) && self.hit =>
                      {
-                         self.hit = true;
+                         self.hit = self.reach.asks == Reach::Ordered;
                      }
--                    (Some(CallTarget::Method { .. }), _) => self.hit = true,
+-                    (Some(CallTarget::Method { .. }), _) => self.hit = self.reach.asks == Reach::Ordered,
 +                    (Some(CallTarget::Method { .. }), _) => {}
                      _ => {}
                  }

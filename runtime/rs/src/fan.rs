@@ -64,6 +64,57 @@ pub fn almide_rt_fan_map_par<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) -
     __almide_r.map_err(Into::into)
 }
 
+fn almide_fan_wait_workers<'s, 'e>(s: &'s std::thread::Scope<'s, 'e>, more: &'s (dyn Fn() -> bool + Sync), work: &'s (dyn Fn() + Sync)) {
+    if more() {
+        if let Some(slot) = almide_fan_arm_slot(almide_fan_wait_threads_max().saturating_sub(1)) {
+            let _ = almide_worker_thread().spawn_scoped(s, move || {
+                let _slot = slot;
+                almide_fan_wait_workers(s, more, work);
+            });
+        }
+    }
+    work();
+}
+
+/// `fan.map` over an effect callback that waits on the outside (#2594).
+/// Elements start in list order; the observation is the sequential one.
+pub fn almide_rt_fan_map_wait<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) -> Result<B, AlmideString> + Send + Sync>(
+    items: AlmideList<A>,
+    f: F,
+) -> Result<AlmideList<B>, AlmideString> {
+    let slots = almide_fan_wait_each(items, |item| f(item).map_err(String::from));
+    almide_fan_map_settle_slots(slots).map_err(Into::into)
+}
+
+fn almide_fan_wait_each<A: Send + Sync + Clone, R: Send>(items: AlmideList<A>, f: impl Fn(A) -> R + Send + Sync) -> std::vec::Vec<Option<R>> {
+    items.almide_share();
+    let n = items.len();
+    if n < 2 || almide_rt_list_par_sequential() {
+        return items.into_iter().map(|item| Some(f(item))).collect();
+    }
+    let mut slots: std::vec::Vec<Option<R>> = (0..n).map(|_| None).collect();
+    let group = almide_fan_group(n);
+    let queue = AlmideFanBlocks::new(items.iter().zip(slots.iter_mut()).collect());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let more = || next.load(std::sync::atomic::Ordering::Relaxed) < n;
+    let work = || loop {
+        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some((item, slot)) = queue.take(i) else { return };
+        let _elem = almide_fan_enter(&group, i);
+        *slot = Some(f(item.clone()));
+    };
+    std::thread::scope(|s| {
+        let (more, work): (&(dyn Fn() -> bool + Sync), &(dyn Fn() + Sync)) = (&more, &work);
+        almide_fan_wait_workers(s, more, work);
+    });
+    drop(queue);
+    slots
+}
+
+pub fn almide_rt_list_wait_map<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) -> B + Send + Sync>(xs: AlmideList<A>, f: F) -> AlmideList<B> {
+    almide_fan_wait_each(xs, f).into_iter().map(|b| b.expect("list.wait_map: every slot is written by its worker")).collect()
+}
+
 fn almide_fan_map_settle_slots<B: Clone>(slots: std::vec::Vec<Option<Result<B, String>>>) -> Result<AlmideList<B>, String> {
     let mut out = AlmideList::with_capacity(slots.len());
     for slot in slots {

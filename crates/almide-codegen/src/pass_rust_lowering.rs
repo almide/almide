@@ -378,7 +378,7 @@ fn try_box_fan_thunks(expr: &mut IrExpr) -> Option<bool> {
         "map" | "any_map" => args.get_mut(1)
             .map(|f| box_fan_thunk(f, FnBox::Rc))
             .unwrap_or(false),
-        "map_par" => args.get_mut(1)
+        "map_par" | "map_wait" => args.get_mut(1)
             .map(unbox_fan_thunk)
             .unwrap_or(false),
         _ => false,

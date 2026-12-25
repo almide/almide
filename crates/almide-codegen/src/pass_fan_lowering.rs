@@ -1,4 +1,5 @@
 use almide_ir::*;
+use almide_ir::effect::Effect;
 use almide_base::Sym;
 
 /// Strip Try nodes from inside Fan expressions and fan.* call arguments.
@@ -12,6 +13,33 @@ pub fn strip_fan_auto_try(program: &mut IrProgram) {
             adapt_var_thunk_lists(&mut func.body);
             func.body = rewrite_expr(std::mem::take(&mut func.body), false);
         }
+    }
+}
+
+pub fn open_settle_fans(program: &mut IrProgram) {
+    use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
+    struct Open;
+    impl IrMutVisitor for Open {
+        fn visit_expr_mut(&mut self, e: &mut IrExpr) {
+            walk_expr_mut(self, e);
+            let IrExprKind::Fan { exprs } = &mut e.kind else { return };
+            let [IrExpr { kind: IrExprKind::Tuple { elements }, .. }] = exprs.as_mut_slice() else { return };
+            if elements.len() < 2 || !elements.iter().all(|a| a.ty.is_result()) { return; }
+            *exprs = std::mem::take(elements).into_iter().map(|a| {
+                let ty = almide_lang::types::Ty::result(a.ty.clone(), almide_lang::types::Ty::String);
+                IrExpr { span: a.span, def_id: None, ty, kind: IrExprKind::ResultOk { expr: Box::new(a) } }
+            }).collect();
+        }
+    }
+    for f in program.functions.iter_mut().chain(program.modules.iter_mut().flat_map(|m| m.functions.iter_mut())) {
+        Open.visit_expr_mut(&mut f.body);
+    }
+}
+
+pub(super) fn settled_arm(arm: &IrExpr) -> Option<&IrExpr> {
+    match &arm.kind {
+        IrExprKind::ResultOk { expr } if expr.ty.is_result() => Some(expr),
+        _ => None,
     }
 }
 
@@ -79,29 +107,45 @@ fn unit_placeholder() -> IrExpr {
 /// order, on every target: wasm already evaluates arms in order, and this is
 /// what makes native agree with it (C-004).
 pub fn mark_inline_fans(program: &mut IrProgram) {
+    mark(program, true)
+}
+
+pub(crate) fn mark_inline_fans_with_shared_bytes(program: &mut IrProgram) {
+    mark(program, false)
+}
+
+fn mark(program: &mut IrProgram, owned_bytes: bool) {
     use almide_ir::visit::{IrVisitor, walk_expr};
     struct Scan<'a> {
         decls: Vec<&'a IrTypeDecl>,
         vt: &'a VarTable,
+        owned_bytes: bool,
         reach: OrderedReach<'a>,
+        waits: OrderedReach<'a>,
         module: Option<Sym>,
         out: std::collections::HashSet<(usize, usize, usize)>,
+        waiting: std::collections::HashSet<(usize, usize, usize)>,
     }
     impl IrVisitor for Scan<'_> {
         fn visit_expr(&mut self, e: &IrExpr) {
             if let (IrExprKind::Fan { exprs }, Some(span)) = (&e.kind, e.span)
                 && exprs.len() > 1
-                && (exprs.iter().any(|arm| self.arm_holds_rc(arm))
-                    || exprs.iter().any(|arm| self.reach.expr_reaches_ordered(arm, self.module)))
             {
-                self.out.insert(almide_ir::annotations::CodegenAnnotations::fan_key(span));
+                let key = almide_ir::annotations::CodegenAnnotations::fan_key(span);
+                if exprs.iter().any(|arm| self.arm_holds_rc(arm))
+                    || exprs.iter().any(|arm| self.reach.expr_reaches_ordered(arm, self.module))
+                {
+                    self.out.insert(key);
+                } else if exprs.iter().any(|arm| self.waits.expr_reaches_ordered(arm, self.module)) {
+                    self.waiting.insert(key);
+                }
             }
             walk_expr(self, e);
         }
     }
     impl Scan<'_> {
         fn arm_holds_rc(&self, arm: &IrExpr) -> bool {
-            almide_ir::free_vars::free_vars(arm, &std::collections::HashSet::new())
+            (!self.owned_bytes && ty_holds_rc(&arm.ty, &self.decls, &mut Vec::new())) || almide_ir::free_vars::free_vars(arm, &std::collections::HashSet::new())
                 .into_iter()
                 .any(|v| ty_holds_rc(&self.vt.get(v).ty, &self.decls, &mut Vec::new()))
         }
@@ -112,9 +156,12 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
     let mut scan = Scan {
         decls,
         vt: &program.var_table,
+        owned_bytes,
         reach: OrderedReach::new(program),
+        waits: OrderedReach::asking(program, Reach::Waiting),
         module: None,
         out: std::collections::HashSet::new(),
+        waiting: std::collections::HashSet::new(),
     };
     for func in &program.functions {
         scan.module = None;
@@ -126,11 +173,51 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
             scan.visit_expr(&func.body);
         }
     }
-    let out = scan.out;
+    let Scan { out, waiting, .. } = scan;
     program.codegen_annotations.inline_fans = out;
+    program.codegen_annotations.waiting_fans = waiting;
+}
+
+pub(super) struct WaitReach<'a> {
+    ordered: OrderedReach<'a>,
+    waiting: OrderedReach<'a>,
+}
+
+impl<'a> WaitReach<'a> {
+    pub(super) fn new(program: &'a IrProgram) -> Self {
+        Self { ordered: OrderedReach::new(program), waiting: OrderedReach::asking(program, Reach::Waiting) }
+    }
+
+    pub(super) fn overlaps(&self, body: &IrExpr, module: Option<Sym>) -> bool {
+        !self.ordered.expr_reaches_ordered(body, module) && self.waiting.expr_reaches_ordered(body, module)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach { Ordered, Waiting }
+
+impl Reach {
+    fn stdlib_fn(self, module: &str, func: &str) -> bool {
+        match self {
+            Reach::Ordered => almide_lang::stdlib_info::is_ordered_stdlib_fn(module, func),
+            Reach::Waiting => waits(&super::pass_effect_inference::module_to_effect(module, func)),
+        }
+    }
+
+    fn runtime_symbol(self, symbol: &str) -> bool {
+        match self {
+            Reach::Ordered => almide_lang::stdlib_info::is_ordered_runtime_symbol(symbol),
+            Reach::Waiting => waits(&super::pass_effect_inference::runtime_name_to_effect(symbol)),
+        }
+    }
+}
+
+fn waits(effects: &[Effect]) -> bool {
+    effects != Effect::ALL && effects.iter().any(|e| matches!(e, Effect::NetFetch | Effect::NetListen | Effect::FsRead | Effect::Time))
 }
 
 struct OrderedReach<'a> {
+    asks: Reach,
     fns: std::collections::HashMap<(Option<Sym>, Sym), &'a IrFunction>,
     modules: std::collections::HashSet<Sym>,
     memo: std::cell::RefCell<std::collections::HashMap<(Option<Sym>, Sym), bool>>,
@@ -139,6 +226,10 @@ struct OrderedReach<'a> {
 
 impl<'a> OrderedReach<'a> {
     fn new(program: &'a IrProgram) -> Self {
+        Self::asking(program, Reach::Ordered)
+    }
+
+    fn asking(program: &'a IrProgram, asks: Reach) -> Self {
         let mut fns = std::collections::HashMap::new();
         for f in &program.functions {
             fns.insert((None, f.name), f);
@@ -150,6 +241,7 @@ impl<'a> OrderedReach<'a> {
         }
         let modules = program.modules.iter().map(|m| m.name).collect();
         Self {
+            asks,
             fns,
             modules,
             memo: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -171,7 +263,7 @@ impl<'a> OrderedReach<'a> {
                 };
                 match (target, &e.kind) {
                     (_, IrExprKind::RuntimeCall { symbol, .. }) => {
-                        if almide_lang::stdlib_info::is_ordered_runtime_symbol(symbol.as_str()) {
+                        if self.reach.asks.runtime_symbol(symbol.as_str()) {
                             self.hit = true;
                         }
                     }
@@ -181,7 +273,7 @@ impl<'a> OrderedReach<'a> {
                         }
                     }
                     (Some(CallTarget::Module { module, func, .. }), _) => {
-                        if almide_lang::stdlib_info::is_ordered_stdlib_fn(module.as_str(), func.as_str())
+                        if self.reach.asks.stdlib_fn(module.as_str(), func.as_str())
                             || (self.reach.modules.contains(module) && self.reach.fn_reaches_ordered(Some(*module), *func))
                         {
                             self.hit = true;
@@ -190,9 +282,9 @@ impl<'a> OrderedReach<'a> {
                     (Some(CallTarget::Computed { callee }), _)
                         if !matches!(callee.kind, IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }) =>
                     {
-                        self.hit = true;
+                        self.hit = self.reach.asks == Reach::Ordered;
                     }
-                    (Some(CallTarget::Method { .. }), _) => self.hit = true,
+                    (Some(CallTarget::Method { .. }), _) => self.hit = self.reach.asks == Reach::Ordered,
                     _ => {}
                 }
                 if !self.hit {
@@ -212,7 +304,7 @@ impl<'a> OrderedReach<'a> {
 
     fn minted_reaches_ordered(&self, symbol: Sym) -> bool {
         let Some(&(module, func)) = self.minted.get(&symbol) else { return false };
-        almide_lang::stdlib_info::is_ordered_stdlib_fn(module.as_str(), func.as_str()) || self.body_reaches_ordered((Some(module), func))
+        self.asks.stdlib_fn(module.as_str(), func.as_str()) || self.body_reaches_ordered((Some(module), func))
     }
 
     fn body_reaches_ordered(&self, key: (Option<Sym>, Sym)) -> bool {
@@ -303,17 +395,26 @@ fn decl_holds_rc(kind: &IrTypeDeclKind, decls: &[&IrTypeDecl], seen: &mut Vec<al
     }
 }
 
+fn rewrite_arm(arm: IrExpr) -> IrExpr {
+    let arm = strip_try_top(arm);
+    if is_arm_thunk(&arm) { rewrite_expr(peel_arm_thunk(arm), false) }
+    else { strip_try_top(rewrite_expr(arm, true)) }
+}
+
 fn rewrite_expr(expr: IrExpr, inside_fan: bool) -> IrExpr {
     let ty = expr.ty.clone();
     let span = expr.span;
 
     let kind = match expr.kind {
         IrExprKind::Fan { exprs } => IrExprKind::Fan {
-            exprs: exprs.into_iter().map(|e| {
-                let e = strip_try_top(e);
-                if is_arm_thunk(&e) { rewrite_expr(peel_arm_thunk(e), false) }
-                else { strip_try_top(rewrite_expr(e, true)) }
+            exprs: exprs.into_iter().map(|e| match e.kind {
+                IrExprKind::ResultOk { expr } if expr.ty.is_result() =>
+                    IrExpr { kind: IrExprKind::ResultOk { expr: Box::new(rewrite_arm(*expr)) }, ..e },
+                _ => rewrite_arm(e),
             }).collect(),
+        },
+        IrExprKind::Lambda { params, body, lambda_id } => IrExprKind::Lambda {
+            params, body: Box::new(rewrite_expr(*body, false)), lambda_id,
         },
 
         IrExprKind::Call { target: CallTarget::Module { ref module, ref func, .. }, .. }
@@ -431,7 +532,7 @@ fn rewrite_fan_arg(arg: IrExpr) -> IrExpr {
     let ty = arg.ty.clone();
     let span = arg.span;
     match arg.kind {
-        IrExprKind::Lambda { params, body, lambda_id } => IrExpr {
+        IrExprKind::Lambda { params, body, lambda_id } if params.is_empty() => IrExpr {
             kind: IrExprKind::Lambda {
                 params,
                 body: Box::new(rewrite_expr(*body, true)),
@@ -518,5 +619,23 @@ fn ok_adapt_thunk(el: IrExpr) -> IrExpr {
                 def_id: None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::Reach;
+
+    #[test]
+    fn a_waiting_fn_declares_a_wait_and_an_unknown_symbol_is_not_one() {
+        for (m, f) in [("env", "sleep_ms"), ("http", "get"), ("net", "tcp_connect"), ("unix", "connect"), ("fs", "read_text")] {
+            assert!(Reach::Waiting.stdlib_fn(m, f), "{m}.{f}");
+        }
+        for (m, f) in [("env", "get"), ("random", "int"), ("string", "len"), ("list", "map")] {
+            assert!(!Reach::Waiting.stdlib_fn(m, f), "{m}.{f}");
+        }
+        assert!(Reach::Waiting.runtime_symbol("almide_rt_env_sleep_ms"));
+        assert!(Reach::Waiting.runtime_symbol("almide_rt_fs_read_text"));
+        assert!(!Reach::Waiting.runtime_symbol("println"));
     }
 }

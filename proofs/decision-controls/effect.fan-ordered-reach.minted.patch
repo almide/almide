@@ -3,12 +3,12 @@
 diff --git a/crates/almide-codegen/src/pass_fan_lowering.rs b/crates/almide-codegen/src/pass_fan_lowering.rs
 --- a/crates/almide-codegen/src/pass_fan_lowering.rs
 +++ b/crates/almide-codegen/src/pass_fan_lowering.rs
-@@ -211,7 +211,7 @@ impl<'a> OrderedReach<'a> {
+@@ -256,7 +256,7 @@
      }
  
      fn minted_reaches_ordered(&self, symbol: Sym) -> bool {
 -        let Some(&(module, func)) = self.minted.get(&symbol) else { return false };
 +        let Some(&(module, func)) = self.minted.get(&symbol).filter(|_| false) else { return false };
-         almide_lang::stdlib_info::is_ordered_stdlib_fn(module.as_str(), func.as_str()) || self.body_reaches_ordered((Some(module), func))
+         self.asks.stdlib_fn(module.as_str(), func.as_str()) || self.body_reaches_ordered((Some(module), func))
      }
  

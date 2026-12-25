@@ -18,8 +18,15 @@
   D5's order and D6's lowest-index trap hold at element granularity for one
   registration per block (spec/wasm_cross/fan_list_map_trap_order.almd); the
   per-element registration was what made a light map slower than sequential.
-  Step 4's effect `fan.map` / `fan.settle` on threads is not either: an effect
-  callback stays sequential unless its only effect is a nested fan (#2594).
+  Step 4 is done on native (2026-12-25, #2594): a
+  `fan.map` or `fan.settle` whose effect callback reaches no `@ordered` fn and
+  does reach one that waits on the outside (one that declares a network,
+  file-read or time effect) runs its elements on threads. `fan.settle { }`
+  runs its arms as `fan { }` does. Threads that wait are bounded at 64
+  process-wide (D7), not by the core count. A callback with no wait to
+  overlap (it only prints, say) stays sequential: threads would cost it
+  speed. So does one that captures a function value, which cannot move to
+  another thread.
   Amended 2026-10-05 (#3383): D3 and D8 for async JS hooks on `--host js`
   (see the amendment section before the references).
 - **Date**: 2026-09-30

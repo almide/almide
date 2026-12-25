@@ -43,7 +43,17 @@ fn collect_mutable_var_ids(program: &IrProgram) -> std::collections::HashSet<Var
 /// parallel twin. Rust target only (the caller, RustLoweringPass, is). Returns
 /// whether any call was rewritten.
 pub fn route_fan_parallel(program: &mut IrProgram) -> bool {
+    route(program, false)
+}
+
+pub fn route_fan_parallel_with_owned_bytes(program: &mut IrProgram) -> bool {
+    route(program, true)
+}
+
+fn route(program: &mut IrProgram, bytes_cross: bool) -> bool {
     let purity = super::pass_stream_fusion::Purity::for_fan(program);
+    let snapshot = has_fan(program).then(|| program.clone());
+    let reach = snapshot.as_ref().map(super::pass_fan_lowering::WaitReach::new);
     let mut effect_fns = collect_effect_fn_names(program);
     effect_fns.retain(|name| !purity.proves(*name));
     let mutable_vars = collect_mutable_var_ids(program);
@@ -53,7 +63,7 @@ pub fn route_fan_parallel(program: &mut IrProgram) -> bool {
         .collect();
     let IrProgram { functions, top_lets, modules, var_table, .. } = program;
     let changed = std::cell::Cell::new(false);
-    let ctx = ParCtx { purity: &purity, effect_fns: &effect_fns, mutable_vars: &mutable_vars, var_table, type_decls: &type_decls, changed: &changed };
+    let mut ctx = ParCtx { bytes_cross, reach: reach.as_ref(), module: None, purity: &purity, effect_fns: &effect_fns, mutable_vars: &mutable_vars, var_table, type_decls: &type_decls, changed: &changed };
 
     for func in functions.iter_mut() {
         func.body = rewrite_expr(std::mem::take(&mut func.body), &ctx, false);
@@ -62,6 +72,7 @@ pub fn route_fan_parallel(program: &mut IrProgram) -> bool {
         tl.value = rewrite_expr(std::mem::take(&mut tl.value), &ctx, false);
     }
     for module in modules.iter_mut() {
+        ctx.module = Some(module.name);
         for func in &mut module.functions {
             func.body = rewrite_expr(std::mem::take(&mut func.body), &ctx, false);
         }
@@ -70,6 +81,26 @@ pub fn route_fan_parallel(program: &mut IrProgram) -> bool {
         }
     }
     changed.get()
+}
+
+pub const LIST_WAIT_MAP: &str = "almide_rt_list_wait_map";
+
+fn has_fan(program: &IrProgram) -> bool {
+    use almide_ir::visit::{walk_expr, IrVisitor};
+    struct Find(bool);
+    impl IrVisitor for Find {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            self.0 = self.0 || matches!(&e.kind, IrExprKind::Fan { .. }) || matches!(&e.kind, IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
+                if module.as_str() == "fan" && func.as_str() == "map");
+            if !self.0 { walk_expr(self, e); }
+        }
+    }
+    let mut find = Find(false);
+    let modules = program.modules.iter();
+    let bodies = program.functions.iter().chain(modules.clone().flat_map(|m| m.functions.iter())).map(|f| &f.body)
+        .chain(program.top_lets.iter().chain(modules.flat_map(|m| m.top_lets.iter())).map(|t| &t.value));
+    for body in bodies { find.visit_expr(body); }
+    find.0
 }
 
 /// Source declarations associated with the existing parallel runtime pairs.
@@ -97,6 +128,9 @@ pub fn parallel_declarations() -> &'static [(&'static str, String, String, &'sta
 }
 
 struct ParCtx<'a> {
+    bytes_cross: bool,
+    reach: Option<&'a super::pass_fan_lowering::WaitReach<'a>>,
+    module: Option<Sym>,
     purity: &'a super::pass_stream_fusion::Purity,
     effect_fns: &'a std::collections::HashSet<Sym>,
     mutable_vars: &'a std::collections::HashSet<VarId>,
@@ -115,27 +149,34 @@ fn parallel_name(name: &str) -> Option<&'static str> {
     }
 }
 
-fn is_send_safe_ty(ty: &Ty, decls: &[IrTypeDecl], depth: u32) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    let safe = |t: &Ty| is_send_safe_ty(t, decls, depth + 1);
+fn is_send_safe_ty(ty: &Ty, decls: &[IrTypeDecl], bytes_cross: bool, seen: &mut Vec<Sym>) -> bool {
     match ty {
         Ty::Int | Ty::Float | Ty::Bool | Ty::Unit
         | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
         | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
-        | Ty::Float32 | Ty::Float64 => true,
-        Ty::String => true,
-        Ty::Applied(TC::List | TC::Set | TC::Map | TC::Result, args) => args.iter().all(safe),
-        Ty::Tuple(elems) => elems.iter().all(safe),
-        Ty::Record { fields } | Ty::OpenRecord { fields } => fields.iter().all(|(_, t)| safe(t)),
-        Ty::Applied(TC::Option, args) | Ty::Applied(TC::Tuple, args) => args.iter().all(safe),
+        | Ty::Float32 | Ty::Float64 | Ty::String => true,
+        Ty::Bytes => bytes_cross,
+        Ty::Applied(TC::List | TC::Set | TC::Map | TC::Result | TC::Option | TC::Tuple, args) =>
+            args.iter().all(|t| is_send_safe_ty(t, decls, bytes_cross, seen)),
+        Ty::Tuple(elems) => elems.iter().all(|t| is_send_safe_ty(t, decls, bytes_cross, seen)),
+        Ty::Record { fields } | Ty::OpenRecord { fields } =>
+            fields.iter().all(|(_, t)| is_send_safe_ty(t, decls, bytes_cross, seen)),
         Ty::Named(name, args) if args.is_empty() => {
-            decls.iter().find(|d| d.name == *name).is_some_and(|d| match &d.kind {
+            if seen.contains(name) { return true; }
+            let Some(decl) = decls.iter().find(|d| d.name == *name) else { return false };
+            seen.push(*name);
+            let mut safe = |t: &Ty| is_send_safe_ty(t, decls, bytes_cross, seen);
+            let ok = match &decl.kind {
                 IrTypeDeclKind::Record { fields } => fields.iter().all(|f| safe(&f.ty)),
                 IrTypeDeclKind::Alias { target } => safe(target),
-                IrTypeDeclKind::Variant { .. } => false,
-            })
+                IrTypeDeclKind::Variant { cases, .. } => cases.iter().all(|c| match &c.kind {
+                    IrVariantKind::Unit => true,
+                    IrVariantKind::Tuple { fields } => fields.iter().all(&mut safe),
+                    IrVariantKind::Record { fields } => fields.iter().all(|f| safe(&f.ty)),
+                }),
+            };
+            seen.pop();
+            ok
         }
         _ => false,
     }
@@ -392,7 +433,9 @@ fn rewrite_expr(expr: IrExpr, ctx: &ParCtx, in_fan: bool) -> IrExpr {
         {
             let args: Vec<IrExpr> = args.into_iter().map(|a| rewrite_expr(a, ctx, false)).collect();
             let elem_ok = args.get(1).and_then(|f| result_ok_ty(lambda_ret_ty(f)?));
-            let func = if fan_qualifies(args.get(1), elem_ok, ctx) { ctx.changed.set(true); sym("map_par") } else { func };
+            let func = if fan_qualifies(args.get(1), elem_ok, ctx) { ctx.changed.set(true); sym("map_par") }
+                else if fan_overlaps(args.get(1), elem_ok, ctx) { ctx.changed.set(true); sym("map_wait") }
+                else { func };
             IrExpr {
                 kind: IrExprKind::Call { target: CallTarget::Module { module, func, def_id }, args, type_args },
                 ty, span, def_id: None,
@@ -429,7 +472,9 @@ fn rewrite_list_op(name: Sym, args: Vec<IrExpr>, ctx: &ParCtx) -> (Sym, Vec<IrEx
     let args: Vec<IrExpr> = args.into_iter().map(|a| rewrite_expr(a, ctx, false)).collect();
     let lambda = args.last();
     let ret = lambda.and_then(lambda_ret_ty);
-    let name = if fan_qualifies(lambda, ret, ctx) { ctx.changed.set(true); sym(par_name) } else { name };
+    let name = if fan_qualifies(lambda, ret, ctx) { ctx.changed.set(true); sym(par_name) }
+        else if name.as_str() == "almide_rt_list_map" && fan_overlaps(lambda, ret, ctx) { ctx.changed.set(true); sym(LIST_WAIT_MAP) }
+        else { name };
     (name, args)
 }
 
@@ -457,19 +502,23 @@ fn lambda_ret_ty(arg: &IrExpr) -> Option<&Ty> {
 
 fn fan_qualifies(arg: Option<&IrExpr>, result_elem: Option<&Ty>, ctx: &ParCtx) -> bool {
     let Some((params, body)) = arg.and_then(lambda_literal) else { return false };
-    let Some(result_elem) = result_elem else { return false };
-    if !ctx.purity.pure(body) || !is_pure_lambda(body, params, ctx.effect_fns, ctx.mutable_vars) {
-        return false;
-    }
-    if !params.iter().all(|(_, t)| is_send_safe_ty(t, ctx.type_decls, 0)) {
-        return false;
-    }
-    if !is_send_safe_ty(result_elem, ctx.type_decls, 0) {
-        return false;
-    }
+    ctx.purity.pure(body) && is_pure_lambda(body, params, ctx.effect_fns, ctx.mutable_vars)
+        && callback_moves(params, body, result_elem, ctx)
+}
+
+fn fan_overlaps(arg: Option<&IrExpr>, result_elem: Option<&Ty>, ctx: &ParCtx) -> bool {
+    let Some((params, body)) = arg.and_then(lambda_literal) else { return false };
+    ctx.reach.is_some_and(|r| r.overlaps(body, ctx.module)) && callback_moves(params, body, result_elem, ctx)
+}
+
+fn callback_moves(params: &[(VarId, Ty)], body: &IrExpr, result_elem: Option<&Ty>, ctx: &ParCtx) -> bool {
+    let safe = |t: &Ty| is_send_safe_ty(t, ctx.type_decls, ctx.bytes_cross, &mut Vec::new());
     let param_ids: std::collections::HashSet<VarId> = params.iter().map(|(id, _)| *id).collect();
-    free_vars::free_vars(body, &param_ids).iter().all(|id| {
-        (id.0 as usize) < ctx.var_table.len()
-            && is_send_safe_ty(&ctx.var_table.get(*id).ty, ctx.type_decls, 0)
-    })
+    result_elem.is_some_and(safe)
+        && params.iter().all(|(_, t)| safe(t))
+        && free_vars::free_vars(body, &param_ids).iter().all(|id| {
+            (id.0 as usize) < ctx.var_table.len()
+                && !ctx.mutable_vars.contains(id)
+                && safe(&ctx.var_table.get(*id).ty)
+        })
 }

@@ -38,6 +38,7 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
     let mut target = lower_call_target(ctx, callee);
     hand_back_final_results(&target, &mut ir_args);
 
+    let mut settles = false;
     if let CallTarget::Module { module, func, .. } = &mut target {
         if module.as_str() == "fan" {
             if func.as_str() == "__any_block" {
@@ -47,6 +48,7 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
             } else if func.as_str() == "settle" && ir_args.len() == 2 {
                 *module = sym("list");
                 *func = sym("map");
+                settles = true;
             }
         }
     }
@@ -81,7 +83,8 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
     let ty = call_result_ty(&target, ty);
     let target = ctx.ir_call_target(target);
     let Some(bound) = spread else {
-        return ctx.mk(IrExprKind::Call { target, args: ir_args, type_args: ta }, ty, span);
+        let call = ctx.mk(IrExprKind::Call { target, args: ir_args, type_args: ta }, ty.clone(), span);
+        return if settles { ctx.mk(IrExprKind::Fan { exprs: vec![call] }, ty, span) } else { call };
     };
     spread_call(ctx, IrExprKind::Call { target, args: ir_args, type_args: ta }, bound, ty, span)
 }

@@ -165,6 +165,11 @@ impl Rewriter<'_> {
 
     fn fan_arm_markers(&mut self, e: &mut IrExpr) {
         let IrExprKind::Fan { exprs } = &mut e.kind else { return };
+        if let [only] = exprs.as_mut_slice() && settles(only) {
+            *e = std::mem::take(only);
+            *self.changed = true;
+            return;
+        }
         for arm in exprs.iter_mut() {
             if let IrExprKind::Try { expr } | IrExprKind::Unwrap { expr } = &mut arm.kind
                 && let Some(err) = expr.ty.result_err_ty()
@@ -273,5 +278,15 @@ impl Rewriter<'_> {
         *var = cursor;
         *var_tuple = Some(vec![k, v]);
         *self.changed = true;
+    }
+}
+
+fn settles(arm: &IrExpr) -> bool {
+    match &arm.kind {
+        IrExprKind::Tuple { elements } => elements.iter().all(|a| a.ty.is_result()),
+        IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } =>
+            module.as_str() == "list" && func.as_str() == "map"
+                && matches!(&arm.ty, Ty::Applied(TypeConstructorId::List, a) if a.len() == 1 && a[0].is_result()),
+        _ => false,
     }
 }

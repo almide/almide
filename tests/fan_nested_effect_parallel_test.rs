@@ -47,14 +47,15 @@ fn almide(args: &[&str], file: &std::path::Path, env: Option<(&str, &str)>) -> S
 }
 
 #[test]
-fn an_effect_callback_that_only_fans_out_routes_parallel_and_one_that_sleeps_does_not() {
+fn an_effect_callback_that_only_fans_out_uses_the_pool_and_one_that_sleeps_overlaps_its_waits() {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("fan_nested.almd");
     std::fs::write(&file, SOURCE).expect("source");
     let rust = almide(&["--target", "rust"], &file, None);
     let main = rust.split("fn __almide_main").nth(1).expect("main is emitted");
     assert_eq!(main.matches("almide_rt_fan_map_par(").count(), 3, "a, b and e route parallel:\n{main}");
-    assert_eq!(main.matches("almide_rt_fan_map(").count(), 2, "c and d stay sequential:\n{main}");
+    assert_eq!(main.matches("almide_rt_fan_map_wait(").count(), 2, "c and d overlap their waits:\n{main}");
+    assert_eq!(main.matches("almide_rt_fan_map(").count(), 0, "nothing stays sequential:\n{main}");
     let parallel = almide(&["run"], &file, None);
     let forced = almide(&["run"], &file, Some(("ALMIDE_FAN_COST_OFF", "1")));
     let sequential = almide(&["run"], &file, Some(("ALMIDE_FAN_SEQUENTIAL", "1")));
