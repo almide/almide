@@ -62,8 +62,12 @@ fn answer(s: &mut std::net::TcpStream, body: &str) {
 fn run(source: &str, target: Option<&str>, env: &[(&str, &str)]) -> (String, String, Option<i32>) {
     let dir = tempfile::tempdir().expect("scratch");
     std::fs::write(dir.path().join("main.almd"), source).expect("source");
+    run_in(dir.path(), "main.almd", target, env)
+}
+
+fn run_in(dir: &std::path::Path, file: &str, target: Option<&str>, env: &[(&str, &str)]) -> (String, String, Option<i32>) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_almide"));
-    c.args(["run", "main.almd"]).current_dir(dir.path()).env("ALMIDE_HTTP_TIMEOUT_SECS", "20").envs(env.iter().copied());
+    c.args(["run", file]).current_dir(dir).env("ALMIDE_HTTP_TIMEOUT_SECS", "20").envs(env.iter().copied());
     if let Some(t) = target {
         c.args(["--target", t]);
     }
@@ -73,6 +77,10 @@ fn run(source: &str, target: Option<&str>, env: &[(&str, &str)]) -> (String, Str
 }
 
 fn finishes_only_if_every_request_overlaps(peers: usize, body: impl Fn(u16) -> String) {
+    finishes_only_if_every_request_overlaps_with(peers, "", body)
+}
+
+fn finishes_only_if_every_request_overlaps_with(peers: usize, helpers: &str, body: impl Fn(u16) -> String) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let peer = std::thread::spawn(move || {
@@ -82,7 +90,7 @@ fn finishes_only_if_every_request_overlaps(peers: usize, body: impl Fn(u16) -> S
             answer(s, "ok");
         }
     });
-    let (out, err, code) = run(&format!("import http\n\neffect fn main() -> Unit = {{\n{}\n}}\n", body(port)), Some("wasm"), &[]);
+    let (out, err, code) = run(&format!("import http\n\n{helpers}\neffect fn main() -> Unit = {{\n{}\n}}\n", body(port)), Some("wasm"), &[]);
     assert_eq!((out.as_str(), code), ("ok\n", Some(0)), "{err}");
     peer.join().expect("peer");
 }
@@ -110,6 +118,12 @@ fn a_block_overlaps_its_requests() {
 
 #[test]
 fn every_shape_answers_as_its_sequential_run_and_native_do() {
+    let port = echo();
+    let source = SHAPES.replace("PORT", &port.to_string());
+    agree(|target, env| run(&source, target, env), "err(\"bad /b2\")");
+}
+
+fn echo() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     std::thread::spawn(move || {
@@ -121,12 +135,74 @@ fn every_shape_answers_as_its_sequential_run_and_native_do() {
             });
         }
     });
-    let source = SHAPES.replace("PORT", &port.to_string());
-    let sequential = run(&source, Some("wasm"), &[("ALMIDE_FAN_SEQUENTIAL", "1")]);
-    let overlapped = run(&source, Some("wasm"), &[]);
-    let native = run(&source, None, &[]);
+    port
+}
+
+fn agree(leg: impl Fn(Option<&str>, &[(&str, &str)]) -> (String, String, Option<i32>), expected: &str) {
+    let sequential = leg(Some("wasm"), &[("ALMIDE_FAN_SEQUENTIAL", "1")]);
+    let overlapped = leg(Some("wasm"), &[]);
+    let native = leg(None, &[]);
     assert_eq!(sequential.2, Some(0), "{}", sequential.1);
     assert_eq!((&overlapped.0, overlapped.2), (&sequential.0, sequential.2), "{}", overlapped.1);
     assert_eq!((&native.0, native.2), (&sequential.0, sequential.2), "{}", native.1);
-    assert!(sequential.0.contains("err(\"bad /b2\")"), "{}", sequential.0);
+    assert!(sequential.0.contains(expected), "{}", sequential.0);
 }
+
+const CLIENT: &str = r#"import http
+
+pub effect fn fetch(url: String, tag: String) -> Result[String, String] = {
+  let body = http.request("GET", "${url}?t=${tag}", "", [("x-tag", tag)])!
+  println("client ${body}")
+  ok(body + "!")
+}
+"#;
+
+const THROUGH: &str = r#"import http
+import self.client
+
+type Page = { url: String, size: Int }
+
+effect fn page(u: String) -> Result[Page, String] = {
+  let body = http.get(u)!
+  println("page ${body}")
+  if string.ends_with(body, "3") then err("no ${body}") else ok(Page { url: u, size: string.len(body) })
+}
+
+effect fn named(n: Int) -> Result[Page, String] = page("http://127.0.0.1:PORT/n${n}")
+
+effect fn main() -> Unit = {
+  let us = list.map(list.range(0, 5), (i) => "http://127.0.0.1:PORT/${i}")
+  let a = fan.settle(us, (u) => page(u))
+  let b = fan.settle([0, 1, 3], named)
+  let c = fan.map(us, (u) => client.fetch(u, "t"))!
+  let (d, e) = fan { page("http://127.0.0.1:PORT/x")!, client.fetch("http://127.0.0.1:PORT/y", "q")! }
+  println("${list.map(a, (p) => match p { ok(x) => x.size, err(_) => -1 })} ${list.map(b, (p) => match p { ok(x) => x.url, err(m) => m })}")
+  println("${c} ${d.size} ${e}")
+  println(page("http://127.0.0.1:PORT/alone")!.url)
+}
+"#;
+
+#[test]
+fn a_request_behind_the_programs_own_functions_answers_alike() {
+    let port = echo();
+    let dir = tempfile::tempdir().expect("scratch");
+    std::fs::create_dir(dir.path().join("src")).expect("src");
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"viafn\"\nversion = \"0.1.0\"\n").expect("manifest");
+    std::fs::write(dir.path().join("src/client.almd"), CLIENT).expect("client");
+    std::fs::write(dir.path().join("src/main.almd"), THROUGH.replace("PORT", &port.to_string())).expect("main");
+    agree(|target, env| run_in(dir.path(), "src/main.almd", target, env), "no /n3");
+}
+
+#[test]
+fn a_request_behind_two_functions_overlaps() {
+    finishes_only_if_every_request_overlaps_with(PEERS, HELPERS, |port| format!(
+        "  let xs = fan.map(list.range(0, {PEERS}), (i) => outer({port}, i))!\n  println(xs[{}])", PEERS - 1));
+}
+
+const HELPERS: &str = r#"effect fn inner(url: String) -> Result[String, String] = {
+  let body = http.get(url)!
+  ok(body)
+}
+
+effect fn outer(port: Int, i: Int) -> Result[String, String] = inner("http://127.0.0.1:${port}/${i}")
+"#;

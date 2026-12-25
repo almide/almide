@@ -1,8 +1,10 @@
 use almide_base::intern::sym;
-use almide_ir::{CallTarget, IrExpr, IrExprKind, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStmtKind, Mutability, VarId, VarTable};
+use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrMatchArm, IrParam, IrPattern, IrProgram, ParamBorrow, IrStmt, IrStmtKind, Mutability, VarId, VarTable};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_types::types::Ty;
+use almide_base::intern::Sym;
 use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 
 const OVERLAP: &str = "__overlap_text";
 
@@ -25,24 +27,177 @@ impl Drop for ServedGuard {
     }
 }
 
+type Key = (Option<Sym>, Sym);
+
+#[derive(Clone)]
+struct Splittable {
+    params: Vec<VarId>,
+    ask: IrExpr,
+}
+
 pub fn overlap(ir: &mut IrProgram) {
-    if !SERVED.with(Cell::get) || almide_base::env::flag("ALMIDE_FAN_SEQUENTIAL") {
+    if !SERVED.with(Cell::get) || almide_base::env::flag("ALMIDE_FAN_SEQUENTIAL") || !has_fan(ir) {
         return;
     }
-    let mut v = Rewrite { vars: &mut ir.var_table };
-    for f in ir.functions.iter_mut() {
+    let splittable = splittable(ir);
+    let mut used = BTreeSet::new();
+    rewrite_fans(None, &mut ir.functions, &mut ir.var_table, &splittable, &mut used);
+    for m in ir.modules.iter_mut() {
+        rewrite_fans(Some(m.name), &mut m.functions, &mut m.var_table, &splittable, &mut used);
+    }
+    let mut done = BTreeSet::new();
+    while let Some(key) = used.iter().find(|k| !done.contains(*k)).copied() {
+        done.insert(key);
+        split(ir, key, &splittable, &mut used);
+    }
+}
+
+fn has_fan(ir: &IrProgram) -> bool {
+    struct Find(bool);
+    impl almide_ir::visit::IrVisitor for Find {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            self.0 = self.0 || matches!(e.kind, IrExprKind::Fan { .. }) || is_module_call(e, "fan", "map");
+            if !self.0 {
+                almide_ir::visit::walk_expr(self, e);
+            }
+        }
+    }
+    let mut find = Find(false);
+    for f in ir.functions.iter().chain(ir.modules.iter().flat_map(|m| m.functions.iter())) {
+        almide_ir::visit::IrVisitor::visit_expr(&mut find, &f.body);
+    }
+    find.0
+}
+
+fn rewrite_fans(module: Option<Sym>, functions: &mut [IrFunction], vars: &mut VarTable, splittable: &BTreeMap<Key, Splittable>, used: &mut BTreeSet<Key>) {
+    let mut v = Rewrite { vars, asks: Asks { module, splittable }, used };
+    for f in functions.iter_mut() {
         v.visit_expr_mut(&mut f.body);
     }
-    for m in ir.modules.iter_mut() {
-        let mut v = Rewrite { vars: &mut m.var_table };
-        for f in m.functions.iter_mut() {
-            v.visit_expr_mut(&mut f.body);
+}
+
+fn splittable(ir: &IrProgram) -> BTreeMap<Key, Splittable> {
+    let mut out: BTreeMap<Key, Splittable> = BTreeMap::new();
+    let all: Vec<(Option<Sym>, &IrFunction)> = ir.functions.iter().map(|f| (None, f))
+        .chain(ir.modules.iter().flat_map(|m| m.functions.iter().map(|f| (Some(m.name), f))))
+        .filter(|(_, f)| f.is_effect && !f.is_test && f.name.as_str() != "main" && f.generics.is_none()
+            && f.extern_attrs.is_empty() && f.export_attrs.is_empty() && f.attrs.is_empty()
+            && f.ret_ty.is_result() && f.body.ty == f.ret_ty
+            && f.params.iter().all(|p| !p.is_mut) && f.mutated_params.is_empty())
+        .collect();
+    loop {
+        let before = out.len();
+        for (module, f) in &all {
+            let key = (*module, f.name);
+            if out.contains_key(&key) {
+                continue;
+            }
+            let params: Vec<VarId> = f.params.iter().map(|p| p.var).collect();
+            let asks = Asks { module: *module, splittable: &out };
+            let mut body = f.body.clone();
+            let Some(ask) = asks.first_wait(&mut body).and_then(|w| asks.of(w)) else { continue };
+            if almide_ir::free_vars::free_vars(&ask, &Default::default()).iter().all(|v| params.contains(v)) {
+                out.insert(key, Splittable { params, ask });
+            }
         }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+fn after(name: Sym) -> Sym {
+    sym(&format!("{}__fan_after", name.as_str()))
+}
+
+fn split(ir: &mut IrProgram, key: Key, splittable: &BTreeMap<Key, Splittable>, used: &mut BTreeSet<Key>) {
+    let (functions, vars) = match key.0 {
+        None => (&mut ir.functions, &mut ir.var_table),
+        Some(m) => match ir.modules.iter_mut().find(|x| x.name == m) {
+            Some(x) => (&mut x.functions, &mut x.var_table),
+            None => return,
+        },
+    };
+    let Some(at_fn) = functions.iter().position(|f| f.name == key.1) else { return };
+    let mut v = Rewrite { vars, asks: Asks { module: key.0, splittable }, used };
+    let answer = v.fresh("__fan_answer", &answer_ty());
+    let f = &mut functions[at_fn];
+    let Some(ask) = v.take_wait(&mut f.body, answer) else { return };
+
+    let mut rest = f.clone();
+    rest.name = after(f.name);
+    rest.def_id = None;
+    rest.params.push(answer_param(answer));
+
+    let mut args = Vec::new();
+    let mut ask = ask;
+    for p in f.params.iter_mut() {
+        let var = v.fresh(p.name.as_str(), &p.ty);
+        rename(&mut ask, p.var, var);
+        p.var = var;
+        args.push(v.var(var, &p.ty));
+    }
+    let IrExprKind::Tuple { elements } = ask.kind else { return };
+    args.push(module_call("http", "request", elements, answer_ty(), f.body.span));
+    let target = CallTarget::Named { name: rest.name };
+    f.body = at(IrExprKind::Call { target, args, type_args: Vec::new() }, f.ret_ty.clone(), f.body.span);
+    if key.0.is_none() {
+        ir.effect_fn_names.insert(rest.name);
+    }
+    functions.push(rest);
+}
+
+fn answer_param(var: VarId) -> IrParam {
+    IrParam { var, ty: answer_ty(), name: sym("__fan_answer"), borrow: ParamBorrow::Own, is_mut: false, open_record: None, default: None, attrs: Vec::new() }
+}
+
+struct Asks<'a> {
+    module: Option<Sym>,
+    splittable: &'a BTreeMap<Key, Splittable>,
+}
+
+impl Asks<'_> {
+    fn callee(&self, e: &IrExpr) -> Option<(Key, &Splittable)> {
+        let IrExprKind::Call { target, args, type_args } = &e.kind else { return None };
+        let key = match target {
+            CallTarget::Named { name } => (self.module, *name),
+            CallTarget::Module { module, func, .. } => (Some(*module), *func),
+            _ => return None,
+        };
+        let s = self.splittable.get(&key)?;
+        (type_args.is_empty() && args.len() == s.params.len() && args.iter().all(settled)).then_some((key, s))
+    }
+
+    fn of(&self, e: &IrExpr) -> Option<IrExpr> {
+        if let Some(ask) = request(e) {
+            return Some(ask);
+        }
+        let (_, s) = self.callee(e)?;
+        let IrExprKind::Call { args, .. } = &e.kind else { return None };
+        let mut ask = s.ask.clone();
+        Fill(s.params.iter().copied().zip(args.iter()).collect()).visit_expr_mut(&mut ask);
+        Some(ask)
+    }
+}
+
+struct Fill<'a>(Vec<(VarId, &'a IrExpr)>);
+
+impl IrMutVisitor for Fill<'_> {
+    fn visit_expr_mut(&mut self, e: &mut IrExpr) {
+        if let IrExprKind::Var { id } = &e.kind {
+            if let Some((_, value)) = self.0.iter().find(|(p, _)| p == id) {
+                *e = (*value).clone();
+            }
+            return;
+        }
+        walk_expr_mut(self, e);
     }
 }
 
 struct Rewrite<'a> {
     vars: &'a mut VarTable,
+    asks: Asks<'a>,
+    used: &'a mut BTreeSet<Key>,
 }
 
 fn list(t: Ty) -> Ty {
@@ -107,30 +262,32 @@ fn request(e: &IrExpr) -> Option<IrExpr> {
     Some(at(IrExprKind::Tuple { elements: parts }, request_ty(), e.span))
 }
 
-fn first_wait(e: &mut IrExpr) -> Option<&mut IrExpr> {
-    if request(e).is_some() {
-        return Some(e);
-    }
-    match &mut e.kind {
-        IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } | IrExprKind::ToOption { expr }
-        | IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr } | IrExprKind::OptionSome { expr }
-        | IrExprKind::UnwrapOr { expr, .. } | IrExprKind::Member { object: expr, .. }
-        | IrExprKind::TupleIndex { object: expr, .. } | IrExprKind::Match { subject: expr, .. }
-        | IrExprKind::If { cond: expr, .. } => first_wait(expr),
-        IrExprKind::Block { stmts, expr } => match stmts.first_mut() {
-            Some(IrStmt { kind: IrStmtKind::Bind { value, .. } | IrStmtKind::BindDestructure { value, .. } | IrStmtKind::Expr { expr: value }, .. }) => first_wait(value),
-            Some(_) => None,
-            None => expr.as_deref_mut().and_then(first_wait),
-        },
-        IrExprKind::Call { target: CallTarget::Computed { callee }, args, .. } if args.is_empty() => match &mut callee.kind {
-            IrExprKind::Lambda { params, body, .. } if params.is_empty() => first_wait(body),
-            _ => None,
-        },
-        IrExprKind::Call { target: CallTarget::Module { .. } | CallTarget::Named { .. }, args, .. } => {
-            let k = args.iter().position(|a| !settled(a))?;
-            first_wait(&mut args[k])
+impl Asks<'_> {
+    fn first_wait<'e>(&self, e: &'e mut IrExpr) -> Option<&'e mut IrExpr> {
+        if self.of(e).is_some() {
+            return Some(e);
         }
-        _ => None,
+        match &mut e.kind {
+            IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } | IrExprKind::ToOption { expr }
+            | IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr } | IrExprKind::OptionSome { expr }
+            | IrExprKind::UnwrapOr { expr, .. } | IrExprKind::Member { object: expr, .. }
+            | IrExprKind::TupleIndex { object: expr, .. } | IrExprKind::Match { subject: expr, .. }
+            | IrExprKind::If { cond: expr, .. } => self.first_wait(expr),
+            IrExprKind::Block { stmts, expr } => match stmts.first_mut() {
+                Some(IrStmt { kind: IrStmtKind::Bind { value, .. } | IrStmtKind::BindDestructure { value, .. } | IrStmtKind::Expr { expr: value }, .. }) => self.first_wait(value),
+                Some(_) => None,
+                None => expr.as_deref_mut().and_then(|e| self.first_wait(e)),
+            },
+            IrExprKind::Call { target: CallTarget::Computed { callee }, args, .. } if args.is_empty() => match &mut callee.kind {
+                IrExprKind::Lambda { params, body, .. } if params.is_empty() => self.first_wait(body),
+                _ => None,
+            },
+            IrExprKind::Call { target: CallTarget::Module { .. } | CallTarget::Named { .. }, args, .. } => {
+                let k = args.iter().position(|a| !settled(a))?;
+                self.first_wait(&mut args[k])
+            }
+            _ => None,
+        }
     }
 }
 
@@ -166,9 +323,25 @@ impl Rewrite<'_> {
     }
 
     fn take_wait(&mut self, body: &mut IrExpr, answer: VarId) -> Option<IrExpr> {
-        let wait = first_wait(body)?;
-        let asked = request(wait)?;
-        *wait = self.given(answer, wait.span);
+        let wait = self.asks.first_wait(body)?;
+        let asked = self.asks.of(wait)?;
+        let through = self.asks.callee(wait).map(|(key, _)| key);
+        let Some(key) = through else {
+            *wait = self.given(answer, wait.span);
+            return Some(asked);
+        };
+        self.used.insert(key);
+        let given = self.var(answer, &answer_ty());
+        let IrExprKind::Call { target, args, .. } = &mut wait.kind else { return None };
+        match target {
+            CallTarget::Named { name } => *name = after(*name),
+            CallTarget::Module { func, def_id, .. } => {
+                *func = after(*func);
+                *def_id = None;
+            }
+            _ => return None,
+        }
+        args.push(given);
         Some(asked)
     }
 
@@ -222,7 +395,7 @@ impl Rewrite<'_> {
     }
 
     fn arms(&mut self, arms: &mut [IrExpr]) -> Option<Vec<IrStmt>> {
-        if arms.iter_mut().filter_map(first_wait).count() < 2 {
+        if arms.iter_mut().filter_map(|a| self.asks.first_wait(a)).count() < 2 {
             return None;
         }
         let answers = self.fresh("__fan_answers", &list(answer_ty()));
