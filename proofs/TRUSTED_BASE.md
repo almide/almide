@@ -539,6 +539,13 @@ itself, which is unverified Rust. These accesses are not windows and not loop
 proposals, so the kernel does not judge them. A round the test does not cover
 runs in the ordinary loop, with its ordinary checks.
 
+The native leg does the same for the first of the three, the exchange of two
+ends (`crates/almide-mir/src/render_native_swap_runs.rs`): the generated Rust
+tests the range once, aborts as the loop's first round would, and hands the
+slice to `almide_list_flip` (`runtime/rs/src/list.rs`), whose one `unsafe`
+block is listed in `proofs/runtime-unsafe-allowlist.toml`. What is trusted:
+that the renderer's match of the loop's lines is exact, and that block.
+
 GUARDED ACCESSES FROM THE BYTES ALONE (`proofs/GuardWindow.v`). Everything
 above rests on almide-anchor-check, which is unverified Rust. For one shape
 that trust is not needed. A WINDOW is a straight-line run of a function's
