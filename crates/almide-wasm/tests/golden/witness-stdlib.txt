@@ -1136,6 +1136,7 @@ bytes.span
 bytes.split_at
 bytes.strip_prefix
 bytes.strip_suffix
+bytes.swap
 bytes.take
 bytes.take_end
 bytes.to_bytes
@@ -1178,7 +1179,9 @@ bytes.try_get_u32_be_array
 bytes.try_get_u32_le
 bytes.try_get_u32_le_array
 bytes.try_get_u8
+bytes.try_grow
 bytes.window
+bytes.zero
 deque.__almd_mono_from_list__Int
 deque.__almd_mono_to_list__Int
 env.__place_admitted
