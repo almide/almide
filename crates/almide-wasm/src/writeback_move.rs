@@ -163,7 +163,7 @@ impl Emitter<'_> {
         self.known_empty.clear();
         let outer = self.moves.move_in.take();
         let outer_judged = self.judged_global;
-        let scope = crate::carrier_release::ListScope::open();
+        let mut scope = crate::carrier_release::ListScope::open(tail.is_some());
         for (i, s) in stmts.iter().enumerate() {
             self.judged_global = i.checked_sub(1).and_then(|p| self.judged_run(&stmts[p], s)).or(outer_judged);
             let site = move_in_site(stmts, tail, i);

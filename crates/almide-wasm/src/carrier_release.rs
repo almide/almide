@@ -29,7 +29,9 @@ impl IrVisitor for Binds {
     }
 }
 
-pub(crate) struct InLoop;
+pub(crate) struct InLoop {
+    scope: usize,
+}
 
 impl InLoop {
     pub(crate) fn enter(body: &[IrStmt]) -> InLoop {
@@ -38,33 +40,48 @@ impl InLoop {
             v.visit_stmt(s);
         }
         LOOP_BINDS.with(|b| b.borrow_mut().push(v.found));
-        InLoop
+        InLoop { scope: IN_SCOPE.with(|s| s.borrow().len()) }
     }
 }
 
 impl Drop for InLoop {
     fn drop(&mut self) {
         LOOP_BINDS.with(|b| b.borrow_mut().pop());
+        IN_SCOPE.with(|s| s.borrow_mut().truncate(self.scope));
     }
 }
 
-pub(crate) struct ListScope(usize);
+pub(crate) struct ListScope {
+    base: usize,
+    own: usize,
+    before_tail: bool,
+}
 
 impl ListScope {
-    pub(crate) fn open() -> ListScope {
-        ListScope(IN_SCOPE.with(|s| s.borrow().len()))
+    pub(crate) fn open(before_tail: bool) -> ListScope {
+        ListScope { base: IN_SCOPE.with(|s| s.borrow().len()), own: 0, before_tail }
     }
 
-    pub(crate) fn bound(&self, s: &IrStmt) {
-        if let IrStmtKind::Bind { var, .. } = &s.kind {
-            IN_SCOPE.with(|sc| sc.borrow_mut().push(*var));
+    pub(crate) fn bound(&mut self, s: &IrStmt) {
+        if LOOP_BINDS.with(|b| b.borrow().is_empty()) {
+            return;
         }
+        IN_SCOPE.with(|sc| {
+            let mut sc = sc.borrow_mut();
+            sc.truncate(self.base + self.own);
+            if let IrStmtKind::Bind { var, .. } = &s.kind {
+                sc.push(*var);
+                self.own += 1;
+            }
+        });
     }
 }
 
 impl Drop for ListScope {
     fn drop(&mut self) {
-        IN_SCOPE.with(|s| s.borrow_mut().truncate(self.0));
+        if !self.before_tail {
+            IN_SCOPE.with(|s| s.borrow_mut().truncate(self.base));
+        }
     }
 }
 
