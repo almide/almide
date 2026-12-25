@@ -96,7 +96,11 @@ fn http_call_repr(c: HttpCall) -> String = "HttpCall"
 // its texts included.
 effect fn __hc_ask(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = {
   let (method, url, body, headers) = ask
-  let cells = list.fold(headers, "${__hc_cell("plain")}${__hc_cell("plain")}", (acc, (k, v)) => acc + __hc_cell(k) + __hc_cell(v))
+  let cells = list.fold(
+    headers,
+    "${__hc_cell("plain")}${__hc_cell("plain")}",
+    (acc, (k, v)) => acc + __hc_cell(k) + __hc_cell(v),
+  )
   __http_call_open(url, bytes.from_string(__hc_cell(method) + __hc_cell(body) + cells))
 }
 

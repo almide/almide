@@ -11761,7 +11761,9 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
 effect fn __overlap_text(asks: List[(String, String, String, List[(String, String)])]) -> Result[List[Result[String, String]], String] = {
   var answers: List[Result[String, String]] = []
   for (method, url, body, headers) in asks {
-    answers = answers + [http.request(method, url, body, headers)]
+    answers = answers + [
+      http.request(method, url, body, headers)
+    ]
   }
   ok(answers)
 }
@@ -12462,7 +12464,11 @@ fn http_call_repr(c: HttpCall) -> String = "HttpCall"
 
 effect fn __hc_ask(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = {
   let (method, url, body, headers) = ask
-  let cells = list.fold(headers, "${__hc_cell("plain")}${__hc_cell("plain")}", (acc, (k, v)) => acc + __hc_cell(k) + __hc_cell(v))
+  let cells = list.fold(
+    headers,
+    "${__hc_cell("plain")}${__hc_cell("plain")}",
+    (acc, (k, v)) => acc + __hc_cell(k) + __hc_cell(v),
+  )
   __http_call_open(url, bytes.from_string(__hc_cell(method) + __hc_cell(body) + cells))
 }
 
