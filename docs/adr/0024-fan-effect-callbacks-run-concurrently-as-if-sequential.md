@@ -20,8 +20,8 @@
   per-element registration was what made a light map slower than sequential.
   Step 4 is half done (2026-12-25, #2594): a `fan.map`
   whose effect callback reaches no `@ordered` fn and does reach one that
-  waits on the outside (an effect fn of `http`, `net`, `unix` or `fs`, or
-  `env.sleep_ms`) runs its elements on native threads, at most 64 in flight
+  waits on the outside (one that declares a network, file-read or time
+  effect) runs its elements on native threads, at most 64 in flight
   process-wide (D7). A callback with no wait to overlap (it only prints, say)
   stays sequential: threads would cost it speed. `fan.settle`, in both forms,
   is still sequential.

@@ -20,8 +20,8 @@ crates/almide-codegen/src/fs_scope.rs	fs_write_only_symbols	safety	[permissions]
 crates/almide-codegen/src/fs_scope.rs	intrinsic_symbols	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
 crates/almide-codegen/src/pass_effect_inference.rs	is_stdlib_module	safety	origin predicate (no package, no versioned name, stdlib name) the effect split rests on
 crates/almide-codegen/src/pass_effect_inference.rs	module_to_effect	safety	a stdlib callee's effects and place judges come from its declaration
-crates/almide-codegen/src/pass_fan_lowering.rs	OrderedReach::minted_reaches_ordered	safety	@ordered: fan arms run sequentially; only stdlib can declare it. Open: honour @ordered on native package fns (D3)
-crates/almide-codegen/src/pass_fan_lowering.rs	Walk::visit_expr	safety	@ordered: fan arms run sequentially; only stdlib can declare it. Open: honour @ordered on native package fns (D3)
+crates/almide-codegen/src/pass_fan_lowering.rs	Reach::runtime_symbol	safety	@ordered: fan arms run sequentially; only stdlib can declare it. Open: honour @ordered on native package fns (D3)
+crates/almide-codegen/src/pass_fan_lowering.rs	Reach::stdlib_fn	safety	@ordered: fan arms run sequentially; only stdlib can declare it. Open: honour @ordered on native package fns (D3)
 crates/almide-frontend/src/bundled_sigs.rs	input_sink_param_types	safety	@input_sink read from bundled source only. Open: read from any module
 crates/almide-frontend/src/canonicalize/mod.rs	compute_concurrent_summaries	safety	stdlib modules excluded from body summaries (declarations used instead)
 crates/almide-frontend/src/check/body_rules.rs	Checker::check_body_rules	safety	E116/E117 @header_write/@literal_media/@media_table read from bundled only

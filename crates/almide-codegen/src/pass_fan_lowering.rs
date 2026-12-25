@@ -1,4 +1,5 @@
 use almide_ir::*;
+use almide_ir::effect::Effect;
 use almide_base::Sym;
 
 /// Strip Try nodes from inside Fan expressions and fan.* call arguments.
@@ -152,16 +153,20 @@ impl Reach {
     fn stdlib_fn(self, module: &str, func: &str) -> bool {
         match self {
             Reach::Ordered => almide_lang::stdlib_info::is_ordered_stdlib_fn(module, func),
-            Reach::Waiting => almide_lang::stdlib_info::is_waiting_stdlib_fn(module, func),
+            Reach::Waiting => waits(&super::pass_effect_inference::module_to_effect(module, func)),
         }
     }
 
     fn runtime_symbol(self, symbol: &str) -> bool {
         match self {
             Reach::Ordered => almide_lang::stdlib_info::is_ordered_runtime_symbol(symbol),
-            Reach::Waiting => almide_lang::stdlib_info::is_waiting_runtime_symbol(symbol),
+            Reach::Waiting => waits(&super::pass_effect_inference::runtime_name_to_effect(symbol)),
         }
     }
+}
+
+fn waits(effects: &[Effect]) -> bool {
+    effects != Effect::ALL && effects.iter().any(|e| matches!(e, Effect::NetFetch | Effect::NetListen | Effect::FsRead | Effect::Time))
 }
 
 struct OrderedReach<'a> {
@@ -558,5 +563,23 @@ fn ok_adapt_thunk(el: IrExpr) -> IrExpr {
                 def_id: None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::Reach;
+
+    #[test]
+    fn a_waiting_fn_declares_a_wait_and_an_unknown_symbol_is_not_one() {
+        for (m, f) in [("env", "sleep_ms"), ("http", "get"), ("net", "tcp_connect"), ("unix", "connect"), ("fs", "read_text")] {
+            assert!(Reach::Waiting.stdlib_fn(m, f), "{m}.{f}");
+        }
+        for (m, f) in [("env", "get"), ("random", "int"), ("string", "len"), ("list", "map")] {
+            assert!(!Reach::Waiting.stdlib_fn(m, f), "{m}.{f}");
+        }
+        assert!(Reach::Waiting.runtime_symbol("almide_rt_env_sleep_ms"));
+        assert!(Reach::Waiting.runtime_symbol("almide_rt_fs_read_text"));
+        assert!(!Reach::Waiting.runtime_symbol("println"));
     }
 }

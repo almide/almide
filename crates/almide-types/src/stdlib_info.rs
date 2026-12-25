@@ -558,40 +558,6 @@ pub fn bundled_module_declares_effect(module: &str) -> Option<bool> {
     table.iter().find(|(m, _)| *m == module).map(|(_, e)| *e)
 }
 
-const WAITING_MODULES: &[&str] = &["http", "net", "unix", "fs"];
-
-/// True if `module.func` is an effect fn that can block on the outside
-/// (#2594): a `fan.map` whose callback reaches one gains from overlapping the
-/// waits. A wrong answer costs speed, never the observation (ADR-0024 D1).
-pub fn is_waiting_stdlib_fn(module: &str, func: &str) -> bool {
-    waiting_stdlib_fns().iter().any(|(m, f)| *m == module && f == func)
-}
-
-/// [`is_waiting_stdlib_fn`] for a call codegen has already lowered to its
-/// runtime symbol.
-pub fn is_waiting_runtime_symbol(symbol: &str) -> bool {
-    symbol.strip_prefix("almide_rt_").is_some_and(|rest| waiting_stdlib_fns().iter().any(|(m, f)| {
-        rest.strip_prefix(m).and_then(|r| r.strip_prefix('_')) == Some(f.as_str())
-    }))
-}
-
-fn waiting_stdlib_fns() -> &'static [(&'static str, String)] {
-    use std::sync::OnceLock;
-    static TABLE: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut rows = vec![("env", "sleep_ms".to_string())];
-        for &module in BUNDLED_MODULES.iter().filter(|m| WAITING_MODULES.contains(m)) {
-            for line in bundled_source(module).unwrap_or_default().lines() {
-                let line = line.strip_prefix("local ").unwrap_or(line);
-                let Some(rest) = line.strip_prefix("effect fn ") else { continue };
-                let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
-                rows.push((module, name));
-            }
-        }
-        rows
-    })
-}
-
 /// True if `module.func` is an `@ordered` stdlib fn (ADR-0024 D3).
 pub fn is_ordered_stdlib_fn(module: &str, func: &str) -> bool {
     ordered_stdlib_fns().iter().any(|(m, f, _)| *m == module && f == func)
@@ -607,19 +573,6 @@ pub fn is_ordered_runtime_symbol(symbol: &str) -> bool {
 
 #[cfg(test)]
 mod ordered_tests {
-    #[test]
-    fn a_waiting_fn_is_an_effect_fn_that_can_block() {
-        for (m, f) in [("env", "sleep_ms"), ("http", "get"), ("net", "tcp_connect"), ("fs", "read_text")] {
-            assert!(super::is_waiting_stdlib_fn(m, f), "{m}.{f}");
-        }
-        assert!(super::is_waiting_runtime_symbol("almide_rt_env_sleep_ms"));
-        assert!(super::is_waiting_runtime_symbol("almide_rt_fs_read_text"));
-        for (m, f) in [("env", "get"), ("io", "print"), ("random", "int"), ("string", "len")] {
-            assert!(!super::is_waiting_stdlib_fn(m, f), "{m}.{f}");
-        }
-        assert!(!super::is_waiting_runtime_symbol("almide_rt_env_get"));
-    }
-
     #[test]
     fn the_ordered_table_is_the_d3_set() {
         let t = super::ordered_stdlib_fns();
