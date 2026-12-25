@@ -128,10 +128,49 @@ pub(crate) fn emit_side_raw() -> Function {
     f
 }
 
+fn remove_side_row(i: &mut wasm_encoder::InstructionSink<'_>, block: u32, [s, mask, k, p, h]: [u32; 5]) {
+    let row = |i: &mut wasm_encoder::InstructionSink<'_>| {
+        i.local_get(s).local_get(h).i32_const(3).i32_shl().i32_add();
+    };
+    let step = |i: &mut wasm_encoder::InstructionSink<'_>| {
+        i.local_get(h).i32_const(1).i32_add().local_get(mask).i32_and().local_set(h);
+    };
+    i.global_get(G_MAPIDX).local_tee(s).i32_eqz().if_(BlockType::Empty).i32_const(0).return_().end();
+    i.local_get(s).i32_load(w(almide_layout::PAYLOAD)).local_set(mask);
+    addr_hash(i, block, mask, h);
+    i.block(BlockType::Empty).loop_(BlockType::Empty);
+    row(i);
+    i.local_tee(p).i32_load(w(PAIRS)).local_tee(k).i32_eqz().if_(BlockType::Empty).i32_const(0).return_().end();
+    i.local_get(k).local_get(block).i32_eq().br_if(1);
+    step(i);
+    i.br(0).end().end();
+    i.loop_(BlockType::Empty);
+    step(i);
+    row(i);
+    i.i32_load(w(PAIRS)).local_tee(k).if_(BlockType::Empty);
+    addr_hash(i, k, mask, block);
+    i.local_get(h).local_get(block).i32_sub().local_get(mask).i32_and();
+    i.local_get(h).local_get(p).local_get(s).i32_sub().i32_const(3).i32_shr_u().i32_sub().local_get(mask).i32_and();
+    i.i32_ge_u().if_(BlockType::Empty);
+    i.local_get(p);
+    row(i);
+    i.i64_load(w(PAIRS)).i64_store(w(PAIRS));
+    row(i);
+    i.local_set(p);
+    i.end();
+    i.br(1).end().end();
+    i.local_get(p).i64_const(0).i64_store(w(PAIRS));
+    i.local_get(s).local_get(s).i32_load(w(almide_layout::PAYLOAD + 4)).i32_const(1).i32_sub().i32_store(w(almide_layout::PAYLOAD + 4));
+    i.i32_const(0).return_();
+}
+
 pub(crate) fn emit_side_set(raw: u32) -> Function {
     let (block, val, s, cap, n, p, end) = (0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32);
     let mut f = Function::new([(5, ValType::I32)]);
     let mut i = f.instructions();
+    i.local_get(val).i32_eqz().if_(BlockType::Empty);
+    remove_side_row(&mut i, block, [s, cap, n, p, end]);
+    i.end();
     i.global_get(G_MAPIDX).local_tee(s).i32_eqz().if_(BlockType::Empty);
     i.i32_const(HDR_WORDS + FIRST_SIDE_CAP * 8).call(F_ALLOC).local_set(s);
     i.local_get(s).i32_const(almide_layout::PAYLOAD as i32).i32_add();
