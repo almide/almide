@@ -348,8 +348,7 @@ fn taken_runs() -> &'static Mutex<Runs> {
     R.get_or_init(|| Mutex::new(Runs::default()))
 }
 
-/// The swap, copy and shift run anchors of the passes the last [`take`] flushed.
-pub fn take_runs() -> [Vec<(usize, String)>; 3] {
+pub(crate) fn take_runs() -> [Vec<(usize, String)>; 3] {
     std::mem::take(&mut *taken_runs().lock().expect("bounds runs"))
 }
 
