@@ -133,7 +133,7 @@
 38847	spec/wasm_cross/codec_variant_roundtrip.almd
 33270	spec/wasm_cross/codec_variant_tuple_arity.almd
 35614	spec/wasm_cross/codec_whitespace_tolerance.almd
-14220	spec/wasm_cross/collection_key_total_equality.almd
+14215	spec/wasm_cross/collection_key_total_equality.almd
 8234	spec/wasm_cross/collection_literals.almd
 3443	spec/wasm_cross/composition_fuzz_batch.almd
 17770	spec/wasm_cross/compound_eq.almd
@@ -169,7 +169,7 @@
 4656	spec/wasm_cross/destructure_owned_tuple_release.almd
 4388	spec/wasm_cross/early_return_control_flow.almd
 4192	spec/wasm_cross/edge_closure_matrix.almd
-11708	spec/wasm_cross/edge_float_formatting.almd
+11703	spec/wasm_cross/edge_float_formatting.almd
 8383	spec/wasm_cross/edge_int_boundaries.almd
 8773	spec/wasm_cross/edge_map_order.almd
 29757	spec/wasm_cross/edge_string_unicode.almd
@@ -270,6 +270,7 @@
 4245	spec/wasm_cross/float_clamp_invalid.almd
 5242	spec/wasm_cross/float_clamp_negative_zero.almd
 11715	spec/wasm_cross/float_concrete.almd
+6121	spec/wasm_cross/float_doubled_edges.almd
 4490	spec/wasm_cross/float_interp_forms.almd
 8367	spec/wasm_cross/float_no_contraction.almd
 11521	spec/wasm_cross/float_parse.almd
@@ -280,7 +281,7 @@
 4141	spec/wasm_cross/float_shortest_roundtrip.almd
 6049	spec/wasm_cross/float_sign_minmax_ieee.almd
 5064	spec/wasm_cross/float_signed_zero_minmax.almd
-6034	spec/wasm_cross/float_subnormal_preserved.almd
+6024	spec/wasm_cross/float_subnormal_preserved.almd
 4421	spec/wasm_cross/float_to_fixed.almd
 3659	spec/wasm_cross/float_to_int_edges.almd
 2924	spec/wasm_cross/float_to_int_trio.almd
@@ -328,7 +329,7 @@
 2600	spec/wasm_cross/fusion_two_aborting_stages_staged.almd
 2782	spec/wasm_cross/fuzz_found_nested_interp_capture.almd
 3147	spec/wasm_cross/general_recursion_tail.almd
-11084	spec/wasm_cross/generated_binder_hygiene.almd
+11079	spec/wasm_cross/generated_binder_hygiene.almd
 2489	spec/wasm_cross/generic_chain_unwrap_or.almd
 2513	spec/wasm_cross/generic_concat.almd
 3074	spec/wasm_cross/generic_fn_in_inferred_lambda.almd
@@ -594,13 +595,13 @@
 3131	spec/wasm_cross/match_result.almd
 8036	spec/wasm_cross/match_takes_dying_value.almd
 9473	spec/wasm_cross/match_takes_owned_parameter.almd
-6343	spec/wasm_cross/math_atan_tanh.almd
+6318	spec/wasm_cross/math_atan_tanh.almd
 5870	spec/wasm_cross/math_choose_exact.almd
 7271	spec/wasm_cross/math_explog.almd
-17278	spec/wasm_cross/math_log_gamma.almd
-14359	spec/wasm_cross/math_log_gamma_negative.almd
+17243	spec/wasm_cross/math_log_gamma.almd
+14324	spec/wasm_cross/math_log_gamma_negative.almd
 8364	spec/wasm_cross/math_pow.almd
-18399	spec/wasm_cross/math_transcendental_bits.almd
+18364	spec/wasm_cross/math_transcendental_bits.almd
 23885	spec/wasm_cross/matrix_composition_family.almd
 3462	spec/wasm_cross/matrix_dims_guard.almd
 2683	spec/wasm_cross/matrix_dims_guard_overflow.almd
@@ -627,7 +628,7 @@
 15024	spec/wasm_cross/matrix_zero_cols_rows.almd
 13822	spec/wasm_cross/memory_stress.almd
 5318	spec/wasm_cross/merge_runs_shadowed_scrutinee.almd
-5546	spec/wasm_cross/mg_rebuild_two_phase.almd
+5543	spec/wasm_cross/mg_rebuild_two_phase.almd
 2532	spec/wasm_cross/module_global_const.almd
 5086	spec/wasm_cross/module_var_alias_cow.almd
 12302	spec/wasm_cross/mut_call_hoisted_args_distinct.almd
@@ -887,7 +888,7 @@
 13966	spec/wasm_cross/statement_after_tail_walker_bang.almd
 38712	spec/wasm_cross/stdlib_body_call_vs_user_namesake.almd
 10542	spec/wasm_cross/stdlib_call_temporaries_release.almd
-24856	spec/wasm_cross/stdlib_manufactured_nan_sign.almd
+24821	spec/wasm_cross/stdlib_manufactured_nan_sign.almd
 33014	spec/wasm_cross/stdlib_opaque_shadow.almd
 32957	spec/wasm_cross/stdlib_type_eq.almd
 60081	spec/wasm_cross/stdlib_type_shadow.almd
@@ -1029,7 +1030,7 @@
 8687	spec/wasm_cross/top_let_rc_value.almd
 5466	spec/wasm_cross/top_let_stored_in_container.almd
 533	spec/wasm_cross/toplevel_const_wrapping.almd
-12995	spec/wasm_cross/trig_libm.almd
+12960	spec/wasm_cross/trig_libm.almd
 3991	spec/wasm_cross/tuple_bound_list_mapped_in_loop.almd
 2365	spec/wasm_cross/tuple_eq.almd
 2100	spec/wasm_cross/tuple_ops.almd

@@ -270,6 +270,7 @@
 2	1	6	2	spec/wasm_cross/float_clamp_invalid.almd
 7	6	12	7	spec/wasm_cross/float_clamp_negative_zero.almd
 83	77	70363	83	spec/wasm_cross/float_concrete.almd
+49	39	1061	49	spec/wasm_cross/float_doubled_edges.almd
 5	3	27	5	spec/wasm_cross/float_interp_forms.almd
 9	3	1724	9	spec/wasm_cross/float_no_contraction.almd
 85	52	17217	85	spec/wasm_cross/float_parse.almd

@@ -270,6 +270,7 @@
 66384	spec/wasm_cross/float_clamp_invalid.almd
 66368	spec/wasm_cross/float_clamp_negative_zero.almd
 75296	spec/wasm_cross/float_concrete.almd
+66848	spec/wasm_cross/float_doubled_edges.almd
 66352	spec/wasm_cross/float_interp_forms.almd
 67712	spec/wasm_cross/float_no_contraction.almd
 70080	spec/wasm_cross/float_parse.almd
