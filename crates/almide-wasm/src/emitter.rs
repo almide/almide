@@ -75,6 +75,7 @@ pub(crate) struct Emitter<'a> {
     pub(crate) cow_prejudged: HashSet<VarId>,
     pub(crate) judged_global: Option<VarId>,
     pub(crate) bounds_facts: Option<Vec<(VarId, VarId, i64)>>,
+    pub(crate) fixed_facts: Vec<crate::cow_hoist::FixedFact>,
     pub(crate) payload_ptrs: HashMap<VarId, u32>,
     pub(crate) int_ranges: HashMap<VarId, crate::int_range::Range>,
     pub(crate) len_floors: HashMap<VarId, i64>,
@@ -151,7 +152,8 @@ impl Emitter<'_> {
             _ => None,
         };
         let hoisted = list_var.and_then(|id| self.hoisted_count_of(id));
-        let known = list_var.is_some_and(|id| self.bounds_known(id, index));
+        let fixed = list_var.and_then(|id| self.fixed_known(id, index));
+        let known = fixed.is_some() || list_var.is_some_and(|id| self.bounds_known(id, index));
         let elem = match self.lower(object, None)? {
             SliceTy::List(h) => self.types.el(h),
             crate::bytes::BYTES => return self.lower_bytes_index(index, hoisted),
@@ -162,7 +164,7 @@ impl Emitter<'_> {
         self.f.instructions().local_set(hold);
         self.lower(index, Some(INT))?;
         let idx = self.hold_i64()?;
-        let site = self.bounds_site(list_var, index);
+        let site = fixed.unwrap_or_else(|| self.bounds_site(list_var, index));
         if known {
             self.f.instructions().local_set(idx);
         } else {
@@ -171,6 +173,9 @@ impl Emitter<'_> {
         }
         if let Some(id) = list_var {
             self.bounds_note(id, index, !known);
+            if !known {
+                self.fixed_note(id, index, site);
+            }
         }
         let off = self.emit_elem_addr(list_var, hold, idx, index, i64::from(stride))?;
         self.load_slot_off(elem, off);

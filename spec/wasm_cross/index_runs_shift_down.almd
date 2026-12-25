@@ -1,0 +1,40 @@
+// @contract: C-067
+// Moving every element one slot down over a prefix, element by element: the
+// list another name holds keeps its elements, and a prefix of none, of one
+// and of all but the last slot each move exactly their own slots.
+fn shown(xs: List[Int]) -> String = xs |> list.map((x) => int.to_string(x)) |> list.join(",")
+
+fn shifted(start: List[Int], n: Int) -> String = {
+  var xs = start
+  for i in 0..<n {
+    xs[i] = xs[i + 1]
+  }
+  shown(xs) + " | " + shown(start)
+}
+
+fn floats(start: List[Float], n: Int) -> List[Float] = {
+  var xs = start
+  for i in 0..<n {
+    xs[i] = xs[i + 1]
+  }
+  xs
+}
+
+fn words(start: List[String], n: Int) -> String = {
+  var xs = start
+  for i in 0..<n {
+    xs[i] = xs[i + 1]
+  }
+  list.join(xs, ",") + " | " + list.join(start, ",")
+}
+
+effect fn main() -> Unit = {
+  println(shifted([1, 2, 3, 4, 5], 0 - 2))
+  println(shifted([1, 2, 3, 4, 5], 0))
+  println(shifted([1, 2, 3, 4, 5], 1))
+  println(shifted([1, 2, 3, 4, 5], 4))
+  println(shifted([], 0))
+  println(shifted([9], 0))
+  println(floats([0.5, 1.5, 2.25], 2) |> list.map((x) => float.to_string(x)) |> list.join(","))
+  println(words(["a", "bb", "ccc"], 2))
+}

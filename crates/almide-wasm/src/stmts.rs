@@ -357,6 +357,7 @@ impl Emitter<'_> {
                     self.lower(end, Some(INT))?;
                     let stop = self.hold_i64()?;
                     self.f.instructions().local_set(stop);
+                    self.runs_before_rounds((var, var_tuple), iterable, (var_idx, stop), body)?;
                     let floor = self.hold_i64()?;
                     self.f.instructions().local_get(var_idx).local_set(floor);
                     let flags = self.hoist_cow_flags(None, body)?;

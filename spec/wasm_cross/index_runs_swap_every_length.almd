@@ -1,0 +1,58 @@
+// @contract: C-067
+// Reversing a[lo..=hi] in place by exchanging the two ends: every length from
+// one slot to eleven, from every start, against the reversal written out.
+fn reversed(start: List[Int], from: Int, to: Int) -> List[Int] = {
+  var xs = start
+  var lo = from
+  var hi = to
+  while lo < hi {
+    let tmp = xs[lo]
+    xs[lo] = xs[hi]
+    xs[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+  list.push(xs, lo)
+  list.push(xs, hi)
+  xs
+}
+
+fn head_reversed(start: List[Int], to: Int) -> List[Int] = {
+  var xs = start
+  var lo = 0
+  var hi = to
+  while lo < hi {
+    let tmp = xs[lo]
+    xs[lo] = xs[hi]
+    xs[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+  xs
+}
+
+fn told(start: List[Int], from: Int, to: Int) -> List[Int] = list.range(0, list.len(start)) |> list.map((i) => if i >= from and i <= to then start[from + to - i] else start[i])
+
+effect fn main() -> Unit = {
+  let start = list.range(0, 11) |> list.map((i) => i * i + 3)
+  var wrong = 0
+  for from in 0..<11 {
+    for to in from..<11 {
+      let got = reversed(start, from, to)
+      if list.take(got, 11) != told(start, from, to) then {
+        wrong = wrong + 1
+      } else {
+        wrong = wrong + 0
+      }
+      if from == 0 and head_reversed(start, to) != told(start, 0, to) then {
+        wrong = wrong + 1
+      } else {
+        wrong = wrong + 0
+      }
+    }
+  }
+  println("wrong=${int.to_string(wrong)}")
+  println(reversed(start, 0, 10) |> list.map((x) => int.to_string(x)) |> list.join(","))
+  println(reversed(start, 2, 9) |> list.map((x) => int.to_string(x)) |> list.join(","))
+  println(start |> list.map((x) => int.to_string(x)) |> list.join(","))
+}

@@ -521,6 +521,24 @@ separator's split reads its lead byte after handing the string to
 `$str_len_chars`, which the count rule refuses) and 120 `prim.load8` in the 24
 self-hosted `stdlib/string_*.almd` bodies.
 
+LOOPS EMITTED AS ONE CLOSED LIST (runs.rs). Three source loops over a list of
+8-byte slots that hold no handle are not lowered round by round: the exchange
+of two ends walking inwards, `dst[i] = src[i]` over `0..<n`, and
+`xs[i] = xs[i + 1]` over `0..<n`. Each tests its whole range once and then
+walks pointers, so no per-access compare ships and no `bounds` event is
+written for its accesses. The emitter names the test's position on the anchor
+file's `swaps`, `copies` or `shifts` line, and `almide-anchor-check` matches
+every instruction from the first operand of that test to the loop's `end`
+against a fixed list, locals included; any other instruction rejects the
+artifact (`crates/almide-anchor-check/tests/runs.rs` changes the lists one
+instruction at a time). What is trusted, and proved nowhere: that a list so
+matched stays inside `[block + 12, block + 12 + len)`, argued in the checker's
+header; that the block in the pointer's local is the live, unshared block the
+copy-on-write judge in front of the list returned; and the checker's matching
+itself, which is unverified Rust. These accesses are not windows and not loop
+proposals, so the kernel does not judge them. A round the test does not cover
+runs in the ordinary loop, with its ordinary checks.
+
 GUARDED ACCESSES FROM THE BYTES ALONE (`proofs/GuardWindow.v`). Everything
 above rests on almide-anchor-check, which is unverified Rust. For one shape
 that trust is not needed. A WINDOW is a straight-line run of a function's

@@ -5,6 +5,7 @@ use almide_ir::{CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, V
 
 #[path = "bounds_facts.rs"]
 mod bounds_facts;
+pub(crate) use bounds_facts::FixedFact;
 #[path = "payload_ptr.rs"]
 pub(crate) mod payload_ptr;
 
@@ -158,7 +159,7 @@ impl IrVisitor for Exits {
 
 pub(crate) fn first_iteration_stores(body: &[IrStmt], never_returns: NeverReturns<'_>) -> Vec<VarId> {
     let mut out = BTreeSet::new();
-    for st in body {
+    for (k, st) in body.iter().enumerate() {
         let mut exits = Exits::default();
         exits.visit_stmt(st);
         if exits.0 {
@@ -168,7 +169,10 @@ pub(crate) fn first_iteration_stores(body: &[IrStmt], never_returns: NeverReturn
             IrStmtKind::IndexAssign { target, .. } => {
                 out.insert(*target);
             }
-            IrStmtKind::Expr { expr } => out.extend(certain_byte_store(expr, never_returns)),
+            IrStmtKind::Expr { expr } => {
+                out.extend(certain_byte_store(expr, never_returns));
+                out.extend(crate::mirror_swap::swapped_from_zero(&body[..k], expr));
+            }
             _ => {}
         }
     }

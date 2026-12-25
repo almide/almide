@@ -78,6 +78,20 @@
 //! the kernel to judge with `proofs/GuardLoop.v`. No bound, stride, offset
 //! or width is tested here.
 //!
+//! RUNS (runs.rs): a `swaps`, `copies` or `shifts` site is a closed instruction
+//! list, matched whole, from the guard that reads the blocks' counts to the
+//! end of the loop that walks them. SWAP: `lo >=u hi | hi >=u count` aborts
+//! (so `0 <= lo < hi < count`), then two pointers start at slots `lo` and
+//! `hi`, exchange 8 bytes, step towards each other and stop once they meet.
+//! A swap from slot 0 has no `lo`: `hi >=u count` alone aborts, the front
+//! pointer starts at the block itself, and `hi = 0` exchanges slot 0 with
+//! itself once and stops (a block is never placed below address 8).
+//! COPY: under `n >=u 2 & n <=u count(to) & n <=u count(from)`, two pointers
+//! walk `n & -2` slots 16 bytes at a time. SHIFT: under
+//! `n >=u 1 & n <u count`, one pointer walks slots `0..n`, storing into each
+//! the slot after it, the last one read being slot `n`. Any other instruction in the list
+//! REJECTS, so no dataflow is read; the slots are 8 bytes by representation.
+//!
 //! TRUSTED: the representation R (init); the rest of operands.rs's,
 //! routines.rs's, proved.rs's, window.rs's, fresh.rs's and loops.rs's TRUSTED
 //! lists.
@@ -96,6 +110,7 @@ mod operands;
 mod proved;
 pub mod rc;
 mod routines;
+mod runs;
 pub mod window;
 pub mod fresh;
 pub mod loops;
@@ -105,6 +120,7 @@ pub use census::{census, census_with, Census, Tally};
 pub use rc::{check_rc, RcFns, RcReport};
 pub use proved::{shipped_routines, Differences};
 pub use routines::check_named_routines;
+pub use runs::check_runs;
 use anchors::{helper_sigs, proved_anchors, rc_names};
 use proved::check_proved_routines;
 pub use decode::{branch_target, decode, function_imports, store_width, Body};
@@ -145,6 +161,10 @@ pub struct Report {
     pub bounds_unlocated: usize,
     /// Located accesses whose guard's operands were held to them.
     pub bounds_operands: usize,
+    /// The `swaps` and `copies` sites held to their instruction list (runs.rs).
+    pub swap_runs: usize,
+    pub copy_runs: usize,
+    pub shift_runs: usize,
     /// #4013 / #4279: the fields witness's located construction sites,
     /// their field stores, field accesses (of which `field_guarded` are
     /// variant case fields held to their tag test), tag reads, and events
@@ -358,6 +378,7 @@ pub fn check(wasm: &[u8], bundle: &[u8], anchors: &str) -> Result<Report, String
         proved_line.unwrap_or((None, None)),
     )?;
     check_bounds_alloc(&bodies, &required_witness(bundle, "bounds")?, &ba, Sites { judges: &judges, holds: &holds, imports: function_imports(wasm) }, alloc, &mut rep)?;
+    check_runs(&bodies, anchors, &mut rep)?;
     check_fields(&bodies, function_imports(wasm), alloc, &required_witness(bundle, "fields")?, &fields_anchors(anchors), &mut rep)?;
     if let Some((inc, decs, frames, arms, routines, helpers)) = rc_lines {
         let mut r = RcReport::default();

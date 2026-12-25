@@ -170,6 +170,7 @@ fn main() {
                 r.proved.len(),
                 r.proved.iter().map(|(n, d)| format!(" {n}:{}/{}/{}/{}", d.calls, d.globals, d.addresses, d.exits)).collect::<String>()
             );
+            println!("RUNS OK: {} swap(s), {} copy(ies), {} shift(s) held to their instruction list", r.swap_runs, r.copy_runs, r.shift_runs);
             match &counted {
                 Some(Ok(c)) => println!(
                     "CENSUS: frames {} access(es), {} located ({} by the linear certificate), {} header word(s), {} bulk; routines {} access(es), {} located ({} by the linear certificate), {} header word(s), {} bulk",

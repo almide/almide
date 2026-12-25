@@ -251,7 +251,7 @@ pub(crate) fn lower_fn(
             cow_flags: HashMap::new(),
             cow_prejudged: HashSet::new(),
             judged_global: None,
-            bounds_facts: None, payload_ptrs: HashMap::new(),
+            bounds_facts: None, fixed_facts: Vec::new(), payload_ptrs: HashMap::new(),
             int_ranges: HashMap::new(), len_floors: HashMap::new(), cut_facts: HashMap::new(), loop_entry_ranges: None,
             in_tail: false,
             try_see_through: false,

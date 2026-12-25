@@ -118,6 +118,7 @@ mod borrow_need;
 mod bytes_rw;
 mod bytes_decl;
 mod equal_run;
+mod mirror_swap;
 mod bytes_in_place;
 mod bytes_copy;
 mod bytes_recv;

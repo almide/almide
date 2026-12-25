@@ -28,7 +28,31 @@ pub(crate) fn fact_preserving(st: &IrStmt) -> bool {
     }
 }
 
+pub(crate) type FixedFact = (VarId, i64, Option<crate::witness::bounds::Site>);
+
+fn fixed_slot(index: &IrExpr) -> Option<i64> {
+    match index.kind {
+        IrExprKind::LitInt { value } if value >= 0 => Some(value),
+        _ => None,
+    }
+}
+
 impl Emitter<'_> {
+    pub(crate) fn fixed_known(&self, xs: VarId, index: &IrExpr) -> Option<Option<crate::witness::bounds::Site>> {
+        let slot = fixed_slot(index)?;
+        self.hoisted_counts.get(&xs)?;
+        self.fixed_facts.iter().find(|&&(l, k, _)| l == xs && k == slot).map(|&(_, _, site)| site)
+    }
+
+    pub(crate) fn fixed_note(&mut self, xs: VarId, index: &IrExpr, site: Option<crate::witness::bounds::Site>) {
+        if let Some(slot) = fixed_slot(index)
+            && self.bounds_facts.is_some()
+            && self.hoisted_counts.contains_key(&xs)
+        {
+            self.fixed_facts.push((xs, slot, site));
+        }
+    }
+
     pub(crate) fn lower_stmt_with_facts(&mut self, st: &IrStmt) -> Result<(), crate::EmitError> {
         if !fact_preserving(st) {
             let on = self.bounds_facts.take().is_some();

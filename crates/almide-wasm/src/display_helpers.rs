@@ -199,6 +199,7 @@ pub(crate) fn build_helper_body(
             cow_prejudged: HashSet::new(),
             judged_global: None,
             bounds_facts: None,
+            fixed_facts: Vec::new(),
             payload_ptrs: HashMap::new(),
             int_ranges: HashMap::new(),
             len_floors: HashMap::new(),

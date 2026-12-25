@@ -49,6 +49,11 @@ const DECLARED_COW_CALLERS: &[(&str, &str)] = &[
         "the owned source of list.set / swap / update, refused unless it is a SliceTy::List \
          (#3533) — lists are never pooled",
     ),
+    (
+        "mirror_swap.rs",
+        "the list a swap or copy loop stores into, refused unless its slice type is a \
+         SliceTy::List with plain 8-byte slots — lists are never pooled",
+    ),
     ("stmts_append.rs", "$list_push — lists are never pooled"),
     ("stmts_index.rs", "element slot — lists are never pooled"),
     ("tail_append.rs", "$list_push — lists are never pooled"),

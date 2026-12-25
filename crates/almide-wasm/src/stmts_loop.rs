@@ -7,6 +7,10 @@ use crate::*;
 impl Emitter<'_> {
     pub(crate) fn lower_while(&mut self, cond: &IrExpr, body: &[IrStmt]) -> Result<(), EmitError> {
         let entry = self.ranges_enter_loop(cond, body);
+        if self.try_mirror_swap(cond, body, &entry)? {
+            self.ranges_leave_loop(cond, body);
+            return Ok(());
+        }
         let flags = self.hoist_cow_flags(Some(cond), body)?;
         let pre = if crate::cow_hoist::inert_cond(cond) {
             self.prejudge_first_stores(Some(cond), body, &|e: &mut Self| e.lower(cond, Some(BOOL)).map(|_| ()))?
@@ -63,12 +67,14 @@ impl Emitter<'_> {
             self.loop_ctl = Some((0, 1));
         }
         let outer_facts = self.bounds_facts.replace(Vec::new());
+        let fixed_floor = self.fixed_facts.len();
         let carried = self.carry_loop_body_binds(body);
         crate::witness::bounds::open();
         let lowered = self.lower_stmts_moving(body, None, Self::lower_stmt_with_facts);
         crate::witness::bounds::close();
         (self.loop_carried, self.loop_carried_raw) = carried;
         self.loop_ctl = saved;
+        self.fixed_facts.truncate(fixed_floor);
         lowered?;
         self.bounds_facts = outer_facts;
         if for_in {

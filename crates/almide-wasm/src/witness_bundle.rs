@@ -95,6 +95,7 @@ fn records_inner(
     let bounds_anchors = super::bounds::take_anchors();
     let judge_anchors = super::bounds::take_judges();
     let hold_anchors = super::bounds::take_holds();
+    let [swap_anchors, copy_anchors, shift_anchors] = super::bounds::take_runs();
     let prim_anchors = super::bounds::take_prims();
     let heap_params = super::bounds::take_heaps();
     let (rc_frames, rc_releases, rc_arms, rc_routines, rc_window_ids, rc_helpers, rc_layouts) = super::rc::take(pass);
@@ -152,6 +153,9 @@ fn records_inner(
         locate.text(&pick(judge_anchors))?,
         locate.text(&pick(hold_anchors))?,
     ) + &rc_lines(&locate, emitted, shipped, fmap, &frames_certified(&rc_frames, &certified_names), &rc_releases, RcRecords { arms: &rc_arms, routines: &rc_routines, window_ids: &rc_window_ids, helpers: &rc_helpers, stubs: &decls.stubs })?
+        + &format!("swaps {}\n", locate.text(&pick(swap_anchors))?)
+        + &format!("copies {}\n", locate.text(&pick(copy_anchors))?)
+        + &format!("shifts {}\n", locate.text(&pick(shift_anchors))?)
         + &format!("prims {}\n", locate.text(&pick(prim_anchors))?)
         + &format!("selfhost {}\n", locate.heaps(&pick(heap_params)))
         + &{
