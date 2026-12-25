@@ -1,0 +1,43 @@
+// @contract: C-302, C-306, C-371
+// Doubling is the same bits whichever side the 2.0 stands on: the zero keeps
+// its sign, the largest value goes to infinity, the smallest stays exact, a
+// NaN stays a NaN, a Float32 rounds as one, and the operand runs once.
+fn bits(x: Float) -> String = int.to_string(float.to_bits(x))
+
+fn left(x: Float) -> Float = 2.0 * x
+
+fn right(x: Float) -> Float = x * 2.0
+
+fn halves(n: Int) -> Float = if n <= 0 then 1.0 else 0.5 * halves(n - 1)
+
+fn single(x: Float32) -> Float32 = x * 2.0
+
+effect fn step(name: String, x: Float) -> Float = {
+  println("ran ${name}")
+  x
+}
+
+effect fn main() -> Unit = {
+  let zero = 0.0
+  let huge = float.from_bits(9218868437227405311)
+  let edges = [
+    zero,
+    -zero,
+    1.0,
+    -1.5,
+    0.1,
+    huge,
+    -huge,
+    1.0 / zero,
+    -1.0 / zero,
+    float.from_bits(1),
+    halves(1070)
+  ]
+  for x in edges {
+    println("${bits(left(x))} ${bits(right(x))} ${bits(x + x)}")
+  }
+  println(if float.is_nan(left(zero / zero)) and float.is_nan(right(zero / zero)) then "nan" else "number")
+  println("${single(float32.from(0.1))} ${single(float32.from(3.0e38))}")
+  println(float.to_string(2.0 * step("once", 3.25)! * 2.0))
+  println(float.to_string(2.0 * 2.0 * 2.0 * left(right(0.75))))
+}
