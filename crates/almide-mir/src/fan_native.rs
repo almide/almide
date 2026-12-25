@@ -143,29 +143,39 @@ impl IrVisitor for Fans<'_> {
 }
 
 
-pub(crate) fn thread_crossable(ty: &Ty, decls: &[almide_ir::IrTypeDecl], depth: u32) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    let ok = |t: &Ty| thread_crossable(t, decls, depth + 1);
+pub(crate) fn thread_crossable(ty: &Ty, decls: &[almide_ir::IrTypeDecl]) -> bool {
+    crosses(ty, decls, &mut Vec::new())
+}
+
+fn crosses(ty: &Ty, decls: &[almide_ir::IrTypeDecl], seen: &mut Vec<almide_base::intern::Sym>) -> bool {
     match ty {
         Ty::Int | Ty::Float | Ty::Bool | Ty::Unit | Ty::String | Ty::Bytes => true,
         Ty::RawPtr => false,
         t if crate::render_native_rec::is_lane_scalar(t) => true,
-        Ty::Applied(TC::List | TC::Option | TC::Result | TC::Map | TC::Set, args) => args.iter().all(ok),
-        Ty::Tuple(elems) => elems.iter().all(ok),
-        Ty::Record { fields } => fields.iter().all(|(_, t)| ok(t)),
-        Ty::Named(name, args) if args.is_empty() => decls.iter().find(|d| d.name == *name).map_or_else(
-            || crate::native_runtime_types::RuntimeType::of(name.as_str()).is_some(),
-            |d| match &d.kind {
-            almide_ir::IrTypeDeclKind::Record { fields } => fields.iter().all(|f| ok(&f.ty)),
-            almide_ir::IrTypeDeclKind::Alias { target } => ok(target),
-            almide_ir::IrTypeDeclKind::Variant { cases, .. } => cases.iter().all(|c| match &c.kind {
-                almide_ir::IrVariantKind::Unit => true,
-                almide_ir::IrVariantKind::Tuple { fields } => fields.iter().all(ok),
-                almide_ir::IrVariantKind::Record { fields } => fields.iter().all(|f| ok(&f.ty)),
-            }),
-        }),
+        Ty::Applied(TC::List | TC::Option | TC::Result | TC::Map | TC::Set, args) => args.iter().all(|t| crosses(t, decls, seen)),
+        Ty::Tuple(elems) => elems.iter().all(|t| crosses(t, decls, seen)),
+        Ty::Record { fields } => fields.iter().all(|(_, t)| crosses(t, decls, seen)),
+        Ty::Named(name, args) if args.is_empty() => {
+            if seen.contains(name) {
+                return true;
+            }
+            let Some(d) = decls.iter().find(|d| d.name == *name) else {
+                return crate::native_runtime_types::RuntimeType::of(name.as_str()).is_some();
+            };
+            seen.push(*name);
+            let mut ok = |t: &Ty| crosses(t, decls, seen);
+            let all = match &d.kind {
+                almide_ir::IrTypeDeclKind::Record { fields } => fields.iter().all(|f| ok(&f.ty)),
+                almide_ir::IrTypeDeclKind::Alias { target } => ok(target),
+                almide_ir::IrTypeDeclKind::Variant { cases, .. } => cases.iter().all(|c| match &c.kind {
+                    almide_ir::IrVariantKind::Unit => true,
+                    almide_ir::IrVariantKind::Tuple { fields } => fields.iter().all(&mut ok),
+                    almide_ir::IrVariantKind::Record { fields } => fields.iter().all(|f| ok(&f.ty)),
+                }),
+            };
+            seen.pop();
+            all
+        }
         _ => false,
     }
 }
@@ -249,7 +259,7 @@ impl Lift<'_> {
                 (body, x.ty.clone(), is_effect)
             }
         };
-        if !thread_crossable(&x.ty, self.decls, 0) || !thread_crossable(&ret, self.decls, 0) {
+        if !thread_crossable(&x.ty, self.decls) || !thread_crossable(&ret, self.decls) {
             return Err(format!("an arm whose result `{:?}` cannot cross a thread", x.ty));
         }
         let free = almide_ir::free_vars::free_vars(&body, &HashSet::new());
@@ -267,7 +277,7 @@ impl Lift<'_> {
             if self.globals.contains(&id) {
                 return Err(format!("an arm that reads the top-level `{}`", info.name));
             }
-            if !thread_crossable(&info.ty, self.decls, 0) {
+            if !thread_crossable(&info.ty, self.decls) {
                 return Err(format!("an arm argument `{}` that cannot cross a thread", info.name));
             }
             let p = self.vt.alloc_like(id, info.ty.clone(), Mutability::Let);
@@ -489,21 +499,32 @@ mod tests {
     fn an_arm_with_a_closure_argument_is_refused() {
         assert!(!thread_crossable(
             &Ty::Fn { params: vec![Ty::Int], ret: Box::new(Ty::Int), is_effect: false },
-            &[],
-            0
+            &[]
         ));
-        assert!(thread_crossable(&Ty::Applied(TC::List, vec![Ty::String].into()), &[], 0));
+        assert!(thread_crossable(&Ty::Applied(TC::List, vec![Ty::String].into()), &[]));
+    }
+
+    #[test]
+    fn a_recursive_type_crosses_unless_a_case_holds_a_closure() {
+        use almide_ir::{IrTypeDecl, IrTypeDeclKind};
+        let decls = |source: &str| -> Vec<IrTypeDecl> { crate::pipeline::source_to_ir_for_tests(source).unwrap().type_decls };
+        let tree = Ty::Named(almide_base::intern::sym("Tree"), Default::default());
+        let main = "\nfn main() -> Unit = println(\"x\")";
+        let plain = decls(&format!("type Tree = | Leaf(String) | Node(List[Tree]){main}"));
+        assert!(matches!(plain[0].kind, IrTypeDeclKind::Variant { .. }));
+        assert!(thread_crossable(&tree, &plain));
+        assert!(!thread_crossable(&tree, &decls(&format!("type Tree = | Leaf((Int) -> Int) | Node(List[Tree]){main}"))));
     }
 
     #[test]
     fn container_threadability_recurses_into_every_stored_type() {
         let closure = Ty::Fn { params: vec![Ty::Int], ret: Box::new(Ty::Int), is_effect: false };
         for container in [TC::List, TC::Option, TC::Set] {
-            assert!(thread_crossable(&Ty::Applied(container.clone(), vec![Ty::String].into()), &[], 0));
-            assert!(!thread_crossable(&Ty::Applied(container, vec![closure.clone()].into()), &[], 0));
+            assert!(thread_crossable(&Ty::Applied(container.clone(), vec![Ty::String].into()), &[]));
+            assert!(!thread_crossable(&Ty::Applied(container, vec![closure.clone()].into()), &[]));
         }
-        assert!(thread_crossable(&Ty::Applied(TC::Map, vec![Ty::String, Ty::Int].into()), &[], 0));
-        assert!(!thread_crossable(&Ty::Applied(TC::Map, vec![Ty::String, closure].into()), &[], 0));
+        assert!(thread_crossable(&Ty::Applied(TC::Map, vec![Ty::String, Ty::Int].into()), &[]));
+        assert!(!thread_crossable(&Ty::Applied(TC::Map, vec![Ty::String, closure].into()), &[]));
     }
 
     #[test]
