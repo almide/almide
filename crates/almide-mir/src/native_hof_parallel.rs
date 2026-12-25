@@ -93,16 +93,17 @@ fn may_hold_fn(t: &TypeExpr, declared: &BTreeSet<String>) -> bool {
 }
 
 fn parallel_hof() -> Option<&'static Hof> {
-    static HOFS: OnceLock<Mutex<HashMap<(Option<(String, String, String)>, usize), Option<&'static Hof>>>> = OnceLock::new();
+    static HOFS: OnceLock<Mutex<HashMap<(Option<(String, String, String)>, usize, &'static str), Option<&'static Hof>>>> = OnceLock::new();
     let function = current_fn()?;
     let flags = crate::native_parallel_maps::float_lanes(&function)?;
     let declaration = crate::native_parallel_maps::declaration(&function);
-    let key = (declaration.clone(), flags);
+    let symbol = crate::native_parallel_maps::fan_symbol(&function);
+    let key = (declaration.clone(), flags, symbol);
     let mut cache = HOFS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     *cache.entry(key).or_insert_with(|| {
         let mut hof = match declaration {
             Some((module, func, symbol)) => parallel_declared_hof(&module, &func, &symbol),
-            None => parallel_map_hof(),
+            None => parallel_map_hof(symbol),
         }.ok()?;
         let floats = [(1, "A"), (2, "B")].into_iter()
             .filter(|(bit, _)| flags & bit != 0).map(|(_, name)| name.to_string()).collect();
@@ -129,9 +130,8 @@ fn fan_map_route(symbol: &str, twin: String, schema: (Vec<DTy>, DTy), items: Vec
         mutable: vec![false; 2], matrix_ref_lists: vec![false; 2], ret, items, bounds: Vec::new(), owned: None, factory: None }
 }
 
-fn parallel_map_hof() -> Result<Hof, String> {
+fn parallel_map_hof(symbol: &str) -> Result<Hof, String> {
     let (dparams, ret) = fan_map_schema()?;
-    let symbol = "almide_rt_fan_map_par";
     let (params, rust_ret, items) = crate::native_floor::parallel_runtime_body(symbol)?;
     let callback = fan_rust_type(&dparams[1]).ok_or("fan callback schema has no Rust ABI")?;
     let head: String = items.first().ok_or("no parallel runtime body")?.split('{').next().unwrap_or("")
@@ -287,8 +287,10 @@ effect fn main() -> Unit = {{
 
     #[test]
     fn shared_compiler_builtin_agrees_with_parallel_runtime() {
-        let hof = super::parallel_map_hof().expect("shared builtin and actual parallel ABI agree");
-        assert_eq!(hof.symbol, "almide_rt_fan_map_par");
+        for symbol in ["almide_rt_fan_map_par", "almide_rt_fan_map_wait"] {
+            let hof = super::parallel_map_hof(symbol).expect("shared builtin and actual parallel ABI agree");
+            assert_eq!(hof.symbol, symbol);
+        }
         let rows = almide_codegen::pass_rust_lowering_fan::parallel_declarations();
         assert_eq!(rows.len(), 4, "the existing parallel family is complete");
         for (module, func, _, symbol) in rows {

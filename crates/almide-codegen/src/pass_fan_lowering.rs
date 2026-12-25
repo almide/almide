@@ -130,7 +130,42 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
     program.codegen_annotations.inline_fans = out;
 }
 
+pub(super) struct WaitReach<'a> {
+    ordered: OrderedReach<'a>,
+    waiting: OrderedReach<'a>,
+}
+
+impl<'a> WaitReach<'a> {
+    pub(super) fn new(program: &'a IrProgram) -> Self {
+        Self { ordered: OrderedReach::new(program), waiting: OrderedReach::asking(program, Reach::Waiting) }
+    }
+
+    pub(super) fn overlaps(&self, body: &IrExpr, module: Option<Sym>) -> bool {
+        !self.ordered.expr_reaches_ordered(body, module) && self.waiting.expr_reaches_ordered(body, module)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach { Ordered, Waiting }
+
+impl Reach {
+    fn stdlib_fn(self, module: &str, func: &str) -> bool {
+        match self {
+            Reach::Ordered => almide_lang::stdlib_info::is_ordered_stdlib_fn(module, func),
+            Reach::Waiting => almide_lang::stdlib_info::is_waiting_stdlib_fn(module, func),
+        }
+    }
+
+    fn runtime_symbol(self, symbol: &str) -> bool {
+        match self {
+            Reach::Ordered => almide_lang::stdlib_info::is_ordered_runtime_symbol(symbol),
+            Reach::Waiting => almide_lang::stdlib_info::is_waiting_runtime_symbol(symbol),
+        }
+    }
+}
+
 struct OrderedReach<'a> {
+    asks: Reach,
     fns: std::collections::HashMap<(Option<Sym>, Sym), &'a IrFunction>,
     modules: std::collections::HashSet<Sym>,
     memo: std::cell::RefCell<std::collections::HashMap<(Option<Sym>, Sym), bool>>,
@@ -139,6 +174,10 @@ struct OrderedReach<'a> {
 
 impl<'a> OrderedReach<'a> {
     fn new(program: &'a IrProgram) -> Self {
+        Self::asking(program, Reach::Ordered)
+    }
+
+    fn asking(program: &'a IrProgram, asks: Reach) -> Self {
         let mut fns = std::collections::HashMap::new();
         for f in &program.functions {
             fns.insert((None, f.name), f);
@@ -150,6 +189,7 @@ impl<'a> OrderedReach<'a> {
         }
         let modules = program.modules.iter().map(|m| m.name).collect();
         Self {
+            asks,
             fns,
             modules,
             memo: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -171,7 +211,7 @@ impl<'a> OrderedReach<'a> {
                 };
                 match (target, &e.kind) {
                     (_, IrExprKind::RuntimeCall { symbol, .. }) => {
-                        if almide_lang::stdlib_info::is_ordered_runtime_symbol(symbol.as_str()) {
+                        if self.reach.asks.runtime_symbol(symbol.as_str()) {
                             self.hit = true;
                         }
                     }
@@ -181,7 +221,7 @@ impl<'a> OrderedReach<'a> {
                         }
                     }
                     (Some(CallTarget::Module { module, func, .. }), _) => {
-                        if almide_lang::stdlib_info::is_ordered_stdlib_fn(module.as_str(), func.as_str())
+                        if self.reach.asks.stdlib_fn(module.as_str(), func.as_str())
                             || (self.reach.modules.contains(module) && self.reach.fn_reaches_ordered(Some(*module), *func))
                         {
                             self.hit = true;
@@ -190,9 +230,9 @@ impl<'a> OrderedReach<'a> {
                     (Some(CallTarget::Computed { callee }), _)
                         if !matches!(callee.kind, IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }) =>
                     {
-                        self.hit = true;
+                        self.hit = self.reach.asks == Reach::Ordered;
                     }
-                    (Some(CallTarget::Method { .. }), _) => self.hit = true,
+                    (Some(CallTarget::Method { .. }), _) => self.hit = self.reach.asks == Reach::Ordered,
                     _ => {}
                 }
                 if !self.hit {
@@ -212,7 +252,7 @@ impl<'a> OrderedReach<'a> {
 
     fn minted_reaches_ordered(&self, symbol: Sym) -> bool {
         let Some(&(module, func)) = self.minted.get(&symbol) else { return false };
-        almide_lang::stdlib_info::is_ordered_stdlib_fn(module.as_str(), func.as_str()) || self.body_reaches_ordered((Some(module), func))
+        self.asks.stdlib_fn(module.as_str(), func.as_str()) || self.body_reaches_ordered((Some(module), func))
     }
 
     fn body_reaches_ordered(&self, key: (Option<Sym>, Sym)) -> bool {
