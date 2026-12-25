@@ -563,6 +563,7 @@ pub(crate) fn compile_to_wasm_bytes_surfaced(file: &str, allow_unverified: bool,
     let serve_shape = almide::serve_export::check_serve_shape(&program);
     let _alloc_count = almide_base::env::flag("ALMIDE_WASM_ALLOC_COUNT")
         .then(almide_wasm::alloc_count::CountGuard::set);
+    let _fan_requests = (embedded_leg && !library_ok).then(almide_wasm::fan_requests::ServedGuard::set);
     let _canonical_alloc = almide_base::env::flag("ALMIDE_WASM_CANONICAL_ALLOC")
         .then(almide_wasm::canonical_alloc::CanonicalGuard::set);
     let _checked_alloc = almide_base::env::flag("ALMIDE_WASM_CHECKED_ALLOC")

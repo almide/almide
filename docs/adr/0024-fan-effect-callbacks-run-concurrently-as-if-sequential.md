@@ -27,6 +27,11 @@
   overlap (it only prints, say) stays sequential: threads would cost it
   speed. So does one that captures a function value, which cannot move to
   another thread.
+  D8 has its first slice for http on the embedded host (2026-12-25, #5655):
+  when the first thing an element or arm waits for is an `http.get` or
+  `http.request` whose arguments are plain values, `almide run --target wasm`
+  sends those requests together, at most 64 in flight, and runs the rest of
+  each element in list order. A built component still runs them in order.
   Amended 2026-10-05 (#3383): D3 and D8 for async JS hooks on `--host js`
   (see the amendment section before the references).
 - **Date**: 2026-09-30

@@ -400,6 +400,16 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
   __flat(headers),
 )
 
+// The requests of a `fan` whose elements each ask once (#5655), answered in
+// list order. This body is the meaning; the wasm host overlaps the waits.
+effect fn __overlap_text(asks: List[(String, String, String, List[(String, String)])]) -> Result[List[Result[String, String]], String] = {
+  var answers: List[Result[String, String]] = []
+  for (method, url, body, headers) in asks {
+    answers = answers + [http.request(method, url, body, headers)]
+  }
+  ok(answers)
+}
+
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
 @net_url(url)

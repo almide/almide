@@ -55,7 +55,13 @@ fn cell(s: &str) -> String {
     format!("{}\n{}", s.chars().count(), s)
 }
 
-type StartFrame = (String, Vec<u8>, Option<(i64, i64)>, Vec<(String, String)>);
+enum Limits {
+    Named(i64, i64),
+    Classic,
+    Plain,
+}
+
+type StartFrame = (String, Vec<u8>, Limits, Vec<(String, String)>);
 
 fn take_cell(rest: &[u8]) -> Result<(&[u8], &[u8]), String> {
     let nl = rest.iter().position(|&b| b == b'\n').ok_or_else(|| "malformed http call frame (missing length)".to_string())?;
@@ -92,7 +98,11 @@ fn parse_start_frame(frame: &[u8]) -> Result<StartFrame, String> {
         rest = r2;
     }
     let (total, idle) = (text(total), text(idle));
-    let limits = if total == "classic" && idle == "classic" { None } else { Some((int(total)?, int(idle)?)) };
+    let limits = match (total.as_str(), idle.as_str()) {
+        ("classic", "classic") => Limits::Classic,
+        ("plain", "plain") => Limits::Plain,
+        _ => Limits::Named(int(total)?, int(idle)?),
+    };
     Ok((text(method), body.to_vec(), limits, headers))
 }
 
@@ -112,8 +122,12 @@ pub(crate) fn open(calls: &Mutex<HttpCalls>, url: &str, frame: &[u8]) -> (i64, V
         Err(m) => return err_text(m),
     };
     let spawned = match limits {
-        Some((total_ms, idle_ms)) => core::http_call_spawn(&method, url, &body, headers, total_ms, idle_ms),
-        None => core::http_call_spawn_classic(&method, url, &body, headers),
+        Limits::Named(total_ms, idle_ms) => core::http_call_spawn(&method, url, &body, headers, total_ms, idle_ms),
+        Limits::Classic => core::http_call_spawn_classic(&method, url, &body, headers),
+        Limits::Plain => match std::str::from_utf8(&body) {
+            Ok(body) => Ok(core::http_call_spawn_plain(&method, url, body, headers)),
+            Err(_) => Err("malformed http call frame (body is not text)".to_string()),
+        },
     };
     match spawned {
         Ok(sh) => {

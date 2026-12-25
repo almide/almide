@@ -862,7 +862,8 @@ All `fan.*` forms require an `effect fn` context. There is NO `async`/`await` in
 let results = fan.map(urls, (u) => http.get(u))!          // Result[List[B], String]: EVERY element runs, the lowest-index Err propagates
 // Natively up to 64 elements or arms wait at once, in every form: fan { }, fan.map, fan.settle (http, net, fs
 // reads, env.sleep_ms). A fan that writes a file, reads stdin, uses kv or starts a process runs one element
-// at a time, in list order; so does an effect callback on wasm (except simple prefetched reads).
+// at a time, in list order; so does an effect callback on wasm, except that
+// `almide run --target wasm` overlaps the first http.get / http.request of each element or arm.
 let report  = fan.settle(jobs, (j) => run(j))             // List[Result[B, String]]: EVERY element's Result, Errs captured
 // The first Ok in LIST order is NOT a fan form: it is sequential, so it is list.find_map
 // (`?` turns an element's Err into none, so the element is skipped; later elements never run)
