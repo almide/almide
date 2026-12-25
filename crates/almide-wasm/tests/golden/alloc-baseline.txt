@@ -407,6 +407,17 @@
 65936	spec/wasm_cross/index_bounds_loop_invariant.almd
 65904	spec/wasm_cross/index_bounds_write_heap.almd
 65936	spec/wasm_cross/index_bounds_write_only_var.almd
+65952	spec/wasm_cross/index_runs_copy_source_short.almd
+65952	spec/wasm_cross/index_runs_copy_target_short.almd
+65856	spec/wasm_cross/index_runs_first_slot_not_always_read.almd
+66304	spec/wasm_cross/index_runs_flip_until_zero.almd
+66752	spec/wasm_cross/index_runs_shift_down.almd
+65888	spec/wasm_cross/index_runs_shift_past_end.almd
+67344	spec/wasm_cross/index_runs_swap_and_copy.almd
+67168	spec/wasm_cross/index_runs_swap_every_length.almd
+65888	spec/wasm_cross/index_runs_swap_negative.almd
+65888	spec/wasm_cross/index_runs_swap_past_end.almd
+66192	spec/wasm_cross/index_runs_under_a_budget.almd
 67536	spec/wasm_cross/inplace_clear_alias.almd
 66800	spec/wasm_cross/inplace_clear_alias_field.almd
 67744	spec/wasm_cross/inplace_clear_family.almd
