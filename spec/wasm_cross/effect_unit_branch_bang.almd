@@ -71,12 +71,13 @@ effect fn main() -> Unit = {
     Job { fast: false, words: ["ab", "", "longer"], limit: 2 },
     Job { fast: false, words: ["bad", "ab"], limit: 4 },
     Job { fast: false, words: ["longer"], limit: 1 },
-    Job { fast: false, words: [], limit: 1 },
+    Job { fast: false, words: [], limit: 1 }
   ]
   for j in jobs {
     shown("scalars", scalars(j))!
     shown("texts", texts(j))!
     shown("matched", matched(j))!
     if not list.is_empty(j.words) then shown("nested", nested(j))!
+    else ()
   }
 }
