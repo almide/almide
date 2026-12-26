@@ -139,7 +139,7 @@ fn wrap_return_positions_in_ok(expr: &mut IrExpr, decl_ty: &Ty, result_ty: &Ty) 
 }
 
 fn wrap_return_positions_go(expr: &mut IrExpr, decl_ty: &Ty, result_ty: &Ty, in_branch: bool) -> bool {
-    let defer_branch = in_branch && !(crate::lower::owned_tco_slots() && crate::lower::is_heap_ty(decl_ty));
+    let defer_branch = in_branch && !crate::lower::owned_tco_slots();
     match &mut expr.kind {
         IrExprKind::Block { expr: tail, .. } => {
             let wrapped = tail
