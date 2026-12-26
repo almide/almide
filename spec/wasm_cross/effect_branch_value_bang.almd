@@ -15,7 +15,10 @@ effect fn gathered(stdin: Bool, names: List[String]) -> Unit = {
   var total = 0
   if list.len(names) > 3 then println("many")
   else {
-    let sources = if stdin then [part("in" + int.to_string(list.len(names)))!] else list.map(names, (n) => part(n)!)!
+    let sources = if stdin then [
+      part("in" + int.to_string(list.len(names)))!
+    ]
+    else list.map(names, (n) => part(n)!)!
     for b in sources {
       total = total + bytes.len(b)
     }
