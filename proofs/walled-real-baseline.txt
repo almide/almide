@@ -391,3 +391,13 @@ spec/wasm_cross/heap_payload_result_paths.almd :: f_tupn  # #4402
 # (2026-12-26) one function of the part-read fixture binds a nested list literal, a shape #4402 owns.
 # The native build, --target wasm and --target wasi print the same right answer.
 spec/wasm_cross/part_read_before_whole_written.almd :: matched_in_place  # #4402
+
+# (2026-12-26) five functions of the element-write fixture. The certified native render, --target wasm
+# and --target wasi print the same right answer, and the native walls stay at 0. guarded (a heap-result
+# match) and values (a nested heap list literal) are shapes #4402 names; shown and collected (a constructor
+# over a list) and both (a heap-result tuple) match no open issue exactly and are listed under the nearest one.
+spec/wasm_cross/mut_param_element_writes.almd :: shown  # #4402
+spec/wasm_cross/mut_param_element_writes.almd :: guarded  # #4402
+spec/wasm_cross/mut_param_element_writes.almd :: both  # #4402
+spec/wasm_cross/mut_param_element_writes.almd :: values  # #4402
+spec/wasm_cross/mut_param_element_writes.almd :: collected  # #4402
