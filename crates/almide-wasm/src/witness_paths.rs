@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::lines::{flat_exits, hoist, items, net, record};
+use super::lines::{flat_exits, flat_runs, hoist, items, net, record};
 
 #[path = "witness_carry.rs"]
 mod carry;
@@ -14,7 +14,7 @@ mod line_form;
 
 #[path = "witness_paths_join.rs"]
 mod join;
-use line_form::line;
+use line_form::{flat_item, line};
 use skip::{Index, LoopRef, SeqIndex};
 
 pub(crate) const FRAME_HELD: u32 = u32::MAX;
