@@ -40253,10 +40253,8 @@ else if cp < 2048 then 2
 else if cp < 65536 then 3 else 4
 
 /// UTF-8 byte count (string.len counts codepoints).
-fn byte_len(s: String) -> Int = string.to_list(s) |> list.fold(
-  0,
-  (n, c) => n + utf8_width(string.to_codepoint(c) ?? 0),
-)
+@intrinsic("almide_rt_string_byte_len")
+fn byte_len(s: String) -> Int = _
 
 local fn utf16_units(cp: Int) -> List[Int] = if cp < 65536 then [cp]
 else [55296 + (cp - 65536) / 1024, 56320 + (cp - 65536) % 1024]
@@ -41194,6 +41192,10 @@ pub const SRC_STRING_IS_EMPTY: &str = r#"
 fn string_is_empty(s: String) -> Bool = prim.load32(prim.handle(s) + 4) == 0
 
 
+
+
+@implements("string.byte_len")
+fn string_byte_len(s: String) -> Int = prim.load32(prim.handle(s) + 4)
 "#;
 pub const SRC_STRING_JOIN: &str = r#"
 
