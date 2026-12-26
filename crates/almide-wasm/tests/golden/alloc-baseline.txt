@@ -539,6 +539,7 @@
 3211296	spec/wasm_cross/loop_buffer_churn.almd
 65952	spec/wasm_cross/loop_effect_match_stmt.almd
 65984	spec/wasm_cross/loop_frame_exit_before_later_let.almd
+66192	spec/wasm_cross/loop_match_tail_keeps_subject.almd
 65920	spec/wasm_cross/loop_outer_inplace_mutate_rc.almd
 25163936	spec/wasm_cross/loop_push_trailing_increment.almd
 66688	spec/wasm_cross/map_core_trio.almd
