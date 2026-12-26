@@ -407,11 +407,9 @@ impl Emitter<'_> {
             i.end();
             i.local_get(hinit);
         }
-        if self.elem_is_handle(acc_ty) {
-            self.rc_inc_top();
-        }
-        self.f.instructions().local_set(params[0]);
         self.witness_loop_open();
+        self.arm_share_handle_top(acc_ty);
+        self.f.instructions().local_set(params[0]);
         self.emit_range_walk(hraw, hlen, hs, he, hbad, &params, cb, body, acc_ty)?;
         {
             let mut i = self.f.instructions();
