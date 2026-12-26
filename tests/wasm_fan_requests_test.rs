@@ -149,11 +149,15 @@ fn agree(leg: impl Fn(Option<&str>, &[(&str, &str)]) -> (String, String, Option<
 }
 
 fn finishes_only_if_both_rounds_overlap(helpers: &str, body: impl Fn(u16) -> String) {
+    finishes_only_if_both_rounds_overlap_with(PEERS, helpers, body, "40 /b/a39\n");
+}
+
+fn finishes_only_if_both_rounds_overlap_with(peers: usize, helpers: &str, body: impl Fn(u16) -> String, expected: &str) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let peer = std::thread::spawn(move || {
         for _ in 0..2 {
-            let mut open: Vec<_> = (0..PEERS).map(|_| listener.accept().expect("accept").0).collect();
+            let mut open: Vec<_> = (0..peers).map(|_| listener.accept().expect("accept").0).collect();
             for s in &mut open {
                 let path = read_path(s);
                 answer(s, &path);
@@ -161,7 +165,7 @@ fn finishes_only_if_both_rounds_overlap(helpers: &str, body: impl Fn(u16) -> Str
         }
     });
     let (out, err, code) = run(&format!("import http\n\n{helpers}\neffect fn main() -> Unit = {{\n{}\n}}\n", body(port)), Some("wasm"), &[]);
-    assert_eq!((out.as_str(), code), ("40 /b/a39\n", Some(0)), "{err}");
+    assert_eq!((out.as_str(), code), (expected, Some(0)), "{err}");
     peer.join().expect("peer");
 }
 
@@ -249,6 +253,109 @@ fn elements_that_ask_many_times_answer_as_their_sequential_run_and_native_do() {
     assert_eq!((&overlapped.0, last(&overlapped.1), overlapped.2), (&sequential.0, last(&sequential.1), sequential.2), "{}", overlapped.1);
     assert_eq!((&native.0, native.2), (&sequential.0, sequential.2), "{}", native.1);
     assert!(sequential.0.ends_with("d 3\ne 3\n") && sequential.0.contains("ok 100"), "{}", sequential.0);
+}
+
+#[test]
+fn a_block_overlaps_every_request_of_its_arms() {
+    let arms = PEERS / 2;
+    finishes_only_if_both_rounds_overlap_with(arms, TWICE, |port| {
+        let calls: String = (0..arms).map(|i| match i % 2 {
+            0 => format!("    string.len(twice(\"http://127.0.0.1:{port}\", {i})!),\n"),
+            _ => format!("    twice(\"http://127.0.0.1:{port}\", {i})!,\n"),
+        }).collect();
+        let names = (0..arms).map(|i| format!("r{i}")).collect::<Vec<_>>().join(", ");
+        format!("  let ({names}) = fan {{\n{calls}  }}\n  println(\"${{r0}} ${{r{}}}\")", arms - 1)
+    }, "5 /b/a19\n");
+}
+
+const NAPS: &str = r#"import env
+
+effect fn slow(n: Int) -> Result[Int, String] = {
+  env.sleep_ms(150)
+  env.sleep_ms(50 * (n % 4))
+  println("slow ${n}")
+  env.sleep_ms(-5)
+  if n == 3 then err("three") else ok(n)
+}
+
+effect fn main() -> Unit = {
+  println("${fan.settle(list.range(0, 40), (n) => slow(n))}")
+  let (a, b, c) = fan {
+    { env.sleep_ms(150)
+      println("a")
+      1 },
+    { println("b")
+      env.sleep_ms(150)
+      "two" },
+    3.5,
+  }
+  println("${a} ${b} ${c}")
+}
+"#;
+
+#[test]
+fn sleeping_elements_sleep_together_and_print_in_order() {
+    let native = run(NAPS, None, &[]);
+    let _ = run(NAPS, Some("wasm"), &[]);
+    let started = std::time::Instant::now();
+    let overlapped = run(NAPS, Some("wasm"), &[]);
+    let took = started.elapsed();
+    assert_eq!((&overlapped.0, overlapped.2), (&native.0, native.2), "{}", overlapped.1);
+    assert!(overlapped.0.contains("slow 39\n[ok(0), ok(1), ok(2), err(\"three\")") && overlapped.0.ends_with("a\nb\n1 two 3.5\n"), "{}", overlapped.0);
+    assert!(took < std::time::Duration::from_secs(5), "40 sleeps of 150 ms took {took:?}: they ran one after another");
+}
+
+const READS_AFTER: &str = r#"import env
+import fs
+import http
+
+effect fn page(n: Int) -> Result[Int, String] = {
+  let body = http.get("http://127.0.0.1:PORT/${n}")!
+  let text = fs.read_text("main.almd")!
+  let again = http.get("http://127.0.0.1:PORT/${string.len(text) - string.len(text)}${n}")!
+  env.sleep_ms(n % 3)
+  ok(string.len(body) + string.len(again))
+}
+
+effect fn main() -> Unit = println("${fan.settle(list.range(0, 4), (n) => page(n))}")
+"#;
+
+#[test]
+fn a_function_that_reads_a_file_between_its_waits_is_accepted() {
+    let source = READS_AFTER.replace("PORT", &echo().to_string());
+    agree(|target, env| run(&source, target, env), "[ok(5), ok(5), ok(5), ok(5)]");
+}
+
+const WRITES_FIRST: &str = r#"import env
+import fs
+import http
+
+effect fn main() -> Unit = {
+  let (a, b) = fan {
+    { env.sleep_ms(100)
+      fs.write_text("seen.txt", "x")!
+      1 },
+    http.get("http://127.0.0.1:PORT/")!,
+  }
+  println("${a} ${b}")
+}
+"#;
+
+#[test]
+fn a_fan_that_writes_a_file_sends_its_requests_in_order() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let seen = dir.path().join("seen.txt");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let peer = std::thread::spawn(move || {
+        let mut s = listener.accept().expect("accept").0;
+        read_path(&mut s);
+        answer(&mut s, if seen.exists() { "after the write" } else { "before the write" });
+    });
+    std::fs::write(dir.path().join("main.almd"), WRITES_FIRST.replace("PORT", &port.to_string())).expect("source");
+    let (out, err, code) = run_in(dir.path(), "main.almd", Some("wasm"), &[]);
+    assert_eq!((out.as_str(), code), ("1 after the write\n", Some(0)), "{err}");
+    peer.join().expect("peer");
 }
 
 const DEEP: &str = r#"import http
