@@ -108,6 +108,7 @@ mod runtime_push;
 mod runtime_grow;
 mod arm_rc;
 mod fan_par;
+pub mod fan_requests;
 pub mod decline_site;
 mod imports;
 mod param_borrow;

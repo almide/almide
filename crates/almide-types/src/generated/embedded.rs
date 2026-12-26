@@ -11756,6 +11756,18 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
   __flat(headers),
 )
 
+
+
+effect fn __overlap_text(asks: List[(String, String, String, List[(String, String)])]) -> Result[List[Result[String, String]], String] = {
+  var answers: List[Result[String, String]] = []
+  for (method, url, body, headers) in asks {
+    answers = answers + [
+      http.request(method, url, body, headers)
+    ]
+  }
+  ok(answers)
+}
+
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
 @net_url(url)
@@ -12445,6 +12457,42 @@ effect fn __hc_cancel_impl(c: HttpCall) -> Unit = {
 
 @implements("http.__http_call_repr")
 fn http_call_repr(c: HttpCall) -> String = "HttpCall"
+
+
+
+
+
+effect fn __hc_ask(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = {
+  let (method, url, body, headers) = ask
+  let cells = list.fold(
+    headers,
+    "${__hc_cell("plain")}${__hc_cell("plain")}",
+    (acc, (k, v)) => acc + __hc_cell(k) + __hc_cell(v),
+  )
+  __http_call_open(url, bytes.from_string(__hc_cell(method) + __hc_cell(body) + cells))
+}
+
+fn __hc_answer(call: Result[HttpCall, String]) -> Result[String, String] = match call {
+  ok(c) => match __http_call_result_raw(c) {
+    ok(parts) => ok(list.get(parts, 1) ?? ""),
+    err(e) => err(e),
+  },
+  err(e) => err(e),
+}
+
+@implements("http.__overlap_text")
+effect fn __hc_overlap_impl(asks: List[(String, String, String, List[(String, String)])]) -> Result[List[Result[String, String]], String] = {
+  let n = list.len(asks)
+  var calls: List[Result[HttpCall, String]] = []
+  var answers: List[Result[String, String]] = []
+  for i in 0..<n {
+    while list.len(calls) < n and list.len(calls) < i + 64 {
+      calls = calls + [__hc_ask(asks[list.len(calls)])]
+    }
+    answers = answers + [__hc_answer(calls[i])]
+  }
+  ok(answers)
+}
 "#;
 pub const SRC_HTTP_FRAMED: &str = r#"
 

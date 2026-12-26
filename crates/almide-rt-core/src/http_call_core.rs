@@ -431,6 +431,43 @@ pub fn http_call_spawn_classic(
     http_call_spawn_with(method, url, body.as_ref(), headers, (0, idle_ms), true)
 }
 
+pub fn http_call_spawn_plain(
+    method: &str,
+    url: &str,
+    body: &str,
+    headers: std::vec::Vec<(String, String)>,
+) -> std::sync::Arc<AlmideHttpCallShared> {
+    let shared = std::sync::Arc::new(AlmideHttpCallShared {
+        state: std::sync::Mutex::new(AlmideHttpCallState {
+            head: None,
+            body: std::vec::Vec::new(),
+            delivered: 0,
+            outcome: None,
+            socket: None,
+        }),
+        cv: std::sync::Condvar::new(),
+        deadline: None,
+        total_ms: 0,
+        idle_ms: 0,
+        classic: true,
+    });
+    let worker = shared.clone();
+    let (method, url, body) = (method.to_string(), url.to_string(), body.to_string());
+    let ask = std::sync::Arc::new(move || {
+        let outcome = request_response(&method, &url, &body, &headers).map(|(status, headers, text)| {
+            let mut st = worker.lock();
+            st.head = Some(AlmideHttpCallHead { status, headers });
+            st.body = text.into_bytes();
+        });
+        worker.finish(outcome);
+    });
+    let theirs = ask.clone();
+    if std::thread::Builder::new().name("almide-http-call".to_string()).spawn(move || theirs()).is_err() {
+        ask();
+    }
+    shared
+}
+
 fn http_call_spawn_with(
     method: &str,
     url: &str,
