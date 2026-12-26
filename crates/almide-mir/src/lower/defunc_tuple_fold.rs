@@ -229,13 +229,13 @@ impl LowerCtx {
             }};
         }
 
-        // Seed the two component locals.
+        // Seed the two component locals. The loop overwrites both, so each is its own.
         let s1 = match self.lower_scalar_value(&init_elems[0]) {
-            Some(v) => v,
+            Some(v) => self.own_scalar_slot(v),
             None => bail!(),
         };
         let s2 = match self.lower_scalar_value(&init_elems[1]) {
-            Some(v) => v,
+            Some(v) => self.own_scalar_slot(v),
             None => bail!(),
         };
         self.value_of.insert(a1, s1);
