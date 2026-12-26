@@ -383,7 +383,7 @@
 22852	spec/wasm_cross/gzip_inflate_members.almd
 5702	spec/wasm_cross/hash_digests.almd
 30303	spec/wasm_cross/hash_hmac_rfc4231.almd
-43904	spec/wasm_cross/heap_payload_result_paths.almd
+44012	spec/wasm_cross/heap_payload_result_paths.almd
 2586	spec/wasm_cross/heap_result_err_interp.almd
 2991	spec/wasm_cross/heap_result_if_append.almd
 12353	spec/wasm_cross/heap_result_if_bind.almd
