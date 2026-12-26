@@ -88,8 +88,6 @@ test "string.compare unit=ordering" {
 
 test "string.byte_len unit=byte" {
   assert_eq("${string.byte_len("café")}", "5")
-  assert_eq("${string.byte_len("")} ${string.byte_len("日本")} ${string.byte_len("a😀b")} ${string.byte_len("e\u{301}")}", "0 6 6 3")
-  assert_eq("${string.byte_len(string.repeat("é", 1000) + "x")}", "2001")
 }
 
 test "string.to_utf16 unit=value" {

@@ -32,7 +32,8 @@ fn go(from: Int) -> String! = {
   var gs: List[List[Int]] = [[], []]
   var st = St { log: [], text: "" }
   var k = 0
-  for i in from..<(from + 3) {
+  var i = from
+  while i < from + 3 {
     list.push(xs, match h(i) {
       ok(v) => v,
       err(e) => err(e),
@@ -53,6 +54,7 @@ fn go(from: Int) -> String! = {
       ok(v) => v,
       err(e) => err(e),
     }};")
+    i = i + 1
   }
   ok("${xs} ${gs} ${st.log} ${st.text} ${k}")
 }
