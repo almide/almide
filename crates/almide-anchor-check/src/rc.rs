@@ -9,6 +9,7 @@ use crate::operands::{chain, global_sets, Flow, GlobalSets, Src, T, FUEL};
 mod after;
 mod events;
 mod matching;
+mod take;
 
 use events::Events;
 
@@ -37,6 +38,7 @@ pub struct RcFns<'r> {
     /// a live block, never 0 — the last-read walk (after.rs) takes only the
     /// arm a test of that local selects.
     pub alloc: Option<u32>,
+    pub flat: Option<u32>,
 }
 
 /// What the RC check saw.
@@ -51,6 +53,7 @@ pub struct RcReport {
     pub signed: usize,
     /// Live release calls on a local held to no later read of it (after.rs).
     pub last_reads: usize,
+    pub takes: usize,
 }
 
 struct Construct {
@@ -231,6 +234,7 @@ pub fn check_rc(
         rep.calls += fr.calls[..fr.live].iter().filter(|c| c.1 != 'j').count();
         rep.events += fr.ev.evs.len();
         fr.verdict(rep)?;
+        fr.takes(rc_fns, rep)?;
         fr.last_reads(rc_fns.alloc, rep)?;
         rep.frames += 1;
     }

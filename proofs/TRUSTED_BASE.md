@@ -356,6 +356,21 @@ no certificate carries a trace yet, so the theorem the definition is for — `K(
 for a shipped artifact `a` — is still open (#4005, #4006, #1696). Until it is
 proven, "memory safe" is a claim about the trace model, not about the bytes.
 
+**Element takes (ADR-0034).** A wasm `list.map`, `flat_map`, `filter_map`,
+`filter`, `fold` or `for` over an owned temporary tests once that nothing else
+holds the list, then moves each element out of its slot into the callback, the
+loop body or the filtered result, or retains it when the list is shared. The list's line
+records the probe `u`, the element's line the take `k`.
+What is proven: an owned credit plus a count of 1 leaves no other holder, both
+arms leave the same credit, and the release walk frees each element once
+(`UniqueTake.v`); a probed line is only released afterwards
+(`OwnershipChecker.v` `drained`). What is checked by the unverified
+`almide-anchor-check` (`rc/take.rs`): the `u` is the shipped count test, the
+`k` empties the slot its element was loaded from under that test's flag, the
+other arm retains the element, and the list is read nowhere else before its
+one release. What stays trusted: the release walk skips an emptied slot, and
+the compiled test is the model's.
+
 **Region purity (#1961).** A region window (`consume(produce(scalars))` on
 the structural leg) parks its temporary and rewinds the allocator at its
 `RegionRestore` instead of releasing each block; the ownership witness

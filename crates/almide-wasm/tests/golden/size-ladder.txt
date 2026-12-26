@@ -7,7 +7,7 @@
 8887	T2 Float print	research/benchmark/perf/spectralnorm/spectralnorm.almd
 6230	T3 String	research/benchmark/perf/strchurn/strchurn.almd
 6023	T3 String	research/benchmark/perf/strbuild/strbuild_append.almd
-13648	T3 String	research/benchmark/perf/strchurn/strchurn_case.almd
+13679	T3 String	research/benchmark/perf/strchurn/strchurn_case.almd
 17306	T4 List	research/benchmark/perf/listbuild/listbuild_append.almd
 17597	T4 List	research/benchmark/perf/listbuild/listbuild_combinator.almd
 11854	T5 Map	research/benchmark/perf/mapbuild/mapbuild.almd
@@ -16,4 +16,4 @@
 40838	T6 JSON	research/benchmark/perf/decode/decode.almd
 35084	T6 JSON	spec/wasm_cross/json_gltf_walk.almd
 39766	T7 regex	spec/wasm_cross/regex_engine.almd
-230275	Σ	total
+230306	Σ	total
