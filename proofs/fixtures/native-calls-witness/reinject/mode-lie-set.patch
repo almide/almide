@@ -1,8 +1,8 @@
 diff --git a/crates/almide-mir/src/native_move_params.rs b/crates/almide-mir/src/native_move_params.rs
-index e532814..077b72b 100644
+index 114b13bc4a..af51540180 100644
 --- a/crates/almide-mir/src/native_move_params.rs
 +++ b/crates/almide-mir/src/native_move_params.rs
-@@ -281,8 +281,7 @@ fn own_params(
+@@ -284,8 +284,7 @@ fn own_params(
      for i in at.into_iter().rev() {
          f.ops.remove(i);
      }
@@ -12,7 +12,7 @@ index e532814..077b72b 100644
      Some(f)
  }
  
-@@ -398,6 +397,9 @@ fn sink_join_releases(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
+@@ -438,6 +437,9 @@ fn sink_join_releases(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
  
  fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
      let mut f = func.clone();
@@ -20,8 +20,8 @@ index e532814..077b72b 100644
 +        return f;
 +    }
      let mut fresh = next_value(&f);
+     let mut depth = depths(&f);
      let mut i = 0;
-     while i < f.ops.len() {
 diff --git a/crates/almide-mir/src/render_native.rs b/crates/almide-mir/src/render_native.rs
 index 31eced3..8075597 100644
 --- a/crates/almide-mir/src/render_native.rs
