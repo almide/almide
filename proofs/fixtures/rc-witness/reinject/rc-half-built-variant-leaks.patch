@@ -1,0 +1,12 @@
+diff --git a/crates/almide-wasm/src/arg_temps.rs b/crates/almide-wasm/src/arg_temps.rs
+--- a/crates/almide-wasm/src/arg_temps.rs
++++ b/crates/almide-wasm/src/arg_temps.rs
+@@ -211,7 +211,7 @@ impl Binder<'_> {
+             IrExprKind::SpreadRecord { base, fields } => {
+                 std::iter::once(base.as_mut()).chain(fields.iter_mut().map(|(_, v)| v)).collect()
+             }
+-            IrExprKind::Call { target: CallTarget::Named { name }, args, .. } if self.ctors.contains(name) => args.iter_mut().collect(),
++            IrExprKind::Call { target: CallTarget::Named { name }, args, .. } if false && self.ctors.contains(name) => args.iter_mut().collect(),
+             IrExprKind::MapLiteral { entries } => entries.iter_mut().flat_map(|(k, v)| [k, v]).collect(),
+             _ => return false,
+         };

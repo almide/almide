@@ -277,6 +277,7 @@ pub(crate) fn lower_fn(
             bind_into_null: None,
             owed_empty: Vec::new(),
             null_temps: std::collections::HashSet::new(),
+            half_built: 0,
             region_repair: region_saved_var.and_then(|v| {
                 let saved = locals.get(&v)?.0;
                 Some((saved, region_depth_entry.expect("allocated with the var")))

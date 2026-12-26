@@ -187,6 +187,7 @@ pub(crate) fn build_helper_body(
             bind_into_null: None,
             owed_empty: Vec::new(),
             null_temps: std::collections::HashSet::new(),
+            half_built: 0,
             region_repair: None,
             loop_ctl: None,
             hoisted_counts: HashMap::new(),

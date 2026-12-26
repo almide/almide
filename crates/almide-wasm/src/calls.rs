@@ -355,7 +355,7 @@ impl Emitter<'_> {
         self.fw_store(site, 0);
         for (k, (a, (fty, off))) in args.iter().zip(fields).enumerate() {
             self.f.instructions().local_get(hold);
-            self.lower(a, Some(fty))?;
+            self.lower_part(a, fty)?;
             self.rc_share_guard(a, fty);
             self.witness_store(a, fty);
             self.store_ty_slot(fty, off);

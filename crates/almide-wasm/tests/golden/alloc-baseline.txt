@@ -374,6 +374,7 @@
 65808	spec/wasm_cross/guard_statement.almd
 66832	spec/wasm_cross/guard_value_exit_in_loop.almd
 129808	spec/wasm_cross/gzip_inflate_members.almd
+66608	spec/wasm_cross/half_built_block_released.almd
 68976	spec/wasm_cross/hash_digests.almd
 109328	spec/wasm_cross/hash_hmac_rfc4231.almd
 65888	spec/wasm_cross/heap_result_err_interp.almd

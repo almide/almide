@@ -51,7 +51,7 @@ impl Emitter<'_> {
                     .i32_store(slot_memarg(almide_layout::SUM_TAG));
                 self.fw_store(site, 0);
                 self.f.instructions().local_get(hold);
-                self.lower(expr, Some(side))?;
+                self.lower_part(expr, side)?;
                 self.rc_share_guard(expr, side);
                 self.witness_store(expr, side);
                 self.store_ty_slot(side, almide_layout::SUM_FIELD);
@@ -239,7 +239,7 @@ impl Emitter<'_> {
                 let site = self.fw_site(ty, None);
                 for (k, (el, (fty, off))) in elements.iter().zip(def.fields).enumerate() {
                     self.f.instructions().local_get(hold);
-                    self.lower(el, Some(fty))?;
+                    self.lower_part(el, fty)?;
                     self.rc_share_guard(el, fty);
                     self.witness_store(el, fty);
                     self.store_ty_slot(fty, off);
@@ -286,7 +286,7 @@ impl Emitter<'_> {
                 let site = self.fw_site(ty, None);
                 for ((_, fexpr), (fty, off, k)) in fields.iter().zip(slots) {
                     self.f.instructions().local_get(hold);
-                    self.lower(fexpr, Some(fty))?;
+                    self.lower_part(fexpr, fty)?;
                     self.rc_share_guard(fexpr, fty);
                     self.witness_store(fexpr, fty);
                     self.store_ty_slot(fty, off);
@@ -379,7 +379,7 @@ impl Emitter<'_> {
                         })?;
                     }
                     self.f.instructions().local_get(hold);
-                    self.lower(fexpr, Some(fty))?;
+                    self.lower_part(fexpr, fty)?;
                     self.rc_share_guard(fexpr, fty);
                     self.witness_store(fexpr, fty);
                     self.store_ty_slot(fty, off);
@@ -440,7 +440,7 @@ impl Emitter<'_> {
                     for (fty, off, d, k) in defaults {
                         self.f.instructions().local_get(hold);
                         self.witness_record_default(&d);
-                        self.lower(&d, Some(fty))?;
+                        self.lower_part(&d, fty)?;
                         self.rc_share_guard(&d, fty);
                         self.witness_store(&d, fty);
                         self.store_ty_slot(fty, off);
@@ -448,7 +448,7 @@ impl Emitter<'_> {
                     }
                     for ((_, fexpr), (fty, off, k)) in fields.iter().zip(slots) {
                         self.f.instructions().local_get(hold);
-                        self.lower(fexpr, Some(fty))?;
+                        self.lower_part(fexpr, fty)?;
                         self.rc_share_guard(fexpr, fty);
                         self.witness_store(fexpr, fty);
                         self.store_ty_slot(fty, off);
@@ -484,7 +484,7 @@ impl Emitter<'_> {
                 let site = self.fw_site(ty, None);
                 for ((_, fexpr), (fty, off, k)) in fields.iter().zip(slots) {
                     self.f.instructions().local_get(hold);
-                    self.lower(fexpr, Some(fty))?;
+                    self.lower_part(fexpr, fty)?;
                     self.rc_share_guard(fexpr, fty);
                     self.witness_store(fexpr, fty);
                     self.store_ty_slot(fty, off);
@@ -493,7 +493,7 @@ impl Emitter<'_> {
                 for (fty, off, d, k) in defaults {
                     self.f.instructions().local_get(hold);
                     self.witness_record_default(&d);
-                    self.lower(&d, Some(fty))?;
+                    self.lower_part(&d, fty)?;
                     self.rc_share_guard(&d, fty);
                     self.witness_store(&d, fty);
                     self.store_ty_slot(fty, off);
@@ -528,7 +528,7 @@ impl Emitter<'_> {
                     .call(F_ALLOC)
                     .local_tee(hold);
                 let site = self.fw_opt_site(s);
-                self.lower(expr, Some(s))?;
+                self.lower_part(expr, s)?;
                 self.rc_share_guard(expr, s);
                 self.witness_store(expr, s);
                 if site.is_some() {
