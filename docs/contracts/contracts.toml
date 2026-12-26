@@ -3154,6 +3154,9 @@ evidence  = [
   { path = "spec/integration/licm_module_mut_call/src/main.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_fn_value_alternatives.almd", class = "fixture" },
   { path = "spec/wasm_cross/loop_match_tail_keeps_subject.almd", class = "fixture" },
+  { path = "spec/wasm_cross/written_argument_before_a_propagation.almd", class = "fixture" },
+  { path = "spec/wasm_cross/record_field_writes.almd", class = "fixture" },
+  { path = "tests/written_argument_before_an_exit_test.rs", class = "fixture", name = "an_err_arm_after_a_written_argument_keeps_the_write_on_both_targets" },
 ]
 [[contract]]
 id        = "C-227"
