@@ -539,12 +539,16 @@ itself, which is unverified Rust. These accesses are not windows and not loop
 proposals, so the kernel does not judge them. A round the test does not cover
 runs in the ordinary loop, with its ordinary checks.
 
-The native leg does the same for the first of the three, the exchange of two
-ends (`crates/almide-mir/src/render_native_swap_runs.rs`): the generated Rust
-tests the range once, aborts as the loop's first round would, and hands the
-slice to `almide_list_flip` (`runtime/rs/src/list.rs`), whose one `unsafe`
-block is listed in `proofs/runtime-unsafe-allowlist.toml`. What is trusted:
-that the renderer's match of the loop's lines is exact, and that block.
+The native leg does the same for the exchange of two ends and the element copy
+(`crates/almide-mir/src/render_native_swap_runs.rs`). The exchange goes to
+`almide_list_flip` (`runtime/rs/src/list.rs`), which tests the range once,
+aborts as the loop's first round would, and cuts a safe slice. Its one `unsafe`
+block, listed in `proofs/runtime-unsafe-allowlist.toml`, runs for 32 elements or
+fewer, and Miri runs every one of those lengths on each PR
+(`scripts/miri-list-flip.sh`); a longer run goes to the safe `slice::reverse`. A
+copy of more than 512 elements that is in range goes to the safe
+`copy_from_slice`, and any other keeps its loop. What is trusted: that the
+renderer's match of each loop's lines is exact, and that block.
 
 GUARDED ACCESSES FROM THE BYTES ALONE (`proofs/GuardWindow.v`). Everything
 above rests on almide-anchor-check, which is unverified Rust. For one shape

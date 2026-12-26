@@ -41,7 +41,7 @@ fn finish_native_fn(
     if borrowed_loop { out.push_str("    }\n"); }
     out.push_str("}\n");
     let sliced = crate::render_native_elem_slices::hoisted_slices(crate::render_native_loops::iterator_loops(drop_unread_static_strs(out)));
-    let mut out = crate::render_native_appends::hoisted_appenders(crate::render_native_swap_runs::checked_once_swaps(sliced));
+    let mut out = crate::render_native_appends::hoisted_appenders(crate::render_native_swap_runs::long_copies(crate::render_native_swap_runs::checked_once_swaps(sliced)));
     let ret_nty = if is_main { None } else { ret_override.or_else(|| func.ret.map(|v| tys[&v])) };
     if out.contains(CUT_RET_MARKER) {
         let cut_ret = match ret_nty {

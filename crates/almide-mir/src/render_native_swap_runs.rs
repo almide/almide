@@ -1,12 +1,52 @@
 use crate::render_native_loops::{assigned_var, indent_of, is_note, is_var, let_parts};
 
 const FLIP: &str = "almide_list_flip";
+const COPY_LONG: &str = "almide_list_copy_long";
+const SHORT_COPY: i64 = 512;
 
 pub(crate) fn runtime_items(bodies: &str) -> Result<Vec<&'static str>, String> {
-    match bodies.contains(&format!("{FLIP}(")) {
-        true => crate::native_floor::runtime_items_named_by(FLIP),
-        false => Ok(Vec::new()),
+    let named: Vec<&str> = [FLIP, COPY_LONG].into_iter().filter(|f| bodies.contains(&format!("{f}("))).collect();
+    match named.is_empty() {
+        true => Ok(Vec::new()),
+        false => crate::native_floor::runtime_items_named_by(&named.join(" ")),
     }
+}
+
+pub(crate) fn long_copies(out: String) -> String {
+    let mut lines: Vec<String> = out.lines().map(str::to_string).collect();
+    let mut at = 0;
+    while let Some(s) = (at..lines.len()).find(|&i| copied_rounds(&lines[i]).is_some()) {
+        at = s + 1;
+        let Some(e) = close_of(&lines, s) else { continue };
+        let Some(test) = long_copy(&lines[s..e]) else { continue };
+        let pad = " ".repeat(indent_of(&lines[s]));
+        lines[s] = format!("{pad}{test} else {{ {}", lines[s].trim());
+        lines[e] = format!("{pad}}} }}");
+        at = e + 1;
+    }
+    let mut s = lines.join("\n");
+    if out.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+fn copied_rounds(l: &str) -> Option<(&str, &str)> {
+    let (at, n) = l.trim().strip_prefix("for ")?.strip_suffix(" {")?.split_once(" in 0i64..")?;
+    (is_var(at) && is_var(n)).then_some((at, n))
+}
+
+fn long_copy(round: &[String]) -> Option<String> {
+    let (at, n) = copied_rounds(&round[0])?;
+    let body: Vec<&str> = round[1..].iter().map(|l| l.trim()).filter(|l| !is_note(l)).collect();
+    let [read, write] = body.as_slice() else { return None };
+    let (held, "i64", get) = let_parts(read)? else { return None };
+    let from = get.strip_prefix("almide_idx_get(")?.strip_suffix(&format!(", {at})"))?;
+    let to = write.strip_prefix("almide_idx_set(")?.strip_suffix(&format!(", {at}, {held});"))?;
+    let owner = |s: &str| is_var(s.strip_suffix("_w").or_else(|| s.strip_suffix("_r")).unwrap_or(s));
+    (owner(from) && to.ends_with("_w") && owner(to) && from != to).then(|| {
+        format!("if {n} > {SHORT_COPY} && {COPY_LONG}({to}, {from}, {n}) {{}}")
+    })
 }
 
 struct SwapRun {
@@ -69,8 +109,7 @@ fn steps_by_one([one, next, set]: [&str; 3], v: &str, op: &str) -> bool {
 fn walk_of(SwapRun { list, lo, hi }: &SwapRun, indent: usize) -> Vec<String> {
     [
         format!("if {lo} < {hi} {{"),
-        format!("    if {lo} < 0 || {hi} as usize >= {list}.len() {{ almide_oob() }}"),
-        format!("    let rounds: i64 = {FLIP}(&mut {list}[{lo} as usize..{hi} as usize + 1]);"),
+        format!("    let rounds: i64 = {FLIP}({list}, {lo}, {hi}, almide_oob);"),
         format!("    {lo} = {lo}.wrapping_add(rounds);"),
         format!("    {hi} = {hi}.wrapping_sub(rounds);"),
         "}".to_string(),
@@ -82,7 +121,7 @@ fn walk_of(SwapRun { list, lo, hi }: &SwapRun, indent: usize) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{checked_once_swaps, runtime_items};
+    use super::{checked_once_swaps, long_copies, runtime_items};
 
     const SWAP: &str = r#"fn f(mut v0: AlmideList<i64>) {
     let v0_w: &mut [i64] = v0.make_mut();
@@ -107,9 +146,7 @@ mod tests {
     #[test]
     fn a_swap_from_both_ends_tests_its_range_once() {
         let got = checked_once_swaps(SWAP.to_string());
-        assert_eq!(got.matches("almide_oob()").count(), 1, "{got}");
-        assert!(got.contains("    if v1 < v2 {\n        if v1 < 0 || v2 as usize >= v0_w.len() { almide_oob() }\n"), "{got}");
-        assert!(got.contains("almide_list_flip(&mut v0_w[v1 as usize..v2 as usize + 1])"), "{got}");
+        assert!(got.contains("    if v1 < v2 {\n        let rounds: i64 = almide_list_flip(v0_w, v1, v2, almide_oob);\n"), "{got}");
         assert!(!got.contains("loop {") && !got.contains("almide_idx_"), "{got}");
         assert!(got.ends_with("    }\n    v3 = v1;\n}\n"), "{got}");
     }
@@ -118,7 +155,7 @@ mod tests {
     fn a_swap_inside_another_loop_is_found() {
         let got = checked_once_swaps(format!("    loop {{\n{}\n    }}\n", SWAP.lines().map(|l| format!("        {l}")).collect::<Vec<_>>().join("\n")));
         assert_eq!(got.matches("loop {").count(), 1, "{got}");
-        assert_eq!(got.matches("almide_oob()").count(), 1, "{got}");
+        assert_eq!(got.matches("almide_list_flip(").count(), 1, "{got}");
     }
 
     #[test]
@@ -148,5 +185,40 @@ mod tests {
         assert_eq!(runtime_items("fn f() {}"), Ok(Vec::new()));
         let items = runtime_items(&checked_once_swaps(SWAP.to_string())).expect("the routine is a runtime item");
         assert!(items.iter().any(|t| t.contains("pub fn almide_list_flip(")), "{items:?}");
+        assert!(!items.iter().any(|t| t.contains("pub fn almide_list_copy_long(")), "{items:?}");
+        let items = runtime_items(&long_copies(COPY.to_string())).expect("the copy is a runtime item");
+        assert!(items.iter().any(|t| t.contains("pub fn almide_list_copy_long(")), "{items:?}");
+    }
+
+    const COPY: &str = "    for v3 in 0i64..v2 {\n        let mut v4: i64 = almide_idx_get(v0_r, v3);\n        almide_idx_set(v1_w, v3, v4);\n    }\n    v5 = v2;\n";
+
+    #[test]
+    fn a_long_copy_in_range_goes_out_as_one_and_any_other_keeps_the_loop() {
+        let got = long_copies(COPY.to_string());
+        assert!(got.starts_with("    if v2 > 512 && almide_list_copy_long(v1_w, v0_r, v2) {} else { for v3 in 0i64..v2 {\n"), "{got}");
+        assert!(got.contains("almide_idx_set(v1_w, v3, v4);\n    } }\n    v5 = v2;\n"), "{got}");
+        for from in ["v0", "v0_w"] {
+            let got = long_copies(COPY.replacen("(v0_r, v3)", &format!("({from}, v3)"), 1));
+            assert!(got.contains(&format!("almide_list_copy_long(v1_w, {from}, v2) {{}} else")), "{got}");
+        }
+    }
+
+    #[test]
+    fn a_copy_that_differs_in_any_line_is_left_alone() {
+        for (was, now) in [
+            ("0i64..v2", "1i64..v2"),
+            ("0i64..v2", "0i64..v0_r.len() as i64"),
+            ("(v0_r, v3)", "(v1_w, v3)"),
+            ("(v0_r, v3)", "(v0_r, v6)"),
+            ("(v0_r, v3)", "(&v0, v3)"),
+            ("(v1_w, v3, v4)", "(v1, v3, v4)"),
+            ("(v1_w, v3, v4)", "(v1_w, v6, v4)"),
+            ("(v1_w, v3, v4)", "(v1_w, v3, v6)"),
+            ("v4);\n", "v4);\n        v7 = v4;\n"),
+        ] {
+            let src = COPY.replacen(was, now, 1);
+            assert_ne!(src, COPY, "{was}");
+            assert_eq!(long_copies(src.clone()), src, "{was} -> {now}");
+        }
     }
 }
