@@ -2,8 +2,8 @@ fn rewrite_c132_bang_sites(stmts: &mut Vec<almide_ir::IrStmt>, vt: &mut almide_i
     let mut i = 0;
     while i < stmts.len() {
         let replacement = c132_noncarried_site(&stmts[i], vt)
-            .or_else(|| c132_carried_site(&stmts[i], vt))
-            .or_else(|| c132_paired_assign_site(&stmts[i], vt));
+            .or_else(|| c132_paired_assign_site(&stmts[i], vt))
+            .or_else(|| c132_carried_site(&stmts[i], vt));
         match replacement {
             Some(new) => {
                 let n = new.len();
@@ -209,7 +209,7 @@ fn c132_noncarried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) 
 fn c132_carried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) -> Option<Vec<almide_ir::IrStmt>> {
     use almide_ir::{IrMatchArm, IrPattern, IrStmt, IrStmtKind, Mutability};
     let value = match &stmt.kind {
-        IrStmtKind::Bind { value, .. } | IrStmtKind::Expr { expr: value } => value,
+        IrStmtKind::Bind { value, .. } | IrStmtKind::Assign { value, .. } | IrStmtKind::Expr { expr: value } => value,
         _ => return None,
     };
     let IrExprKind::Match { subject, arms } = &value.kind else { return None };
@@ -288,6 +288,7 @@ fn c132_carried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) -> 
         IrStmtKind::Bind { var, mutability, ty, .. } => {
             IrStmt { kind: IrStmtKind::Bind { var: *var, mutability: *mutability, ty: ty.clone(), value: bang }, span }
         }
+        IrStmtKind::Assign { var, .. } => IrStmt { kind: IrStmtKind::Assign { var: *var, value: bang }, span },
         _ => {
             let t = vt.alloc(almide_base::intern::sym("__c132_unit"), t_ty.clone(), Mutability::Let, None);
             IrStmt { kind: IrStmtKind::Bind { var: t, mutability: Mutability::Let, ty: t_ty, value: bang }, span }
