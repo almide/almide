@@ -485,13 +485,23 @@ pub(crate) fn signals_process_stdlib_fns() -> &'static [(&'static str, String, O
     TABLE.get_or_init(|| marked_stdlib_fns("@signals_process"))
 }
 
-/// True if `module.func` is a `@total` stdlib fn (#5655): it returns for every
-/// argument, never aborts and has no effect, so a wasm `fan` may run it for an
-/// element before the elements ahead of it have finished.
+/// The stdlib fns that return for every argument, never abort and have no
+/// effect (#5655), so a wasm `fan` may run one for an element before the
+/// elements ahead of it have finished. A fn left out only waits its turn.
+pub const TOTAL_STDLIB_FNS: &[&str] = &[
+    "int.parse", "int.to_string",
+    "json.parse",
+    "list.first", "list.get", "list.is_empty", "list.last", "list.len",
+    "map.get", "map.is_empty", "map.len",
+    "string.contains", "string.ends_with", "string.is_empty", "string.len", "string.lines", "string.replace",
+    "string.split", "string.starts_with", "string.strip_prefix", "string.strip_suffix", "string.to_lower",
+    "string.to_upper", "string.trim", "string.trim_end", "string.trim_start",
+    "value.as_int", "value.as_string", "value.get", "value.get_int", "value.get_string",
+];
+
+/// True if `module.func` is one of [`TOTAL_STDLIB_FNS`].
 pub fn is_total_stdlib_fn(module: &str, func: &str) -> bool {
-    use std::sync::OnceLock;
-    static TABLE: OnceLock<Vec<(&'static str, String, Option<String>)>> = OnceLock::new();
-    TABLE.get_or_init(|| marked_stdlib_fns("@total")).iter().any(|(m, f, _)| *m == module && f == func)
+    TOTAL_STDLIB_FNS.iter().any(|name| name.split_once('.') == Some((module, func)))
 }
 
 /// True if `module.func` is a `@signals_process` stdlib fn (#4125).
@@ -587,10 +597,11 @@ mod total_tests {
         assert!(super::is_total_stdlib_fn("string", "len"));
         assert!(super::is_total_stdlib_fn("json", "parse"));
         assert!(!super::is_total_stdlib_fn("string", "repeat"));
-        for (module, func, _) in super::marked_stdlib_fns("@total") {
-            assert!(!super::is_ordered_stdlib_fn(module, &func), "{module}.{func}");
+        for name in super::TOTAL_STDLIB_FNS {
+            let (module, func) = name.split_once('.').expect("module.func");
+            assert!(!super::is_ordered_stdlib_fn(module, func), "{name}");
             let src = super::bundled_source(module).expect("source");
-            assert!(!src.contains(&format!("effect fn {func}(")) && !src.contains(&format!("effect fn {func}[")), "{module}.{func}");
+            assert!(src.lines().any(|l| l.starts_with(&format!("fn {func}(")) || l.starts_with(&format!("fn {func}["))), "{name}");
         }
     }
 }

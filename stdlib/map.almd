@@ -17,7 +17,6 @@
 fn new[K, V]() -> Map[K, V] = _
 
 /// Value for key, or none when absent.
-@total
 @intrinsic("almide_rt_map_get")
 @borrow_ref(key)
 fn get[K, V](m: Map[K, V], key: K) -> V? = _
@@ -49,7 +48,6 @@ fn keys[K, V](m: Map[K, V]) -> List[K] = _
 fn values[K, V](m: Map[K, V]) -> List[V] = _
 
 /// Entry count; 0 for an empty map.
-@total
 @intrinsic("almide_rt_map_len")
 fn len[K, V](m: Map[K, V]) -> Int = _
 
@@ -64,7 +62,6 @@ fn to_list[K, V](m: Map[K, V]) -> List[(K, V)] = _
 fn merge[K, V](a: Map[K, V], b: Map[K, V]) -> Map[K, V] = _
 
 /// true iff m has no entries.
-@total
 @intrinsic("almide_rt_map_is_empty")
 fn is_empty[K, V](m: Map[K, V]) -> Bool = _
 

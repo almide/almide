@@ -16,13 +16,11 @@
 // existing 2-arg call sites (`string.slice(s, 3)`) keep working
 // without any API change.
 /// s without leading/trailing whitespace.
-@total
 @intrinsic("almide_rt_string_trim")
 @reuse(s)
 fn trim(s: String) -> String = _
 
 /// Pieces around sep; empty pieces kept.
-@total
 @intrinsic("almide_rt_string_split")
 fn split(s: String, sep: String) -> List[String] = _
 
@@ -33,7 +31,6 @@ fn split(s: String, sep: String) -> List[String] = _
 fn split_once(s: String, sep: String) -> (String, String)? = _
 
 /// Codepoint count (not bytes).
-@total
 @intrinsic("almide_rt_string_len")
 fn len(s: String) -> Int = _
 
@@ -43,7 +40,6 @@ fn len(s: String) -> Int = _
 fn length(s: String) -> Int = _
 
 /// needle occurs in s; true for empty needle.
-@total
 @intrinsic("almide_rt_string_contains")
 fn contains(s: String, needle: String) -> Bool = _
 
@@ -55,12 +51,10 @@ fn contains(s: String, needle: String) -> Bool = _
 fn is_equal_constant_time(a: String, b: String) -> Bool = _
 
 /// s begins with prefix; "" always matches.
-@total
 @intrinsic("almide_rt_string_starts_with")
 fn starts_with(s: String, prefix: String) -> Bool = _
 
 /// s ends with suffix; "" always matches.
-@total
 @intrinsic("almide_rt_string_ends_with")
 fn ends_with(s: String, suffix: String) -> Bool = _
 
@@ -85,19 +79,16 @@ fn pad_start(s: String, n: Int, fill: String) -> String = _
 fn capitalize(s: String) -> String = _
 
 /// Unicode uppercase; never folds non-ASCII into ASCII; not for identity.
-@total
 @intrinsic("almide_rt_string_to_upper")
 @reuse(s)
 fn to_upper(s: String) -> String = _
 
 /// Unicode lowercase; never folds non-ASCII into ASCII; not for identity.
-@total
 @intrinsic("almide_rt_string_to_lower")
 @reuse(s)
 fn to_lower(s: String) -> String = _
 
 /// Every from replaced by to.
-@total
 @intrinsic("almide_rt_string_replace")
 fn replace(s: String, from: String, to: String) -> String = _
 
@@ -107,7 +98,6 @@ fn replace(s: String, from: String, to: String) -> String = _
 fn get(s: String, i: Int) -> String? = _
 
 /// Split on \n or \r\n; endings dropped.
-@total
 @intrinsic("almide_rt_string_lines")
 fn lines(s: String) -> List[String] = _
 
@@ -167,13 +157,11 @@ fn __from_codepoint(n: Int) -> String = _
 fn pad_end(s: String, n: Int, fill: String) -> String = _
 
 /// s without leading whitespace.
-@total
 @intrinsic("almide_rt_string_trim_start")
 @reuse(s)
 fn trim_start(s: String) -> String = _
 
 /// s without trailing whitespace.
-@total
 @intrinsic("almide_rt_string_trim_end")
 @reuse(s)
 fn trim_end(s: String) -> String = _
@@ -186,7 +174,6 @@ fn count_matches(s: String, needle: String) -> Int = _
 fn count(s: String, f: (String) -> Bool) -> Int = list.count(string.to_list(s), f)
 
 /// True only for ""; " " is not empty.
-@total
 @intrinsic("almide_rt_string_is_empty")
 fn is_empty(s: String) -> Bool = _
 
@@ -195,12 +182,10 @@ fn is_empty(s: String) -> Bool = _
 fn reverse(s: String) -> String = _
 
 /// s without prefix, or none if s lacks it.
-@total
 @intrinsic("almide_rt_string_strip_prefix")
 fn strip_prefix(s: String, prefix: String) -> String? = _
 
 /// s without suffix, or none if s lacks it.
-@total
 @intrinsic("almide_rt_string_strip_suffix")
 fn strip_suffix(s: String, suffix: String) -> String? = _
 

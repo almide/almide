@@ -6,7 +6,6 @@
 // their one-release E040 deprecation window (#1078); every fn on this
 // surface has exactly one name. Runtime impls stay in `runtime/rs/src/json.rs`.
 /// Strict JSON Value or err; trailing non-whitespace text and nesting over 1000 are errors.
-@total
 @intrinsic("almide_rt_json_parse")
 @value_op("parse")
 fn parse(text: String) -> Result[Value, String] = _

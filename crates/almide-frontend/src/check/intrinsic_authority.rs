@@ -91,7 +91,6 @@ pub const STDLIB_ONLY_ATTRS: &[&str] = &[
     "spawns_process",
     "signals_process",
     "ordered",
-    "total",
     "memory_unsafe",
     "category",
     "halts",

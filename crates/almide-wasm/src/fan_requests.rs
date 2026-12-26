@@ -149,7 +149,11 @@ fn split(ir: &mut IrProgram, key: Key, splittable: &BTreeMap<Key, Splittable>, u
 }
 
 fn answer_param(var: VarId) -> IrParam {
-    IrParam { var, ty: answer_ty(), name: sym("__fan_answer"), borrow: ParamBorrow::Own, is_mut: false, open_record: None, default: None, attrs: Vec::new() }
+    owned_param(var, "__fan_answer", answer_ty())
+}
+
+pub(crate) fn owned_param(var: VarId, name: &str, ty: Ty) -> IrParam {
+    IrParam { var, ty, name: sym(name), borrow: ParamBorrow::Own, is_mut: false, open_record: None, default: None, attrs: Vec::new() }
 }
 
 struct Asks<'a> {

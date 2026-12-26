@@ -32,7 +32,6 @@ pub const KNOWN_ATTRS: &[&str] = &[
     "instance_factory",
     "spread_record",
     "ordered",
-    "total",
     "pure",
     "category",
     "halts",

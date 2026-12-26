@@ -413,12 +413,14 @@ effect fn __overlap_text(asks: List[(String, String, String, List[(String, Strin
 }
 
 // One element of a `fan` that asks more than once (#5655): finished, waiting
-// for an answer with the rest of its work, or held until every element before
-// it has finished because its next stretch prints or may abort.
+// for an answer with the rest of its work, held until every element before
+// it has finished because its next stretch prints or may abort, or about to go
+// on with what follows a finished call (so a deep recursion grows no stack).
 mod type HttpStep[T] =
   | StepDone(T)
   | StepAsk((String, String, String, List[(String, String)]), (Result[String, String]) -> HttpStep[T])
   | StepHeld(() -> HttpStep[T])
+  | StepNext(() -> HttpStep[T])
 
 fn __step_done[T](x: T) -> HttpStep[T] = StepDone(x)
 
@@ -429,24 +431,25 @@ fn __step_ask[T](ask: (String, String, String, List[(String, String)]), rest: (R
 
 fn __step_held[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepHeld(rest)
 
-fn __step_then[A, T](step: HttpStep[A], rest: (A) -> HttpStep[T]) -> HttpStep[T] = match step {
-  StepDone(x) => rest(x),
-  StepAsk(ask, more) => StepAsk(ask, (answer) => __step_then(more(answer), rest)),
-  StepHeld(more) => StepHeld(() => __step_then(more(), rest)),
-}
+fn __step_next[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepNext(rest)
 
 fn __step_feed[T](rest: (Result[String, String]) -> HttpStep[T], answer: Result[String, String]) -> HttpStep[T] = rest(answer)
 
-fn __step_free[T](step: HttpStep[T]) -> HttpStep[T] = {
+fn __step_settle[T](step: HttpStep[T], free: Bool) -> HttpStep[T] = {
   var now = step
-  var held = true
-  while held {
+  var moving = true
+  while moving {
     match now {
-      StepHeld(more) => {
+      StepNext(more) => {
         now = more()
       },
+      StepHeld(more) => if free then {
+        now = more()
+      } else {
+        moving = false
+      },
       _ => {
-        held = false
+        moving = false
       },
     }
   }
@@ -462,7 +465,7 @@ effect fn __overlap_take(call: Result[HttpCall, String]) -> Result[String, Strin
 // overlap; at most 64 requests are in flight (ADR-0024 D7).
 effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = {
   let n = list.len(steps)
-  var now = steps
+  var now = list.map(steps, (step) => __step_settle(step, false))
   var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
   var front = 0
   var flying = 0
@@ -470,7 +473,7 @@ effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = 
   while front < n {
     for i in front..<n {
       if i == front then {
-        now[i] = __step_free(now[i])
+        now[i] = __step_settle(now[i], true)
       } else ()
       while fresh < n and flying < 64 {
         match now[fresh] {
@@ -491,10 +494,7 @@ effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = 
             } else ()
             let call: Result[HttpCall, String] = calls[i] ?? err("the request was not sent")
             let answer: Result[String, String] = __overlap_take(call)
-            var step = __step_feed(rest, answer)
-            if i == front then {
-              step = __step_free(step)
-            } else ()
+            let step = __step_settle(__step_feed(rest, answer), i == front)
             now[i] = step
             match step {
               StepAsk(again, _) => {

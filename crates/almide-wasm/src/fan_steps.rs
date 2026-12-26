@@ -1,4 +1,4 @@
-use crate::fan_requests::{at, is_module_call, list, module_call, request_of};
+use crate::fan_requests::{at, is_module_call, list, module_call, owned_param, request_of};
 use almide_base::intern::{sym, Sym};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStmtKind, IrStringPart, Mutability, VarId, VarTable};
@@ -31,10 +31,15 @@ pub fn rewrite(ir: &mut IrProgram) {
             },
         };
         let Some(mut f) = functions.iter().find(|f| f.name == key.1).cloned() else { continue };
-        let mut b = Builder { module: key.0, vars, known: &known, wanted: &mut wanted, asks: 0 };
+        let out = Ty::TypeVar(sym(OUT));
+        let then_ty = Ty::Fn { params: vec![f.ret_ty.clone()], ret: Box::new(step_ty(&out)), is_effect: false };
+        let then = vars.alloc(sym("__fan_then"), then_ty.clone(), Mutability::Let, None);
+        let mut b = Builder { module: key.0, vars, known: &known, wanted: &mut wanted, asks: 0, out: out.clone(), then: Some((then, then_ty.clone())) };
         f.body = b.step(f.body, &f.ret_ty);
         f.name = stepped(f.name);
-        f.ret_ty = step_ty(&f.ret_ty);
+        f.ret_ty = step_ty(&out);
+        f.params.push(owned_param(then, "__fan_then", then_ty));
+        f.generics = Some(vec![out_param()]);
         f.is_effect = false;
         f.def_id = None;
         functions.push(f);
@@ -42,10 +47,16 @@ pub fn rewrite(ir: &mut IrProgram) {
 }
 
 fn rewrite_in(module: Option<Sym>, functions: &mut [IrFunction], vars: &mut VarTable, known: &Known, wanted: &mut BTreeSet<Key>) {
-    let mut v = Fans(Builder { module, vars, known, wanted, asks: 0 });
+    let mut v = Fans(Builder { module, vars, known, wanted, asks: 0, out: Ty::Unit, then: None });
     for f in functions.iter_mut() {
         v.visit_expr_mut(&mut f.body);
     }
+}
+
+const OUT: &str = "T";
+
+fn out_param() -> almide_lang::ast::GenericParam {
+    almide_lang::ast::GenericParam { name: sym(OUT), bounds: None, bound_refs: None, bound_spans: Vec::new(), structural_bound: None }
 }
 
 fn stepped(name: Sym) -> Sym {
@@ -199,6 +210,8 @@ struct Builder<'a> {
     known: &'a Known,
     wanted: &'a mut BTreeSet<Key>,
     asks: usize,
+    out: Ty,
+    then: Option<(VarId, Ty)>,
 }
 
 fn boxed_message(t: &Ty) -> bool {
@@ -241,21 +254,30 @@ impl Builder<'_> {
         at(IrExprKind::Lambda { params, body: Box::new(body), lambda_id: None }, ty, None)
     }
 
-    fn done(&self, value: IrExpr, t: &Ty) -> IrExpr {
-        module_call("http", "__step_done", vec![value], step_ty(t), None)
+    fn step_ty(&self) -> Ty {
+        step_ty(&self.out)
     }
 
-    fn held(&self, rest: IrExpr, t: &Ty) -> IrExpr {
-        module_call("http", "__step_held", vec![self.lambda(Vec::new(), rest)], step_ty(t), None)
+    fn done(&self, value: IrExpr) -> IrExpr {
+        let Some((then, ty)) = &self.then else {
+            return module_call("http", "__step_done", vec![value], self.step_ty(), None);
+        };
+        let target = CallTarget::Computed { callee: Box::new(self.var(*then, ty)) };
+        let next = at(IrExprKind::Call { target, args: vec![value], type_args: Vec::new() }, self.step_ty(), None);
+        module_call("http", "__step_next", vec![self.lambda(Vec::new(), next)], self.step_ty(), None)
+    }
+
+    fn held(&self, rest: IrExpr) -> IrExpr {
+        module_call("http", "__step_held", vec![self.lambda(Vec::new(), rest)], self.step_ty(), None)
     }
 
     fn whole(&self, body: IrExpr, t: &Ty) -> IrExpr {
         if self.known.total(self.module, &body) {
-            return self.done(body, t);
+            return self.done(body);
         }
         let run = self.lambda(Vec::new(), body);
         let call = at(IrExprKind::Call { target: CallTarget::Computed { callee: Box::new(run) }, args: Vec::new(), type_args: Vec::new() }, t.clone(), None);
-        self.held(self.done(call, t), t)
+        self.held(self.done(call))
     }
 
     fn step(&mut self, mut body: IrExpr, t: &Ty) -> IrExpr {
@@ -297,7 +319,7 @@ impl Builder<'_> {
             }
             _ => return self.whole(body, t),
         }
-        body.ty = step_ty(t);
+        body.ty = self.step_ty();
         body
     }
 
@@ -326,14 +348,14 @@ impl Builder<'_> {
         let first = stmts.remove(0);
         let rest = self.step(body, t);
         if !early {
-            let then = at(IrExprKind::Block { stmts: vec![first], expr: Some(Box::new(rest)) }, step_ty(t), None);
-            return if total { then } else { self.held(then, t) };
+            let then = at(IrExprKind::Block { stmts: vec![first], expr: Some(Box::new(rest)) }, self.step_ty(), None);
+            return if total { then } else { self.held(then) };
         }
         let IrStmtKind::Bind { var, ty, value, .. } = first.kind else { return rest };
         let (IrExprKind::Unwrap { expr: subject } | IrExprKind::Try { expr: subject }) = value.kind else { return rest };
         let total = self.known.total(self.module, &subject);
         let matched = self.on_ok(*subject, (var, ty), rest, t);
-        if total { matched } else { self.held(matched, t) }
+        if total { matched } else { self.held(matched) }
     }
 
     fn on_ok(&mut self, subject: IrExpr, (var, ty): (VarId, Ty), rest: IrExpr, t: &Ty) -> IrExpr {
@@ -341,9 +363,9 @@ impl Builder<'_> {
         let failed = at(IrExprKind::ResultErr { expr: Box::new(self.var(message, &Ty::String)) }, t.clone(), None);
         let arms = vec![
             IrMatchArm { pattern: IrPattern::Ok { inner: Box::new(IrPattern::Bind { var, ty }) }, guard: None, body: rest },
-            IrMatchArm { pattern: IrPattern::Err { inner: Box::new(IrPattern::Bind { var: message, ty: Ty::String }) }, guard: None, body: self.done(failed, t) },
+            IrMatchArm { pattern: IrPattern::Err { inner: Box::new(IrPattern::Bind { var: message, ty: Ty::String }) }, guard: None, body: self.done(failed) },
         ];
-        at(IrExprKind::Match { subject: Box::new(subject), arms }, step_ty(t), None)
+        at(IrExprKind::Match { subject: Box::new(subject), arms }, self.step_ty(), None)
     }
 
     fn slot<'e>(&self, e: &'e mut IrExpr, t: &Ty) -> Option<&'e mut IrExpr> {
@@ -428,6 +450,7 @@ impl Builder<'_> {
         }
         let t = body.ty.clone();
         self.asks = 0;
+        self.out = t.clone();
         let step = self.step((**body).clone(), &t);
         if self.asks == 0 {
             return;
@@ -454,22 +477,30 @@ struct Asked {
 
 impl Asked {
     fn finish(self, b: &mut Builder, body: IrExpr, t: &Ty) -> IrExpr {
+        if self.through.is_some() && matches!(body.kind, IrExprKind::Var { id } if id == self.var) && let Some((then, ty)) = b.then.clone() {
+            let then = b.var(then, &ty);
+            return self.asked(b, then);
+        }
         let rest = b.step(body, t);
         let given = self.call.ty.clone();
         let (param, rest) = if self.unwrapped {
             let param = b.fresh("__fan_given", &given);
             let subject = b.var(param, &given);
-            (param, b.on_ok(subject, (self.var, self.answer), rest, t))
+            (param, b.on_ok(subject, (self.var, self.answer.clone()), rest, t))
         } else {
             (self.var, rest)
         };
-        let next = b.lambda(vec![(param, given.clone())], rest);
+        let next = b.lambda(vec![(param, given)], rest);
+        self.asked(b, next)
+    }
+
+    fn asked(self, b: &mut Builder, next: IrExpr) -> IrExpr {
         let Some(key) = self.through else {
             let ask = request_of(&self.call, &|_| true).unwrap_or(self.call);
-            return module_call("http", "__step_ask", vec![ask, next], step_ty(t), None);
+            return module_call("http", "__step_ask", vec![ask, next], b.step_ty(), None);
         };
         b.wanted.insert(key);
-        let IrExprKind::Call { mut target, args, type_args } = self.call.kind else { return next };
+        let IrExprKind::Call { mut target, mut args, type_args } = self.call.kind else { return next };
         match &mut target {
             CallTarget::Named { name } => *name = stepped(*name),
             CallTarget::Module { func, def_id, .. } => {
@@ -478,8 +509,8 @@ impl Asked {
             }
             _ => {}
         }
-        let steps = at(IrExprKind::Call { target, args, type_args }, step_ty(&given), self.call.span);
-        module_call("http", "__step_then", vec![steps, next], step_ty(t), None)
+        args.push(next);
+        at(IrExprKind::Call { target, args, type_args }, b.step_ty(), self.call.span)
     }
 }
 
