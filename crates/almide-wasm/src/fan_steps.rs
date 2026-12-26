@@ -122,48 +122,75 @@ impl Known {
     }
 
     fn total(&self, module: Option<Sym>, e: &IrExpr) -> bool {
-        let all = |es: &[IrExpr]| es.iter().all(|e| self.total(module, e));
-        let one = |e: &IrExpr| self.total(module, e);
-        match &e.kind {
-            IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. }
-            | IrExprKind::Unit | IrExprKind::Var { .. } | IrExprKind::EmptyMap | IrExprKind::OptionNone => true,
-            IrExprKind::BinOp { op, left, right } => {
-                !matches!(op, BinOp::DivInt | BinOp::ModInt | BinOp::PowInt | BinOp::MulMatrix | BinOp::AddMatrix | BinOp::SubMatrix | BinOp::ScaleMatrix)
-                    && one(left) && one(right)
-            }
-            IrExprKind::UnOp { operand, .. } => one(operand),
-            IrExprKind::If { cond, then, else_ } => one(cond) && one(then) && one(else_),
-            IrExprKind::Match { subject, arms } => one(subject) && arms.iter().all(|a| a.guard.as_ref().is_none_or(one) && one(&a.body)),
-            IrExprKind::Block { stmts, expr } => stmts.iter().all(|s| self.total_stmt(module, s)) && expr.as_deref().is_none_or(one),
-            IrExprKind::List { elements } | IrExprKind::Tuple { elements } => all(elements),
-            IrExprKind::Record { fields, .. } => fields.iter().all(|(_, v)| one(v)),
-            IrExprKind::SpreadRecord { base, fields } => one(base) && fields.iter().all(|(_, v)| one(v)),
-            IrExprKind::Member { object, .. } | IrExprKind::TupleIndex { object, .. } => one(object),
-            IrExprKind::StringInterp { parts } => parts.iter().all(|p| match p {
-                IrStringPart::Lit { .. } => true,
-                IrStringPart::Expr { expr } => matches!(expr.ty, Ty::String | Ty::Int | Ty::Bool | Ty::Float) && one(expr),
-            }),
-            IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr } | IrExprKind::OptionSome { expr }
-            | IrExprKind::ToOption { expr } | IrExprKind::OptionalChain { expr, .. } => one(expr),
-            IrExprKind::UnwrapOr { expr, fallback } => one(expr) && one(fallback),
-            IrExprKind::Call { target, args, .. } => all(args) && match target {
-                CallTarget::Named { name } => self.ctors.contains(name) || self.total.contains(&(module, *name)),
-                CallTarget::Module { module, func, .. } => {
-                    almide_types::stdlib_info::is_total_stdlib_fn(module.as_str(), func.as_str()) || self.total.contains(&(Some(*module), *func))
-                }
-                _ => false,
-            },
-            _ => false,
-        }
+        let mut walk = Total { known: self, module, holds: true };
+        almide_ir::visit::IrVisitor::visit_expr(&mut walk, e);
+        walk.holds
     }
 
     fn total_stmt(&self, module: Option<Sym>, s: &IrStmt) -> bool {
-        match &s.kind {
-            IrStmtKind::Bind { mutability: Mutability::Let, value, .. } | IrStmtKind::BindDestructure { value, .. } | IrStmtKind::Expr { expr: value } => self.total(module, value),
-            IrStmtKind::Comment { .. } => true,
+        let mut walk = Total { known: self, module, holds: true };
+        almide_ir::visit::IrVisitor::visit_stmt(&mut walk, s);
+        walk.holds
+    }
+
+    fn total_call(&self, module: Option<Sym>, target: &CallTarget) -> bool {
+        match target {
+            CallTarget::Named { name } => self.ctors.contains(name) || self.total.contains(&(module, *name)),
+            CallTarget::Module { module, func, .. } => {
+                almide_types::stdlib_info::is_total_stdlib_fn(module.as_str(), func.as_str()) || self.total.contains(&(Some(*module), *func))
+            }
             _ => false,
         }
     }
+}
+
+struct Total<'a> {
+    known: &'a Known,
+    module: Option<Sym>,
+    holds: bool,
+}
+
+impl almide_ir::visit::IrVisitor for Total<'_> {
+    fn visit_expr(&mut self, e: &IrExpr) {
+        self.holds = self.holds && match &e.kind {
+            IrExprKind::Call { target, .. } => self.known.total_call(self.module, target),
+            IrExprKind::BinOp { op, .. } => total_op(*op),
+            IrExprKind::StringInterp { parts } => parts.iter().all(shows_a_scalar),
+            kind => total_shape(kind),
+        };
+        if self.holds {
+            almide_ir::visit::walk_expr(self, e);
+        }
+    }
+
+    fn visit_stmt(&mut self, s: &IrStmt) {
+        self.holds = self.holds && matches!(s.kind,
+            IrStmtKind::Bind { mutability: Mutability::Let, .. } | IrStmtKind::BindDestructure { .. }
+            | IrStmtKind::Expr { .. } | IrStmtKind::Comment { .. });
+        almide_ir::visit::walk_stmt(self, s);
+    }
+}
+
+fn total_op(op: BinOp) -> bool {
+    !matches!(op, BinOp::DivInt | BinOp::ModInt | BinOp::PowInt | BinOp::MulMatrix | BinOp::AddMatrix | BinOp::SubMatrix | BinOp::ScaleMatrix)
+}
+
+fn shows_a_scalar(part: &IrStringPart) -> bool {
+    match part {
+        IrStringPart::Lit { .. } => true,
+        IrStringPart::Expr { expr } => matches!(expr.ty, Ty::String | Ty::Int | Ty::Bool | Ty::Float),
+    }
+}
+
+fn total_shape(kind: &IrExprKind) -> bool {
+    matches!(kind,
+        IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. }
+        | IrExprKind::Unit | IrExprKind::Var { .. } | IrExprKind::EmptyMap | IrExprKind::OptionNone
+        | IrExprKind::UnOp { .. } | IrExprKind::If { .. } | IrExprKind::Match { .. } | IrExprKind::Block { .. }
+        | IrExprKind::List { .. } | IrExprKind::Tuple { .. } | IrExprKind::Record { .. } | IrExprKind::SpreadRecord { .. }
+        | IrExprKind::Member { .. } | IrExprKind::TupleIndex { .. } | IrExprKind::OptionalChain { .. }
+        | IrExprKind::ResultOk { .. } | IrExprKind::ResultErr { .. } | IrExprKind::OptionSome { .. }
+        | IrExprKind::ToOption { .. } | IrExprKind::UnwrapOr { .. })
 }
 
 struct Builder<'a> {
