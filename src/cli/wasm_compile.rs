@@ -549,6 +549,20 @@ fn report_structural_wall_site() {
     }
 }
 
+fn overlapping_where_served(render: impl Fn() -> Result<(Vec<u8>, Vec<i32>), ()>) -> Result<(Vec<u8>, Vec<i32>), ()> {
+    let overlapped = {
+        let _fan_requests = almide_wasm::fan_requests::ServedGuard::set();
+        render()?
+    };
+    if almide_wasm_run::component_availability::embedded_split(&overlapped.1).is_none() {
+        return Ok(overlapped);
+    }
+    if almide_wasm::witness::collecting() {
+        almide_wasm::witness::start_collecting();
+    }
+    render()
+}
+
 pub(crate) fn compile_to_wasm_bytes(file: &str, allow_unverified: bool, verified: bool, library_ok: bool, embedded_leg: bool) -> Result<(Vec<u8>, Vec<i32>), ()> {
     compile_to_wasm_bytes_surfaced(file, allow_unverified, verified, library_ok, embedded_leg).map(|(b, o, _, _)| (b, o))
 }
@@ -563,7 +577,6 @@ pub(crate) fn compile_to_wasm_bytes_surfaced(file: &str, allow_unverified: bool,
     let serve_shape = almide::serve_export::check_serve_shape(&program);
     let _alloc_count = almide_base::env::flag("ALMIDE_WASM_ALLOC_COUNT")
         .then(almide_wasm::alloc_count::CountGuard::set);
-    let _fan_requests = (embedded_leg && !library_ok).then(almide_wasm::fan_requests::ServedGuard::set);
     let _canonical_alloc = almide_base::env::flag("ALMIDE_WASM_CANONICAL_ALLOC")
         .then(almide_wasm::canonical_alloc::CanonicalGuard::set);
     let _checked_alloc = almide_base::env::flag("ALMIDE_WASM_CHECKED_ALLOC")
@@ -608,7 +621,8 @@ pub(crate) fn compile_to_wasm_bytes_surfaced(file: &str, allow_unverified: bool,
             hit
         }
         None => {
-            let rendered = render_wasm_module_routed(file, &source_text, library_ok, serve_export, inputs, &dep_paths, &fresh_resolved)?;
+            let render = || render_wasm_module_routed(file, &source_text, library_ok, serve_export, inputs, &dep_paths, &fresh_resolved);
+            let rendered = if embedded_leg && !library_ok { overlapping_where_served(render)? } else { render()? };
             if let Some(entry) = &cache {
                 if certifying {
                     super::wasm_run_cache::store_once_judged(entry, &rendered.0, &rendered.1);
