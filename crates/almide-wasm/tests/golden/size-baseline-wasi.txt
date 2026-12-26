@@ -144,6 +144,8 @@
 11239	spec/wasm_cross/condition_and_chain_branches.almd
 3660	spec/wasm_cross/cons_map_rebuild_swap.almd
 4744	spec/wasm_cross/const_fold_nonfinite_float.almd
+31211	spec/wasm_cross/constructor_map_of_heap_values.almd
+15176	spec/wasm_cross/constructor_operand_leaves.almd
 2577	spec/wasm_cross/container_alias_return.almd
 2102	spec/wasm_cross/control_flow.almd
 5901	spec/wasm_cross/count_domain_nonbytes.almd
@@ -380,6 +382,7 @@
 23022	spec/wasm_cross/gzip_inflate_members.almd
 5699	spec/wasm_cross/hash_digests.almd
 30845	spec/wasm_cross/hash_hmac_rfc4231.almd
+43785	spec/wasm_cross/heap_payload_result_paths.almd
 2600	spec/wasm_cross/heap_result_err_interp.almd
 3006	spec/wasm_cross/heap_result_if_append.almd
 12363	spec/wasm_cross/heap_result_if_bind.almd
