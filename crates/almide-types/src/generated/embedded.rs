@@ -11768,6 +11768,117 @@ effect fn __overlap_text(asks: List[(String, String, String, List[(String, Strin
   ok(answers)
 }
 
+
+
+
+mod type HttpStep[T] =
+  | StepDone(T)
+  | StepAsk((String, String, String, List[(String, String)]), (Result[String, String]) -> HttpStep[T])
+  | StepHeld(() -> HttpStep[T])
+
+fn __step_done[T](x: T) -> HttpStep[T] = StepDone(x)
+
+fn __step_ask[T](ask: (String, String, String, List[(String, String)]), rest: (Result[String, String]) -> HttpStep[T]) -> HttpStep[T] = StepAsk(
+  ask,
+  rest,
+)
+
+fn __step_held[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepHeld(rest)
+
+fn __step_then[A, T](step: HttpStep[A], rest: (A) -> HttpStep[T]) -> HttpStep[T] = match step {
+  StepDone(x) => rest(x),
+  StepAsk(ask, more) => StepAsk(ask, (answer) => __step_then(more(answer), rest)),
+  StepHeld(more) => StepHeld(() => __step_then(more(), rest)),
+}
+
+fn __step_feed[T](rest: (Result[String, String]) -> HttpStep[T], answer: Result[String, String]) -> HttpStep[T] = rest(answer)
+
+fn __step_free[T](step: HttpStep[T]) -> HttpStep[T] = {
+  var now = step
+  var held = true
+  while held {
+    match now {
+      StepHeld(more) => {
+        now = more()
+      },
+      _ => {
+        held = false
+      },
+    }
+  }
+  now
+}
+
+effect fn __overlap_open(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = _
+
+effect fn __overlap_take(call: Result[HttpCall, String]) -> Result[String, String] = _
+
+
+
+
+effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = {
+  let n = list.len(steps)
+  var now = steps
+  var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
+  var front = 0
+  var flying = 0
+  var fresh = 0
+  while front < n {
+    for i in front..<n {
+      if i == front then {
+        now[i] = __step_free(now[i])
+      } else ()
+      while fresh < n and flying < 64 {
+        match now[fresh] {
+          StepAsk(ask, _) => {
+            calls[fresh] = some(__overlap_open(ask))
+            flying = flying + 1
+          },
+          _ => (),
+        }
+        fresh = fresh + 1
+      }
+      match now[i] {
+        StepAsk(ask, rest) => {
+          if i < fresh then {
+            if option.is_none(calls[i]) then {
+              flying = flying + 1
+              calls[i] = some(__overlap_open(ask))
+            } else ()
+            let call: Result[HttpCall, String] = calls[i] ?? err("the request was not sent")
+            let answer: Result[String, String] = __overlap_take(call)
+            var step = __step_feed(rest, answer)
+            if i == front then {
+              step = __step_free(step)
+            } else ()
+            now[i] = step
+            match step {
+              StepAsk(again, _) => {
+                calls[i] = some(__overlap_open(again))
+              },
+              _ => {
+                calls[i] = none
+                flying = flying - 1
+              },
+            }
+          } else ()
+        },
+        _ => (),
+      }
+      match now[i] {
+        StepDone(_) => if i == front then {
+          front = front + 1
+        } else (),
+        _ => (),
+      }
+    }
+  }
+  ok(list.filter_map(now, (step) => match step {
+    StepDone(x) => some(x),
+    _ => none,
+  }))
+}
+
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
 @net_url(url)
@@ -12462,6 +12573,7 @@ fn http_call_repr(c: HttpCall) -> String = "HttpCall"
 
 
 
+@implements("http.__overlap_open")
 effect fn __hc_ask(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = {
   let (method, url, body, headers) = ask
   let cells = list.fold(
@@ -12472,7 +12584,8 @@ effect fn __hc_ask(ask: (String, String, String, List[(String, String)])) -> Res
   __http_call_open(url, bytes.from_string(__hc_cell(method) + __hc_cell(body) + cells))
 }
 
-fn __hc_answer(call: Result[HttpCall, String]) -> Result[String, String] = match call {
+@implements("http.__overlap_take")
+effect fn __hc_answer(call: Result[HttpCall, String]) -> Result[String, String] = match call {
   ok(c) => match __http_call_result_raw(c) {
     ok(parts) => ok(list.get(parts, 1) ?? ""),
     err(e) => err(e),
@@ -13265,6 +13378,7 @@ pub const SRC_INT: &str = r#"
 
 
 /// Decimal digits, with - when negative.
+@total
 @intrinsic("almide_rt_int_to_string")
 @scalar_text
 fn to_string(x: Int) -> String = _
@@ -13274,6 +13388,7 @@ fn to_string(x: Int) -> String = _
 fn to_hex(x: Int) -> String = _
 
 /// Decimal Int from s trimmed of ASCII space/tab/LF/FF/CR; err on junk or overflow.
+@total
 @intrinsic("almide_rt_int_parse")
 fn parse(s: String) -> Result[Int, String] = _
 
@@ -15387,6 +15502,7 @@ pub const SRC_JSON: &str = r#"
 
 
 /// Strict JSON Value or err; trailing non-whitespace text and nesting over 1000 are errors.
+@total
 @intrinsic("almide_rt_json_parse")
 @value_op("parse")
 fn parse(text: String) -> Result[Value, String] = _
@@ -17088,6 +17204,7 @@ pub const SRC_LIST: &str = r#"
 
 
 /// Element count; 0 for an empty list.
+@total
 @intrinsic("almide_rt_list_len")
 fn len[A](xs: List[A]) -> Int = _
 
@@ -17097,6 +17214,7 @@ fn len[A](xs: List[A]) -> Int = _
 fn length[A](xs: List[A]) -> Int = _
 
 /// Element at index i, or none when out of range.
+@total
 @intrinsic("almide_rt_list_get")
 @sized_by(xs)
 fn get[A](xs: List[A], i: Int) -> A? = _
@@ -17170,6 +17288,7 @@ fn unique[A](xs: List[A]) -> List[A] = _
 fn index_of[A](xs: List[A], x: A) -> Int? = _
 
 /// Final element, or none when empty.
+@total
 @intrinsic("almide_rt_list_last")
 fn last[A](xs: List[A]) -> A? = _
 
@@ -17245,10 +17364,12 @@ fn __eq_opt_int(a: List[Int?], b: List[Int?]) -> Bool = _
 fn __eq_res_int(a: List[Result[Int, String]], b: List[Result[Int, String]]) -> Bool = _
 
 /// Head element, or none when empty.
+@total
 @intrinsic("almide_rt_list_first")
 fn first[A](xs: List[A]) -> A? = _
 
 /// true iff xs has no elements.
+@total
 @intrinsic("almide_rt_list_is_empty")
 fn is_empty[A](xs: List[A]) -> Bool = _
 
@@ -23241,6 +23362,7 @@ pub const SRC_MAP: &str = r#"
 fn new[K, V]() -> Map[K, V] = _
 
 /// Value for key, or none when absent.
+@total
 @intrinsic("almide_rt_map_get")
 @borrow_ref(key)
 fn get[K, V](m: Map[K, V], key: K) -> V? = _
@@ -23272,6 +23394,7 @@ fn keys[K, V](m: Map[K, V]) -> List[K] = _
 fn values[K, V](m: Map[K, V]) -> List[V] = _
 
 /// Entry count; 0 for an empty map.
+@total
 @intrinsic("almide_rt_map_len")
 fn len[K, V](m: Map[K, V]) -> Int = _
 
@@ -23286,6 +23409,7 @@ fn to_list[K, V](m: Map[K, V]) -> List[(K, V)] = _
 fn merge[K, V](a: Map[K, V], b: Map[K, V]) -> Map[K, V] = _
 
 /// true iff m has no entries.
+@total
 @intrinsic("almide_rt_map_is_empty")
 fn is_empty[K, V](m: Map[K, V]) -> Bool = _
 
@@ -39870,11 +39994,13 @@ pub const SRC_STRING: &str = r#"
 
 
 /// s without leading/trailing whitespace.
+@total
 @intrinsic("almide_rt_string_trim")
 @reuse(s)
 fn trim(s: String) -> String = _
 
 /// Pieces around sep; empty pieces kept.
+@total
 @intrinsic("almide_rt_string_split")
 fn split(s: String, sep: String) -> List[String] = _
 
@@ -39885,6 +40011,7 @@ fn split(s: String, sep: String) -> List[String] = _
 fn split_once(s: String, sep: String) -> (String, String)? = _
 
 /// Codepoint count (not bytes).
+@total
 @intrinsic("almide_rt_string_len")
 fn len(s: String) -> Int = _
 
@@ -39894,6 +40021,7 @@ fn len(s: String) -> Int = _
 fn length(s: String) -> Int = _
 
 /// needle occurs in s; true for empty needle.
+@total
 @intrinsic("almide_rt_string_contains")
 fn contains(s: String, needle: String) -> Bool = _
 
@@ -39905,10 +40033,12 @@ fn contains(s: String, needle: String) -> Bool = _
 fn is_equal_constant_time(a: String, b: String) -> Bool = _
 
 /// s begins with prefix; "" always matches.
+@total
 @intrinsic("almide_rt_string_starts_with")
 fn starts_with(s: String, prefix: String) -> Bool = _
 
 /// s ends with suffix; "" always matches.
+@total
 @intrinsic("almide_rt_string_ends_with")
 fn ends_with(s: String, suffix: String) -> Bool = _
 
@@ -39933,16 +40063,19 @@ fn pad_start(s: String, n: Int, fill: String) -> String = _
 fn capitalize(s: String) -> String = _
 
 /// Unicode uppercase; never folds non-ASCII into ASCII; not for identity.
+@total
 @intrinsic("almide_rt_string_to_upper")
 @reuse(s)
 fn to_upper(s: String) -> String = _
 
 /// Unicode lowercase; never folds non-ASCII into ASCII; not for identity.
+@total
 @intrinsic("almide_rt_string_to_lower")
 @reuse(s)
 fn to_lower(s: String) -> String = _
 
 /// Every from replaced by to.
+@total
 @intrinsic("almide_rt_string_replace")
 fn replace(s: String, from: String, to: String) -> String = _
 
@@ -39952,6 +40085,7 @@ fn replace(s: String, from: String, to: String) -> String = _
 fn get(s: String, i: Int) -> String? = _
 
 /// Split on \n or \r\n; endings dropped.
+@total
 @intrinsic("almide_rt_string_lines")
 fn lines(s: String) -> List[String] = _
 
@@ -40011,11 +40145,13 @@ fn __from_codepoint(n: Int) -> String = _
 fn pad_end(s: String, n: Int, fill: String) -> String = _
 
 /// s without leading whitespace.
+@total
 @intrinsic("almide_rt_string_trim_start")
 @reuse(s)
 fn trim_start(s: String) -> String = _
 
 /// s without trailing whitespace.
+@total
 @intrinsic("almide_rt_string_trim_end")
 @reuse(s)
 fn trim_end(s: String) -> String = _
@@ -40028,6 +40164,7 @@ fn count_matches(s: String, needle: String) -> Int = _
 fn count(s: String, f: (String) -> Bool) -> Int = list.count(string.to_list(s), f)
 
 /// True only for ""; " " is not empty.
+@total
 @intrinsic("almide_rt_string_is_empty")
 fn is_empty(s: String) -> Bool = _
 
@@ -40036,10 +40173,12 @@ fn is_empty(s: String) -> Bool = _
 fn reverse(s: String) -> String = _
 
 /// s without prefix, or none if s lacks it.
+@total
 @intrinsic("almide_rt_string_strip_prefix")
 fn strip_prefix(s: String, prefix: String) -> String? = _
 
 /// s without suffix, or none if s lacks it.
+@total
 @intrinsic("almide_rt_string_strip_suffix")
 fn strip_suffix(s: String, suffix: String) -> String? = _
 
@@ -45863,11 +46002,13 @@ fn as_bool(v: Value) -> Result[Bool, String] = _
 fn as_float(v: Value) -> Result[Float, String] = _
 
 /// Int payload; err on Float, never truncated.
+@total
 @intrinsic("almide_rt_value_as_int")
 @value_op("as", "int")
 fn as_int(v: Value) -> Result[Int, String] = _
 
 /// Str payload; err otherwise (no coercion).
+@total
 @intrinsic("almide_rt_value_as_string")
 @value_op("as", "string")
 fn as_string(v: Value) -> Result[String, String] = _
@@ -45964,10 +46105,12 @@ fn as_object(v: Value) -> Result[List[(String, Value)], String] = _
 
 
 /// Value at key; none if absent or v is not an Object.
+@total
 @value_op("get")
 fn get(v: Value, key: String) -> Value? = result.to_option(value.__field(v, key))
 
 /// String at key; none if absent or another kind.
+@total
 @value_op("get", "string")
 fn get_string(v: Value, key: String) -> String? = match value.get(v, key) {
   some(x) => result.to_option(value.as_string(x)),
@@ -45975,6 +46118,7 @@ fn get_string(v: Value, key: String) -> String? = match value.get(v, key) {
 }
 
 /// Int at key; none if absent or not an Int (a Float is never truncated).
+@total
 @value_op("get", "int")
 fn get_int(v: Value, key: String) -> Int? = match value.get(v, key) {
   some(x) => result.to_option(value.as_int(x)),

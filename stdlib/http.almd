@@ -412,6 +412,117 @@ effect fn __overlap_text(asks: List[(String, String, String, List[(String, Strin
   ok(answers)
 }
 
+// One element of a `fan` that asks more than once (#5655): finished, waiting
+// for an answer with the rest of its work, or held until every element before
+// it has finished because its next stretch prints or may abort.
+mod type HttpStep[T] =
+  | StepDone(T)
+  | StepAsk((String, String, String, List[(String, String)]), (Result[String, String]) -> HttpStep[T])
+  | StepHeld(() -> HttpStep[T])
+
+fn __step_done[T](x: T) -> HttpStep[T] = StepDone(x)
+
+fn __step_ask[T](ask: (String, String, String, List[(String, String)]), rest: (Result[String, String]) -> HttpStep[T]) -> HttpStep[T] = StepAsk(
+  ask,
+  rest,
+)
+
+fn __step_held[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepHeld(rest)
+
+fn __step_then[A, T](step: HttpStep[A], rest: (A) -> HttpStep[T]) -> HttpStep[T] = match step {
+  StepDone(x) => rest(x),
+  StepAsk(ask, more) => StepAsk(ask, (answer) => __step_then(more(answer), rest)),
+  StepHeld(more) => StepHeld(() => __step_then(more(), rest)),
+}
+
+fn __step_feed[T](rest: (Result[String, String]) -> HttpStep[T], answer: Result[String, String]) -> HttpStep[T] = rest(answer)
+
+fn __step_free[T](step: HttpStep[T]) -> HttpStep[T] = {
+  var now = step
+  var held = true
+  while held {
+    match now {
+      StepHeld(more) => {
+        now = more()
+      },
+      _ => {
+        held = false
+      },
+    }
+  }
+  now
+}
+
+effect fn __overlap_open(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = _
+
+effect fn __overlap_take(call: Result[HttpCall, String]) -> Result[String, String] = _
+
+// Every element's result, in list order. A sweep takes each waiting element's
+// answer in list order and moves it to its next wait, so the waits of a sweep
+// overlap; at most 64 requests are in flight (ADR-0024 D7).
+effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = {
+  let n = list.len(steps)
+  var now = steps
+  var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
+  var front = 0
+  var flying = 0
+  var fresh = 0
+  while front < n {
+    for i in front..<n {
+      if i == front then {
+        now[i] = __step_free(now[i])
+      } else ()
+      while fresh < n and flying < 64 {
+        match now[fresh] {
+          StepAsk(ask, _) => {
+            calls[fresh] = some(__overlap_open(ask))
+            flying = flying + 1
+          },
+          _ => (),
+        }
+        fresh = fresh + 1
+      }
+      match now[i] {
+        StepAsk(ask, rest) => {
+          if i < fresh then {
+            if option.is_none(calls[i]) then {
+              flying = flying + 1
+              calls[i] = some(__overlap_open(ask))
+            } else ()
+            let call: Result[HttpCall, String] = calls[i] ?? err("the request was not sent")
+            let answer: Result[String, String] = __overlap_take(call)
+            var step = __step_feed(rest, answer)
+            if i == front then {
+              step = __step_free(step)
+            } else ()
+            now[i] = step
+            match step {
+              StepAsk(again, _) => {
+                calls[i] = some(__overlap_open(again))
+              },
+              _ => {
+                calls[i] = none
+                flying = flying - 1
+              },
+            }
+          } else ()
+        },
+        _ => (),
+      }
+      match now[i] {
+        StepDone(_) => if i == front then {
+          front = front + 1
+        } else (),
+        _ => (),
+      }
+    }
+  }
+  ok(list.filter_map(now, (step) => match step {
+    StepDone(x) => some(x),
+    _ => none,
+  }))
+}
+
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
 @net_url(url)

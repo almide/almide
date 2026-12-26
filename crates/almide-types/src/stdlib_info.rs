@@ -485,6 +485,15 @@ pub(crate) fn signals_process_stdlib_fns() -> &'static [(&'static str, String, O
     TABLE.get_or_init(|| marked_stdlib_fns("@signals_process"))
 }
 
+/// True if `module.func` is a `@total` stdlib fn (#5655): it returns for every
+/// argument, never aborts and has no effect, so a wasm `fan` may run it for an
+/// element before the elements ahead of it have finished.
+pub fn is_total_stdlib_fn(module: &str, func: &str) -> bool {
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<Vec<(&'static str, String, Option<String>)>> = OnceLock::new();
+    TABLE.get_or_init(|| marked_stdlib_fns("@total")).iter().any(|(m, f, _)| *m == module && f == func)
+}
+
 /// True if `module.func` is a `@signals_process` stdlib fn (#4125).
 pub fn is_signals_process_stdlib_fn(module: &str, func: &str) -> bool {
     signals_process_stdlib_fns().iter().any(|(m, f, _)| *m == module && f == func)
@@ -569,6 +578,21 @@ pub fn is_ordered_stdlib_fn(module: &str, func: &str) -> bool {
 /// the fn it names where the symbol is minted (`minted_call_symbols`).
 pub fn is_ordered_runtime_symbol(symbol: &str) -> bool {
     ordered_stdlib_fns().iter().any(|(_, _, i)| i.as_deref() == Some(symbol))
+}
+
+#[cfg(test)]
+mod total_tests {
+    #[test]
+    fn a_total_fn_has_no_effect_and_no_order() {
+        assert!(super::is_total_stdlib_fn("string", "len"));
+        assert!(super::is_total_stdlib_fn("json", "parse"));
+        assert!(!super::is_total_stdlib_fn("string", "repeat"));
+        for (module, func, _) in super::marked_stdlib_fns("@total") {
+            assert!(!super::is_ordered_stdlib_fn(module, &func), "{module}.{func}");
+            let src = super::bundled_source(module).expect("source");
+            assert!(!src.contains(&format!("effect fn {func}(")) && !src.contains(&format!("effect fn {func}[")), "{module}.{func}");
+        }
+    }
 }
 
 #[cfg(test)]

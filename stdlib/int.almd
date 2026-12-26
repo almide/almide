@@ -23,6 +23,7 @@
 // implementations referenced by the templates.
 // ── Conversions ──
 /// Decimal digits, with - when negative.
+@total
 @intrinsic("almide_rt_int_to_string")
 @scalar_text
 fn to_string(x: Int) -> String = _
@@ -32,6 +33,7 @@ fn to_string(x: Int) -> String = _
 fn to_hex(x: Int) -> String = _
 
 /// Decimal Int from s trimmed of ASCII space/tab/LF/FF/CR; err on junk or overflow.
+@total
 @intrinsic("almide_rt_int_parse")
 fn parse(s: String) -> Result[Int, String] = _
 
