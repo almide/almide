@@ -17,6 +17,8 @@
 // reuses http_framed's decimal CHAR-length cells — method, body, total_ms, idle_ms, then each
 // header key and value in list order — parsed by the host with the same char
 // arithmetic.
+import datetime
+import env
 import http
 
 fn __hc_cell(s: String) -> String = "${string.len(s)}\n${s}"
@@ -114,16 +116,13 @@ effect fn __hc_answer(call: Result[HttpCall, String]) -> Result[String, String] 
   err(e) => err(e),
 }
 
-@implements("http.__overlap_text")
-effect fn __hc_overlap_impl(asks: List[(String, String, String, List[(String, String)])]) -> Result[List[Result[String, String]], String] = {
-  let n = list.len(asks)
-  var calls: List[Result[HttpCall, String]] = []
-  var answers: List[Result[String, String]] = []
-  for i in 0..<n {
-    while list.len(calls) < n and list.len(calls) < i + 64 {
-      calls = calls + [__hc_ask(asks[list.len(calls)])]
-    }
-    answers = answers + [__hc_answer(calls[i])]
-  }
-  ok(answers)
+// When a sleep that starts now ends, and the wait until then.
+@implements("http.__overlap_nap")
+effect fn __hc_nap(ms: Int) -> Result[Int, String] = ok(datetime.monotonic_ns() + (if ms < 0 then 0
+else if ms > 2147483647 then 2147483647 else ms) * 1000000)
+
+@implements("http.__overlap_rest")
+effect fn __hc_rest(until: Int) -> Result[Int, String] = {
+  env.sleep_ms((until - datetime.monotonic_ns() + 999999) / 1000000)
+  ok(0)
 }

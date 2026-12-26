@@ -400,25 +400,14 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
   __flat(headers),
 )
 
-// The requests of a `fan` whose elements each ask once (#5655), answered in
-// list order. This body is the meaning; the wasm host overlaps the waits.
-effect fn __overlap_text(asks: List[(String, String, String, List[(String, String)])]) -> Result[List[Result[String, String]], String] = {
-  var answers: List[Result[String, String]] = []
-  for (method, url, body, headers) in asks {
-    answers = answers + [
-      http.request(method, url, body, headers)
-    ]
-  }
-  ok(answers)
-}
-
 // One element of a `fan` that asks more than once (#5655): finished, waiting
-// for an answer with the rest of its work, held until every element before
+// for an answer or asleep with the rest of its work, held until every element before
 // it has finished because its next stretch prints or may abort, or about to go
 // on with what follows a finished call (so a deep recursion grows no stack).
 mod type HttpStep[T] =
   | StepDone(T)
   | StepAsk((String, String, String, List[(String, String)]), (Result[String, String]) -> HttpStep[T])
+  | StepNap(Int, () -> HttpStep[T])
   | StepHeld(() -> HttpStep[T])
   | StepNext(() -> HttpStep[T])
 
@@ -429,11 +418,25 @@ fn __step_ask[T](ask: (String, String, String, List[(String, String)]), rest: (R
   rest,
 )
 
+fn __step_nap[T](ms: Int, rest: () -> HttpStep[T]) -> HttpStep[T] = StepNap(ms, rest)
+
 fn __step_held[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepHeld(rest)
 
 fn __step_next[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepNext(rest)
 
 fn __step_feed[T](rest: (Result[String, String]) -> HttpStep[T], answer: Result[String, String]) -> HttpStep[T] = rest(answer)
+
+fn __step_wake[T](rest: () -> HttpStep[T]) -> HttpStep[T] = rest()
+
+fn __step_is_done[T](step: HttpStep[T]) -> Bool = match step {
+  StepDone(_) => true,
+  _ => false,
+}
+
+fn __step_started[T](step: Result[HttpStep[T], String]) -> HttpStep[T] = match step {
+  ok(s) => s,
+  err(why) => StepHeld(() => panic(why)),
+}
 
 fn __step_settle[T](step: HttpStep[T], free: Bool) -> HttpStep[T] = {
   var now = step
@@ -460,61 +463,73 @@ effect fn __overlap_open(ask: (String, String, String, List[(String, String)])) 
 
 effect fn __overlap_take(call: Result[HttpCall, String]) -> Result[String, String] = _
 
+effect fn __overlap_nap(ms: Int) -> Result[Int, String] = _
+
+effect fn __overlap_rest(until: Int) -> Result[Int, String] = _
+
 // Every element's result, in list order. A sweep takes each waiting element's
 // answer in list order and moves it to its next wait, so the waits of a sweep
-// overlap; at most 64 requests are in flight (ADR-0024 D7).
+// overlap; at most 64 elements are under way (ADR-0024 D7).
 effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = {
   let n = list.len(steps)
   var now = list.map(steps, (step) => __step_settle(step, false))
   var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
+  var wakes = list.map(steps, (_) => 0)
   var front = 0
-  var flying = 0
+  var live = 0
   var fresh = 0
   while front < n {
     for i in front..<n {
-      if i == front then {
-        now[i] = __step_settle(now[i], true)
-      } else ()
-      while fresh < n and flying < 64 {
+      while fresh < n and live < 64 {
         match now[fresh] {
           StepAsk(ask, _) => {
             calls[fresh] = some(__overlap_open(ask))
-            flying = flying + 1
+          },
+          StepNap(ms, _) => {
+            let until: Result[Int, String] = __overlap_nap(ms)
+            wakes[fresh] = until ?? 0
           },
           _ => (),
         }
+        if not __step_is_done(now[fresh]) then {
+          live = live + 1
+        } else ()
         fresh = fresh + 1
       }
-      match now[i] {
-        StepAsk(ask, rest) => {
-          if i < fresh then {
-            if option.is_none(calls[i]) then {
-              flying = flying + 1
-              calls[i] = some(__overlap_open(ask))
-            } else ()
+      if i < fresh and not __step_is_done(now[i]) then {
+        var step = now[i]
+        match step {
+          StepAsk(_, rest) => {
             let call: Result[HttpCall, String] = calls[i] ?? err("the request was not sent")
             let answer: Result[String, String] = __overlap_take(call)
-            let step = __step_settle(__step_feed(rest, answer), i == front)
-            now[i] = step
-            match step {
-              StepAsk(again, _) => {
-                calls[i] = some(__overlap_open(again))
-              },
-              _ => {
-                calls[i] = none
-                flying = flying - 1
-              },
-            }
-          } else ()
-        },
-        _ => (),
-      }
-      match now[i] {
-        StepDone(_) => if i == front then {
-          front = front + 1
-        } else (),
-        _ => (),
-      }
+            calls[i] = none
+            step = __step_feed(rest, answer)
+          },
+          StepNap(_, rest) => {
+            let _: Result[Int, String] = __overlap_rest(wakes[i])
+            step = __step_wake(rest)
+          },
+          _ => (),
+        }
+        step = __step_settle(step, i == front)
+        now[i] = step
+        match step {
+          StepAsk(again, _) => {
+            calls[i] = some(__overlap_open(again))
+          },
+          StepNap(ms, _) => {
+            let until: Result[Int, String] = __overlap_nap(ms)
+            wakes[i] = until ?? 0
+          },
+          StepDone(_) => {
+            live = live - 1
+          },
+          _ => (),
+        }
+      } else ()
+      if i == front and __step_is_done(now[i]) then {
+        front = front + 1
+      } else ()
     }
   }
   ok(list.filter_map(now, (step) => match step {

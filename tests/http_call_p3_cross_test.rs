@@ -95,7 +95,21 @@ fn an_http_bodied_fan_mapper_runs_alike_on_native_and_the_p3_component() {
     assert_eq!((&p3.0, p3.1), (&native.0, native.1), "the p3 component diverged from native\n--- p3 stderr\n{}", p3.2);
 }
 
-const FAN_SHAPES: &str = r#"import http
+const FAN_SHAPES: &str = r#"import env
+import http
+
+effect fn late(base: String) -> Result[String, String] = {
+  env.sleep_ms(30)
+  println("slept")
+  let x = http.get("${base}/x")!
+  ok(x)
+}
+
+effect fn twice_asleep() -> Result[Float, String] = {
+  env.sleep_ms(10)
+  env.sleep_ms(10)
+  ok(2.5)
+}
 
 effect fn page(u: String, tag: String) -> Result[Int, String] = {
   let body = http.request("POST", u, tag, [("x-tag", tag)])!
@@ -126,6 +140,8 @@ effect fn main() -> Unit = {
   })}")
   let (l, r) = fan { http.get("${base}/left")!, string.len(http.get("${base}/right")!) }
   println("${l} ${r}")
+  let (x, y, z) = fan { late(base)!, string.len(http.get("${base}${http.get("${base}/y")!}/again")!), twice_asleep()! }
+  println("${x} ${y} ${z}")
 }
 "#;
 
