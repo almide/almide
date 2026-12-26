@@ -1350,6 +1350,7 @@ http.__method_ok
 http.__mounted
 http.__name_of
 http.__not_allowed
+http.__overlap_text
 http.__overlaps
 http.__pairs
 http.__param_bad
