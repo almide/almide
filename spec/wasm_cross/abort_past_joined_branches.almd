@@ -1,0 +1,77 @@
+// @contract: C-119
+// A call that can fail between branches that each keep or read the same variable,
+// inside a loop: the build is certified and the error leaves cleanly.
+type J = | N | S(String) | A(List[String])
+
+fn show(v: J) -> String = match v {
+  N => "null",
+  S(s) => s,
+  A(xs) => list.join(xs, ","),
+}
+
+effect fn check(v: J, i: Int) -> String = if i > 4 then err("stop at ${i}")!
+else show(v)
+
+effect fn go(v: J, n: Int) -> String = {
+  var cur = v
+  var kept: List[J] = []
+  var log = ""
+  for i in 0..<n {
+    if i == 0 then {
+      kept = kept + [cur]
+    } else {
+      log = log + show(cur)
+    }
+    log = log + check(cur, i)! + ";"
+    if i == 1 then {
+      kept = kept + [cur]
+    } else {
+      log = log + show(cur)
+    }
+    if i == 2 then {
+      kept = kept + [cur]
+    } else {
+      log = log + show(cur)
+    }
+    if i == 3 then {
+      kept = kept + [cur]
+    } else {
+      log = log + show(cur)
+    }
+    if i == 4 then {
+      kept = kept + [cur]
+    } else {
+      log = log + show(cur)
+    }
+    if i == 5 then {
+      kept = kept + [cur]
+    } else {
+      log = log + show(cur)
+    }
+    if i == 6 then {
+      kept = kept + [cur]
+    } else {
+      log = log + show(cur)
+    }
+    if i == 7 then {
+      kept = kept + [cur]
+    } else {
+      log = log + show(cur)
+    }
+    if i == 2 then {
+      cur = S("new")
+    } else ()
+  }
+  "${log} ${list.len(kept)}"
+}
+
+effect fn main() -> Unit = {
+  match go(A(["x", "y"]), 4) {
+    ok(s) => println("ok " + s),
+    err(e) => println("err " + e),
+  }
+  match go(S("z"), 7) {
+    ok(s) => println("ok " + s),
+    err(e) => println("err " + e),
+  }
+}
