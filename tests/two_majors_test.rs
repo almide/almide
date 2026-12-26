@@ -171,3 +171,18 @@ fn two_majors_with_one_native_file_name_are_refused() {
     assert!(!o.status.success() && err.contains("ship `native/natval.rs`: z v1.x and z v2.x"), "{err}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_type_the_new_major_left_alone_does_not_mix_either() {
+    let root = scratch("same-shape");
+    let z = "type Tag = { text: String }\npub fn make(s: String) -> Tag = { text: s }\npub fn show(t: Tag) -> String = t.text\n";
+    let url = z_repo(&root, &[("1.0.0", &[("mod.almd", z)]), ("2.0.0", &[("mod.almd", z)])]);
+    package(&root, "x", &z_at(&url, "1.0.0"), "mod.almd", "import z\npub fn tag() -> z.Tag = z.make(\"x\")\npub fn ask() -> String = z.show(tag())\n");
+    package(&root, "app", &(local(&root, "x") + &z_at(&url, "2.0.0")), "main.almd", "import x\nimport z\neffect fn main() -> Unit = println(x.ask() + z.show(z.make(\"y\")))\n");
+    assert_prints(&root, "xy");
+    write(&root.join("app/src/main.almd"), "import x\nimport z\neffect fn main() -> Unit = println(z.show(x.tag()))\n");
+    let o = almide(&root, &["check", "src/main.almd"]);
+    let err = String::from_utf8_lossy(&o.stderr).to_string() + &String::from_utf8_lossy(&o.stdout);
+    assert!(!o.status.success() && err.contains("error["), "a v1 Tag was taken as a v2 Tag: {err}");
+    let _ = std::fs::remove_dir_all(&root);
+}

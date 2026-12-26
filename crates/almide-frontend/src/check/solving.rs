@@ -544,7 +544,7 @@ impl Checker {
         }
         let ra = self.env.resolve_named(a);
         let rb = self.env.resolve_named(b);
-        let out = if distinct_declared_records((na, &ra), (nb, &rb)) {
+        let out = if distinct_declared_records(&self.env, (na, &ra), (nb, &rb)) {
             false
         } else if ra != *a || rb != *b {
             self.unify_infer(&ra, &rb)
@@ -572,9 +572,21 @@ pub(crate) fn declared_beside_anonymous(declared: &Ty, other: &Ty) -> bool {
     matches!((declared, other), (Ty::Record { .. }, Ty::Record { .. }))
 }
 
-pub(crate) fn distinct_declared_records(a: (almide_base::intern::Sym, &Ty), b: (almide_base::intern::Sym, &Ty)) -> bool {
+pub(crate) fn distinct_declared_records(env: &crate::types::TypeEnv, a: (almide_base::intern::Sym, &Ty), b: (almide_base::intern::Sym, &Ty)) -> bool {
     let bare = |n: almide_base::intern::Sym| n.as_str().rsplit('.').next().unwrap_or_default().to_string();
-    matches!((a.1, b.1), (Ty::Record { .. }, Ty::Record { .. })) && bare(a.0) != bare(b.0)
+    matches!((a.1, b.1), (Ty::Record { .. }, Ty::Record { .. }))
+        && (bare(a.0) != bare(b.0) || matches!((record_owner(env, a.0), record_owner(env, b.0)), (Some(x), Some(y)) if x != y))
+}
+
+fn record_owner(env: &crate::types::TypeEnv, name: almide_base::intern::Sym) -> Option<String> {
+    use crate::canonicalize::resolve::{ROOT_TYPE_SCOPE, entry_own_type_key};
+    if let Some((module, _)) = name.as_str().rsplit_once('.') {
+        return Some(module.to_string());
+    }
+    match env.body_module {
+        Some(module) => env.types.contains_key(&almide_base::intern::sym(&format!("{module}.{name}"))).then(|| module.to_string()),
+        None => env.types.contains_key(&entry_own_type_key(name.as_str())).then(|| ROOT_TYPE_SCOPE.to_string()),
+    }
 }
 
 pub(crate) fn collect_inference_vars(t: &Ty, out: &mut Vec<Ty>) {

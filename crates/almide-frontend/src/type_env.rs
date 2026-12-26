@@ -166,6 +166,8 @@ pub struct TypeEnv {
     /// answer `Wrapper` and reported a phantom E019 ("declared in Wrapper and
     /// Wrapper", #862's surfacing of the module-diagnostics path).
     pub alias_owner_module: Option<Sym>,
+    /// The module whose bodies are being checked; `None` for the entry program.
+    pub body_module: Option<Sym>,
     /// Set when the ENTRY program is a bundled stdlib module compiled on its
     /// own (`almide compile bytes --json` stages the bundled source as the
     /// entry): that module's name. The entry program's unprefixed `type`
@@ -444,6 +446,7 @@ impl TypeEnv {
             opaque_user_records: std::collections::HashMap::new(),
             opaque_alias_module: std::collections::HashMap::new(),
             alias_owner_module: None,
+            body_module: None,
             entry_bundled_module: None,
         }
     }

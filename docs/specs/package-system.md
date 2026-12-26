@@ -54,13 +54,12 @@ the root declares. When the graph holds several majors of a package and the
 importer's manifest asks for none of them, or for more than one, the import is
 refused, naming the versions: almide does not pick one.
 
-Known limits:
+A record belongs to the module that declares it: `Logger` of one major is not
+`Logger` of the other, also when their fields are the same. The same holds
+between any two modules (`tests/same_named_records_test.rs`).
 
-- Two records of the same name and the same fields are one type to the checker,
-  whichever modules declare them. A `Logger` the new major did not change is
-  accepted across the two majors; one whose fields changed is refused.
-- The `native/*.rs` files of a build share one Rust crate. Two majors that both
-  ship `native/<same name>.rs` are refused, naming both.
+The `native/*.rs` files of a build share one Rust crate. Two majors that both
+ship `native/<same name>.rs` are refused, naming both.
 
 Tests: `tests/two_majors_test.rs`.
 

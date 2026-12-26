@@ -75,6 +75,7 @@ impl Checker {
             &mut self.env, &mut self.diagnostics, &prog.decls, None,
         );
         self.env.alias_owner_module = saved_alias_owner;
+        let saved_body_module = self.env.body_module.replace(sym(module_name));
         let refreshed = toplet_order::concrete_top_lets(&self.env, &prog.decls, Some(module_name));
         toplet_order::adopt_top_lets(&mut self.env, refreshed);
 
@@ -98,6 +99,7 @@ impl Checker {
         self.validate_after_solve(prog);
         self.report_type_budget_hit(None);
         self.current_module_prefix = saved_prefix;
+        self.env.body_module = saved_body_module;
 
         self.constraints = saved_constraints;
         self.result_slot_defaults = saved_slot_defaults;
@@ -178,6 +180,7 @@ impl Checker {
             &mut self.current_module_prefix,
             Some(module_name.to_string()),
         );
+        let saved_body_module = self.env.body_module.replace(sym(module_name));
         for i in toplet_order::toplet_check_order(&prog.decls) {
             let mut d = prog.decls[i].clone();
             self.check_decl(&mut d);
@@ -185,6 +188,7 @@ impl Checker {
         self.solve_constraints();
         self.flush_pending_toplet_tys();
         self.current_module_prefix = saved_prefix;
+        self.env.body_module = saved_body_module;
         let refreshed = toplet_order::concrete_top_lets(&self.env, &prog.decls, None);
 
         self.constraints = saved_constraints;
