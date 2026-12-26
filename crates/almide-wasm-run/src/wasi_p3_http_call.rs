@@ -45,6 +45,7 @@ const HC_DELIV: u64 = 92;
 const HC_RPEND: u64 = 96;
 const HC_URL_PTR: u64 = 100;
 const HC_URL_LEN: u64 = 104;
+const HC_PLAIN: u64 = 108;
 const HC_DEADLINE: u64 = 112;
 const HC_TOTAL_MS: u64 = 120;
 const HC_IDLE_MS: u64 = 128;
@@ -572,6 +573,7 @@ fn hc_landed(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     hc_st(i, blk, HC_TOTAL, |i| {
         i.local_get(blk).i32_load(mem(HC_TOTAL)).local_get(l.n).i32_const(4).i32_shr_u().i32_add();
     });
+    hc_plain_size_check(i, cx, l);
     i.local_get(l.n).i32_const(4).i32_shr_u().if_(BlockType::Empty);
     i.call(I_MONO_NOW).local_set(l.now);
     i.local_get(blk).local_get(l.now).i64_store(mem64(HC_LAST));
@@ -586,6 +588,30 @@ fn hc_landed(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     hc_ld(i, blk, HC_SENTFUT);
     i.call(I_HTTP_REQ_SENTDROP);
     hc_end(i, l, false);
+    i.end();
+}
+
+fn hc_plain_size_check(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
+    let (blk, max, scratch) = (l.blk, l.t2, l.t);
+    let digits = (cx.g.park + CLEN_BUF) as i32;
+    hc_ld(i, blk, HC_PLAIN);
+    i.if_(BlockType::Empty);
+    i.i32_const(cx.t.key_max.at).i32_const(cx.t.key_max.len).i64_const(1 << 30).call(cx.efns.num).local_set(max);
+    i.local_get(max).i64_const(0).i64_gt_s();
+    hc_ld(i, blk, HC_TOTAL);
+    i.i64_extend_i32_u().local_get(max).i64_gt_s().i32_and().if_(BlockType::Empty);
+    http_decimal_i64(i, digits, max, scratch, l.k, l.w);
+    let [before, between, after] = cx.t.too_large;
+    i.i32_const(before.at).i32_const(before.len);
+    hc_ld(i, blk, HC_URL_PTR);
+    hc_ld(i, blk, HC_URL_LEN);
+    i.i32_const(between.at).i32_const(between.len);
+    i.i32_const(digits).local_get(l.k);
+    i.i32_const(after.at).i32_const(after.len);
+    i.i32_const(1);
+    i.call(cx.efns.err).drop();
+    hc_fail(i, cx, l);
+    i.end();
     i.end();
 }
 
@@ -1012,7 +1038,7 @@ fn hc_open_frame(
     i: &mut Sink<'_>,
     (g, t, efns, hf): (P3Globals, &HttpErrTexts, HttpErrFns, HcFns),
     (cur, cell_len, frame_end, tmp, digit): (u32, u32, u32, u32, u32),
-    (lim_total, lim_idle): (u32, u32),
+    (lim_total, lim_idle, plain): (u32, u32, u32),
 ) {
     i.local_get(0).i32_const(OP_HC_OPEN).i32_eq().if_(BlockType::Empty);
     for lim in [lim_total, lim_idle] {
@@ -1024,6 +1050,10 @@ fn hc_open_frame(
         i.local_get(digit).i32_load8_u(mem8(0)).i32_const(b'-' as i32).i32_eq().if_(BlockType::Empty);
         i.i32_const(1).local_set(cell_len);
         i.local_get(digit).i32_const(1).i32_add().local_set(digit);
+        i.end();
+        i.local_get(tmp).i32_load8_u(mem8(0)).i32_const(b'p' as i32).i32_eq().if_(BlockType::Empty);
+        i.i32_const(1).local_set(plain);
+        i.local_get(cur).local_set(digit);
         i.end();
         i.end();
         i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -1087,7 +1117,7 @@ struct HcOpen {
     n: u32,
 }
 
-fn hc_open_tail(i: &mut Sink<'_>, (g, hf): (P3Globals, HcFns), ex: HcOpen, (blk, (lim_total, lim_idle, now)): (u32, (u32, u32, u32))) {
+fn hc_open_tail(i: &mut Sink<'_>, (g, hf): (P3Globals, HcFns), ex: HcOpen, (blk, (lim_total, lim_idle, now), plain): (u32, (u32, u32, u32), u32)) {
     i.local_get(ex.hws).i32_const(0).i32_lt_s().if_(BlockType::Empty);
     i.call(I_WS_NEW).local_set(ex.hws);
     i.end();
@@ -1122,6 +1152,9 @@ fn hc_open_tail(i: &mut Sink<'_>, (g, hf): (P3Globals, HcFns), ex: HcOpen, (blk,
     });
     hc_st(i, blk, HC_SENTFUT, |i| {
         i.local_get(ex.sentfut);
+    });
+    hc_st(i, blk, HC_PLAIN, |i| {
+        i.local_get(plain);
     });
     i.call(I_MONO_NOW).local_set(now);
     i.local_get(blk).local_get(lim_total).i64_store(mem64(HC_TOTAL_MS));
