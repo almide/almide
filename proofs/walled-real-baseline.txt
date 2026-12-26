@@ -406,3 +406,12 @@ spec/wasm_cross/mut_param_element_writes.almd :: collected  # #4402
 # witness the kernel-proven checker rejects (a use with no owner), so it now refuses the shape. No open
 # issue names it; #4402 is the nearest.
 spec/wasm_cross/part_read_before_whole_written.almd :: matched_under_an_option  # #4402
+# (2026-12-27) six functions of the written-argument fixture: a user fn that writes its `mut` list or record is
+# called in a `while` body, and this rung has no form for that reassignment. The certified native render,
+# --target wasm and --target wasi print the same right answer, and the native walls stay at 0. #4402 is the owner.
+spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_user_ifthen  # #4402
+spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_user_match  # #4402
+spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_usertwo_ifthen  # #4402
+spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_usertwo_match  # #4402
+spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_rec_ifthen  # #4402
+spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_rec_match  # #4402
