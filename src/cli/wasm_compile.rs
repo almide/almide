@@ -549,12 +549,12 @@ fn report_structural_wall_site() {
     }
 }
 
-fn overlapping_where_served(render: impl Fn() -> Result<(Vec<u8>, Vec<i32>), ()>) -> Result<(Vec<u8>, Vec<i32>), ()> {
+fn overlapping_where_served(render: impl Fn() -> Result<(Vec<u8>, Vec<i32>), ()>, refused: impl Fn(&[i32]) -> bool) -> Result<(Vec<u8>, Vec<i32>), ()> {
     let overlapped = {
         let _fan_requests = almide_wasm::fan_requests::ServedGuard::set();
         render()?
     };
-    if almide_wasm_run::component_availability::embedded_split(&overlapped.1).is_none() {
+    if !refused(&overlapped.1) {
         return Ok(overlapped);
     }
     if almide_wasm::witness::collecting() {
@@ -622,7 +622,11 @@ pub(crate) fn compile_to_wasm_bytes_surfaced(file: &str, allow_unverified: bool,
         }
         None => {
             let render = || render_wasm_module_routed(file, &source_text, library_ok, serve_export, inputs, &dep_paths, &fresh_resolved);
-            let rendered = if embedded_leg && !library_ok { overlapping_where_served(render)? } else { render()? };
+            let refused = |ops: &[i32]| match embedded_leg {
+                true => almide_wasm_run::component_availability::embedded_split(ops).is_some(),
+                false => serve_export && almide_wasm_run::component_availability::check_service(ops).is_err(),
+            };
+            let rendered = if almide_wasm::host_exports::js_host() { render()? } else { overlapping_where_served(render, refused)? };
             if let Some(entry) = &cache {
                 if certifying {
                     super::wasm_run_cache::store_once_judged(entry, &rendered.0, &rendered.1);
