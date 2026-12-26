@@ -8,6 +8,6 @@ diff --git a/src/cli/crate_inputs.rs b/src/cli/crate_inputs.rs
          if proj.dependencies.is_empty() { return inputs.with_one_allocator(&proj)?.with_native_lock(root, &proj); }
          let fetched = crate::project_fetch::fetch_all_deps(&proj)?;
 -        super::enforce_native_grants(&proj, &fetched, true)?;
+         let mut shipped: std::collections::HashMap<String, crate::project::PkgId> = std::collections::HashMap::new();
          for dep in fetched {
-             inputs.packages.push(PackageNatives::read(&dep.package_dir)?);
-             let dep_toml = dep.package_dir.join("almide.toml");
+             let natives = PackageNatives::read(&dep.package_dir)?;

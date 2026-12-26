@@ -3,10 +3,10 @@
 diff --git a/src/resolve.rs b/src/resolve.rs
 --- a/src/resolve.rs
 +++ b/src/resolve.rs
-@@ -718,7 +718,7 @@ fn find_package_src_dir(
+@@ -784,7 +784,7 @@ fn find_package_src_dir(
  
- fn refuse_ambiguous_import(name: &str, base_dir: &Path, dep_paths: &[(project::PkgId, PathBuf)]) -> Result<(), String> {
-     let dep_dirs: Vec<&PathBuf> = dep_paths.iter().filter(|(p, _)| p.name == name).map(|(_, d)| d).collect();
+ fn refuse_ambiguous_import(name: &str, base_dir: &Path, dep_paths: &[project::DepSource]) -> Result<(), String> {
+     let dep_dirs: Vec<&PathBuf> = dep_paths.iter().filter(|d| d.module == name).map(|d| &d.source_dir).collect();
 -    if dep_dirs.is_empty() {
 +    if dep_dirs.is_empty() || !name.is_empty() {
          return Ok(());
