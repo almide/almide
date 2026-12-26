@@ -1,5 +1,4 @@
 impl OwnershipScan {
-    /// In order, so a lookup is a binary search.
     fn defined_keys(&self) -> Vec<ValueId> {
         self.object_of.beside(&self.addr_of).map(|(k, _, _)| k).collect()
     }

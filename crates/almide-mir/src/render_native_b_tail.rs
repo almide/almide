@@ -375,8 +375,6 @@ fn end_if_copy_rhs(v: ValueId, t: NTy) -> String {
 
 pub(crate) type IfJoin = (String, ValueId, KnownValues);
 
-/// Which values were typed when an arm began. Only the value the arm yields is ever asked about,
-/// so where that value is known ahead its answer is all that is kept.
 pub(crate) enum KnownValues {
     Yield(ValueId, bool),
     All(Vec<ValueId>),
@@ -390,7 +388,6 @@ thread_local! {
         const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
 
-/// Reads off, per joined branch, the value each arm yields; a join two branches share is left out.
 pub(crate) fn begin_joins(func: &crate::MirFunction) {
     let mut yields = ArmYields::new();
     let mut shared = Vec::new();

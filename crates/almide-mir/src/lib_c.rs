@@ -455,7 +455,6 @@ impl OwnershipScan {
         }
     }
 
-    /// Whether a slot live on both arms names a different object on each.
     fn rebound_apart(&self, then_dead: &FlatMap<bool>, then_obj: &FlatMap<ValueId>) -> bool {
         then_obj.beside(&self.object_of).any(|(h, oa, ob)| {
             matches!((oa, ob), (Some(a), Some(b)) if a != b)

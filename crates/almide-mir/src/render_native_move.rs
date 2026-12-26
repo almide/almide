@@ -155,8 +155,6 @@ pub(crate) fn carrier_dies_after(func: &MirFunction, at: usize, src: ValueId, bo
     !func.inout_params.contains(&src) && carrier_dies_after_reading(func, at, src, borrow_arms, false)
 }
 
-/// The ops that only read a scalar out of `src`'s block, each with the last read of `src` it
-/// starts from: past `at`, such an op is no use of the block if that read is itself past `at`.
 type ScalarReads = std::collections::HashMap<usize, usize>;
 
 fn scalar_reads(func: &MirFunction, src: ValueId, slots: bool) -> ScalarReads {
@@ -252,7 +250,6 @@ pub(crate) fn else_arm_after(func: &MirFunction, at: usize) -> Option<std::ops::
     crate::mir_liveness::per_function(func, "else_arms", || else_arms(func))[at].clone()
 }
 
-/// For each op, the `else` arm of the branch whose `then` arm it is in, outside every loop.
 fn else_arms(func: &MirFunction) -> Vec<Option<std::ops::Range<usize>>> {
     let loops = crate::mir_liveness::per_function(func, "loops", || loop_of(func));
     let arms = nested_else_arms(func);
@@ -265,7 +262,6 @@ fn else_arms(func: &MirFunction) -> Vec<Option<std::ops::Range<usize>>> {
         .collect()
 }
 
-/// `None` when the branches do not nest.
 fn nested_else_arms(func: &MirFunction) -> Option<Vec<Option<std::ops::Range<usize>>>> {
     let mut stack: Vec<(usize, Option<usize>)> = Vec::new();
     let mut then_of: Vec<Option<usize>> = Vec::with_capacity(func.ops.len());
@@ -305,8 +301,6 @@ fn else_arm_from(func: &MirFunction, at: usize) -> Option<std::ops::Range<usize>
     None
 }
 
-/// For each op, the straight run of ops it ends in: an op after `at` in the same run is reached
-/// from `at` with no way out in between.
 fn straight_runs(func: &MirFunction) -> Vec<usize> {
     let mut runs = vec![0usize];
     let mut fresh = 0usize;

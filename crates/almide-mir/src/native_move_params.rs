@@ -331,7 +331,6 @@ fn release_after(func: &MirFunction, call: usize, v: ValueId, depth: &[i32]) -> 
     (between.is_empty() || between.is_disjoint(&derived_before(ops, call, v))).then_some(release)
 }
 
-/// [`derived_before`] read off the function's use index.
 fn derived_within(func: &MirFunction, index: &crate::mir_liveness::UseIndex, call: usize, v: ValueId) -> BTreeSet<ValueId> {
     use crate::mir_liveness::{ops_after, ops_of};
     let mut derived = BTreeSet::from([v]);

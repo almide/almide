@@ -59,9 +59,6 @@ impl Propagation<'_> {
         e.kind = IrExprKind::Block { stmts: stmts.clone(), expr: Some(Box::new(tail)) };
     }
 
-    /// Runs a constructor's failing operands before the block is built. A plain variable read ahead
-    /// of one stays where it is unless a later operand writes it: a copy held across the failing
-    /// exit of a loop body has no line in the ownership certificate.
     fn constructor_failing_operands(&mut self, e: &mut IrExpr) {
         let IrExprKind::Call { target: CallTarget::Named { name }, args, .. } = &mut e.kind else { return; };
         if !name.as_str().starts_with(|c: char| c.is_ascii_uppercase()) { return; }
