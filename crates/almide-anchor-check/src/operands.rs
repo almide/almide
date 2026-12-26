@@ -461,7 +461,7 @@ impl<'b, 'a> Flow<'b, 'a> {
             return true;
         }
         let (a, b) = (u.min(v), u.max(v));
-        self.dominates(a, b) && !self.window(a, b).into_iter().any(|k| self.writes(k, src))
+        self.dominates(a, b) && !self.window(a, b).into_iter().any(|k| self.writes(k, src) && !self.other_arm(a, k, b))
     }
 
     pub(crate) fn same(&self, x: &T, y: &T) -> bool {

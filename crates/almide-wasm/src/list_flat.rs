@@ -65,7 +65,9 @@ impl Emitter<'_> {
 
     pub(crate) fn lower_list_flat_map(&mut self, xs: &IrExpr, cb: &IrExpr) -> ArmResult {
         let (params, body) = self.hof_lambda(cb, 1)?;
+        let parked = self.borrowed_temps.len();
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
+        let take = self.take_site_open((cb, 0), parked, elem, (bh, ih), params[0])?;
         let hs = self.hold_i32()?;
         let hacc = self.hold_i32()?;
         match self.flat_map_literal_tail(body)? {
@@ -81,16 +83,19 @@ impl Emitter<'_> {
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
         self.witness_callback_open(cb, None);
+        self.take_site_enter(&take);
         if let Some(bi) = self.try_flat_map_literal_tail(body, hacc)? {
+            self.take_site_leave(&take)?;
             self.witness_loop_close();
             self.hof_step(ih);
             self.f.instructions().local_get(hacc);
-            for _ in 0..5 {
+            for _ in 0..5 + u32::from(take.is_some()) {
                 self.release_i32();
             }
             return Ok(Some(Lowered::owned(SliceTy::List(bi))));
         }
         let got = self.lower(body, None)?;
+        self.take_site_leave(&take)?;
         let SliceTy::List(bi) = got else {
             return unsup(&format!("flat-map-body:{got:?}"));
         };
@@ -117,7 +122,7 @@ impl Emitter<'_> {
         self.witness_loop_close();
         self.hof_step(ih);
         self.f.instructions().local_get(hacc);
-        for _ in 0..5 {
+        for _ in 0..5 + u32::from(take.is_some()) {
             self.release_i32();
         }
         Ok(Some(Lowered::owned(SliceTy::List(bi))))
@@ -125,7 +130,9 @@ impl Emitter<'_> {
 
     pub(crate) fn lower_list_filter_map(&mut self, xs: &IrExpr, cb: &IrExpr) -> ArmResult {
         let (params, body) = self.hof_lambda(cb, 1)?;
+        let parked = self.borrowed_temps.len();
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
+        let take = self.take_site_open((cb, 0), parked, elem, (bh, ih), params[0])?;
         let hr = self.hold_i32()?;
         let hacc = self.hold_i32()?;
         match self.flat_map_literal_tail(body)? {
@@ -141,7 +148,9 @@ impl Emitter<'_> {
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
         self.witness_callback_open(cb, None);
+        self.take_site_enter(&take);
         let got = self.lower(body, None)?;
+        self.take_site_leave(&take)?;
         let SliceTy::Option(oi) = got else {
             return unsup(&format!("filter-map-body:{got:?}"));
         };
@@ -176,7 +185,7 @@ impl Emitter<'_> {
         self.witness_loop_close();
         self.hof_step(ih);
         self.f.instructions().local_get(hacc);
-        for _ in 0..5 {
+        for _ in 0..5 + u32::from(take.is_some()) {
             self.release_i32();
         }
         Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(b)))))

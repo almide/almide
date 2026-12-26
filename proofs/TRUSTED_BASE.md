@@ -184,7 +184,7 @@ the row lists where it does not hold yet.
 
 ## Axiom ledger (the "Print Assumptions ⊆ standard" gate)
 
-The spine has 180 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
+The spine has 184 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
 
 Every theorem rests on **nothing but the kernel** — `Print Assumptions` reports
 *Closed under the global context* for all of them (no `Admitted`, no extra
@@ -233,6 +233,10 @@ fabricated row fails the gate). The table is a representative sample of the spin
 | `retain_preserves` | UniqueTake.v | Closed under the global context |
 | `release_walk_once` | UniqueTake.v | Closed under the global context |
 | `take_then_release` | UniqueTake.v | Closed under the global context |
+| `shell_preserves` | UniqueTake.v | Closed under the global context |
+| `retain_all_preserves` | UniqueTake.v | Closed under the global context |
+| `shell_arms_join` | UniqueTake.v | Closed under the global context |
+| `a_slot_left_leaks` | UniqueTake.v | Closed under the global context |
 | `merge_subset_sound` | Subset.v | Closed under the global context |
 | `subset_check_fast_sound` | Subset.v | Closed under the global context |
 | `rc_inc_bytes_isa_effect` | WasmDecode.v | Closed under the global context |
@@ -355,6 +359,31 @@ discipline, and that a site's block stays private until its last store. And
 no certificate carries a trace yet, so the theorem the definition is for — `K(c, a) accepts ⟹ MemorySafe a`
 for a shipped artifact `a` — is still open (#4005, #4006, #1696). Until it is
 proven, "memory safe" is a claim about the trace model, not about the bytes.
+
+**Element takes (ADR-0034).** A wasm `list.map`, `flat_map`, `filter_map`,
+`filter`, `fold` or `for` over an owned temporary tests once that nothing else
+holds the list, then moves each element out of its slot into the callback, the
+loop body or the filtered result, or retains it when the list is shared. The list's line
+records the probe `u`, the element's line the take `k`.
+What is proven: an owned credit plus a count of 1 leaves no other holder, both
+arms leave the same credit, and the release walk frees each element once
+(`UniqueTake.v`); a probed line is only released afterwards
+(`OwnershipChecker.v` `drained`). What is checked by the unverified
+`almide-anchor-check` (`rc/take.rs`): the `u` is the shipped count test, the
+`k` empties the slot its element was loaded from under that test's flag, the
+other arm retains the element, and the list is read nowhere else before its
+one release. What stays trusted: the release walk skips an emptied slot, and
+the compiled test is the model's.
+A `match` on a dying `let`, or on a parameter the function owns, takes every
+handle of its case at once and frees the
+block without a walk, or retains them all and releases the block when it is
+shared. What is proven: the free changes no element's count and loses no credit,
+both arms leave the frame the same credits, and a slot left behind would leak
+(`UniqueTake.v` `shell_preserves`, `retain_all_preserves`, `shell_arms_join`,
+`a_slot_left_leaks`). What is checked by `almide-anchor-check` (`rc/shell.rs`):
+the slots taken are the ones the block's own release routine releases, read off
+its shipped body, under the test of the case, and the block is not read after it
+is freed.
 
 **Region purity (#1961).** A region window (`consume(produce(scalars))` on
 the structural leg) parks its temporary and rewinds the allocator at its

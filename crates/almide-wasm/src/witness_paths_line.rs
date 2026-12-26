@@ -8,6 +8,32 @@ fn shown(p: &Path) -> String {
     }
 }
 
+fn probed_apart(set: &BTreeSet<String>) -> String {
+    let mut apart: BTreeSet<String> = BTreeSet::new();
+    let mut items = String::new();
+    for s in set {
+        let (hoisted, flat) = hoist(s);
+        for item in hoisted {
+            match item.strip_prefix('{').and_then(|i| i.strip_suffix("x|}")) {
+                Some(left) if left.contains('u') && !left.contains('{') => {
+                    apart.insert(left.to_string());
+                }
+                _ if !items.contains(&item) => items.push_str(&item),
+                _ => {}
+            }
+        }
+        if flat.ends_with('t') {
+            items.push_str(&format!("{{{flat}|}}"));
+        } else if !flat.is_empty() {
+            apart.insert(flat);
+        }
+    }
+    if !items.is_empty() {
+        apart.insert(items);
+    }
+    apart.into_iter().collect::<Vec<_>>().join("\n")
+}
+
 pub(super) fn line(paths: &[Path], exits: Exits) -> Result<String, String> {
     let returning: Vec<String> = paths.iter().filter(|p| !p.aborted || net(&p.events) == 0).map(shown).collect();
     let covered = |p: &Path| p.aborted && net(&p.events) != 0 && returning.iter().any(|q| q.starts_with(&p.events));
@@ -19,6 +45,9 @@ pub(super) fn line(paths: &[Path], exits: Exits) -> Result<String, String> {
             return Err("branch-paths:join-nested".into());
         }
         return Ok((*one).clone());
+    }
+    if set.iter().any(|s| s.contains('u')) {
+        return Ok(probed_apart(&set));
     }
     let mut hoisted: BTreeSet<String> = BTreeSet::new();
     let mut flats: BTreeSet<String> = BTreeSet::new();

@@ -1,0 +1,109 @@
+// @contract: C-033
+// The last call that reads a value gets the value itself; a value read again, or still held elsewhere, is unchanged.
+type Shape =
+  | Circle(List[Int])
+  | Pair(List[Int], List[Int])
+
+type Row = { cells: List[Int], name: String }
+
+fn put(xs: List[Int], i: Int, v: Int) -> List[Int] = list.set(xs, i, v)
+
+fn turn(s: Shape) -> Shape = match s {
+  Circle(xs) => Circle(xs),
+  Pair(a, b) => Pair(b, a),
+}
+
+fn show(xs: List[Int]) -> String = xs |> list.map((x) => int.to_string(x)) |> list.join(",")
+
+fn show_shape(s: Shape) -> String = match s {
+  Circle(xs) => "circle " + show(xs),
+  Pair(a, b) => "pair " + show(a) + " / " + show(b),
+}
+
+fn steps(xs: List[Int], n: Int) -> List[Int] =
+  if n == 0 then xs
+  else {
+    let a = put(xs, n % 3, n)
+    let b = put(a, (n + 1) % 3, 0 - n)
+    steps(b, n - 1)
+  }
+
+fn read_again(xs: List[Int]) -> String = {
+  let a = put(xs, 0, 7)
+  let b = put(a, 1, 8)
+  show(a) + " then " + show(b)
+}
+
+fn one_branch(xs: List[Int], change: Bool) -> String = {
+  let a = put(xs, 0, 5)
+  if change then show(put(a, 1, 6))
+  else "kept " + show(a)
+}
+
+fn twice(a: List[Int], b: List[Int]) -> String = show(put(a, 0, 1)) + " " + show(put(b, 0, 2))
+
+fn same_value_twice() -> String = {
+  let a = list.range(4, 7)
+  twice(a, a)
+}
+
+fn field_after_call() -> String = {
+  let row = { cells: list.range(1, 4), name: "row" }
+  let cells = row.cells
+  let changed = put(cells, 0, 9)
+  row.name + " " + show(row.cells) + " " + show(changed)
+}
+
+fn in_a_loop() -> String = {
+  let base = list.range(0, 3)
+  var out = ""
+  for i in 0..<3 {
+    let mine = put(base, 0, i)
+    let next = put(mine, 1, i * 10)
+    out = out + show(next) + ";"
+  }
+  out + show(base)
+}
+
+fn in_a_callback() -> String = {
+  let base = list.range(0, 3)
+  let rows = [1, 2] |> list.map((i) => show(put(base, 2, i)))
+  list.join(rows, ";") + ";" + show(base)
+}
+
+fn around_a_match(s: Shape, flag: Bool) -> Shape = {
+  let r = match s {
+    Circle(xs) => Circle(xs),
+    Pair(a, b) => Pair(b, a),
+  }
+  if flag then turn(r) else r
+}
+
+fn leaves_early(xs: List[Int]) -> Result[String, String] = {
+  let a = put(xs, 0, 3)
+  guard list.len(a) > 2 else err("short " + show(a))
+  let b = put(a, 1, 4)
+  ok(show(b))
+}
+
+fn main() -> Unit = {
+  println(show(steps(list.range(0, 3), 5)))
+  println(read_again(list.range(0, 3)))
+  println(one_branch(list.range(0, 3), true))
+  println(one_branch(list.range(0, 3), false))
+  println(same_value_twice())
+  println(field_after_call())
+  println(in_a_loop())
+  println(in_a_callback())
+  println(show_shape(around_a_match(Pair([1], [2, 3]), true)))
+  println(show_shape(around_a_match(Pair([1], [2, 3]), false)))
+  println(show_shape(around_a_match(Circle([4]), false)))
+  match leaves_early(list.range(0, 3)) {
+    ok(s) => println(s),
+    err(e) => println(e),
+  }
+  match leaves_early(list.range(0, 2)) {
+    ok(s) => println(s),
+    err(e) => println(e),
+  }
+}
