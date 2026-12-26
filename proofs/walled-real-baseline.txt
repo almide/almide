@@ -334,3 +334,64 @@ spec/wasm_cross/runtime_backed_variant_repr.almd :: main  # #4189
 # C-101 fixture, which pushes each map into an outer list, is counted as walled: it was
 # miscounted, not newly unsupported. #5399 owns lowering the accumulation.
 spec/wasm_cross/list_of_maps_loop_build.almd :: main  # #5399
+
+# (2026-12-26, #5665) three functions of two new fixtures leave with an error from inside a
+# branch while a list or a text is held. The certified native render, --target wasm and the
+# standard codegen all print the right answer, and the native walls stay at 0; this rung refuses
+# an if or match whose arm calls when it cannot resolve the condition. #4402 owns that shape.
+spec/wasm_cross/effect_branch_value_bang.almd :: gathered  # #4402
+spec/wasm_cross/effect_unit_branch_bang.almd :: matched  # #4402
+spec/wasm_cross/effect_unit_branch_bang.almd :: texts  # #4402
+
+# (2026-12-26) 40 functions of three new fixtures. The certified native render, --target wasm and
+# --target wasi all print the same right answer, and the native walls stay at 0; only this rung
+# refuses them. 24 are the heap-result if/match and nested list literal of #4402. The other 16 (an ok
+# or a constructor over a recursive payload, a `!` bound to a let, a map.fold callback, a list
+# argument) match no open issue exactly and are listed under the nearest one.
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_str  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_by  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_li  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_ls  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_opt  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_rec  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_tup  # #4402
+spec/wasm_cross/constructor_operand_leaves.almd :: grow_grow3  # #4402
+spec/wasm_cross/constructor_operand_leaves.almd :: f  # #4402
+spec/wasm_cross/constructor_operand_leaves.almd :: f_on3  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_a_ok  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_entry  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_fold  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: fold_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_letbang  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_more  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_more2  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_more3  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_mutp  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_arm  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: o_arm_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_let  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_lit  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_merge  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_ok  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_obj  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_pair_a  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: pair_a_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_pair_o  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: pair_o_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: slotu_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_slot  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: slot_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_tco  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: tco_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_tco2  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: tco2_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_tupn  # #4402
+# (2026-12-26) one function of the part-read fixture binds a nested list literal, a shape #4402 owns.
+# The native build, --target wasm and --target wasi print the same right answer.
+spec/wasm_cross/part_read_before_whole_written.almd :: matched_in_place  # #4402
+# matched_under_an_option reads a part after its record is written. This rung used to certify it with a
+# witness the kernel-proven checker rejects (a use with no owner), so it now refuses the shape. No open
+# issue names it; #4402 is the nearest.
+spec/wasm_cross/part_read_before_whole_written.almd :: matched_under_an_option  # #4402

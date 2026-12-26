@@ -143,7 +143,7 @@ fn render_if_then(
     if let Some(d) = dst {
         let marker = format!("//__JOIN_{}__", var(*d));
         line!("{marker}");
-        if_stack.push(Some((marker, *d, tys.keys().copied().collect())));
+        if_stack.push(Some((marker, *d, KnownValues::at_arm(*d, false, tys))));
     } else {
         if_stack.push(None);
     }
@@ -153,7 +153,7 @@ fn render_if_then(
 
 fn render_first_join_value(
     v: ValueId, marker: &str, d: &ValueId,
-    known: &std::collections::BTreeSet<ValueId>,
+    known: &KnownValues,
     borrows: &std::collections::BTreeSet<ValueId>,
     tys: &mut BTreeMap<ValueId, NTy>, out: &mut String, indent: usize,
 ) -> Result<(), LowerError> {
@@ -234,7 +234,12 @@ fn render_first_join_value(
                 format!("{}.clone()", var(v)),
             ),
         };
-        *out = out.replacen(marker, &decl, 1);
+        if let Some(at) = out.rfind(&format!("{marker}\n")) {
+            out.replace_range(at..at + marker.len(), &decl);
+            if decl.starts_with("let mut ") {
+                JOIN_DECLS.with(|m| m.borrow_mut().insert(*d));
+            }
+        }
         tys.insert(*d, join_t);
         line!("{} = {};", var(*d), join_rhs(v, t, arm_own, rhs));
     Ok(())
@@ -261,7 +266,7 @@ fn render_else(
         } else if !aborts {
             return Err(wall("native: if-value arm without a yield or proven abort"));
         }
-        *known = tys.keys().copied().collect();
+        *known = KnownValues::at_arm(*d, true, tys);
     }
     *indent -= 1;
     line!("}} else {{");
@@ -368,7 +373,73 @@ fn end_if_copy_rhs(v: ValueId, t: NTy) -> String {
     }
 }
 
-pub(crate) type IfJoin = (String, ValueId, std::collections::BTreeSet<ValueId>);
+pub(crate) type IfJoin = (String, ValueId, KnownValues);
+
+pub(crate) enum KnownValues {
+    Yield(ValueId, bool),
+    All(Vec<ValueId>),
+}
+
+type ArmYields = BTreeMap<ValueId, (Option<ValueId>, Option<ValueId>)>;
+
+thread_local! {
+    static ARM_YIELDS: std::cell::RefCell<ArmYields> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    static JOIN_DECLS: std::cell::RefCell<std::collections::BTreeSet<ValueId>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+pub(crate) fn begin_joins(func: &crate::MirFunction) {
+    let mut yields = ArmYields::new();
+    let mut shared = Vec::new();
+    let mut stack: Vec<Option<(ValueId, Option<ValueId>)>> = Vec::new();
+    for op in &func.ops {
+        match op {
+            Op::IfThen { dst, .. } => stack.push(dst.map(|d| (d, None))),
+            Op::Else { val } => {
+                if let Some(Some((_, then))) = stack.last_mut() {
+                    *then = *val;
+                }
+            }
+            Op::EndIf { val } => {
+                if let Some(Some((d, then))) = stack.pop() {
+                    if yields.insert(d, (then, *val)).is_some() {
+                        shared.push(d);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    shared.iter().for_each(|d| {
+        yields.remove(d);
+    });
+    ARM_YIELDS.with(|m| *m.borrow_mut() = yields);
+    JOIN_DECLS.with(|m| m.borrow_mut().clear());
+}
+
+pub(crate) fn joined_decl(v: ValueId) -> bool {
+    JOIN_DECLS.with(|m| m.borrow().contains(&v))
+}
+
+impl KnownValues {
+    fn at_arm(d: ValueId, in_else: bool, tys: &BTreeMap<ValueId, NTy>) -> KnownValues {
+        let yielded = ARM_YIELDS.with(|m| m.borrow().get(&d).and_then(|(t, e)| if in_else { *e } else { t.or(*e) }));
+        match yielded {
+            Some(v) => KnownValues::Yield(v, tys.contains_key(&v)),
+            None => KnownValues::All(tys.keys().copied().collect()),
+        }
+    }
+
+    fn contains(&self, v: &ValueId) -> bool {
+        match self {
+            KnownValues::Yield(y, known) => {
+                assert_eq!(y, v, "an arm yields the value its branch was read to yield");
+                *known
+            }
+            KnownValues::All(vs) => vs.binary_search(v).is_ok(),
+        }
+    }
+}
 
 fn join_rhs(v: ValueId, t: NTy, arm_own: bool, copy: String) -> String {
     match t {
@@ -515,17 +586,17 @@ mod boundary_join_tests {
     #[test]
     fn a_boundary_only_scalar_cannot_choose_a_join_type() {
         let (v, d) = (ValueId(1), ValueId(2));
-        let none = std::collections::BTreeSet::new();
+        let (none, known) = (std::collections::BTreeSet::new(), KnownValues::All(Vec::new()));
         for t in [NTy::F32, NTy::Bool] {
             let mut tys = BTreeMap::from([(v, t)]);
             let mut out = String::from("//__JOIN_v2__\n");
-            let err = render_first_join_value(v, "//__JOIN_v2__", &d, &none, &none, &mut tys, &mut out, 0)
+            let err = render_first_join_value(v, "//__JOIN_v2__", &d, &known, &none, &mut tys, &mut out, 0)
                 .expect_err("a boundary-only scalar join is refused");
             assert!(format!("{err:?}").contains("boundary-only scalar kind"), "{err:?}");
         }
         let mut tys = BTreeMap::from([(v, NTy::I64)]);
         let mut out = String::from("//__JOIN_v2__\n");
-        render_first_join_value(v, "//__JOIN_v2__", &d, &none, &none, &mut tys, &mut out, 0).expect("an i64 join");
+        render_first_join_value(v, "//__JOIN_v2__", &d, &known, &none, &mut tys, &mut out, 0).expect("an i64 join");
         assert_eq!(tys.get(&d), Some(&NTy::I64));
     }
 }

@@ -239,8 +239,16 @@ impl LowerCtx {
             fuse_index,
         };
         self.bind_defunc_iter_params(func, params, hof_xs, &st);
-        let (body_v, cond_acc_handled) =
-            self.lower_defunc_body_value(func, body, params[0].0, result_elem.as_ref(), &st)?;
+        let building: Vec<ValueId> = if crate::lower::owned_tco_slots() {
+            let acc = st.acc_local.filter(|_| st.heap_fold_acc);
+            st.result_list.into_iter().chain(acc).filter(|v| !self.live_heap_handles.contains(v)).collect()
+        } else {
+            Vec::new()
+        };
+        self.live_heap_handles.extend(building.iter().copied());
+        let lowered = self.lower_defunc_body_value(func, body, params[0].0, result_elem.as_ref(), &st);
+        self.live_heap_handles.retain(|v| !building.contains(v));
+        let (body_v, cond_acc_handled) = lowered?;
         if !cond_acc_handled {
             self.store_defunc_iteration(func, &st, body_v)?;
         }

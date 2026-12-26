@@ -38,6 +38,11 @@ pub(super) fn movable_loads(
         })
         .collect();
     let deferred = deferred_ops(func);
+    let index = crate::mir_liveness::uses(func);
+    let mut rooted_at: BTreeMap<ValueId, Vec<ValueId>> = BTreeMap::new();
+    for (v, (r, _)) in base_of {
+        rooted_at.entry(*r).or_default().push(*v);
+    }
     let mut loops: Vec<usize> = Vec::new();
     let mut def_at: BTreeMap<ValueId, usize> = BTreeMap::new();
     let mut seen: BTreeMap<(ValueId, usize), Vec<ValueId>> = BTreeMap::new();
@@ -61,7 +66,7 @@ pub(super) fn movable_loads(
         let earlier = seen.entry((b, k)).or_default().clone();
         seen.get_mut(&(b, k)).expect("just inserted").push(*d);
         let first_read = since_bind.insert((b, k));
-        let read = SlotRead { func, base_of, consts: &consts, b, k };
+        let read = SlotRead { func, base_of, consts: &consts, index: &index, rooted_at: &rooted_at, b, k };
         let Some((rebound, end)) = read.scan_end(i, loops.last().copied(), &def_at) else { continue };
         if !rebound && func.ret == Some(b) {
             continue;
@@ -83,6 +88,8 @@ struct SlotRead<'a> {
     func: &'a MirFunction,
     base_of: &'a BTreeMap<ValueId, (ValueId, Option<i64>)>,
     consts: &'a BTreeMap<ValueId, i64>,
+    index: &'a crate::mir_liveness::UseIndex,
+    rooted_at: &'a BTreeMap<ValueId, Vec<ValueId>>,
     b: ValueId,
     k: usize,
 }
@@ -97,7 +104,7 @@ impl SlotRead<'_> {
         let whole = (false, func.ops.len());
         let Some(ls) = innermost_loop else { return Some(whole) };
         let fresh = def_at.get(&b).is_some_and(|d| *d > ls)
-            && !func.ops.iter().any(|o| matches!(o, Op::SetLocal { local, .. } if *local == b));
+            && !crate::mir_liveness::ops_of(&self.index.binds, b).iter().any(|&o| matches!(&func.ops[o], Op::SetLocal { local, .. } if *local == b));
         if fresh {
             return Some(whole);
         }
@@ -123,7 +130,10 @@ impl SlotRead<'_> {
 
     fn scan(&self, (i, end): (usize, usize), earlier: &[ValueId]) -> Option<bool> {
         let mut other_slot = false;
-        for later in &self.func.ops[i + 1..end] {
+        let rooted = self.rooted_at.get(&self.b).into_iter().flatten();
+        let touching = std::iter::once(&self.b).chain(rooted).chain(earlier);
+        for &at in touching.flat_map(|v| crate::mir_liveness::ops_after(&self.index.readers, *v, i)).filter(|at| **at < end) {
+            let later = &self.func.ops[at];
             if self.spares_slot(later) {
                 other_slot |= matches!(later, Op::Prim { kind: PrimKind::Load { .. } | PrimKind::LoadHandle, .. });
                 continue;
@@ -150,22 +160,24 @@ fn first_live(first_read: bool, func: &MirFunction, deferred: &BTreeSet<usize>, 
 }
 
 fn earlier_reads_dead(func: &MirFunction, deferred: &BTreeSet<usize>, i: usize, earlier: &[ValueId]) -> bool {
+    let index = crate::mir_liveness::uses(func);
     let mut derived: BTreeSet<ValueId> = earlier.iter().copied().collect();
+    let mut next: BTreeSet<usize> = earlier.iter().flat_map(|v| crate::mir_liveness::ops_of(&index.names, *v)).copied().collect();
     let mut vs = Vec::new();
-    for (j, op) in func.ops.iter().enumerate() {
+    while let Some(j) = next.pop_first() {
+        let op = &func.ops[j];
         if crate::render_native_move::bookkeeping(op) {
-            continue;
-        }
-        vs.clear();
-        crate::mir_ops::op_values(op, &mut vs);
-        if !vs.iter().any(|v| derived.contains(v)) {
             continue;
         }
         if j >= i || deferred.contains(&j) {
             return false;
         }
         if matches!(op, Op::Prim { .. } | Op::IntBinOp { .. } | Op::Dup { .. } | Op::SetLocal { .. }) {
-            derived.extend(vs.iter().copied());
+            vs.clear();
+            crate::mir_ops::op_values(op, &mut vs);
+            for v in vs.iter().filter(|v| derived.insert(**v)) {
+                next.extend(crate::mir_liveness::ops_after(&index.names, *v, j));
+            }
         }
     }
     true

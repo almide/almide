@@ -37,7 +37,7 @@ fn a_list_of_tuples_or_records_is_a_constructor_field() {
 }
 
 #[test]
-fn a_field_of_another_heap_kind_is_still_refused() {
+fn a_map_of_heap_values_or_a_nested_list_is_a_constructor_field() {
     let map = program(
         "RMap(Map[String, Raw])",
         "RMap(m) => int.to_string(map.len(m))",
@@ -49,7 +49,8 @@ fn a_field_of_another_heap_kind_is_still_refused() {
         "RNest([[\"a\"], [\"b\"]])",
     );
     for (name, src) in [("map", map), ("nested list", nested)] {
-        assert!(render(&src).is_err(), "{name} field rendered");
+        let code = render(&src).unwrap_or_else(|e| panic!("{name} refused: {e}"));
+        assert!(code.contains("fn almd_mk("), "{name}: no mk in:\n{code}");
     }
 }
 

@@ -39,6 +39,7 @@ fn depths(func: &MirFunction) -> Vec<i32> {
 }
 
 fn movable_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool, owned: &Modes<'_>) -> Vec<(usize, usize)> {
+    let index = crate::mir_liveness::uses(func);
     let depth = depths(func);
     let mut out = Vec::new();
     for (k, p) in func.params.iter().enumerate() {
@@ -46,7 +47,7 @@ fn movable_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool, owned: &Mod
             continue;
         }
         let named: Vec<usize> =
-            func.ops.iter().enumerate().filter(|(_, op)| values(op).contains(&p.value)).map(|(i, _)| i).collect();
+            crate::mir_liveness::ops_of(&index.names, p.value).to_vec();
         let [at] = named.as_slice() else { continue };
         let Op::Dup { src, dst } = func.ops[*at] else { continue };
         let lent = lent_copy(func, *at, &crate::render_native_borrow_read::roots(func),
@@ -75,6 +76,7 @@ fn consumed_params(
     hands: &dyn Fn(usize) -> bool,
     owned: &Modes<'_>,
 ) -> Vec<(usize, usize)> {
+    let index = crate::mir_liveness::uses(func);
     let depth = depths(func);
     let root = crate::render_native_borrow_read::roots(func);
     let lambda = crate::lambda_sigs::get(&func.name).is_some();
@@ -85,7 +87,7 @@ fn consumed_params(
             continue;
         }
         let named: Vec<usize> =
-            func.ops.iter().enumerate().filter(|(_, op)| values(op).contains(&p.value)).map(|(i, _)| i).collect();
+            crate::mir_liveness::ops_of(&index.names, p.value).to_vec();
         let Some(&last) = named.last() else { continue };
         let at_top = named.iter().all(|&i| depth[i] == 0);
         let grows = matches!(&func.ops[last], Op::CallFn { name, args, .. }
@@ -251,6 +253,7 @@ fn own_params(
     hands: &dyn Fn(usize) -> bool,
     owned: &Modes<'_>,
 ) -> Option<MirFunction> {
+    let _flow = crate::mir_liveness::FlowScope::enter(func);
     let movable = movable_params(func, takes, owned);
     let consumed: Vec<(usize, usize)> = consumed_params(func, takes, hands, owned)
         .into_iter()
@@ -296,36 +299,73 @@ fn release_after(func: &MirFunction, call: usize, v: ValueId, depth: &[i32]) -> 
     if values(&ops[call]).iter().filter(|x| **x == v).count() != 1 {
         return None;
     }
+    let named = match crate::mir_liveness::scoped_uses(func) {
+        None => ops.len(),
+        Some(index) => match crate::mir_liveness::ops_after(&index.names, v, call).first() {
+            Some(next) => next + 1,
+            None => return None,
+        },
+    };
+    let base = depth[call];
+    let mut vs = Vec::new();
+    let mut release = None;
+    for j in call + 1..named {
+        if depth[j] < base || matches!(ops[j], Op::Return { .. } | Op::LoopBreakUnless { .. }) {
+            return None;
+        }
+        vs.clear();
+        crate::mir_ops::op_values(&ops[j], &mut vs);
+        if vs.contains(&v) {
+            release = (depth[j] == base && is_release(&ops[j], v)).then_some(j);
+            break;
+        }
+    }
+    let release = release?;
+    if let Some(index) = crate::mir_liveness::scoped_uses(func) {
+        let clear = derived_within(func, &index, call, v)
+            .iter()
+            .all(|d| crate::mir_liveness::ops_after(&index.names, *d, call).first().is_none_or(|k| *k > release));
+        return clear.then_some(release);
+    }
+    let between: BTreeSet<ValueId> = ops[call + 1..=release].iter().flat_map(values).filter(|x| *x != v).collect();
+    (between.is_empty() || between.is_disjoint(&derived_before(ops, call, v))).then_some(release)
+}
+
+fn derived_within(func: &MirFunction, index: &crate::mir_liveness::UseIndex, call: usize, v: ValueId) -> BTreeSet<ValueId> {
+    use crate::mir_liveness::{ops_after, ops_of};
+    let mut derived = BTreeSet::from([v]);
+    let mut next: BTreeSet<usize> = ops_of(&index.names, v).iter().copied().filter(|k| *k < call).collect();
+    while let Some(k) = next.pop_first() {
+        let op = &func.ops[k];
+        if crate::render_native_move::bookkeeping(op) {
+            continue;
+        }
+        let Some(d) = crate::mir_ops::defined_value(op) else { continue };
+        if values(op).iter().any(|x| *x != d && derived.contains(x)) && derived.insert(d) {
+            next.extend(ops_after(&index.names, d, k).iter().copied().filter(|j| *j < call));
+        }
+    }
+    derived.remove(&v);
+    derived
+}
+
+fn derived_before(ops: &[Op], call: usize, v: ValueId) -> BTreeSet<ValueId> {
     let mut derived: BTreeSet<ValueId> = [v].into_iter().collect();
+    let mut vs = Vec::new();
     for op in &ops[..call] {
         if crate::render_native_move::bookkeeping(op) {
             continue;
         }
         if let Some(d) = crate::mir_ops::defined_value(op) {
-            let vs = values(op);
+            vs.clear();
+            crate::mir_ops::op_values(op, &mut vs);
             if vs.iter().any(|x| *x != d && derived.contains(x)) {
                 derived.insert(d);
             }
         }
     }
     derived.remove(&v);
-    let base = depth[call];
-    for j in call + 1..ops.len() {
-        if depth[j] < base {
-            return None;
-        }
-        if matches!(ops[j], Op::Return { .. } | Op::LoopBreakUnless { .. }) {
-            return None;
-        }
-        let vs = values(&ops[j]);
-        if vs.iter().any(|x| derived.contains(x)) {
-            return None;
-        }
-        if vs.contains(&v) {
-            return (depth[j] == base && is_release(&ops[j], v)).then_some(j);
-        }
-    }
-    None
+    derived
 }
 
 fn next_value(func: &MirFunction) -> u32 {
@@ -399,6 +439,7 @@ fn sink_join_releases(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
 fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
     let mut f = func.clone();
     let mut fresh = next_value(&f);
+    let mut depth = depths(&f);
     let mut i = 0;
     while i < f.ops.len() {
         let (Op::CallFn { args, .. } | Op::CallIndirect { args, .. }) = &f.ops[i] else {
@@ -420,16 +461,17 @@ fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
         let mut call = i;
         let mut consumes = Vec::new();
         for (k, v) in moved {
-            let depth = depths(&f);
             match release_after(&f, call, v, &depth) {
                 Some(j) => {
                     f.ops.remove(j);
+                    depth.remove(j);
                     consumes.push(v);
                 }
                 None => {
                     let t = ValueId(fresh);
                     fresh += 1;
                     f.ops.insert(call, Op::Dup { dst: t, src: v });
+                    depth.insert(call, depth[call]);
                     call += 1;
                     if let Op::CallFn { args, .. } | Op::CallIndirect { args, .. } = &mut f.ops[call] {
                         args[k] = crate::CallArg::Handle(t);
@@ -440,6 +482,7 @@ fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
         }
         for (n, v) in consumes.into_iter().enumerate() {
             f.ops.insert(call + 1 + n, Op::Consume { v });
+            depth.insert(call + 1 + n, depth[call]);
             f.call_moves.insert(call + 1 + n);
         }
         i = call + 1;
@@ -496,13 +539,13 @@ pub(crate) fn rewrite(functions: &mut [MirFunction], own: &BTreeSet<String>, sig
         return;
     }
     let taken = taken_functions(functions);
-    DYING_SITES.with(|d| *d.borrow_mut() = dying_sites(functions)); JUDGED.with(|j| j.borrow_mut().clear());
+    let (dying, kept) = dying_and_kept(functions);
+    DYING_SITES.with(|d| *d.borrow_mut() = dying); JUDGED.with(|j| j.borrow_mut().clear());
     BODIES.with(|d| *d.borrow_mut() = functions.iter().map(|f| f.name.clone()).collect());
     NATIVE_RESULTS.with(|d| *d.borrow_mut() = native_result_params(sigs));
     let reached_otherwise = reached_otherwise(functions);
     let table = closure_table(functions, &taken);
     let not_handle = not_handle_positions(functions, &table);
-    let kept = kept_positions(functions);
     let hands_at = |f: &MirFunction, k: usize| !taken.contains(&f.name) && !kept.contains(&(f.name.clone(), k));
     let representation_pinned = crate::native_hof::representation_adapters_needed(functions, sigs);
     let mut pinned: BTreeSet<String> = BTreeSet::new();
@@ -538,6 +581,9 @@ pub(crate) fn rewrite(functions: &mut [MirFunction], own: &BTreeSet<String>, sig
 }
 
 fn no_new_violations(before: &MirFunction, after: &MirFunction) -> bool {
+    if before == after {
+        return true;
+    }
     if crate::certificate::ownership_certificate_with_poison(after).1
         && !crate::certificate::ownership_certificate_with_poison(before).1 { return false; }
     let Err(found) = crate::verify_ownership(after) else { return true };

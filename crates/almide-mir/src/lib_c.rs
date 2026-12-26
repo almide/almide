@@ -128,14 +128,14 @@ pub struct Violation {
 }
 
 struct OwnershipScan {
-    object_of: BTreeMap<ValueId, ValueId>,
-    rc: BTreeMap<ValueId, i64>,
-    dead: BTreeMap<ValueId, bool>,
+    object_of: FlatMap<ValueId>,
+    rc: FlatMap<i64>,
+    dead: FlatMap<bool>,
     borrowed: BTreeSet<ValueId>,
     branches: Vec<BranchFrame>,
     violations: Vec<Violation>,
     diverged: bool,
-    addr_of: BTreeMap<ValueId, ValueId>,
+    addr_of: FlatMap<ValueId>,
     child_parent: BTreeMap<ValueId, ValueId>,
     out_of_path: BTreeSet<ValueId>,
     rebound: BTreeSet<ValueId>,
@@ -150,10 +150,10 @@ struct OwnershipScan {
 }
 
     struct BranchFrame {
-        entry_rc: BTreeMap<ValueId, i64>,
-        entry_dead: BTreeMap<ValueId, bool>,
-        entry_object_of: BTreeMap<ValueId, ValueId>,
-        entry_keys: BTreeSet<ValueId>,
+        entry_rc: FlatMap<i64>,
+        entry_dead: FlatMap<bool>,
+        entry_object_of: FlatMap<ValueId>,
+        entry_keys: Vec<ValueId>,
         then_exit: Option<ArmExit>,
         dst: Option<ValueId>,
         moved_in: bool,
@@ -264,7 +264,7 @@ impl OwnershipScan {
                 self.violations.push(violation(i, v, ViolationKind::UseAfterMove));
             }
         }
-        for (o, c) in &self.rc {
+        for (o, c) in self.rc.iter() {
             if *c > 0 {
                 self.violations.push(violation(i, *o, ViolationKind::Leak));
             }
@@ -353,16 +353,18 @@ impl OwnershipScan {
         let diverged = std::mem::take(&mut self.diverged);
         let moved = if diverged { false } else { self.merge_val_move(val) };
         self.leave_rebound_arm(false);
-        if let Some(entry) = self.branches.last().map(|fr| fr.entry_keys.clone()) {
+        if let Some(entry) = self.branches.last_mut().map(|fr| std::mem::take(&mut fr.entry_keys)) {
             self.retire_arm_keys(&entry);
+            self.branches.last_mut().expect("the open branch").entry_keys = entry;
         }
         if let Some(fr) = self.branches.last_mut() {
             fr.moved_in |= moved;
             fr.then_diverged = diverged;
-            fr.then_exit = Some((self.rc.clone(), self.dead.clone(), self.object_of.clone()));
-            self.rc = fr.entry_rc.clone();
-            self.dead = fr.entry_dead.clone();
-            self.object_of = fr.entry_object_of.clone();
+            fr.then_exit = Some((
+                std::mem::replace(&mut self.rc, fr.entry_rc.clone()),
+                std::mem::replace(&mut self.dead, fr.entry_dead.clone()),
+                std::mem::replace(&mut self.object_of, fr.entry_object_of.clone()),
+            ));
         }
     }
 
@@ -411,15 +413,16 @@ impl OwnershipScan {
                     return;
                 }
             }
-            let entry_objects: BTreeSet<ValueId> =
-                fr.entry_object_of.values().chain(fr.entry_rc.keys()).copied().collect();
+            let entry = else_seen.then(|| (std::mem::take(&mut fr.entry_object_of), std::mem::take(&mut fr.entry_rc)));
             let (mut then_rc, then_dead, mut then_obj) = self.take_then_arm_exit(fr);
-            self.unify_rebound_slots(&entry_objects, &mut then_rc, &then_dead, &mut then_obj);
+            if self.rebound_apart(&then_dead, &then_obj) {
+                let (objects, counts) = entry.as_ref().map_or((&self.object_of, &self.rc), |(o, r)| (o, r));
+                let entry_objects: BTreeSet<ValueId> = objects.values().chain(counts.keys()).copied().collect();
+                self.unify_rebound_slots(&entry_objects, &mut then_rc, &then_dead, &mut then_obj);
+            }
             self.check_branch_agreement(i, &then_rc);
             self.merge_branch_exits(then_rc, then_dead);
-            for (h, o) in then_obj {
-                self.object_of.entry(h).or_insert(o);
-            }
+            self.object_of = then_obj.merged(&self.object_of, |_, els| *els);
             if let Some(d) = dst {
                 self.own_merge(d);
             }
@@ -443,21 +446,29 @@ impl OwnershipScan {
         match fr.then_exit {
             Some(t) => t,
             None => {
-                let cur = (self.rc.clone(), self.dead.clone(), self.object_of.clone());
-                self.rc = fr.entry_rc.clone();
-                self.dead = fr.entry_dead.clone();
-                self.object_of = fr.entry_object_of.clone();
-                cur
+                (
+                    std::mem::replace(&mut self.rc, fr.entry_rc),
+                    std::mem::replace(&mut self.dead, fr.entry_dead),
+                    std::mem::replace(&mut self.object_of, fr.entry_object_of),
+                )
             }
         }
+    }
+
+    fn rebound_apart(&self, then_dead: &FlatMap<bool>, then_obj: &FlatMap<ValueId>) -> bool {
+        then_obj.beside(&self.object_of).any(|(h, oa, ob)| {
+            matches!((oa, ob), (Some(a), Some(b)) if a != b)
+                && !then_dead.get(&h).copied().unwrap_or(true)
+                && !self.dead.get(&h).copied().unwrap_or(true)
+        })
     }
 
     fn unify_rebound_slots(
         &mut self,
         entry_objects: &BTreeSet<ValueId>,
-        then_rc: &mut BTreeMap<ValueId, i64>,
-        then_dead: &BTreeMap<ValueId, bool>,
-        then_obj: &mut BTreeMap<ValueId, ValueId>,
+        then_rc: &mut FlatMap<i64>,
+        then_dead: &FlatMap<bool>,
+        then_obj: &mut FlatMap<ValueId>,
     ) {
         let slots: Vec<ValueId> = then_obj.keys().copied().collect();
         for h in slots {
@@ -478,12 +489,9 @@ impl OwnershipScan {
         }
     }
 
-    fn check_branch_agreement(&mut self, i: usize, then_rc: &BTreeMap<ValueId, i64>) {
-        let keys: BTreeSet<ValueId> = then_rc.keys().chain(self.rc.keys()).copied().collect();
-        for k in keys {
-            let a = then_rc.get(&k).copied().unwrap_or(0);
-            let b = self.rc.get(&k).copied().unwrap_or(0);
-            if a != b {
+    fn check_branch_agreement(&mut self, i: usize, then_rc: &FlatMap<i64>) {
+        for (k, a, b) in then_rc.beside(&self.rc) {
+            if a.copied().unwrap_or(0) != b.copied().unwrap_or(0) {
                 self.violations.push(violation(i, k, ViolationKind::BranchDisagreement));
             }
         }
@@ -491,19 +499,11 @@ impl OwnershipScan {
 
     fn merge_branch_exits(
         &mut self,
-        then_rc: BTreeMap<ValueId, i64>,
-        then_dead: BTreeMap<ValueId, bool>,
+        then_rc: FlatMap<i64>,
+        then_dead: FlatMap<bool>,
     ) {
-        for (k, v) in then_rc {
-            let e = self.rc.entry(k).or_insert(0);
-            if v > *e {
-                *e = v;
-            }
-        }
-        for (k, d) in then_dead {
-            let e = self.dead.entry(k).or_insert(d);
-            *e = *e || d;
-        }
+        self.rc = then_rc.merged(&self.rc, |a, b| *a.max(b));
+        self.dead = then_dead.merged(&self.dead, |a, b| *a || *b);
     }
 }
 

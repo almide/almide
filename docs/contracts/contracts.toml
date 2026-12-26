@@ -622,6 +622,7 @@ statement = "Record construction/field-access, variant construction (tuple/recor
 since     = "0.24.0"
 status    = "active"
 evidence  = [
+  { path = "spec/wasm_cross/constructor_map_of_heap_values.almd", class = "fixture" },
   { path = "spec/wasm_cross/records_variants.almd", class = "fixture" },
   { path = "spec/wasm_cross/record_variant_field_literal.almd", class = "fixture" },
   { path = "spec/wasm_cross/positional_variant_field_literal.almd", class = "fixture" },
@@ -1080,6 +1081,7 @@ evidence  = [
   { path = "spec/wasm_cross/bytes_index_bounds_write_negative.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_index_bounds_read_past_end.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_index_bounds_read_negative.almd", class = "fixture" },
+  { path = "spec/wasm_cross/bytes_item_less_than.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-068"
@@ -1605,6 +1607,8 @@ statement = "The Result-unwrap operator `!` and its `let`-bound forms desugar to
 since     = "0.27.6"
 status    = "active"
 evidence  = [
+  { path = "spec/wasm_cross/heap_payload_result_paths.almd", class = "fixture" },
+  { path = "spec/wasm_cross/constructor_operand_leaves.almd", class = "fixture" },
   { path = "spec/wasm_cross/unwrap_in_callarg.almd", class = "fixture" },
   { path = "spec/wasm_cross/unwrap_in_if_arm.almd", class = "fixture" },
   { path = "spec/wasm_cross/unwrap_in_recursion.almd", class = "fixture" },
@@ -1735,6 +1739,7 @@ since     = "0.27.6"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/effect_unwrap_in_loop.almd", class = "fixture" },
+  { path = "spec/wasm_cross/abort_past_joined_branches.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-120"
@@ -1951,6 +1956,9 @@ evidence  = [
   { path = "spec/wasm_cross/unit_effect_abi.almd", class = "fixture" },
   { path = "spec/integration/modules/cross_module_unit_effect_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_dispatcher_many_arms.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_unit_branch_bang.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_unit_branch_bang_exit.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_branch_value_bang.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-134"
@@ -3122,6 +3130,7 @@ evidence  = [
   { path = "spec/wasm_cross/licm_mut_param_named_call.almd", class = "fixture" },
   { path = "spec/integration/licm_module_mut_call/src/main.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_fn_value_alternatives.almd", class = "fixture" },
+  { path = "spec/wasm_cross/loop_match_tail_keeps_subject.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-227"
@@ -3494,6 +3503,7 @@ evidence  = [
   { path = "spec/wasm_cross/arg_rebinds_earlier_arg.almd", class = "fixture" },
   { path = "spec/wasm_cross/arg_call_rebinds_global.almd", class = "fixture" },
   { path = "spec/wasm_cross/callee_rebinds_passed_global.almd", class = "fixture" },
+  { path = "spec/wasm_cross/part_read_before_whole_written.almd", class = "fixture" },
   { path = "spec/wasm_cross/let_bound_closure_scope.almd", class = "fixture" },
   { path = "spec/wasm_cross/native_map_merge_same_binding.almd", class = "fixture" },
   { path = "spec/wasm_cross/native_same_binding_twice_arg.almd", class = "fixture" },

@@ -17,12 +17,54 @@ struct FnLoop<'a> {
     early: BTreeMap<usize, Vec<ValueId>>,
     snapshots: BTreeMap<usize, Vec<ValueId>>,
     borrowed_tails: std::collections::BTreeSet<usize>,
+    declared: Declared,
 }
+
+#[derive(Default)]
+struct Declared {
+    names: std::collections::HashSet<u32>,
+    snapshots: std::collections::HashSet<u32>,
+    upto: usize,
+}
+
+impl Declared {
+    fn read(&mut self, out: &str) {
+        let from = out.get(..self.upto).and_then(|done| done.rfind('\n')).unwrap_or(0);
+        for (at, head) in out[from..].match_indices("let ") {
+            let rest = &out[from + at + head.len()..];
+            let (mutable, rest) = rest.strip_prefix("mut ").map_or((false, rest), |r| (true, r));
+            let Some(rest) = rest.strip_prefix('v') else { continue };
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let Ok(n) = rest[..digits].parse::<u32>() else { continue };
+            if mutable && rest[digits..].starts_with(':') {
+                self.names.insert(n);
+            } else if !mutable && rest[digits..].starts_with("_rc:") {
+                self.snapshots.insert(n);
+            }
+        }
+        self.upto = out.len();
+    }
+
+    fn has(&mut self, out: &str, v: ValueId) -> bool {
+        self.read(out);
+        let has = self.names.contains(&v.0) || joined_decl(v);
+        debug_assert_eq!(has, out.contains(&format!("let mut {}:", var(v))));
+        has
+    }
+
+    fn has_snapshot(&mut self, out: &str, v: ValueId) -> bool {
+        self.read(out);
+        let has = self.snapshots.contains(&v.0);
+        debug_assert_eq!(has, out.contains(&format!("let {}_rc:", var(v))));
+        has
+    }
+}
+
 
 fn release_snapshots(st: &mut FnLoop<'_>, i: usize) {
     for v in st.snapshots.get(&i).cloned().into_iter().flatten() {
         let rc = format!("{}_rc", var(v));
-        if st.out.contains(&format!("let {rc}:")) {
+        if st.declared.has_snapshot(&st.out, v) {
             for _ in 0..st.indent {
                 st.out.push_str("    ");
             }
@@ -76,6 +118,7 @@ fn render_fn(
     }
     let flag_exits = crate::render_native_addr::flag_exits(func);
     let arm_releases = crate::render_native_arm_drop::arm_releases(func, &flag_exits);
+    begin_joins(func);
     crate::render_native_move::set_static_strs(func);
     crate::render_native_addr::clear_str_fields();
     crate::render_native_move::set_rebound(func);
@@ -111,6 +154,7 @@ fn render_fn(
         early,
         snapshots,
         borrowed_tails,
+        declared: Declared::default(),
     };
     let loop_func: &MirFunction = st.func;
     let mut ops = loop_func.ops.iter().enumerate();
@@ -131,7 +175,7 @@ fn render_fn(
                 && !borrowed_only(st.out.get(prev_start..).unwrap_or(""), &var(*v));
             let gone = EARLY_DROPPED.with(|e| e.borrow().contains(v));
             let stack = crate::render_native_move::is_stack_lit(*v);
-            if owned && !moved && !gone && !stack && st.out.contains(&format!("let mut {}:", var(*v))) {
+            if owned && !moved && !gone && !stack && st.declared.has(&st.out, *v) {
                 for _ in 0..st.indent {
                     st.out.push_str("    ");
                 }
@@ -323,7 +367,7 @@ fn render_chain_final(st: &mut FnLoop<'_>, i: usize) -> Result<bool, LowerError>
         let dies = !pieces[1..].contains(&crate::render_native_interp::Piece::Str(*head))
             && (rebound || chain_end(func, &st.chains, i).and_then(|e| st.early.get(&(e + 1))).is_some_and(|vs| vs.contains(head)))
             && st.tys.get(head) == Some(&NTy::Str)
-            && st.out.contains(&format!("let mut {}:", var(*head)));
+            && st.declared.has(&st.out, *head);
         if let Some(rest) = dies.then(|| crate::render_native_interp::push_pieces(&pieces[1..], &st.tys)).flatten() {
             let head = *head;
             st.tys.insert(dst, NTy::Str);

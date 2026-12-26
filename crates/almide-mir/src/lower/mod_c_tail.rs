@@ -229,6 +229,7 @@ fn lower_function_all_impl(
     }
     if !crate::lower::owned_tco_slots() {
         wall_fan_map_propagating_callbacks(&func.body)?;
+        wall_parts_read_past_a_write(&func.body, &func.params)?;
     }
     let mut ctx = new_lower_ctx(func, globals, global_inits, record_layouts, variant_layouts);
     let params = ctx.bind_params(&func.params)?;
@@ -254,6 +255,10 @@ fn lower_function_all_impl(
     let func_body: &IrExpr = continued.as_ref().unwrap_or(func_body);
     let ok_wrapped_body;
     let func_body: &IrExpr = if let Some(result_ty) = unit_tail_result_abi_ty(func, func_body) {
+        if crate::lower::owned_tco_slots() {
+            ctx.decl_ret_family = Some(crate::lower::result_family(&result_ty));
+            ctx.decl_ret_carrier = Some(result_ty.clone());
+        }
         ok_wrapped_body = wrap_unit_body_in_ok(func_body, result_ty);
         &ok_wrapped_body
     } else {

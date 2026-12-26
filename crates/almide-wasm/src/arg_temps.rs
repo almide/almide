@@ -1,6 +1,6 @@
 use almide_base::intern::sym;
 use almide_ir::visit_mut::{walk_expr_mut, walk_stmt_mut, IrMutVisitor};
-use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, Mutability, VarTable};
+use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, IrTypeDeclKind, Mutability, VarTable};
 use almide_types::types::constructor::TypeConstructorId;
 use almide_types::types::Ty;
 
@@ -8,9 +8,11 @@ pub(crate) fn bind_native_temporaries(ir: IrProgram) -> IrProgram {
     let mut out = crate::arg_rebind::bind_reads_before_rebinds(&ir).unwrap_or(ir);
     let yielders = address_yielder_names(&out);
     let yielders = &yielders;
+    let boxed = payload_ctor_names(&out);
+    let boxed = &boxed;
     let mut changed = false;
     {
-        let mut v = Binder { vars: &mut out.var_table, changed: &mut changed, tail: false, yielders };
+        let mut v = Binder { vars: &mut out.var_table, changed: &mut changed, tail: false, yielders, boxed };
         for f in out.functions.iter_mut() {
             v.visit_with_tail(&mut f.body, true);
         }
@@ -19,7 +21,7 @@ pub(crate) fn bind_native_temporaries(ir: IrProgram) -> IrProgram {
         }
     }
     for m in out.modules.iter_mut() {
-        let mut v = Binder { vars: &mut m.var_table, changed: &mut changed, tail: false, yielders };
+        let mut v = Binder { vars: &mut m.var_table, changed: &mut changed, tail: false, yielders, boxed };
         for f in m.functions.iter_mut() {
             v.visit_with_tail(&mut f.body, true);
         }
@@ -140,11 +142,25 @@ fn tail_of(e: &IrExpr) -> &IrExpr {
     }
 }
 
+fn payload_ctor_names(ir: &IrProgram) -> std::collections::HashSet<almide_base::intern::Sym> {
+    ir.type_decls
+        .iter()
+        .chain(ir.modules.iter().flat_map(|m| m.type_decls.iter()))
+        .filter_map(|d| match &d.kind {
+            IrTypeDeclKind::Variant { cases, .. } => Some(cases),
+            _ => None,
+        })
+        .flatten()
+        .map(|c| c.name)
+        .collect()
+}
+
 struct Binder<'a> {
     vars: &'a mut VarTable,
     changed: &'a mut bool,
     tail: bool,
     yielders: &'a std::collections::HashSet<almide_base::intern::Sym>,
+    boxed: &'a std::collections::HashSet<almide_base::intern::Sym>,
 }
 
 impl Binder<'_> {
@@ -187,6 +203,33 @@ impl Binder<'_> {
         *stmts = out;
     }
 
+    fn hoist_propagating_map_values(&mut self, stmts: &mut Vec<IrStmt>) {
+        let leaves = |s: &IrStmt| matches!(&s.kind, IrStmtKind::MapInsert { value, .. } if leaves_this_frame(value));
+        if !stmts.iter().any(leaves) {
+            return;
+        }
+        *self.changed = true;
+        let mut out = Vec::with_capacity(stmts.len() + 2);
+        for mut s in std::mem::take(stmts) {
+            if leaves(&s)
+                && let IrStmtKind::MapInsert { key, value, .. } = &mut s.kind
+            {
+                for a in [key, value] {
+                    if is_plain_read(a) {
+                        continue;
+                    }
+                    let (ty, span) = (a.ty.clone(), a.span);
+                    let id = self.vars.alloc(sym("__map_write_tmp"), ty.clone(), Mutability::Let, span);
+                    let value =
+                        std::mem::replace(a, IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id: None });
+                    out.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty, value }, span });
+                }
+            }
+            out.push(s);
+        }
+        *stmts = out;
+    }
+
     fn hoist_propagating_elements(&mut self, e: &mut IrExpr) -> bool {
         let operands: Vec<&mut IrExpr> = match &mut e.kind {
             IrExprKind::List { elements } | IrExprKind::Tuple { elements } => elements.iter_mut().collect(),
@@ -219,6 +262,7 @@ impl Binder<'_> {
     }
 
     fn hoist_args_before_propagation(&mut self, e: &mut IrExpr) -> bool {
+        let boxed = matches!(&e.kind, IrExprKind::Call { target: CallTarget::Named { name }, .. } if self.boxed.contains(name));
         let operands: Vec<&mut IrExpr> = match &mut e.kind {
             IrExprKind::Call { target, args, .. } => {
                 let head = match target {
@@ -242,7 +286,7 @@ impl Binder<'_> {
                         | IrExprKind::ClosureCreate { .. }
                 )
         };
-        if !operands[..last].iter().any(|a| bindable_ty(&a.ty)) {
+        if !boxed && !operands[..last].iter().any(|a| bindable_ty(&a.ty)) {
             return false;
         }
         let mut binds = Vec::new();
@@ -405,9 +449,13 @@ impl IrMutVisitor for Binder<'_> {
         match &mut e.kind {
             IrExprKind::Block { stmts, .. } | IrExprKind::While { body: stmts, .. } => {
                 self.name_destructure_subjects(stmts);
+                self.hoist_propagating_map_values(stmts);
                 return;
             }
-            IrExprKind::ForIn { body, .. } => self.name_destructure_subjects(body),
+            IrExprKind::ForIn { body, .. } => {
+                self.name_destructure_subjects(body);
+                self.hoist_propagating_map_values(body);
+            }
             _ => {}
         }
         if let IrExprKind::StringInterp { parts } = &mut e.kind {
