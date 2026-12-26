@@ -548,6 +548,12 @@ since     = "0.24.0"
 status    = "active"
 doc       = "C-033-cow-truth-table.md"
 evidence  = [
+  { path = "spec/wasm_cross/list_map_consumed_source.almd", class = "fixture" },
+  { path = "spec/wasm_cross/list_walks_consumed_source.almd", class = "fixture" },
+  { path = "spec/wasm_cross/list_map_string_call_arguments.almd", class = "fixture" },
+  { path = "spec/wasm_cross/match_takes_dying_value.almd", class = "fixture" },
+  { path = "spec/wasm_cross/match_takes_owned_parameter.almd", class = "fixture" },
+  { path = "spec/wasm_cross/value_handed_over_at_last_read.almd", class = "fixture" },
   { path = "spec/wasm_cross/string_upper_inplace_aliases.almd", class = "fixture" },
   { path = "spec/wasm_cross/string_reuse_pipeline.almd", class = "fixture" },
   { path = "spec/wasm_cross/alias_cow.almd", class = "fixture" },
@@ -735,6 +741,7 @@ evidence  = [
   { path = "spec/wasm_cross/leak_free_spread_produced_base.almd", class = "fixture" },
   { path = "spec/wasm_cross/leak_free_map_walk_exit.almd", class = "fixture" },
   { path = "spec/wasm_cross/leak_free_list_rest_exit.almd", class = "fixture" },
+  { path = "spec/wasm_cross/half_built_block_released.almd", class = "fixture" },
   { path = "tests/leak_free_exits_test.rs", class = "fixture", name = "every_walled_exit_shape_agrees_with_native_frees_every_block_and_certifies" },
 ]
 
@@ -1080,6 +1087,20 @@ evidence  = [
   { path = "spec/wasm_cross/bytes_index_bounds_write_negative.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_index_bounds_read_past_end.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_index_bounds_read_negative.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_copy_source_short.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_copy_target_short.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_first_slot_not_always_read.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_flip_until_zero.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_long.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_long_copy_past_end.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_long_swap_past_end.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_shift_down.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_shift_past_end.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_swap_and_copy.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_swap_every_length.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_swap_negative.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_swap_past_end.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_under_a_budget.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-068"
@@ -2800,6 +2821,7 @@ evidence  = [
   { path = "spec/wasm_cross/fuel_interp_uncharged.almd", class = "fixture" },
   { path = "spec/wasm_cross/fuel_single_call_args.almd", class = "fixture" },
   { path = "spec/wasm_cross/fan_race_walled_program.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_under_a_budget.almd", class = "fixture" },
 ]
 
 # ── DETERMINISTIC RACE WINNER (fan.race) ─

@@ -32,9 +32,10 @@
 
 [[file]]
 path = "runtime/rs/src/list.rs"
-count = 6
+count = 7
 class = "fan-sync"
-reason = "the fan gate: a lifetime-erasing transmute of the take closure, one `unsafe impl Sync` (AlmideFanGate), raw parent pointers, the take-cell read, the helper's deref of the gate it entered (a raw pointer, never a reference parameter: a protected borrow outlived the caller's free, #4452) and the slot reads (almide_fan_deal .. almide_fan_steal). kept: std::thread::scope in its place (no unsafe) measured 1.13-1.32x the pool's wall time on offers of fine and medium elements and 0.95-1.00x on coarse ones (mandelbrot, binarytrees, fanblock), Apple M-series 14 cores, 2026-10-24 (#4007). Checked under Miri with four CPUs and helpers on by scripts/miri-fan-gate.sh (miri-nightly.yml miri-fan), whose control drops the caller's wait and must come back UB"
+owner_ruling = "2026-12-25"
+reason = "the fan gate: a lifetime-erasing transmute of the take closure, one `unsafe impl Sync` (AlmideFanGate), raw parent pointers, the take-cell read, the helper's deref of the gate it entered (a raw pointer, never a reference parameter: a protected borrow outlived the caller's free, #4452) and the slot reads (almide_fan_deal .. almide_fan_steal). kept: std::thread::scope in its place (no unsafe) measured 1.13-1.32x the pool's wall time on offers of fine and medium elements and 0.95-1.00x on coarse ones (mandelbrot, binarytrees, fanblock), Apple M-series 14 cores, 2026-10-24 (#4007). Checked under Miri with four CPUs and helpers on by scripts/miri-fan-gate.sh (miri-nightly.yml miri-fan), whose control drops the caller's wait and must come back UB. Plus one block that is not fan-sync, almide_list_flip (owner ruling 2026-12-25): the exchange of a slice's two ends walking inwards, `while a < b` over indices that start at 0 and len - 1. It is correct for every slice; the range test on the program's indices is ordinary safe Rust in front of it. Kept: the eight safe spellings tried (slice::swap in a while and in a for, reverse, zip of the split halves, slice patterns, iter_mut from both ends, Cell slices two ways) took 1.05-1.31x the reference program's cycles on fannkuch where this takes 0.96x, c4-standard-8, 2026-12-25. A run longer than ALMIDE_LIST_SHORT_RUN goes to slice::reverse and never reaches the block, and what the block touches depends on the length alone, so scripts/miri-list-flip.sh runs every length that does reach it, on every PR. The length shares its test with the range because a second test cost fannkuch 5%"
 
 [[file]]
 path = "runtime/rs/src/ffi.rs"

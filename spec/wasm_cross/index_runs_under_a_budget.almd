@@ -1,0 +1,51 @@
+// @contract: C-067, C-204
+// Under a compute budget every round of a loop is charged, so the swap, copy
+// and shift loops must run out at the same nanosecond on both targets.
+fn turned(start: List[Int], n: Int) -> Int = {
+  var xs = start
+  var ys = start
+  for i in 0..<n {
+    ys[i] = xs[i]
+  }
+  var lo = 0
+  var hi = n - 1
+  while lo < hi {
+    let tmp = xs[lo]
+    xs[lo] = xs[hi]
+    xs[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+  for i in 0..<(n - 1) {
+    ys[i] = ys[i + 1]
+  }
+  xs[0] * 1000 + ys[0]
+}
+
+effect fn main() -> Unit = {
+  let start = [
+    3,
+    1,
+    4,
+    1,
+    5,
+    9,
+    2,
+    6,
+    5,
+    8
+  ]
+  var ns = 0
+  var last = 0 - 2
+  while ns < 400 {
+    let r = fan.bounded(compute.ns(ns)) { turned(start, 10) } ?? -1
+    if r != last then {
+      println("${int.to_string(ns)}: ${int.to_string(r)}")
+      last = r
+    } else {
+      last = r
+    }
+    ns = ns + 1
+  }
+  println(int.to_string(turned(start, 10)))
+}
