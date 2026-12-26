@@ -58,6 +58,29 @@ fn plain_read_root(e: &IrExpr) -> Option<VarId> {
     }
 }
 
+/// The variable whose block a match subject reads into: a write to it frees what the arm's
+/// binders view, whether the subject is a field of it or an element of it.
+fn viewed_root(e: &IrExpr) -> Option<VarId> {
+    match &e.kind {
+        IrExprKind::Var { id } => Some(*id),
+        IrExprKind::Member { object, .. }
+        | IrExprKind::TupleIndex { object, .. }
+        | IrExprKind::IndexAccess { object, .. }
+        | IrExprKind::MapAccess { object, .. } => viewed_root(object),
+        _ => None,
+    }
+}
+
+/// The variable an operand's block hangs off when the operand is a part of it, a field or an
+/// element: a later operand or the callee that writes the variable frees the part.
+fn part_read_root(e: &IrExpr) -> Option<VarId> {
+    let copied = matches!(e.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit);
+    if copied || matches!(e.kind, IrExprKind::Var { .. }) || !crate::arg_temps::bindable_ty(&e.ty) {
+        return None;
+    }
+    viewed_root(e)
+}
+
 fn binds_a_view(p: &IrPattern) -> bool {
     let copied = |ty: &Ty| matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit);
     match p {
@@ -132,7 +155,7 @@ struct Orderer<'a, 'w> {
 impl Orderer<'_, '_> {
     fn snapshot_match_subject(&mut self, e: &mut IrExpr) -> Option<IrStmt> {
         let IrExprKind::Match { subject, arms } = &mut e.kind else { return None; };
-        let root = plain_read_root(subject)?;
+        let root = viewed_root(subject)?;
         if !crate::arg_temps::bindable_ty(&subject.ty) { return None; }
         let rebound = arms.iter().any(|arm|
             (binds_a_view(&arm.pattern) && self.writes.assigned_by(&arm.body).contains(&root.0))
@@ -165,6 +188,8 @@ impl IrMutVisitor for Orderer<'_, '_> {
             }
             _ => (HashSet::new(), HashSet::new()),
         };
+        let user_call = matches!(&e.kind,
+            IrExprKind::Call { target: CallTarget::Named { .. }, .. } | IrExprKind::TailCall { target: CallTarget::Named { .. }, .. });
         let Some(ops) = operands(e) else { return };
         if ops.is_empty() || (ops.len() < 2 && acts.is_empty()) {
             return;
@@ -175,12 +200,20 @@ impl IrMutVisitor for Orderer<'_, '_> {
             s.extend(self.writes.assigned_by(ops[i + 1]));
             later[i] = s;
         }
+        // A `mut` argument reaches here as a plain read the callee hands back through a slot it
+        // writes, so a callee that writes anything may be writing the values it was handed whole.
+        let handed: HashSet<u32> = if user_call && !(acts.is_empty() && mut_ops.is_empty()) {
+            ops.iter().filter_map(|a| if let IrExprKind::Var { id } = &a.kind { Some(id.0) } else { None }).collect()
+        } else {
+            HashSet::new()
+        };
         let rebound: Vec<bool> = ops
             .iter()
             .zip(&later)
             .enumerate()
             .map(|(i, (a, l))| {
                 plain_read_root(a).is_some_and(|v| l.contains(&v.0) || (!mut_ops.contains(&i) && acts.contains(&v.0)))
+                    || part_read_root(a).is_some_and(|v| l.contains(&v.0) || (!mut_ops.contains(&i) && (handed.contains(&v.0) || (user_call && acts.contains(&v.0)))))
             })
             .collect();
         let Some(last) = rebound.iter().rposition(|r| *r) else { return };
