@@ -13,6 +13,7 @@
 // path.
 // ── basic accessors ──
 /// Element count; 0 for an empty list.
+@total
 @intrinsic("almide_rt_list_len")
 fn len[A](xs: List[A]) -> Int = _
 
@@ -22,6 +23,7 @@ fn len[A](xs: List[A]) -> Int = _
 fn length[A](xs: List[A]) -> Int = _
 
 /// Element at index i, or none when out of range.
+@total
 @intrinsic("almide_rt_list_get")
 @sized_by(xs)
 fn get[A](xs: List[A], i: Int) -> A? = _
@@ -95,6 +97,7 @@ fn unique[A](xs: List[A]) -> List[A] = _
 fn index_of[A](xs: List[A], x: A) -> Int? = _
 
 /// Final element, or none when empty.
+@total
 @intrinsic("almide_rt_list_last")
 fn last[A](xs: List[A]) -> A? = _
 
@@ -170,10 +173,12 @@ fn __eq_opt_int(a: List[Int?], b: List[Int?]) -> Bool = _
 fn __eq_res_int(a: List[Result[Int, String]], b: List[Result[Int, String]]) -> Bool = _
 
 /// Head element, or none when empty.
+@total
 @intrinsic("almide_rt_list_first")
 fn first[A](xs: List[A]) -> A? = _
 
 /// true iff xs has no elements.
+@total
 @intrinsic("almide_rt_list_is_empty")
 fn is_empty[A](xs: List[A]) -> Bool = _
 

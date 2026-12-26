@@ -148,6 +148,136 @@ fn agree(leg: impl Fn(Option<&str>, &[(&str, &str)]) -> (String, String, Option<
     assert!(sequential.0.contains(expected), "{}", sequential.0);
 }
 
+fn finishes_only_if_both_rounds_overlap(helpers: &str, body: impl Fn(u16) -> String) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let peer = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let mut open: Vec<_> = (0..PEERS).map(|_| listener.accept().expect("accept").0).collect();
+            for s in &mut open {
+                let path = read_path(s);
+                answer(s, &path);
+            }
+        }
+    });
+    let (out, err, code) = run(&format!("import http\n\n{helpers}\neffect fn main() -> Unit = {{\n{}\n}}\n", body(port)), Some("wasm"), &[]);
+    assert_eq!((out.as_str(), code), ("40 /b/a39\n", Some(0)), "{err}");
+    peer.join().expect("peer");
+}
+
+const TWICE: &str = r#"effect fn twice(base: String, i: Int) -> Result[String, String] = {
+  let first = http.get("${base}/a${i}")!
+  let next = string.trim(first)
+  let second = http.get("${base}/b${next}")!
+  ok(second)
+}
+"#;
+
+#[test]
+fn a_map_overlaps_both_requests_of_every_element() {
+    finishes_only_if_both_rounds_overlap("", |port| format!(
+        "  let xs = fan.map(list.range(0, {PEERS}), (i) => {{\n    let first = http.get(\"http://127.0.0.1:{port}/a${{i}}\")!\n    let second = http.get(\"http://127.0.0.1:{port}/b${{first}}\")!\n    ok(second)\n  }})!\n  println(\"${{list.len(xs)}} ${{list.last(xs) ?? \"\"}}\")"));
+}
+
+#[test]
+fn a_settle_overlaps_both_requests_behind_a_function() {
+    finishes_only_if_both_rounds_overlap(TWICE, |port| format!(
+        "  let xs = fan.settle(list.range(0, {PEERS}), (i) => twice(\"http://127.0.0.1:{port}\", i))\n  println(\"${{list.len(xs)}} ${{(list.last(xs) ?? err(\"\")) ?? \"\"}}\")"));
+}
+
+const MANY_WAITS: &str = r#"import http
+import json
+
+effect fn chain(base: String, n: Int) -> Result[Int, String] = {
+  let a = http.get("${base}/a${n}")!
+  let b = http.get("${base}/b${string.len(a)}")!
+  println("chain ${n}")
+  if n == 3 then err("three ${b}") else ok(string.len(a) + string.len(b))
+}
+
+effect fn pages(base: String, at: Int, last: Int) -> Result[Int, String] = {
+  let page = http.get("${base}/p${at}")!
+  if at >= last then ok(string.len(page)) else {
+    let more = pages(base, at + 1, last)!
+    ok(more + string.len(page))
+  }
+}
+
+effect fn main() -> Unit = {
+  let base = "http://127.0.0.1:PORT"
+  let ns = list.range(0, 5)
+  println("${fan.settle(ns, (n) => chain(base, n))}")
+  let p: Result[List[Int], String] = fan.map(ns, (n) => chain(base, n))
+  println(match p { ok(x) => "ok ${x}", err(e) => "err ${e}" })
+  let q: Result[List[Int], String] = fan.map(list.range(0, 100), (n) => pages(base, n, 101))
+  println(match q { ok(x) => "ok ${list.len(x)}", err(e) => "err ${e}" })
+  println("${fan.settle(ns, (n) => {
+    let x = http.get("${base}/x${n}")!
+    println("mid ${n}")
+    let y = http.get("${base}/y${n}")!
+    "${x} ${y}"
+  })}")
+  println("${fan.settle(ns, (n) => match http.get("${base}/m${n}") {
+    ok(t) => ok(http.get("${base}${t}") ?? "none"),
+    err(e) => err("x ${e}"),
+  })}")
+  println("${fan.settle([1, 0, 2], (n) => {
+    let t = http.get("${base}/q${n}")!
+    let u = if n == 0 then http.get("http://127.0.0.1:1/x")! else http.get("${base}${t}")!
+    let v = json.parse("[${string.len(u)}]")!
+    json.stringify(v)
+  })}")
+  let d: Result[List[Int], String] = fan.map(ns, (n) => {
+    let t = http.get("${base}/d${n}")!
+    println("d ${n}")
+    let e = http.get("${base}/e${n}")!
+    println("e ${n}")
+    ok(10 / (3 - n) + string.len(t) + string.len(e))
+  })
+  println(match d { ok(x) => "ok ${x}", err(e) => "err ${e}" })
+}
+"#;
+
+#[test]
+fn elements_that_ask_many_times_answer_as_their_sequential_run_and_native_do() {
+    let source = MANY_WAITS.replace("PORT", &echo().to_string());
+    let last = |text: &str| text.lines().last().unwrap_or_default().to_string();
+    let sequential = run(&source, Some("wasm"), &[("ALMIDE_FAN_SEQUENTIAL", "1")]);
+    let overlapped = run(&source, Some("wasm"), &[]);
+    let native = run(&source, None, &[]);
+    assert_eq!(sequential.2, Some(1), "{}", sequential.1);
+    assert_eq!((&overlapped.0, last(&overlapped.1), overlapped.2), (&sequential.0, last(&sequential.1), sequential.2), "{}", overlapped.1);
+    assert_eq!((&native.0, native.2), (&sequential.0, sequential.2), "{}", native.1);
+    assert!(sequential.0.ends_with("d 3\ne 3\n") && sequential.0.contains("ok 100"), "{}", sequential.0);
+}
+
+const DEEP: &str = r#"import http
+
+effect fn down(base: String, n: Int, seen: Int) -> Result[Int, String] = {
+  let page = http.get("${base}/${n}")!
+  if n == 0 then ok(seen) else down(base, n - 1, seen + string.len(page))
+}
+
+effect fn sum(base: String, n: Int) -> Result[Int, String] = {
+  let page = http.get("${base}/${n}")!
+  if n == 0 then ok(0) else {
+    let below = sum(base, n - 1)!
+    ok(below + string.len(page))
+  }
+}
+
+effect fn main() -> Unit = {
+  let base = "http://127.0.0.1:PORT"
+  println("${fan.settle([0, 1], (k) => down(base, 1500 + k, 0))} ${fan.settle([0, 1], (k) => sum(base, 1500 + k))}")
+}
+"#;
+
+#[test]
+fn a_deep_recursion_of_requests_grows_no_stack() {
+    let (out, err, code) = run(&DEEP.replace("PORT", &echo().to_string()), Some("wasm"), &[]);
+    assert_eq!((out.as_str(), code), ("[ok(6393), ok(6398)] [ok(6393), ok(6398)]\n", Some(0)), "{err}");
+}
+
 const BESIDE_A_FULL_RESPONSE: &str = r#"import http
 
 effect fn main() -> Unit = {

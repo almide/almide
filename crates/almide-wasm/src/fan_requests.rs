@@ -39,6 +39,7 @@ pub fn overlap(ir: &mut IrProgram) {
     if !SERVED.with(Cell::get) || almide_base::env::flag("ALMIDE_FAN_SEQUENTIAL") || !has_fan(ir) {
         return;
     }
+    crate::fan_steps::rewrite(ir);
     let splittable = splittable(ir);
     let mut used = BTreeSet::new();
     rewrite_fans(None, &mut ir.functions, &mut ir.var_table, &splittable, &mut used);
@@ -148,7 +149,11 @@ fn split(ir: &mut IrProgram, key: Key, splittable: &BTreeMap<Key, Splittable>, u
 }
 
 fn answer_param(var: VarId) -> IrParam {
-    IrParam { var, ty: answer_ty(), name: sym("__fan_answer"), borrow: ParamBorrow::Own, is_mut: false, open_record: None, default: None, attrs: Vec::new() }
+    owned_param(var, "__fan_answer", answer_ty())
+}
+
+pub(crate) fn owned_param(var: VarId, name: &str, ty: Ty) -> IrParam {
+    IrParam { var, ty, name: sym(name), borrow: ParamBorrow::Own, is_mut: false, open_record: None, default: None, attrs: Vec::new() }
 }
 
 struct Asks<'a> {
@@ -200,41 +205,41 @@ struct Rewrite<'a> {
     used: &'a mut BTreeSet<Key>,
 }
 
-fn list(t: Ty) -> Ty {
+pub(crate) fn list(t: Ty) -> Ty {
     Ty::list(t)
 }
 
-fn answer_ty() -> Ty {
+pub(crate) fn answer_ty() -> Ty {
     Ty::result(Ty::String, Ty::String)
 }
 
-fn request_ty() -> Ty {
+pub(crate) fn request_ty() -> Ty {
     Ty::Tuple(vec![Ty::String, Ty::String, Ty::String, headers_ty()].into())
 }
 
-fn headers_ty() -> Ty {
+pub(crate) fn headers_ty() -> Ty {
     list(Ty::Tuple(vec![Ty::String, Ty::String].into()))
 }
 
-fn text(value: &str) -> IrExpr {
+pub(crate) fn text(value: &str) -> IrExpr {
     at(IrExprKind::LitStr { value: value.to_string() }, Ty::String, None)
 }
 
-fn at(kind: IrExprKind, ty: Ty, span: Option<almide_ir::Span>) -> IrExpr {
+pub(crate) fn at(kind: IrExprKind, ty: Ty, span: Option<almide_ir::Span>) -> IrExpr {
     IrExpr { kind, ty, span, def_id: None }
 }
 
-fn module_call(module: &str, func: &str, args: Vec<IrExpr>, ty: Ty, span: Option<almide_ir::Span>) -> IrExpr {
+pub(crate) fn module_call(module: &str, func: &str, args: Vec<IrExpr>, ty: Ty, span: Option<almide_ir::Span>) -> IrExpr {
     let target = CallTarget::Module { module: sym(module), func: sym(func), def_id: None };
     at(IrExprKind::Call { target, args, type_args: Vec::new() }, ty, span)
 }
 
-fn is_module_call(e: &IrExpr, m: &str, f: &str) -> bool {
+pub(crate) fn is_module_call(e: &IrExpr, m: &str, f: &str) -> bool {
     matches!(&e.kind, IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
         if module.as_str() == m && func.as_str() == f)
 }
 
-fn settled(e: &IrExpr) -> bool {
+pub(crate) fn settled(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::Var { .. } | IrExprKind::LitStr { .. } | IrExprKind::LitInt { .. } | IrExprKind::LitBool { .. } => true,
         IrExprKind::Member { object, .. } | IrExprKind::TupleIndex { object, .. } => settled(object),
@@ -249,8 +254,12 @@ fn settled(e: &IrExpr) -> bool {
 }
 
 fn request(e: &IrExpr) -> Option<IrExpr> {
+    request_of(e, &settled)
+}
+
+pub(crate) fn request_of(e: &IrExpr, ready: &dyn Fn(&IrExpr) -> bool) -> Option<IrExpr> {
     let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &e.kind else { return None };
-    if module.as_str() != "http" || e.ty != answer_ty() || !args.iter().all(settled) {
+    if module.as_str() != "http" || e.ty != answer_ty() || !args.iter().all(ready) {
         return None;
     }
     let no_headers = || at(IrExprKind::List { elements: Vec::new() }, headers_ty(), None);
@@ -345,55 +354,6 @@ impl Rewrite<'_> {
         Some(asked)
     }
 
-    fn mapper(&mut self, call: &mut IrExpr) -> Option<Vec<IrStmt>> {
-        let span = call.span;
-        let IrExprKind::Call { args, .. } = &mut call.kind else { return None };
-        let [xs, cb] = args.as_mut_slice() else { return None };
-        let xs_ty = xs.ty.clone();
-        let IrExprKind::Lambda { params, body, .. } = &mut cb.kind else { return None };
-        let [(x, x_ty)] = params.as_slice() else { return None };
-        let (x, x_ty) = (*x, x_ty.clone());
-        let answer = self.fresh("__fan_answer", &answer_ty());
-        let asked = self.take_wait(body, answer)?;
-
-        let ask_x = self.fresh("__fan_x", &x_ty);
-        let mut ask = asked;
-        rename(&mut ask, x, ask_x);
-        let ask_ty = Ty::Fn { params: vec![x_ty.clone()], ret: Box::new(request_ty()), is_effect: false };
-        let ask = at(IrExprKind::Lambda { params: vec![(ask_x, x_ty.clone())], body: Box::new(ask), lambda_id: None }, ask_ty, span);
-
-        let held = self.fresh("__fan_xs", &xs_ty);
-        let answers = self.fresh("__fan_answers", &list(answer_ty()));
-        let items = std::mem::take(xs);
-        let asks = module_call("list", "map", vec![self.var(held, &xs_ty), ask], list(request_ty()), span);
-        let stmts = vec![
-            self.bind(held, &xs_ty, items),
-            self.bind(answers, &list(answer_ty()), self.answers(asks, span)),
-        ];
-
-        let pair_ty = Ty::Tuple(vec![x_ty.clone(), answer_ty()].into());
-        let pair = self.fresh("__fan_pair", &pair_ty);
-        let split = IrStmt {
-            kind: IrStmtKind::BindDestructure {
-                pattern: IrPattern::Tuple { elements: vec![
-                    IrPattern::Bind { var: x, ty: x_ty.clone() },
-                    IrPattern::Bind { var: answer, ty: answer_ty() },
-                ] },
-                value: self.var(pair, &pair_ty),
-            },
-            span,
-        };
-        let rest = std::mem::take(&mut **body);
-        let ret = rest.ty.clone();
-        **body = at(IrExprKind::Block { stmts: vec![split], expr: Some(Box::new(rest)) }, ret.clone(), span);
-        *params = vec![(pair, pair_ty.clone())];
-        if let Ty::Fn { params, .. } = &mut cb.ty {
-            *params = vec![pair_ty.clone()];
-        }
-        *xs = module_call("list", "zip", vec![self.var(held, &xs_ty), self.var(answers, &list(answer_ty()))], list(pair_ty), span);
-        Some(stmts)
-    }
-
     fn arms(&mut self, arms: &mut [IrExpr]) -> Option<Vec<IrStmt>> {
         if arms.iter_mut().filter_map(|a| self.asks.first_wait(a)).count() < 2 {
             return None;
@@ -432,15 +392,10 @@ fn rename(e: &mut IrExpr, from: VarId, to: VarId) {
 impl IrMutVisitor for Rewrite<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         walk_expr_mut(self, e);
-        let stmts = if is_module_call(e, "fan", "map") {
-            self.mapper(e)
-        } else {
-            let IrExprKind::Fan { exprs } = &mut e.kind else { return };
-            match exprs.as_mut_slice() {
-                [one] if is_module_call(one, "list", "map") => self.mapper(one),
-                [IrExpr { kind: IrExprKind::Tuple { elements }, .. }] => self.arms(elements),
-                arms => self.arms(arms),
-            }
+        let IrExprKind::Fan { exprs } = &mut e.kind else { return };
+        let stmts = match exprs.as_mut_slice() {
+            [IrExpr { kind: IrExprKind::Tuple { elements }, .. }] => self.arms(elements),
+            arms => self.arms(arms),
         };
         let Some(stmts) = stmts else { return };
         let (ty, span) = (e.ty.clone(), e.span);

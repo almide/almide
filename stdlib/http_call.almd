@@ -94,6 +94,7 @@ fn http_call_repr(c: HttpCall) -> String = "HttpCall"
 // list order, at most 64 requests in flight (ADR-0024 D7). The frame's limits
 // say `plain`: the host answers what `http.request` answers, its timeout and
 // its texts included.
+@implements("http.__overlap_open")
 effect fn __hc_ask(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = {
   let (method, url, body, headers) = ask
   let cells = list.fold(
@@ -104,7 +105,8 @@ effect fn __hc_ask(ask: (String, String, String, List[(String, String)])) -> Res
   __http_call_open(url, bytes.from_string(__hc_cell(method) + __hc_cell(body) + cells))
 }
 
-fn __hc_answer(call: Result[HttpCall, String]) -> Result[String, String] = match call {
+@implements("http.__overlap_take")
+effect fn __hc_answer(call: Result[HttpCall, String]) -> Result[String, String] = match call {
   ok(c) => match __http_call_result_raw(c) {
     ok(parts) => ok(list.get(parts, 1) ?? ""),
     err(e) => err(e),
