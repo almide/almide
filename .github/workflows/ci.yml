@@ -23,9 +23,9 @@ name: CI
 # wrong costs a gate. The trade is not close.
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, release-0.71]
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, release-0.71]
   # The develop merge queue (#1732 follow-on): the queue's temporary
   # gh-readonly-queue/* branch must receive every REQUIRED check, or the
   # first queued PR stalls forever. Only this workflow and
@@ -48,7 +48,7 @@ env:
   # main, tags, schedules, manual runs, PRs into main — runs the full corpus.
   # Whole-corpus staleness / completeness checks run only on a full run, and a
   # slice never rewrites a ledger. Job names do not change with it.
-  ALMIDE_CI_SLICE: ${{ ((github.event_name == 'pull_request' && github.base_ref != 'main') || (github.event_name == 'merge_group' && github.event.merge_group.base_ref != 'refs/heads/main')) && '8' || '1' }}
+  ALMIDE_CI_SLICE: ${{ ((github.event_name == 'pull_request' && github.base_ref != 'main' && github.base_ref != 'release-0.71') || (github.event_name == 'merge_group' && github.event.merge_group.base_ref != 'refs/heads/main')) && '8' || '1' }}
   ALMIDE_CI_SEED: ${{ github.sha }}
   ALMIDE_CI_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
   RUST_TOOLCHAIN: "1.97.0"  # runner-class MSRV: the almide binary embeds wasmtime 50 (commissioned host); compiler crates keep the 1.89 claim per-crate
@@ -2741,7 +2741,7 @@ jobs:
 
   build-cross:
     name: Build (${{ matrix.os }})
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'release-0.71')
     strategy:
       matrix:
         include:
@@ -2881,7 +2881,7 @@ jobs:
   # table, inside the same 60-minute hang budget.
   corpus-cross:
     name: Corpus gate (macos-latest, ${{ matrix.gate }})
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'release-0.71')
     strategy:
       fail-fast: false
       matrix:
@@ -2925,7 +2925,7 @@ jobs:
 
   test-rust-cross:
     name: Test Rust (${{ matrix.os }})
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'release-0.71')
     needs: build-cross
     strategy:
       matrix:
