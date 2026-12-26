@@ -1,0 +1,476 @@
+// @contract: C-033
+// An element handed to string.trim inside every string and int call: each call lowers its argument exactly once.
+effect fn t0(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.len(string.trim(p)))}")
+}
+
+effect fn t1(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.len(string.trim(p)))}")
+}
+
+effect fn t2(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.capitalize(string.trim(p)))}")
+}
+
+effect fn t3(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.to_upper(string.trim(p)))}")
+}
+
+effect fn t4(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.to_lower(string.trim(p)))}")
+}
+
+effect fn t5(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.lines(string.trim(p)))}")
+}
+
+effect fn t6(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.to_list(string.trim(p)))}")
+}
+
+effect fn t7(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.is_digit(string.trim(p)))}")
+}
+
+effect fn t8(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.is_alpha(string.trim(p)))}")
+}
+
+effect fn t9(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.is_alphanumeric(string.trim(p)))}")
+}
+
+effect fn t10(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.is_whitespace(string.trim(p)))}")
+}
+
+effect fn t11(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.is_upper(string.trim(p)))}")
+}
+
+effect fn t12(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.is_lower(string.trim(p)))}")
+}
+
+effect fn t13(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.to_codepoint(string.trim(p)))}")
+}
+
+effect fn t14(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.trim_start(string.trim(p)))}")
+}
+
+effect fn t15(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.trim_end(string.trim(p)))}")
+}
+
+effect fn t16(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.is_empty(string.trim(p)))}")
+}
+
+effect fn t17(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.reverse(string.trim(p)))}")
+}
+
+effect fn t18(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.first(string.trim(p)))}")
+}
+
+effect fn t19(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.last(string.trim(p)))}")
+}
+
+effect fn t20(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.byte_len(string.trim(p)))}")
+}
+
+effect fn t21(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.to_utf16(string.trim(p)))}")
+}
+
+effect fn t22(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.sort(string.trim(p)))}")
+}
+
+effect fn t23(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.min(string.trim(p)))}")
+}
+
+effect fn t24(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.max(string.trim(p)))}")
+}
+
+effect fn t25(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.dedup(string.trim(p)))}")
+}
+
+effect fn t26(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.unique(string.trim(p)))}")
+}
+
+effect fn t27(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.enumerate(string.trim(p)))}")
+}
+
+effect fn t28(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.split(string.trim(p), "b"))}")
+}
+
+effect fn t29(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.split("abcb", string.trim(p)))}")
+}
+
+effect fn t30(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.split_once(string.trim(p), "b"))}")
+}
+
+effect fn t31(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.split_once("abcb", string.trim(p)))}")
+}
+
+effect fn t32(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.contains(string.trim(p), "b"))}")
+}
+
+effect fn t33(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.contains("abcb", string.trim(p)))}")
+}
+
+effect fn t34(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.is_equal_constant_time(string.trim(p), "b"))}")
+}
+
+effect fn t35(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.is_equal_constant_time("abcb", string.trim(p)))}")
+}
+
+effect fn t36(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.starts_with(string.trim(p), "b"))}")
+}
+
+effect fn t37(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.starts_with("abcb", string.trim(p)))}")
+}
+
+effect fn t38(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.ends_with(string.trim(p), "b"))}")
+}
+
+effect fn t39(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.ends_with("abcb", string.trim(p)))}")
+}
+
+effect fn t40(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.index_of(string.trim(p), "b"))}")
+}
+
+effect fn t41(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.index_of("abcb", string.trim(p)))}")
+}
+
+effect fn t42(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.count_matches(string.trim(p), "b"))}")
+}
+
+effect fn t43(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.count_matches("abcb", string.trim(p)))}")
+}
+
+effect fn t44(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.strip_prefix(string.trim(p), "b"))}")
+}
+
+effect fn t45(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.strip_prefix("abcb", string.trim(p)))}")
+}
+
+effect fn t46(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.strip_suffix(string.trim(p), "b"))}")
+}
+
+effect fn t47(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.strip_suffix("abcb", string.trim(p)))}")
+}
+
+effect fn t48(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.last_index_of(string.trim(p), "b"))}")
+}
+
+effect fn t49(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.last_index_of("abcb", string.trim(p)))}")
+}
+
+effect fn t50(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.compare(string.trim(p), "b"))}")
+}
+
+effect fn t51(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.compare("abcb", string.trim(p)))}")
+}
+
+effect fn t52(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.intersperse(string.trim(p), "b"))}")
+}
+
+effect fn t53(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.intersperse("abcb", string.trim(p)))}")
+}
+
+effect fn t54(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.get(string.trim(p), 2))}")
+}
+
+effect fn t55(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.repeat(string.trim(p), 2))}")
+}
+
+effect fn t56(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.take(string.trim(p), 2))}")
+}
+
+effect fn t57(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.take_end(string.trim(p), 2))}")
+}
+
+effect fn t58(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.drop(string.trim(p), 2))}")
+}
+
+effect fn t59(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.drop_end(string.trim(p), 2))}")
+}
+
+effect fn t60(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.chunk(string.trim(p), 2))}")
+}
+
+effect fn t61(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.window(string.trim(p), 2))}")
+}
+
+effect fn t62(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.split_at(string.trim(p), 2))}")
+}
+
+effect fn t63(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.remove_at(string.trim(p), 0))}")
+}
+
+effect fn t64(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.slice(string.trim(p), 1))}")
+}
+
+effect fn t65(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.slice(string.trim(p), 0, 2))}")
+}
+
+effect fn t66(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.byte_slice(string.trim(p), 0, 1))}")
+}
+
+effect fn t67(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.pad_start(string.trim(p), 5, "*"))}")
+}
+
+effect fn t68(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.pad_end(string.trim(p), 5, "*"))}")
+}
+
+effect fn t69(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.pad_start("q", 5, string.trim(p)))}")
+}
+
+effect fn t70(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.pad_end("q", 5, string.trim(p)))}")
+}
+
+effect fn t71(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.replace(string.trim(p), "b", "z"))}")
+}
+
+effect fn t72(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.replace("abc", string.trim(p), "z"))}")
+}
+
+effect fn t73(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.replace("abc", "b", string.trim(p)))}")
+}
+
+effect fn t74(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.replace_first(string.trim(p), "b", "z"))}")
+}
+
+effect fn t75(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.replace_first("abc", string.trim(p), "z"))}")
+}
+
+effect fn t76(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.replace_first("abc", "b", string.trim(p)))}")
+}
+
+effect fn t77(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.insert(string.trim(p), 1, "z"))}")
+}
+
+effect fn t78(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.insert("abc", 1, string.trim(p)))}")
+}
+
+effect fn t79(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => int.parse(string.trim(p)))}")
+}
+
+effect fn t80(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => int.parse_radix(string.trim(p), 16))}")
+}
+
+effect fn t81(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.filter(string.trim(p), (c) => c != "b"))}")
+}
+
+effect fn t82(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.count(string.trim(p), (c) => c == "b"))}")
+}
+
+effect fn t83(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.fold(string.trim(p), 0, (a, c) => a + 1))}")
+}
+
+effect fn t84(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.trim(p) + "!")}")
+}
+
+effect fn t85(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => "!" + string.trim(p))}")
+}
+
+effect fn t86(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.trim(p) == "b")}")
+}
+
+effect fn t87(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => "b" == string.trim(p))}")
+}
+
+effect fn t88(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => string.trim(p) < "c")}")
+}
+
+effect fn t89(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => [string.trim(p)])}")
+}
+
+effect fn t90(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => (string.trim(p), 1))}")
+}
+
+effect fn t91(s: String) -> Unit = {
+  println("${string.split(s, ",") |> list.map((p) => some(string.trim(p)))}")
+}
+
+effect fn main() -> Unit = {
+  let s = " a, b ,abab, 12 ,xBx"
+  t0(s)!
+  t1(s)!
+  t2(s)!
+  t3(s)!
+  t4(s)!
+  t5(s)!
+  t6(s)!
+  t7(s)!
+  t8(s)!
+  t9(s)!
+  t10(s)!
+  t11(s)!
+  t12(s)!
+  t13(s)!
+  t14(s)!
+  t15(s)!
+  t16(s)!
+  t17(s)!
+  t18(s)!
+  t19(s)!
+  t20(s)!
+  t21(s)!
+  t22(s)!
+  t23(s)!
+  t24(s)!
+  t25(s)!
+  t26(s)!
+  t27(s)!
+  t28(s)!
+  t29(s)!
+  t30(s)!
+  t31(s)!
+  t32(s)!
+  t33(s)!
+  t34(s)!
+  t35(s)!
+  t36(s)!
+  t37(s)!
+  t38(s)!
+  t39(s)!
+  t40(s)!
+  t41(s)!
+  t42(s)!
+  t43(s)!
+  t44(s)!
+  t45(s)!
+  t46(s)!
+  t47(s)!
+  t48(s)!
+  t49(s)!
+  t50(s)!
+  t51(s)!
+  t52(s)!
+  t53(s)!
+  t54(s)!
+  t55(s)!
+  t56(s)!
+  t57(s)!
+  t58(s)!
+  t59(s)!
+  t60(s)!
+  t61(s)!
+  t62(s)!
+  t63(s)!
+  t64(s)!
+  t65(s)!
+  t66(s)!
+  t67(s)!
+  t68(s)!
+  t69(s)!
+  t70(s)!
+  t71(s)!
+  t72(s)!
+  t73(s)!
+  t74(s)!
+  t75(s)!
+  t76(s)!
+  t77(s)!
+  t78(s)!
+  t79(s)!
+  t80(s)!
+  t81(s)!
+  t82(s)!
+  t83(s)!
+  t84(s)!
+  t85(s)!
+  t86(s)!
+  t87(s)!
+  t88(s)!
+  t89(s)!
+  t90(s)!
+  t91(s)!
+  var acc: List[String] = []
+  for p in string.split(s, ",") {
+    println(string.to_upper(string.trim(p)))
+  }
+  for p in string.split(s, ",") {
+    list.push(acc, string.trim(p))
+  }
+  for p in string.split(s, ",") {
+    eprintln(string.trim(p))
+  }
+  println("${acc}")
+}

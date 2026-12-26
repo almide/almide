@@ -33,7 +33,7 @@ impl Emitter<'_> {
             .rc_frame_params
             .iter()
             .copied()
-            .filter(|p| !owned.contains(p) && !self.tail_consumed.contains(p))
+            .filter(|p| !owned.contains(p) && !self.tail_consumed.contains(p) && !self.spent_params.contains(p))
             .collect();
         (owned, params)
     }

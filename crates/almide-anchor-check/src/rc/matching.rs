@@ -275,7 +275,7 @@ impl Frame<'_, '_> {
             }
             match (kind, local) {
                 ('o', _) => rep.rebind_unmatched += 1,
-                (c, _) if is_move(c) => {}
+                (c, _) if is_move(c) || matches!(c, 'k' | 'u') => {}
                 ('w', None) if self.reclaim_holds(e) => {}
                 (k @ ('a' | 'd'), Some(l)) if (0..self.takers.len()).any(|t| self.holds(l, t)) => {
                     unmatched.push(format!("{k}{l} (no callee in its window declares that it consumes it)"))
