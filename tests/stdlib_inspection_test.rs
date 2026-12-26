@@ -679,7 +679,7 @@ fn almide_items(src: &str) -> BTreeMap<String, String> {
         let end = (at..lines.len()).find(|&i| lines[i].trim().is_empty()).unwrap_or(lines.len());
         let block = lines[start..end]
             .iter()
-            .filter(|l| !l.starts_with("///") && !l.starts_with("@sized_by(") && !l.starts_with("@category("))
+            .filter(|l| !l.starts_with("///") && !l.starts_with("@sized_by(") && !l.starts_with("@category(") && **l != "@total")
             .copied()
             .collect::<Vec<_>>()
             .join("\n");
