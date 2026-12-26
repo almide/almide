@@ -54,9 +54,9 @@ the root declares. When the graph holds several majors of a package and the
 importer's manifest asks for none of them, or for more than one, the import is
 refused, naming the versions: almide does not pick one.
 
-A record belongs to the module that declares it: `Logger` of one major is not
-`Logger` of the other, also when their fields are the same. The same holds
-between any two modules (`tests/same_named_records_test.rs`).
+`Logger` of one major is not `Logger` of the other, also when their fields are
+the same. Between two different packages, or two modules of one package, records
+of the same name and fields stay one type (#2888).
 
 The `native/*.rs` files of a build share one Rust crate. Two majors that both
 ship `native/<same name>.rs` are refused, naming both.

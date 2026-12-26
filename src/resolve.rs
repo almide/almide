@@ -183,6 +183,12 @@ pub fn refresh_module_toplets(
     checker: &mut crate::check::Checker,
     modules: &[(String, ast::Program, Option<project::PkgId>, bool)],
 ) {
+    checker.env.package_of_split_module = modules
+        .iter()
+        .filter_map(|(name, _, pkg_id, _)| pkg_id.as_ref().map(|own| (name, own)))
+        .filter(|(_, own)| modules.iter().any(|(_, _, other, _)| other.as_ref().is_some_and(|other| other.name == own.name && other != *own)))
+        .map(|(name, own)| (crate::intern::sym(project::package_module(name)), crate::intern::sym(&own.name)))
+        .collect();
     for (name, mod_prog, pkg_id, _) in modules {
         if crate::stdlib::is_stdlib_module(name) && !crate::stdlib::is_bundled_module(name) {
             continue;
