@@ -1,0 +1,73 @@
+// @contract: C-067
+// The pancake flip: reverse a prefix as long as the first element says, until
+// that element is 0. The list's first slot is read again on every round behind
+// one check, and the list is made this frame's own before the first round, so
+// a list another name still holds must keep its elements; a first element that
+// is negative, or 0 at once, runs the inner loop no round at all.
+fn flips(start: List[Int], most: Int) -> String = {
+  var perm = start
+  var count = 0
+  var round = 0
+  var out = ""
+  while round < 2 {
+    var kk = perm[0]
+    while kk != 0 and count < most {
+      var lo = 0
+      var hi = kk
+      while lo < hi {
+        let tmp = perm[lo]
+        perm[lo] = perm[hi]
+        perm[hi] = tmp
+        lo = lo + 1
+        hi = hi - 1
+      }
+      count = count + 1
+      kk = perm[0]
+    }
+    out = out + "${int.to_string(count)}:${perm |> list.map((x) => int.to_string(x)) |> list.join(",")} "
+    round = round + 1
+  }
+  out + "| " + (start |> list.map((x) => int.to_string(x)) |> list.join(","))
+}
+
+fn plain(start: List[Int]) -> Int = {
+  var perm = start
+  var count = 0
+  for _ in 0..<2 {
+    for i in 0..<list.len(start) {
+      perm[i] = start[i]
+    }
+    var kk = perm[0]
+    while kk != 0 {
+      var lo = 0
+      var hi = kk
+      while lo < hi {
+        let tmp = perm[lo]
+        perm[lo] = perm[hi]
+        perm[hi] = tmp
+        lo = lo + 1
+        hi = hi - 1
+      }
+      count = count + 1
+      kk = perm[0]
+    }
+  }
+  count
+}
+
+effect fn main() -> Unit = {
+  println(flips([3, 1, 4, 2, 0], 20))
+  println(flips([0, 1, 2], 20))
+  println(flips([0 - 1, 1, 2], 5))
+  println(flips([1, 2], 7))
+  println(int.to_string(plain([3, 1, 4, 2, 0])))
+  println(int.to_string(plain([
+    5,
+    3,
+    1,
+    4,
+    2,
+    0
+  ])))
+  println(flips([], 3))
+}

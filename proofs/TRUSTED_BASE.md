@@ -51,8 +51,8 @@ but not listed fails, and so does a version listed but no longer used.
 | rustc (stable, perf) | **1.99.1** (`RUST_STABLE_TOOLCHAIN`) | builds the handwritten-Rust side of the perf ratio in `perf-ratchet` and `perf-profile-arm`; nothing shipped is built with it | the ratio gates themselves; pinning it keeps their baseline still |
 | rustc nightly | **nightly-2026-08-01**, **nightly-2025-06-01** | coverage instrumentation (branch coverage, MC/DC) and Miri over `almide-str`; nothing shipped is built with them | — |
 | zig, cargo-zigbuild | **0.17.1**, **0.25.0** | build the Linux release archives: `almide-linux-<arch>` linked against glibc 2.28, and `almide-linux-<arch>-musl` linked statically for musl with mimalloc as the allocator (#5411); nothing else is built with them | `scripts/check-glibc-floor.sh` refuses a glibc binary that needs a newer glibc, `scripts/check-static-linux.sh` refuses a musl binary that loads a shared library, and `linux-portability.yml` runs both in Alpine and four glibc distributions and over the spec corpus |
-| wasmtime (embedded crate) | **51.0.1** | `almide run` / `almide test` on wasm, the fan workers | the stock CLI runs below |
-| wasmtime (stock CLI in CI) | **51.0.1** | runs built `.wasm` artifacts in the CI gates, one version everywhere | the runtime `tests/wasm_vm_parity_test.rs` (REQ-VM-9) compares `almide-wasm-vm` against |
+| wasmtime (embedded crate) | **51.0.2** | `almide run` / `almide test` on wasm, the fan workers | the stock CLI runs below |
+| wasmtime (stock CLI in CI) | **51.0.2** | runs built `.wasm` artifacts in the CI gates, one version everywhere | the runtime `tests/wasm_vm_parity_test.rs` (REQ-VM-9) compares `almide-wasm-vm` against |
 | almide-wasm-vm | this tree | a second, independent wasm interpreter (standard library only, no `unsafe`) for the Critical-profile surface | REQ-VM-9: every `spec/wasm_cross` fixture inside its five WASI imports runs equal to the stock runtime, and to native when it passes `--profile critical` |
 | OS, libc, CPU | the CI runners' and the user's | everything | accepted, not checked |
 
@@ -184,7 +184,7 @@ the row lists where it does not hold yet.
 
 ## Axiom ledger (the "Print Assumptions ⊆ standard" gate)
 
-The spine has 180 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
+The spine has 184 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
 
 Every theorem rests on **nothing but the kernel** — `Print Assumptions` reports
 *Closed under the global context* for all of them (no `Admitted`, no extra
@@ -233,6 +233,10 @@ fabricated row fails the gate). The table is a representative sample of the spin
 | `retain_preserves` | UniqueTake.v | Closed under the global context |
 | `release_walk_once` | UniqueTake.v | Closed under the global context |
 | `take_then_release` | UniqueTake.v | Closed under the global context |
+| `shell_preserves` | UniqueTake.v | Closed under the global context |
+| `retain_all_preserves` | UniqueTake.v | Closed under the global context |
+| `shell_arms_join` | UniqueTake.v | Closed under the global context |
+| `a_slot_left_leaks` | UniqueTake.v | Closed under the global context |
 | `merge_subset_sound` | Subset.v | Closed under the global context |
 | `subset_check_fast_sound` | Subset.v | Closed under the global context |
 | `rc_inc_bytes_isa_effect` | WasmDecode.v | Closed under the global context |
@@ -346,15 +350,41 @@ emits the `init` witness per build for every list literal and every range
 list (a loop fill) (crates/almide-wasm/src/witness_init.rs) and proofs/structural-wall.sh
 judges it with the extracted checker, the kernel and almide-verify (on the
 certified corpus, trust-spine run 44227745821: 3655 sites in 640 non-empty
-witnesses, all accepted). Record, tuple and variant construction is recorded
-by the fields witness below, not by this one; every other allocation site
-(strings, Option and Result blocks, maps, the runtime's routines)
-records nothing yet, so `sited` — every allocation a recorded site — holds of
+witnesses, all accepted). Blocks of a fixed size (records, tuples, variants,
+Option and Result blocks, JSON values, closures) are recorded by the fields
+witness below, not by this one. Blocks sized at run time (strings, copies,
+the results of `list.map` and its kin, map storage), the runtime's own
+routines and some fixed-size sites record nothing yet, so `sited` — every allocation a recorded site — holds of
 a run only when all its allocations are list literals or ranges. TRUSTED: the recording
 discipline, and that a site's block stays private until its last store. And
 no certificate carries a trace yet, so the theorem the definition is for — `K(c, a) accepts ⟹ MemorySafe a`
 for a shipped artifact `a` — is still open (#4005, #4006, #1696). Until it is
 proven, "memory safe" is a claim about the trace model, not about the bytes.
+
+**Element takes (ADR-0034).** A wasm `list.map`, `flat_map`, `filter_map`,
+`filter`, `fold` or `for` over an owned temporary tests once that nothing else
+holds the list, then moves each element out of its slot into the callback, the
+loop body or the filtered result, or retains it when the list is shared. The list's line
+records the probe `u`, the element's line the take `k`.
+What is proven: an owned credit plus a count of 1 leaves no other holder, both
+arms leave the same credit, and the release walk frees each element once
+(`UniqueTake.v`); a probed line is only released afterwards
+(`OwnershipChecker.v` `drained`). What is checked by the unverified
+`almide-anchor-check` (`rc/take.rs`): the `u` is the shipped count test, the
+`k` empties the slot its element was loaded from under that test's flag, the
+other arm retains the element, and the list is read nowhere else before its
+one release. What stays trusted: the release walk skips an emptied slot, and
+the compiled test is the model's.
+A `match` on a dying `let`, or on a parameter the function owns, takes every
+handle of its case at once and frees the
+block without a walk, or retains them all and releases the block when it is
+shared. What is proven: the free changes no element's count and loses no credit,
+both arms leave the frame the same credits, and a slot left behind would leak
+(`UniqueTake.v` `shell_preserves`, `retain_all_preserves`, `shell_arms_join`,
+`a_slot_left_leaks`). What is checked by `almide-anchor-check` (`rc/shell.rs`):
+the slots taken are the ones the block's own release routine releases, read off
+its shipped body, under the test of the case, and the block is not read after it
+is freed.
 
 **Region purity (#1961).** A region window (`consume(produce(scalars))` on
 the structural leg) parks its temporary and rewinds the allocator at its
@@ -396,8 +426,14 @@ certificates' clauses for every other block into `MemorySafe`;
 `check_fields_cert_sound` puts the byte parser inside the proof (driver mode
 `fields`). The structural leg emits the witness per build
 (crates/almide-wasm/src/witness_fields.rs) for record, tuple and variant
-literals and constructors, member and positional reads, a dying read's slot
-take, pattern tests and binds and spread overwrites, and
+literals and constructors, Option and Result blocks, member and positional
+reads, a dying read's slot take, pattern tests and binds and spread
+overwrites, and for the CONSTRUCTION only of JSON values, closures, the
+Options and pairs the list, map and option functions build, and accumulators
+that start empty (a site with no fields; it says nothing about what is
+appended later). A site whose stores sit in the two arms of an `if` (a JSON
+value read as another type) and a block left on the stack without a local
+(`map.new`) do not fit the format and stay unrecorded.
 `almide-anchor-check` holds every located event to the shipped bytes against
 the SAME layout table: the allocation's payload size, each store's and each
 access's width and offset, a variant site's tag store of its own case, and
@@ -484,6 +520,24 @@ value_helpers.rs, json_helpers.rs, map_index.rs 1 each; the empty
 separator's split reads its lead byte after handing the string to
 `$str_len_chars`, which the count rule refuses) and 120 `prim.load8` in the 24
 self-hosted `stdlib/string_*.almd` bodies.
+
+LOOPS EMITTED AS ONE CLOSED LIST (runs.rs). Three source loops over a list of
+8-byte slots that hold no handle are not lowered round by round: the exchange
+of two ends walking inwards, `dst[i] = src[i]` over `0..<n`, and
+`xs[i] = xs[i + 1]` over `0..<n`. Each tests its whole range once and then
+walks pointers, so no per-access compare ships and no `bounds` event is
+written for its accesses. The emitter names the test's position on the anchor
+file's `swaps`, `copies` or `shifts` line, and `almide-anchor-check` matches
+every instruction from the first operand of that test to the loop's `end`
+against a fixed list, locals included; any other instruction rejects the
+artifact (`crates/almide-anchor-check/tests/runs.rs` changes the lists one
+instruction at a time). What is trusted, and proved nowhere: that a list so
+matched stays inside `[block + 12, block + 12 + len)`, argued in the checker's
+header; that the block in the pointer's local is the live, unshared block the
+copy-on-write judge in front of the list returned; and the checker's matching
+itself, which is unverified Rust. These accesses are not windows and not loop
+proposals, so the kernel does not judge them. A round the test does not cover
+runs in the ordinary loop, with its ordinary checks.
 
 GUARDED ACCESSES FROM THE BYTES ALONE (`proofs/GuardWindow.v`). Everything
 above rests on almide-anchor-check, which is unverified Rust. For one shape

@@ -1,0 +1,131 @@
+// @contract: C-033
+// A function takes its parameter apart when every call hands the value over; a value still held elsewhere stays whole.
+type Item = { name: String, tags: List[Int] }
+
+type Shape =
+  | Empty
+  | Named(String, List[Int])
+  | Pair(Item, Int)
+
+type Order =
+  | Up(Item)
+  | Down(Item)
+
+fn mark(s: String) -> String = s + "!"
+
+fn grow(xs: List[Int], i: Int) -> List[Int] = list.set(xs, 0, i)
+
+fn swap(p: (String, String)) -> (String, String) = match p {
+  (a, b) => (b, a)
+}
+
+fn step(p: (List[Int], String), i: Int) -> (List[Int], String) = match p {
+  (xs, s) => (grow(xs, i), mark(s))
+}
+
+fn same(p: (List[Int], String)) -> (List[Int], String) = p
+
+fn both(i: Int) -> (List[Int], String) = ([i, i], "k" + int.to_string(i))
+
+fn shape(i: Int) -> Shape =
+  if i % 3 == 0 then Empty
+  else if i % 3 == 1 then Named("s" + int.to_string(i), [i, i, i])
+  else Pair(Item { name: "p" + int.to_string(i), tags: [i] }, i)
+
+fn remade(s: Shape) -> Shape = match s {
+  Empty => Empty,
+  Named(n, xs) => Pair(Item { name: n, tags: xs }, 0),
+  Pair(it, n) => Named(it.name + int.to_string(n), it.tags),
+}
+
+fn show(s: Shape) -> String = match s {
+  Empty => "empty",
+  Named(n, xs) => "${n} ${xs}",
+  Pair(it, n) => "${it.name} ${it.tags} ${n}",
+}
+
+fn flipped(o: Order) -> Order = match o {
+  Up(it) => Down(it),
+  Down(it) => Up(it),
+}
+
+fn item(o: Order) -> String = match o {
+  Up(it) => "up ${it.name} ${it.tags}",
+  Down(it) => "down ${it.name} ${it.tags}",
+}
+
+fn above(i: Int, floor: Int) -> String? = if i > floor then some(int.to_string(i))
+else none
+
+fn label(o: String?, long: Bool) -> String = if long then match o {
+  some(s) => mark(s),
+  none => "none",
+} else "short"
+
+fn first(r: Result[List[Int], String], i: Int) -> List[Int] = {
+  let xs = match r {
+    ok(xs) => grow(xs, i),
+    err(e) => [string.len(e)],
+  }
+  xs + [i]
+}
+
+fn parsed(i: Int) -> Result[List[Int], String] = if i % 2 == 0 then ok([i, i + 1])
+else err("odd " + int.to_string(i))
+
+fn kept(p: (String, String)) -> (String, String) = match p {
+  (a, b) => (mark(a), b)
+}
+
+fn passed(p: (String, String)) -> (String, String) = match p {
+  (a, b) => (mark(b), a)
+}
+
+fn counted(p: (List[Int], String), n: Int) -> String = match p {
+  (xs, s) => if n == 0 then "${xs} ${s}"
+  else counted((grow(xs, n), mark(s)), n - 1)
+}
+
+fn checked(p: (String, String), i: Int) -> Result[String, String] = {
+  let s = match p {
+    (a, b) => {
+      let k = if i > 2 then err(b)!
+      else string.len(b)
+      mark(a) + int.to_string(k)
+    }
+  }
+  ok(s)
+}
+
+effect fn main() -> Unit = {
+  var p = (int.to_string(12), int.to_string(56))
+  var q = both(3)
+  var o = Up(Item { name: "it" + int.to_string(1), tags: [1] })
+  for i in 0..<5 {
+    p = swap(p)
+    let old = same(q)
+    q = step(q, i)
+    println("${old} ${q} ${p}")
+    o = flipped(o)
+    println("${item(o)} ${show(remade(shape(i)))}")
+    println("${label(above(i, 1), i != 3)} ${label(above(i, 2), true)}")
+    println("${first(parsed(i), 9)} ${counted((([i, i]), "c" + int.to_string(i)), 3)}")
+    let r = match checked((int.to_string(i), "e" + int.to_string(i)), i) {
+      ok(s) => s,
+      err(e) => mark(e),
+    }
+    println(r)
+  }
+  let held = (int.to_string(7), int.to_string(8))
+  let (k, l) = kept(held)
+  println("${k} ${l}")
+  let pairs = [held, (int.to_string(9), "z")]
+  let turned = pairs |> list.map(passed)
+  for (a, b) in turned {
+    println("${a} ${b}")
+  }
+  let (c, d) = passed((int.to_string(1), "y"))
+  println("${c} ${d} ${list.len(pairs)}")
+  let (m, n) = held
+  println("${m} ${n}")
+}

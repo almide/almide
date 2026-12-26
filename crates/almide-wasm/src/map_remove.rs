@@ -309,6 +309,7 @@ impl Emitter<'_> {
         self.lower_arg(key, Some(k), ArgMode::Borrow)?;
         self.f.instructions().local_set(kh);
         self.emit_map_remove_scanned(mh, kh, (k, v), fns)?;
+        self.arm_retained_released(m);
         self.f.instructions().local_get(mh);
         self.release_for(k);
         self.release_i32();
@@ -367,6 +368,7 @@ impl Emitter<'_> {
         i.local_set(oh).local_get(sh).call(drop_set).local_get(oh).local_set(sh);
         i.end().end();
         i.local_get(sh);
+        self.arm_retained_released(s);
         self.release_i32();
         self.release_i32();
         self.release_for(e);

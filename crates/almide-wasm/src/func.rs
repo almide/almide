@@ -251,7 +251,7 @@ pub(crate) fn lower_fn(
             cow_flags: HashMap::new(),
             cow_prejudged: HashSet::new(),
             judged_global: None,
-            bounds_facts: None, payload_ptrs: HashMap::new(),
+            bounds_facts: None, fixed_facts: Vec::new(), payload_ptrs: HashMap::new(),
             int_ranges: HashMap::new(), len_floors: HashMap::new(), cut_facts: HashMap::new(), loop_entry_ranges: None,
             in_tail: false,
             try_see_through: false,
@@ -271,12 +271,16 @@ pub(crate) fn lower_fn(
             raw_map_read: false,
             tomb_tail: Default::default(),
             moves: Default::default(),
+            shell_source: None,
+            matched_params: matched_params(params, self_index, body, ctx),
+            spent_params: Default::default(),
             nulled_by_call: Vec::new(),
             known_empty: std::collections::HashSet::new(),
             once_bound: std::collections::HashSet::new(),
             bind_into_null: None,
             owed_empty: Vec::new(),
             null_temps: std::collections::HashSet::new(),
+            half_built: 0,
             region_repair: region_saved_var.and_then(|v| {
                 let saved = locals.get(&v)?.0;
                 Some((saved, region_depth_entry.expect("allocated with the var")))
@@ -577,6 +581,11 @@ fn hand_over_tail(em: &mut Emitter<'_>, body: &IrExpr, handed: &mut Option<u32>)
     if em.witness.is_some() {
         em.witness_tail_var(crate::rc_ownership::rc_tail(body));
     }
+}
+
+fn matched_params(params: &[(VarId, SliceTy)], self_index: Option<u32>, body: &IrExpr, ctx: &Ctx) -> HashMap<VarId, bool> {
+    let own = self_index.and_then(|at| ctx.table.infos.iter().find(|i| i.wasm_index == at));
+    own.map(|info| crate::param_take::matched_params(params, &info.param_mut_decl, body)).unwrap_or_default()
 }
 
 fn param_is_owned(param_owned: &Option<Vec<bool>>, k: usize) -> bool {

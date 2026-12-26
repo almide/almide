@@ -83,6 +83,8 @@ impl Emitter<'_> {
 
 const SUM_BASE: u32 = 1 << 12;
 
+const SHAPE_BASE: u32 = SUM_BASE + 8;
+
 fn table_index(ti: u32) -> Option<u32> {
     (ti < SUM_BASE).then_some(ti)
 }
@@ -126,6 +128,24 @@ impl Emitter<'_> {
         let k = (3 * (SUM_BASE + 3 + u32::from(w == 8)), 0);
         fw::declare(k, &Layout { n: 1, z: 16, fields: vec![(almide_layout::SUM_TAG, 4), (almide_layout::SUM_FIELD, w)] });
         fw::site(k, self.f)
+    }
+
+    pub(crate) fn fw_shape_site(&mut self, z: u32, fields: &[(u32, u32)]) -> Option<fw::Site> {
+        let k = fw::shape(SHAPE_BASE, &Layout { n: 1, z, fields: fields.to_vec() })?;
+        fw::site(k, self.f)
+    }
+
+    pub(crate) fn fw_empty_site(&mut self) {
+        self.fw_shape_site(0, &[]);
+    }
+
+    pub(crate) fn fw_slot_width(t: SliceTy) -> u32 {
+        width(t)
+    }
+
+    pub(crate) fn store_built_opt(&mut self, site: Option<fw::Site>, t: SliceTy) {
+        self.store_ty_slot(t, almide_layout::OPTION_FIELD);
+        self.fw_store(site, 0);
     }
 
     fn res_layout() -> Layout {

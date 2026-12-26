@@ -357,6 +357,7 @@ impl Emitter<'_> {
                     self.lower(end, Some(INT))?;
                     let stop = self.hold_i64()?;
                     self.f.instructions().local_set(stop);
+                    self.runs_before_rounds((var, var_tuple), iterable, (var_idx, stop), body)?;
                     let floor = self.hold_i64()?;
                     self.f.instructions().local_get(var_idx).local_set(floor);
                     let flags = self.hoist_cow_flags(None, body)?;
@@ -434,6 +435,7 @@ impl Emitter<'_> {
                         return Ok(());
                     }
                 }
+                let plan = self.cursor_plan((var, var_ty), var_tuple, iterable, body);
                 let iter_ty = self.lower(iterable, None)?;
                 let elem = match iter_ty {
                     SliceTy::List(h) => self.types.el(h),
@@ -525,6 +527,7 @@ impl Emitter<'_> {
                     self.f.instructions().local_get(base).call(crate::F_INC);
                     crate::witness::bounds::hold(self.f);
                 }
+                self.cursor_holds(&plan, iterable);
                 if let Some(w) = self.witness.as_mut() {
                     w.cursor_take(owned, base);
                 }
@@ -539,6 +542,7 @@ impl Emitter<'_> {
                     .local_set(count)
                     .i32_const(0)
                     .local_set(cur);
+                let take = self.take_cursor_open(&plan, owned, elem, (base, cur), var_idx)?;
                 let limits = self.hoist_room_limits(None, body)?;
                 self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                 self.emit_det_charge_const(1);
@@ -560,6 +564,7 @@ impl Emitter<'_> {
                 }
                 self.f.instructions().local_set(var_idx);
                 self.witness_view_local(var_idx, elem);
+                self.take_site_enter(&take);
                 if let Some(tvars) = var_tuple {
                     let SliceTy::Tuple(ti) = elem else {
                         return unsup("forin-tuple-nontuple");
@@ -579,6 +584,7 @@ impl Emitter<'_> {
                     }
                 }
                 self.lower_loop_body(body, true)?;
+                self.take_site_leave(&take)?;
                 self.witness_loop_close();
                 self.f
                     .instructions()
@@ -596,6 +602,7 @@ impl Emitter<'_> {
                 if let Some(w) = self.witness.as_mut() {
                     w.cursor_release(base);
                 }
+                self.take_site_close(take.is_some());
                 self.release_i32();
                 self.release_i32();
                 self.release_i32();
