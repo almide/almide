@@ -670,7 +670,7 @@ impl<K, V> AlmideMap<K, V> {
     }
 }
 
-impl<K: PartialEq + Clone + 'static, V: Clone> AlmideMap<K, V> {
+impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
     #[inline]
     fn position_with<Q: ?Sized + AlmideKeySame>(&self, k: &Q, h: Option<u64>) -> Option<usize>
     where K: std::borrow::Borrow<Q> {
@@ -690,6 +690,18 @@ impl<K: PartialEq + Clone + 'static, V: Clone> AlmideMap<K, V> {
         self.position_with(k, self.lookup.hash_for(k))
     }
 
+    pub fn get<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&self, k: &Q) -> Option<&V>
+    where K: std::borrow::Borrow<Q> {
+        let i = self.position(k)?;
+        self.entries[i].as_ref().map(|(_, v)| v)
+    }
+    pub fn contains_key<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&self, k: &Q) -> bool
+    where K: std::borrow::Borrow<Q> {
+        self.position(k).is_some()
+    }
+}
+
+impl<K: PartialEq + Clone + 'static, V: Clone> AlmideMap<K, V> {
     fn to_ordered(&mut self) {
         self.entries.retain(Option::is_some);
         self.dead = 0;
@@ -721,19 +733,10 @@ impl<K: PartialEq + Clone + 'static, V: Clone> AlmideMap<K, V> {
         }
     }
 
-    pub fn get<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&self, k: &Q) -> Option<&V>
-    where K: std::borrow::Borrow<Q> {
-        let i = self.position(k)?;
-        self.entries[i].as_ref().map(|(_, v)| v)
-    }
     pub fn get_mut<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&mut self, k: &Q) -> Option<&mut V>
     where K: std::borrow::Borrow<Q> {
         let i = self.position(k)?;
         self.entries[i].as_mut().map(|(_, v)| v)
-    }
-    pub fn contains_key<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&self, k: &Q) -> bool
-    where K: std::borrow::Borrow<Q> {
-        self.position(k).is_some()
     }
     /// `insert` with a borrowed key, copied only when appended: the probe
     /// `get_mut` makes, then a new key appends without a second one.
@@ -869,7 +872,7 @@ impl<K: AlmideRepr, V: AlmideRepr> AlmideRepr for AlmideMap<K, V> {
     }
 }
 
-impl<K: PartialEq + Clone + 'static, V: PartialEq + Clone> PartialEq for AlmideMap<K, V> {
+impl<K: PartialEq + 'static, V: PartialEq> PartialEq for AlmideMap<K, V> {
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len() && self.iter().all(|(k, v)| other.get(k) == Some(v))
     }
