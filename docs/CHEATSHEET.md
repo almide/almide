@@ -1057,7 +1057,10 @@ caller. For bytes, read a handle: `io.read(io.stdin()!, n)!`, `io.read_to_end(io
 `??`, `!` in a fallible context, or `?`. There is no `int.from_string`.
 
 ## Entry point
-```
+```almide check
+import env
+import fs
+
 effect fn main() -> Unit = {
   let args = env.args()              // command-line args, without the program name
   let name = list.get(args, 0) ?? "world"
@@ -1065,6 +1068,8 @@ effect fn main() -> Unit = {
   println("Hello, ${name}: ${content}")
 }
 ```
+`io`, `fs`, `env`, `process`, `http` and `json` each need their own `import` line, in a
+single-file program too; the [module table](#standard-library-modules) says which modules do.
 `effect fn main()` is auto-wrapped to return `Result<(), String>`. No need to write `ok(())` or `-> Result[...]`.
 Write `effect fn main()` only when `main` does a real effect (reads, files, network, `fan`, `!`); a `main` that only computes and prints is `fn main() -> Unit`.
 
