@@ -113,6 +113,32 @@ fn matched_in_place() -> Unit = {
   }
 }
 
+type Hit = { kids: List[Int], pos: Int }
+
+type Out = { hit: Hit?, st: Int }
+
+fn cleared(mut o: Out) -> Int = match o.hit {
+  some(h) => {
+    o.hit = none
+    h.pos
+  },
+  none => 0,
+}
+
+fn matched_under_an_option() -> Unit = {
+  var o = Out { hit: some(Hit { kids: [1, 2], pos: 3 }), st: 1 }
+  let p = cleared(o)
+  println("under ${int.to_string(p)} ${o.hit == none}")
+  var q = Out { hit: some(Hit { kids: [1, 2], pos: 4 }), st: 1 }
+  match q.hit {
+    some(h) => {
+      q = Out { hit: none, st: 2 }
+      println("whole ${int.to_string(h.pos)} ${int.to_string(list.len(h.kids))} ${int.to_string(q.st)}")
+    },
+    none => (),
+  }
+}
+
 fn argument() -> Unit = {
   var s = [
     A([1.0, 2.0])
@@ -139,5 +165,6 @@ fn argument() -> Unit = {
 fn main() -> Unit = {
   matched_element()
   matched_in_place()
+  matched_under_an_option()
   argument()
 }
