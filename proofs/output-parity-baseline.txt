@@ -120,6 +120,7 @@ spec/programs/sum_of_squares.almd
 spec/programs/validate_age.almd
 spec/stdlib/heredoc_test.almd
 spec/stdlib/list_mutable_test.almd
+spec/wasm_cross/abort_past_joined_branches.almd
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
 spec/wasm_cross/adr0005_operator_equivalence.almd
@@ -643,6 +644,7 @@ spec/wasm_cross/loop_break_continue.almd
 spec/wasm_cross/loop_buffer_churn.almd
 spec/wasm_cross/loop_effect_match_stmt.almd
 spec/wasm_cross/loop_frame_exit_before_later_let.almd
+spec/wasm_cross/loop_match_tail_keeps_subject.almd
 spec/wasm_cross/loop_outer_inplace_mutate_rc.almd
 spec/wasm_cross/loop_push_trailing_increment.almd
 spec/wasm_cross/map_core_trio.almd
@@ -832,6 +834,7 @@ spec/wasm_cross/output_line_float.almd
 spec/wasm_cross/output_line_int_bool.almd
 spec/wasm_cross/panic_abort_positions.almd
 spec/wasm_cross/panic_value_arm.almd
+spec/wasm_cross/part_read_before_whole_written.almd
 spec/wasm_cross/path_extension_hidden.almd
 spec/wasm_cross/path_safepath_stays_inside.almd
 spec/wasm_cross/payload_half_consumed_release.almd

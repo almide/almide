@@ -1,7 +1,8 @@
 # spec/wasm_cross fixtures the verified native renderer (v1 trust spine,
 # almide_mir::pipeline::try_render_rust_source) renders, #4006. GROW-ONLY; re-anchor with
 # ALMIDE_UPDATE_NATIVE_VERIFIED_FLOOR=1 cargo test --test native_verified_floor_test
-# rendered: 1086 of 1087
+# rendered: 1089 of 1090
+spec/wasm_cross/abort_past_joined_branches.almd
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
 spec/wasm_cross/adr0005_operator_equivalence.almd
@@ -545,6 +546,7 @@ spec/wasm_cross/loop_break_continue.almd
 spec/wasm_cross/loop_buffer_churn.almd
 spec/wasm_cross/loop_effect_match_stmt.almd
 spec/wasm_cross/loop_frame_exit_before_later_let.almd
+spec/wasm_cross/loop_match_tail_keeps_subject.almd
 spec/wasm_cross/loop_outer_inplace_mutate_rc.almd
 spec/wasm_cross/loop_push_trailing_increment.almd
 spec/wasm_cross/map_core_trio.almd
@@ -734,6 +736,7 @@ spec/wasm_cross/output_line_float.almd
 spec/wasm_cross/output_line_int_bool.almd
 spec/wasm_cross/panic_abort_positions.almd
 spec/wasm_cross/panic_value_arm.almd
+spec/wasm_cross/part_read_before_whole_written.almd
 spec/wasm_cross/path_extension_hidden.almd
 spec/wasm_cross/path_safepath_stays_inside.almd
 spec/wasm_cross/payload_half_consumed_release.almd

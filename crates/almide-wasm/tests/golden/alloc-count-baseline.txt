@@ -1,3 +1,4 @@
+71	52	1304	71	spec/wasm_cross/abort_past_joined_branches.almd
 502	494	937	502	spec/wasm_cross/accum_recursion_declined.almd
 0	0	0	0	spec/wasm_cross/accum_recursion_int.almd
 13	3	88	13	spec/wasm_cross/adr0005_operator_equivalence.almd
@@ -539,6 +540,7 @@
 186	156	5762056	186	spec/wasm_cross/loop_buffer_churn.almd
 21	14	207	21	spec/wasm_cross/loop_effect_match_stmt.almd
 17	10	119	17	spec/wasm_cross/loop_frame_exit_before_later_let.almd
+51	40	544	51	spec/wasm_cross/loop_match_tail_keeps_subject.almd
 12	5	50	12	spec/wasm_cross/loop_outer_inplace_mutate_rc.almd
 158	127	33414944	158	spec/wasm_cross/loop_push_trailing_increment.almd
 18	6	417	18	spec/wasm_cross/map_core_trio.almd
@@ -726,6 +728,7 @@
 66	51	1045	66	spec/wasm_cross/output_line_int_bool.almd
 8	3	106	4	spec/wasm_cross/panic_abort_positions.almd
 3	0	34	2	spec/wasm_cross/panic_value_arm.almd
+141	108	1427	141	spec/wasm_cross/part_read_before_whole_written.almd
 101	86	592	101	spec/wasm_cross/path_extension_hidden.almd
 139	127	1488	139	spec/wasm_cross/path_safepath_stays_inside.almd
 8	4	76	8	spec/wasm_cross/payload_half_consumed_release.almd

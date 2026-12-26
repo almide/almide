@@ -229,6 +229,7 @@ fn lower_function_all_impl(
     }
     if !crate::lower::owned_tco_slots() {
         wall_fan_map_propagating_callbacks(&func.body)?;
+        wall_parts_read_past_a_write(&func.body, &func.params)?;
     }
     let mut ctx = new_lower_ctx(func, globals, global_inits, record_layouts, variant_layouts);
     let params = ctx.bind_params(&func.params)?;
