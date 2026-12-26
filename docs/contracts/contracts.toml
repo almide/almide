@@ -1101,6 +1101,7 @@ evidence  = [
   { path = "spec/wasm_cross/index_runs_swap_negative.almd", class = "fixture" },
   { path = "spec/wasm_cross/index_runs_swap_past_end.almd", class = "fixture" },
   { path = "spec/wasm_cross/index_runs_under_a_budget.almd", class = "fixture" },
+  { path = "spec/wasm_cross/bytes_item_less_than.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-068"
@@ -1972,6 +1973,9 @@ evidence  = [
   { path = "spec/wasm_cross/unit_effect_abi.almd", class = "fixture" },
   { path = "spec/integration/modules/cross_module_unit_effect_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_dispatcher_many_arms.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_unit_branch_bang.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_unit_branch_bang_exit.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_branch_value_bang.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-134"

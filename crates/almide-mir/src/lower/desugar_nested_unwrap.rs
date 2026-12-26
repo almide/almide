@@ -100,6 +100,11 @@ fn nested_unwrap_rewrite_stmts(
         if factor_branch_unwrap(value) {
             return true;
         }
+        if crate::lower::owned_tco_slots()
+            && matches!(value.kind, IrExprKind::If { .. } | IrExprKind::Match { .. })
+            && hoist_unwrap_in_branch_value(value, next_var) {
+            return true;
+        }
         let at_root = matches!(&value.kind, IrExprKind::Unwrap { .. });
         if at_root && !root_ok {
             let IrExprKind::Unwrap { expr: inner } = &mut value.kind else { unreachable!() };
@@ -154,6 +159,27 @@ fn factor_branch_unwrap(value: &mut almide_ir::IrExpr) -> bool {
     let kind = IrExprKind::Unwrap { expr: Box::new(carrier) };
     *value = IrExpr { kind, ty: value.ty.clone(), span: value.span, def_id: value.def_id };
     true
+}
+
+fn hoist_unwrap_in_branch_value(value: &mut almide_ir::IrExpr, next_var: &mut u32) -> bool {
+    use almide_ir::{IrExpr, IrExprKind, IrStmt};
+    match &mut value.kind {
+        IrExprKind::If { then, else_, .. } => {
+            hoist_unwrap_in_branch_value(then, next_var) || hoist_unwrap_in_branch_value(else_, next_var)
+        }
+        IrExprKind::Match { arms, .. } => {
+            arms.iter_mut().any(|a| hoist_unwrap_in_branch_value(&mut a.body, next_var))
+        }
+        IrExprKind::List { .. } | IrExprKind::Tuple { .. } | IrExprKind::Call { .. } => {
+            let Some((bind, span)) = take_innermost_scalar_unwrap(value, next_var) else { return false };
+            let ty = value.ty.clone();
+            let at = value.span;
+            let tail = std::mem::replace(value, IrExpr { kind: IrExprKind::Unit, ty: ty.clone(), span: at, def_id: None });
+            value.kind = IrExprKind::Block { stmts: vec![IrStmt { kind: bind, span }], expr: Some(Box::new(tail)) };
+            true
+        }
+        _ => false,
+    }
 }
 
 fn is_hoistable_unwrap(e: &IrExpr) -> bool {
