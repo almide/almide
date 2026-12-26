@@ -334,3 +334,11 @@ spec/wasm_cross/runtime_backed_variant_repr.almd :: main  # #4189
 # C-101 fixture, which pushes each map into an outer list, is counted as walled: it was
 # miscounted, not newly unsupported. #5399 owns lowering the accumulation.
 spec/wasm_cross/list_of_maps_loop_build.almd :: main  # #5399
+
+# (2026-12-26, #5665) three functions of two new fixtures leave with an error from inside a
+# branch while a list or a text is held. The certified native render, --target wasm and the
+# standard codegen all print the right answer, and the native walls stay at 0; this rung refuses
+# an if or match whose arm calls when it cannot resolve the condition. #4402 owns that shape.
+spec/wasm_cross/effect_branch_value_bang.almd :: gathered  # #4402
+spec/wasm_cross/effect_unit_branch_bang.almd :: matched  # #4402
+spec/wasm_cross/effect_unit_branch_bang.almd :: texts  # #4402
