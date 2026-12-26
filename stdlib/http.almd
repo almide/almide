@@ -409,6 +409,7 @@ mod type HttpStep[T] =
   | StepAsk((String, String, String, List[(String, String)]), (Result[String, String]) -> HttpStep[T])
   | StepNap(Int, () -> HttpStep[T])
   | StepHeld(() -> HttpStep[T])
+  | StepSay(() -> Unit, () -> HttpStep[T])
   | StepNext(() -> HttpStep[T])
 
 fn __step_done[T](x: T) -> HttpStep[T] = StepDone(x)
@@ -433,17 +434,45 @@ fn __step_is_done[T](step: HttpStep[T]) -> Bool = match step {
   _ => false,
 }
 
+fn __step_say[T](say: () -> Unit, rest: () -> HttpStep[T]) -> HttpStep[T] = StepSay(say, rest)
+
+// One turn of a loop inside an element; the turn is handed what starts the next.
+fn __step_loop[T, S](state: S, turn: (S, (S) -> HttpStep[T]) -> HttpStep[T]) -> HttpStep[T] = turn(
+  state,
+  (next) => __step_loop(next, turn),
+)
+
 fn __step_started[T](step: Result[HttpStep[T], String]) -> HttpStep[T] = match step {
   ok(s) => s,
   err(why) => StepHeld(() => panic(why)),
 }
 
-fn __step_settle[T](step: HttpStep[T], free: Bool) -> HttpStep[T] = {
+fn __step_say_all(said: List[() -> Unit]) -> Unit = {
+  for say in said {
+    say()
+  }
+}
+
+// Moves an element on to its next wait. What it prints on the way is kept
+// until every element before it has finished.
+fn __step_settle[T](step: HttpStep[T], free: Bool, kept: List[() -> Unit]) -> (HttpStep[T], List[() -> Unit]) = {
   var now = step
+  var said = kept
   var moving = true
+  if free then {
+    __step_say_all(said)
+    said = []
+  } else ()
   while moving {
     match now {
       StepNext(more) => {
+        now = more()
+      },
+      StepSay(say, more) => {
+        if free then say()
+        else {
+          said = said + [say]
+        }
         now = more()
       },
       StepHeld(more) => if free then {
@@ -456,7 +485,7 @@ fn __step_settle[T](step: HttpStep[T], free: Bool) -> HttpStep[T] = {
       },
     }
   }
-  now
+  (now, said)
 }
 
 effect fn __overlap_open(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = _
@@ -472,7 +501,9 @@ effect fn __overlap_rest(until: Int) -> Result[Int, String] = _
 // overlap; at most 64 elements are under way (ADR-0024 D7).
 effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = {
   let n = list.len(steps)
-  var now = list.map(steps, (step) => __step_settle(step, false))
+  let first = list.map(steps, (step) => __step_settle(step, false, []))
+  var now = list.map(first, ((step, _)) => step)
+  var kept = list.map(first, ((_, said)) => said)
   var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
   var wakes = list.map(steps, (_) => 0)
   var front = 0
@@ -511,7 +542,9 @@ effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = 
           },
           _ => (),
         }
-        step = __step_settle(step, i == front)
+        let (settled, said) = __step_settle(step, i == front, kept[i])
+        kept[i] = said
+        step = settled
         now[i] = step
         match step {
           StepAsk(again, _) => {
@@ -528,6 +561,8 @@ effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = 
         }
       } else ()
       if i == front and __step_is_done(now[i]) then {
+        __step_say_all(kept[i])
+        kept[i] = []
         front = front + 1
       } else ()
     }

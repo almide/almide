@@ -36,7 +36,7 @@ impl Over {
     }
 }
 
-struct Known {
+pub(crate) struct Known {
     orders_a_fan: fn(&str, &str) -> bool,
     waiting: BTreeSet<Key>,
     asking: BTreeSet<Key>,
@@ -67,9 +67,9 @@ pub fn rewrite(ir: &mut IrProgram, orders: fn(&str, &str) -> bool) {
         let out = Ty::TypeVar(sym(OUT));
         let then_ty = Ty::Fn { params: vec![f.ret_ty.clone()], ret: Box::new(step_ty(over, &out)), is_effect: false };
         let then = vars.alloc(sym("__fan_then"), then_ty.clone(), Mutability::Let, None);
-        let mut b = Builder { module: key.0, vars, known: &known, wanted: &mut wanted, asks: 0, over, out: out.clone(), then: Some((then, then_ty.clone())), lane: None };
+        let mut b = Builder { module: key.0, vars, known: &known, wanted: &mut wanted, asks: 0, over, out: out.clone(), then: Some((then, then_ty.clone())), lane: None, muts: Vec::new(), turns: Vec::new(), failed: false };
         let started = Ty::result(step_ty(over, &out), Ty::String);
-        let step = b.step(f.body, &f.ret_ty);
+        let step = b.stepped(f.body, &f.ret_ty);
         f.body = at(IrExprKind::ResultOk { expr: Box::new(step) }, started.clone(), None);
         f.name = over.stepped(f.name);
         f.ret_ty = started;
@@ -81,7 +81,7 @@ pub fn rewrite(ir: &mut IrProgram, orders: fn(&str, &str) -> bool) {
 }
 
 fn rewrite_in(module: Option<Sym>, functions: &mut [IrFunction], vars: &mut VarTable, known: &Known, wanted: &mut BTreeSet<(Key, Over)>) {
-    let mut v = Fans(Builder { module, vars, known, wanted, asks: 0, over: Over::Http, out: Ty::Unit, then: None, lane: None });
+    let mut v = Fans(Builder { module, vars, known, wanted, asks: 0, over: Over::Http, out: Ty::Unit, then: None, lane: None, muts: Vec::new(), turns: Vec::new(), failed: false });
     for f in functions.iter_mut() {
         v.visit_expr_mut(&mut f.body);
     }
@@ -153,7 +153,7 @@ impl Known {
         [&self.waiting, &self.asking, &self.ordered, &self.total].map(BTreeSet::len)
     }
 
-    fn mentions(&self, module: Option<Sym>, e: &IrExpr, is: fn(&Known, Option<Sym>, &IrExpr) -> bool) -> bool {
+    pub(crate) fn mentions(&self, module: Option<Sym>, e: &IrExpr, is: fn(&Known, Option<Sym>, &IrExpr) -> bool) -> bool {
         struct Find<'a>(&'a Known, Option<Sym>, fn(&Known, Option<Sym>, &IrExpr) -> bool, bool);
         impl almide_ir::visit::IrVisitor for Find<'_> {
             fn visit_expr(&mut self, e: &IrExpr) {
@@ -168,7 +168,7 @@ impl Known {
         find.3
     }
 
-    fn mentions_wait(&self, module: Option<Sym>, e: &IrExpr) -> bool {
+    pub(crate) fn mentions_wait(&self, module: Option<Sym>, e: &IrExpr) -> bool {
         self.mentions(module, e, Known::waits)
     }
 
@@ -208,14 +208,14 @@ impl Known {
         (type_args.is_empty() && self.waiting.contains(&key)).then_some(key)
     }
 
-    fn total(&self, module: Option<Sym>, e: &IrExpr) -> bool {
-        let mut walk = Total { known: self, module, holds: true };
+    pub(crate) fn total(&self, module: Option<Sym>, e: &IrExpr) -> bool {
+        let mut walk = Total { known: self, module, holds: true, moves: false };
         almide_ir::visit::IrVisitor::visit_expr(&mut walk, e);
         walk.holds
     }
 
-    fn total_stmt(&self, module: Option<Sym>, s: &IrStmt) -> bool {
-        let mut walk = Total { known: self, module, holds: true };
+    pub(crate) fn calm(&self, module: Option<Sym>, s: &IrStmt) -> bool {
+        let mut walk = Total { known: self, module, holds: true, moves: true };
         almide_ir::visit::IrVisitor::visit_stmt(&mut walk, s);
         walk.holds
     }
@@ -235,14 +235,17 @@ struct Total<'a> {
     known: &'a Known,
     module: Option<Sym>,
     holds: bool,
+    moves: bool,
 }
 
 impl almide_ir::visit::IrVisitor for Total<'_> {
     fn visit_expr(&mut self, e: &IrExpr) {
         self.holds = self.holds && match &e.kind {
             IrExprKind::Call { target, .. } => self.known.total_call(self.module, target),
+            IrExprKind::BinOp { op: BinOp::DivInt | BinOp::ModInt, right, .. } => matches!(right.kind, IrExprKind::LitInt { value } if value != 0 && value != -1),
             IrExprKind::BinOp { op, .. } => total_op(*op),
             IrExprKind::StringInterp { parts } => parts.iter().all(shows_a_scalar),
+            IrExprKind::ForIn { .. } | IrExprKind::Range { .. } | IrExprKind::Break | IrExprKind::Continue => self.moves,
             kind => total_shape(kind),
         };
         if self.holds {
@@ -251,9 +254,12 @@ impl almide_ir::visit::IrVisitor for Total<'_> {
     }
 
     fn visit_stmt(&mut self, s: &IrStmt) {
-        self.holds = self.holds && matches!(s.kind,
-            IrStmtKind::Bind { mutability: Mutability::Let, .. } | IrStmtKind::BindDestructure { .. }
-            | IrStmtKind::Expr { .. } | IrStmtKind::Comment { .. });
+        self.holds = self.holds && match &s.kind {
+            IrStmtKind::Bind { mutability, .. } => self.moves || *mutability == Mutability::Let,
+            IrStmtKind::Assign { .. } => self.moves,
+            IrStmtKind::BindDestructure { .. } | IrStmtKind::Expr { .. } | IrStmtKind::Comment { .. } => true,
+            _ => false,
+        };
         almide_ir::visit::walk_stmt(self, s);
     }
 }
@@ -293,19 +299,22 @@ struct Lane {
     kinds: Vec<Ty>,
 }
 
-struct Builder<'a> {
-    module: Option<Sym>,
+pub(crate) struct Builder<'a> {
+    pub(crate) module: Option<Sym>,
     vars: &'a mut VarTable,
-    known: &'a Known,
+    pub(crate) known: &'a Known,
     wanted: &'a mut BTreeSet<(Key, Over)>,
     asks: usize,
     over: Over,
     out: Ty,
     then: Option<(VarId, Ty)>,
     lane: Option<Lane>,
+    pub(crate) muts: Vec<(VarId, Ty)>,
+    pub(crate) turns: Vec<crate::fan_flow::Turn>,
+    pub(crate) failed: bool,
 }
 
-fn boxed_message(t: &Ty) -> bool {
+pub(crate) fn boxed_message(t: &Ty) -> bool {
     matches!(t, Ty::Applied(almide_types::types::TypeConstructorId::Result, a) if a.len() == 2 && a[1] == Ty::String)
 }
 
@@ -332,24 +341,24 @@ fn leaves_early(e: &IrExpr) -> bool {
 }
 
 impl Builder<'_> {
-    fn fresh(&mut self, name: &str, ty: &Ty) -> VarId {
+    pub(crate) fn fresh(&mut self, name: &str, ty: &Ty) -> VarId {
         self.vars.alloc(sym(name), ty.clone(), Mutability::Let, None)
     }
 
-    fn var(&self, id: VarId, ty: &Ty) -> IrExpr {
+    pub(crate) fn var(&self, id: VarId, ty: &Ty) -> IrExpr {
         at(IrExprKind::Var { id }, ty.clone(), None)
     }
 
-    fn lambda(&self, params: Vec<(VarId, Ty)>, body: IrExpr) -> IrExpr {
+    pub(crate) fn lambda(&self, params: Vec<(VarId, Ty)>, body: IrExpr) -> IrExpr {
         let ty = Ty::Fn { params: params.iter().map(|(_, t)| t.clone()).collect(), ret: Box::new(body.ty.clone()), is_effect: false };
         at(IrExprKind::Lambda { params, body: Box::new(body), lambda_id: None }, ty, None)
     }
 
-    fn step_ty(&self) -> Ty {
+    pub(crate) fn step_ty(&self) -> Ty {
         step_ty(self.over, &self.out)
     }
 
-    fn stepper(&self, name: &str, args: Vec<IrExpr>) -> IrExpr {
+    pub(crate) fn stepper(&self, name: &str, args: Vec<IrExpr>) -> IrExpr {
         module_call(self.over.module(), name, args, self.step_ty(), None)
     }
 
@@ -371,31 +380,53 @@ impl Builder<'_> {
         self.stepper("__step_next", vec![self.lambda(Vec::new(), next)])
     }
 
-    fn held(&self, rest: IrExpr) -> IrExpr {
+    pub(crate) fn held(&self, rest: IrExpr) -> IrExpr {
         self.stepper("__step_held", vec![self.lambda(Vec::new(), rest)])
     }
 
-    fn whole(&self, body: IrExpr, t: &Ty) -> IrExpr {
+    pub(crate) fn whole(&mut self, body: IrExpr, t: &Ty) -> IrExpr {
         if self.known.total(self.module, &body) {
             return self.done(body);
         }
+        let body = self.shielded(body);
         let run = self.lambda(Vec::new(), body);
         let call = at(IrExprKind::Call { target: CallTarget::Computed { callee: Box::new(run) }, args: Vec::new(), type_args: Vec::new() }, t.clone(), None);
         self.held(self.done(call))
     }
 
-    fn step(&mut self, mut body: IrExpr, t: &Ty) -> IrExpr {
-        if !self.known.mentions_wait(self.module, &body) {
-            return self.whole(body, t);
+    fn stepped(&mut self, body: IrExpr, t: &Ty) -> IrExpr {
+        self.failed = false;
+        let step = self.step(body.clone(), t);
+        self.muts.clear();
+        self.turns.clear();
+        if !std::mem::take(&mut self.failed) {
+            return step;
         }
-        if let IrExprKind::Block { stmts, expr } = &mut body.kind {
+        self.asks = 0;
+        self.whole(body, t)
+    }
+
+    pub(crate) fn step(&mut self, mut body: IrExpr, t: &Ty) -> IrExpr {
+        if matches!(body.kind, IrExprKind::Break | IrExprKind::Continue) {
+            body = self.turned(matches!(body.kind, IrExprKind::Continue));
+        }
+        let on = self.goes_on(&body);
+        let open = on || self.then.is_some() || self.known.mentions_wait(self.module, &body);
+        if let IrExprKind::Block { stmts, expr } = &mut body.kind && open {
             if stmts.is_empty() {
                 return match expr.take() {
                     Some(e) => self.step(*e, t),
                     None => self.whole(body, t),
                 };
             }
-            return self.step_block(body, t);
+            let first = stmts.remove(0);
+            return self.step_first(first, body, t);
+        }
+        if on {
+            return self.go_on(body);
+        }
+        if body.ty != self.step_ty() && !self.known.mentions_wait(self.module, &body) {
+            return self.whole(body, t);
         }
         if let IrExprKind::Call { target: CallTarget::Computed { callee }, args, .. } = &mut body.kind
             && args.is_empty()
@@ -411,58 +442,35 @@ impl Builder<'_> {
         }
         match &mut body.kind {
             IrExprKind::If { cond, then, else_ } if self.known.total(self.module, cond) => {
+                let muts = self.muts.clone();
                 **then = self.step(std::mem::take(&mut **then), t);
+                self.muts = muts;
                 **else_ = self.step(std::mem::take(&mut **else_), t);
             }
             IrExprKind::Match { subject, arms } if self.known.total(self.module, subject)
                 && arms.iter().all(|a| a.guard.as_ref().is_none_or(|g| self.known.total(self.module, g))) =>
             {
+                let muts = self.muts.clone();
                 for a in arms.iter_mut() {
+                    self.muts.clone_from(&muts);
                     a.body = self.step(std::mem::take(&mut a.body), t);
                 }
             }
+            IrExprKind::If { cond: tested, .. } | IrExprKind::Match { subject: tested, .. } if !self.known.total(self.module, tested) => {
+                let ty = tested.ty.clone();
+                let var = self.fresh("__fan_tested", &ty);
+                let value = std::mem::replace(&mut **tested, self.var(var, &ty));
+                let first = IrStmt { kind: IrStmtKind::Bind { var, mutability: Mutability::Let, ty, value }, span: None };
+                return self.step_first(first, body, t);
+            }
+            _ if body.ty == self.step_ty() => return self.lost(),
             _ => return self.whole(body, t),
         }
         body.ty = self.step_ty();
         body
     }
 
-    fn step_block(&mut self, mut body: IrExpr, t: &Ty) -> IrExpr {
-        let IrExprKind::Block { stmts, .. } = &mut body.kind else { return self.whole(body, t) };
-        if let IrStmtKind::Bind { value, .. } | IrStmtKind::BindDestructure { value, .. } | IrStmtKind::Expr { expr: value } = &mut stmts[0].kind
-            && self.known.mentions_wait(self.module, value)
-        {
-            return match self.ask(value, t) {
-                Some(asked) => asked.finish(self, body, t),
-                None => self.whole(body, t),
-            };
-        }
-        let total = self.known.total_stmt(self.module, &stmts[0]);
-        let (early, plain) = match &stmts[0].kind {
-            IrStmtKind::Bind { mutability: Mutability::Let, value, .. } => match &value.kind {
-                IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => (boxed_message(&expr.ty) && boxed_message(t) && !leaves_early(expr), false),
-                _ => (false, !leaves_early(value)),
-            },
-            IrStmtKind::BindDestructure { value, .. } | IrStmtKind::Expr { expr: value } => (false, !leaves_early(value)),
-            _ => (false, false),
-        };
-        if !total && !early && !plain {
-            return self.whole(body, t);
-        }
-        let first = stmts.remove(0);
-        let rest = self.step(body, t);
-        if !early {
-            let then = at(IrExprKind::Block { stmts: vec![first], expr: Some(Box::new(rest)) }, self.step_ty(), None);
-            return if total { then } else { self.held(then) };
-        }
-        let IrStmtKind::Bind { var, ty, value, .. } = first.kind else { return rest };
-        let (IrExprKind::Unwrap { expr: subject } | IrExprKind::Try { expr: subject }) = value.kind else { return rest };
-        let total = self.known.total(self.module, &subject);
-        let matched = self.on_ok(*subject, (var, ty), rest, t);
-        if total { matched } else { self.held(matched) }
-    }
-
-    fn on_ok(&mut self, subject: IrExpr, (var, ty): (VarId, Ty), rest: IrExpr, t: &Ty) -> IrExpr {
+    pub(crate) fn on_ok(&mut self, subject: IrExpr, (var, ty): (VarId, Ty), rest: IrExpr, t: &Ty) -> IrExpr {
         let message = self.fresh("__fan_message", &Ty::String);
         let failed = at(IrExprKind::ResultErr { expr: Box::new(self.var(message, &Ty::String)) }, t.clone(), None);
         let arms = vec![
@@ -510,7 +518,7 @@ impl Builder<'_> {
         }
     }
 
-    fn ask(&mut self, e: &mut IrExpr, t: &Ty) -> Option<Asked> {
+    pub(crate) fn ask(&mut self, e: &mut IrExpr, t: &Ty) -> Option<Asked> {
         let (known, module) = (self.known, self.module);
         let slot = self.slot(e, t)?;
         let span = slot.span;
@@ -571,7 +579,7 @@ impl Builder<'_> {
         }
         let t = body.ty.clone();
         (self.asks, self.out) = (0, t.clone());
-        let step = self.step((**body).clone(), &t);
+        let step = self.stepped((**body).clone(), &t);
         if self.asks == 0 {
             return false;
         }
@@ -605,7 +613,10 @@ impl Builder<'_> {
             let lane = kinds.iter().position(|t| t == end)?;
             self.lane = Some(Lane { at: lane, kinds: kinds.clone() });
             let body = if *fallible { at(IrExprKind::ResultOk { expr: Box::new(arm.clone()) }, end.clone(), arm.span) } else { arm.clone() };
-            steps.push(self.step(body, end));
+            let asked = self.asks;
+            let step = self.stepped(body, end);
+            self.asks += asked;
+            steps.push(step);
         }
         self.lane = None;
         if self.asks == 0 {
@@ -630,7 +641,7 @@ impl Builder<'_> {
     }
 }
 
-struct Asked {
+pub(crate) struct Asked {
     call: IrExpr,
     var: VarId,
     answer: Ty,
@@ -639,7 +650,7 @@ struct Asked {
 }
 
 impl Asked {
-    fn finish(self, b: &mut Builder, body: IrExpr, t: &Ty) -> IrExpr {
+    pub(crate) fn finish(self, b: &mut Builder, body: IrExpr, t: &Ty) -> IrExpr {
         if self.through.is_some() && matches!(body.kind, IrExprKind::Var { id } if id == self.var) && let Some((then, ty)) = b.then.clone() {
             let then = b.var(then, &ty);
             return self.asked(b, then);

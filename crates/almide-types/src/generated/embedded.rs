@@ -6135,6 +6135,7 @@ mod type NapStep[T] =
   | NapDone(T)
   | NapAsleep(Int, () -> NapStep[T])
   | NapHeld(() -> NapStep[T])
+  | NapSay(() -> Unit, () -> NapStep[T])
   | NapNext(() -> NapStep[T])
 
 @category
@@ -6154,18 +6155,49 @@ fn __step_held[T](rest: () -> NapStep[T]) -> NapStep[T] = NapHeld(rest)
 fn __step_next[T](rest: () -> NapStep[T]) -> NapStep[T] = NapNext(rest)
 
 @category
+fn __step_say[T](say: () -> Unit, rest: () -> NapStep[T]) -> NapStep[T] = NapSay(say, rest)
+
+
+@category
+fn __step_loop[T, S](state: S, turn: (S, (S) -> NapStep[T]) -> NapStep[T]) -> NapStep[T] = turn(
+  state,
+  (next) => __step_loop(next, turn),
+)
+
+@category
 fn __step_started[T](step: Result[NapStep[T], String]) -> NapStep[T] = match step {
   ok(s) => s,
   err(why) => NapHeld(() => panic(why)),
 }
 
 @category
-fn __step_settle[T](step: NapStep[T], free: Bool) -> NapStep[T] = {
+fn __step_say_all(said: List[() -> Unit]) -> Unit = {
+  for say in said {
+    say()
+  }
+}
+
+
+
+@category
+fn __step_settle[T](step: NapStep[T], free: Bool, kept: List[() -> Unit]) -> (NapStep[T], List[() -> Unit]) = {
   var now = step
+  var said = kept
   var moving = true
+  if free then {
+    __step_say_all(said)
+    said = []
+  } else ()
   while moving {
     match now {
       NapNext(more) => {
+        now = more()
+      },
+      NapSay(say, more) => {
+        if free then say()
+        else {
+          said = said + [say]
+        }
         now = more()
       },
       NapHeld(more) => if free then {
@@ -6178,7 +6210,7 @@ fn __step_settle[T](step: NapStep[T], free: Bool) -> NapStep[T] = {
       },
     }
   }
-  now
+  (now, said)
 }
 
 @category
@@ -6203,7 +6235,9 @@ fn __step_is_done[T](step: NapStep[T]) -> Bool = match step {
 
 effect fn __steps_run[T](steps: List[NapStep[T]]) -> Result[List[T], String] = {
   let n = list.len(steps)
-  var now = list.map(steps, (step) => __step_settle(step, false))
+  let first = list.map(steps, (step) => __step_settle(step, false, []))
+  var now = list.map(first, ((step, _)) => step)
+  var kept = list.map(first, ((_, said)) => said)
   var wakes = list.map(now, (step) => __step_nap_ms(step))
   var at = 0
   var front = 0
@@ -6212,13 +6246,17 @@ effect fn __steps_run[T](steps: List[NapStep[T]]) -> Result[List[T], String] = {
     for i in front..<n {
       var step = now[i]
       if i == front then {
-        step = __step_settle(step, true)
+        let (settled, said) = __step_settle(step, true, kept[i])
+        kept[i] = said
+        step = settled
         if wakes[i] < 0 and __step_nap_ms(step) >= 0 then {
           wakes[i] = at + __step_nap_ms(step)
         } else ()
       } else ()
       while wakes[i] >= 0 and wakes[i] <= at {
-        step = __step_settle(__step_wake(step), i == front)
+        let (settled, said) = __step_settle(__step_wake(step), i == front, kept[i])
+        kept[i] = said
+        step = settled
         wakes[i] = if __step_nap_ms(step) < 0 then -1 else at + __step_nap_ms(step)
       }
       now[i] = step
@@ -11876,6 +11914,7 @@ mod type HttpStep[T] =
   | StepAsk((String, String, String, List[(String, String)]), (Result[String, String]) -> HttpStep[T])
   | StepNap(Int, () -> HttpStep[T])
   | StepHeld(() -> HttpStep[T])
+  | StepSay(() -> Unit, () -> HttpStep[T])
   | StepNext(() -> HttpStep[T])
 
 fn __step_done[T](x: T) -> HttpStep[T] = StepDone(x)
@@ -11900,17 +11939,45 @@ fn __step_is_done[T](step: HttpStep[T]) -> Bool = match step {
   _ => false,
 }
 
+fn __step_say[T](say: () -> Unit, rest: () -> HttpStep[T]) -> HttpStep[T] = StepSay(say, rest)
+
+
+fn __step_loop[T, S](state: S, turn: (S, (S) -> HttpStep[T]) -> HttpStep[T]) -> HttpStep[T] = turn(
+  state,
+  (next) => __step_loop(next, turn),
+)
+
 fn __step_started[T](step: Result[HttpStep[T], String]) -> HttpStep[T] = match step {
   ok(s) => s,
   err(why) => StepHeld(() => panic(why)),
 }
 
-fn __step_settle[T](step: HttpStep[T], free: Bool) -> HttpStep[T] = {
+fn __step_say_all(said: List[() -> Unit]) -> Unit = {
+  for say in said {
+    say()
+  }
+}
+
+
+
+fn __step_settle[T](step: HttpStep[T], free: Bool, kept: List[() -> Unit]) -> (HttpStep[T], List[() -> Unit]) = {
   var now = step
+  var said = kept
   var moving = true
+  if free then {
+    __step_say_all(said)
+    said = []
+  } else ()
   while moving {
     match now {
       StepNext(more) => {
+        now = more()
+      },
+      StepSay(say, more) => {
+        if free then say()
+        else {
+          said = said + [say]
+        }
         now = more()
       },
       StepHeld(more) => if free then {
@@ -11923,7 +11990,7 @@ fn __step_settle[T](step: HttpStep[T], free: Bool) -> HttpStep[T] = {
       },
     }
   }
-  now
+  (now, said)
 }
 
 effect fn __overlap_open(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = _
@@ -11939,7 +12006,9 @@ effect fn __overlap_rest(until: Int) -> Result[Int, String] = _
 
 effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = {
   let n = list.len(steps)
-  var now = list.map(steps, (step) => __step_settle(step, false))
+  let first = list.map(steps, (step) => __step_settle(step, false, []))
+  var now = list.map(first, ((step, _)) => step)
+  var kept = list.map(first, ((_, said)) => said)
   var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
   var wakes = list.map(steps, (_) => 0)
   var front = 0
@@ -11978,7 +12047,9 @@ effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = 
           },
           _ => (),
         }
-        step = __step_settle(step, i == front)
+        let (settled, said) = __step_settle(step, i == front, kept[i])
+        kept[i] = said
+        step = settled
         now[i] = step
         match step {
           StepAsk(again, _) => {
@@ -11995,6 +12066,8 @@ effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = 
         }
       } else ()
       if i == front and __step_is_done(now[i]) then {
+        __step_say_all(kept[i])
+        kept[i] = []
         front = front + 1
       } else ()
     }

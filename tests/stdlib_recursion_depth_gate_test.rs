@@ -18,8 +18,12 @@ const PATTERN_NESTING: &str =
 
 const HALVING: &str = "one frame per halving of the list (n / 2 per level): log2 of its length, at most 63";
 
+const NEXT_TURN: &str = "the call sits in the closure that starts the next turn, which the runner calls from its own loop after this turn has returned: one frame";
+
 const BOUNDED: &[(&str, &str, &str, &str)] = &[
     ("bytes.almd", "merge_sort_with", "merge_sort_with", HALVING),
+    ("env.almd", "__step_loop", "__step_loop", NEXT_TURN),
+    ("http.almd", "__step_loop", "__step_loop", NEXT_TURN),
     ("datetime_format.almd", "__iso_digits", "__iso_digits", DIGITS),
     ("float_to_string.almd", "__sf_pow10_small", "__sf_pow10_small",
         "called only with j < 9 (`__sf_pow10_loop` takes 10^9 steps above that): at most 8 frames"),
