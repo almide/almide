@@ -5,7 +5,7 @@ index 7091fc7..b6b1324 100644
 @@ -439,16 +439,14 @@ impl Emitter<'_> {
                          self.f.instructions().local_get(hold);
                          self.witness_record_default(&d);
-                         self.lower(&d, Some(fty))?;
+                         self.lower_part(&d, fty)?;
 -                        self.rc_share_guard(&d, fty);
 -                        self.witness_store(&d, fty);
 +                        self.witness_store_as_move(&d, fty);
@@ -14,7 +14,7 @@ index 7091fc7..b6b1324 100644
                      }
                      for ((_, fexpr), (fty, off, k)) in fields.iter().zip(slots) {
                          self.f.instructions().local_get(hold);
-                         self.lower(fexpr, Some(fty))?;
+                         self.lower_part(fexpr, fty)?;
 -                        self.rc_share_guard(fexpr, fty);
 -                        self.witness_store(fexpr, fty);
 +                        self.witness_store_as_move(fexpr, fty);

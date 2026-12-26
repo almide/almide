@@ -1,0 +1,12 @@
+diff --git a/crates/almide-wasm/src/emitter_values.rs b/crates/almide-wasm/src/emitter_values.rs
+--- a/crates/almide-wasm/src/emitter_values.rs
++++ b/crates/almide-wasm/src/emitter_values.rs
+@@ -125,7 +125,7 @@
+                         .i32_const(drop_slot as i32)
+                         .i32_store(slot_memarg(ENV_DROP_OFF));
+                     self.fw_store(site, 1);
+-                    for (at, (v, t, off, is_cell)) in captures.iter().enumerate() {
++                    for (at, (v, t, off, is_cell)) in captures.iter().enumerate().skip(1) {
+                         let (idx, _) = self.locals[v];
+                         self.f.instructions().local_get(hb).local_get(idx);
+                         self.witness_capture(idx, *t, *is_cell);

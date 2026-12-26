@@ -2,6 +2,7 @@ use almide_ir::{CallTarget, IrExpr, IrExprKind};
 
 use crate::emitter::Emitter;
 use crate::types_table::NamedDef;
+use crate::writeback_move::{Emptied, Window};
 use crate::*;
 
 #[path = "calls_conv.rs"]
@@ -224,6 +225,7 @@ impl Emitter<'_> {
                 let depth = self.borrowed_temps.len();
                 let move_in = self.take_move_in(args, save.is_none(), tail && Some(index) != self.self_index);
                 let mut moved_in = Vec::new();
+                let handing = if save.is_none() && !loop_form_raw { Window::Open } else { Window::Closed };
                 let site = crate::witness::modes::site_begin();
                 let region_prev = std::mem::replace(&mut self.region_site, save.is_some().then_some(depth));
                 if append_window_ok {
@@ -239,7 +241,7 @@ impl Emitter<'_> {
                         self.modes_arg(want, true);
                         continue;
                     }
-                    if let Some(idx) = self.try_move_in_arg(&move_in, args, (i, k), want)? {
+                    if let Some(idx) = self.try_move_in_arg(&move_in, args, (i, k), want, handing)? {
                         moved_in.push(idx);
                         continue;
                     }
@@ -267,7 +269,7 @@ impl Emitter<'_> {
                 let nulled: Vec<u32> = moved_in
                     .iter()
                     .filter_map(|e| match *e {
-                        crate::writeback_move::Emptied::Var(id, idx, _) if !self.cells.contains(&id) => Some(idx),
+                        Emptied::Var(id, idx, _) if !self.cells.contains(&id) => Some(idx),
                         _ => None,
                     })
                     .collect();
@@ -355,7 +357,7 @@ impl Emitter<'_> {
         self.fw_store(site, 0);
         for (k, (a, (fty, off))) in args.iter().zip(fields).enumerate() {
             self.f.instructions().local_get(hold);
-            self.lower(a, Some(fty))?;
+            self.lower_part(a, fty)?;
             self.rc_share_guard(a, fty);
             self.witness_store(a, fty);
             self.store_ty_slot(fty, off);
@@ -441,7 +443,7 @@ impl Emitter<'_> {
         let mut moved_in = Vec::new();
         let site = crate::witness::modes::site_begin();
         for (k, (a, want)) in args.iter().zip(params).enumerate() {
-            if let Some(idx) = self.try_move_in_arg(&move_in, args, (i, k), want)? {
+            if let Some(idx) = self.try_move_in_arg(&move_in, args, (i, k), want, Window::Open)? {
                 moved_in.push(idx);
                 continue;
             }

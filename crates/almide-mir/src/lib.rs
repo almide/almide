@@ -70,6 +70,7 @@ mod render_native_appends;
 mod render_native_streams;
 mod render_native_inplace;
 mod render_native_inline;
+mod render_native_swap_runs;
 mod render_native_tail_return;
 mod render_native_keyed;
 mod render_native_str;

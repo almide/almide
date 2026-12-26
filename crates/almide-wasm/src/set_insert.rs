@@ -72,6 +72,7 @@ impl Emitter<'_> {
             i.local_get(sh).call(drop_set);
             i.local_get(rh).local_set(sh);
         }
+        self.arm_retained_released(s);
         self.release_i32();
         self.release_i32();
         self.f.instructions().end().end();

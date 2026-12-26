@@ -73,7 +73,8 @@ pub fn census(bodies: &[Body<'_>], anchors: &str) -> Result<Census, String> {
 
 /// [`census`] with the accesses a verified linear certificate covers.
 pub fn census_with(bodies: &[Body<'_>], anchors: &str, linear: &HashSet<At>) -> Result<Census, String> {
-    let at = located(anchors)?;
+    let mut at = located(anchors)?;
+    at.extend(crate::runs::located(bodies, anchors, &mut crate::Report::default())?);
     let (_, _, _, _, _, rc) = parse_anchors_held(anchors)?;
     let frames: HashSet<usize> = rc.map(|(_, _, f, _, _, _)| f.into_iter().map(|(p, _)| p).collect()).unwrap_or_default();
     let mut c = Census::default();

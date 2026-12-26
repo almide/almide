@@ -919,6 +919,21 @@ pub const ALMIDE_MAX_WITH_CAPACITY_PREALLOC_BYTES: usize = 64 * 1024 * 1024;
     let max_cap = ALMIDE_MAX_WITH_CAPACITY_PREALLOC_BYTES / elem_size;
     AlmideList::with_capacity((cap.max(0) as usize).min(max_cap))
 }
+#[inline]
+pub fn almide_list_flip(run: &mut [i64]) -> i64 {
+    let (mut a, mut b) = (0usize, run.len().saturating_sub(1));
+    while a < b {
+        // SAFETY: a < b <= run.len() - 1: `a` only rises, `b` only falls, and the loop tests a < b before every round.
+        unsafe {
+            let (front, back) = (*run.get_unchecked(a), *run.get_unchecked(b));
+            *run.get_unchecked_mut(a) = back;
+            *run.get_unchecked_mut(b) = front;
+        }
+        a += 1;
+        b -= 1;
+    }
+    a as i64
+}
 pub fn almide_rt_list_pop<A: Clone>(xs: &mut AlmideList<A>) -> Option<A> { xs.pop() }
 pub fn almide_rt_list_clear<A: Clone>(xs: &mut AlmideList<A>) { xs.clear(); }
 

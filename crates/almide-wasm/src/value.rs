@@ -386,14 +386,19 @@ impl Emitter<'_> {
             .i32_const(16)
             .call(F_ALLOC)
             .local_tee(hb);
+        let mut fields = vec![(almide_layout::SUM_TAG, if tag == VT_OBJECT { 8 } else { 4 })];
+        fields.extend(payload_kind.map(|k| (almide_layout::SUM_FIELD, Self::fw_slot_width(k))));
+        let site = self.fw_shape_site(16, &fields);
         if tag == VT_OBJECT {
             store_object_tag(&mut self.f.instructions());
         } else {
             self.f.instructions().i32_const(tag).i32_store(slot_memarg(almide_layout::SUM_TAG));
         }
+        self.fw_store(site, 0);
         if let (Some(h), Some(k)) = (hv, payload_kind) {
             self.f.instructions().local_get(hb).local_get(h);
             self.store_ty_slot(k, almide_layout::SUM_FIELD);
+            self.fw_store(site, 1);
         }
         self.f.instructions().local_get(hb);
         self.release_i32();
