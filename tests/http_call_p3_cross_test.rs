@@ -118,6 +118,12 @@ effect fn main() -> Unit = {
   println("${fan.settle(ns, (n) => page("${base}/p${n}", "t${n}"))}")
   let big = string.repeat("x", 300000)
   println("${fan.settle(ns, (n) => string.len(http.request("POST", "${base}/big${n}", big, [])!))}")
+  println("${fan.settle(ns, (n) => {
+    let first = http.get("${base}/one${n}")!
+    let second = http.get("${base}${first}/two")!
+    println("then ${n}")
+    string.len(http.get("${base}${second}/three")!)
+  })}")
   let (l, r) = fan { http.get("${base}/left")!, string.len(http.get("${base}/right")!) }
   println("${l} ${r}")
 }
