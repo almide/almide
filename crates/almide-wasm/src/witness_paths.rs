@@ -14,7 +14,7 @@ mod line_form;
 
 #[path = "witness_paths_join.rs"]
 mod join;
-use line_form::{flat_item, line};
+use line_form::line;
 use skip::{Index, LoopRef, SeqIndex};
 
 pub(crate) const FRAME_HELD: u32 = u32::MAX;
