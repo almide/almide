@@ -28,7 +28,7 @@ fn undecided(ty: &Ty) -> bool {
 
 impl Checker {
     pub(crate) fn record_hole(&mut self, kind: &ast::ExprKind, ty: &Ty, span: Option<ast::Span>) {
-        if self.in_bundled_module || self.declared_stub_body {
+        if self.declared_stub_body {
             return;
         }
         let todo = match kind {
