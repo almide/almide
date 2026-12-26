@@ -172,7 +172,7 @@ fn deep_detach(p: &str, e: DeepEdge) -> String {
 
 fn deep_shallow(p: &str, e: DeepEdge) -> String {
     match e {
-        DeepEdge::List(_) => format!("{p}.iter().all(|x| x.__almd_bare())"),
+        DeepEdge::List(_) => format!("(!{p}.is_unique() || {p}.iter().all(|x| x.__almd_bare()))"),
         DeepEdge::Opt(_) => format!("Option::as_ref({p}).map_or(true, |x| x.__almd_bare())"),
         DeepEdge::Boxed(..) => format!("{p}.__almd_bare()"),
         DeepEdge::InPlace(_) => format!("{p}.__almd_shallow()"),
