@@ -606,6 +606,8 @@ spec/wasm_cross/list_index_element_append.almd
 spec/wasm_cross/list_index_element_append_oob.almd
 spec/wasm_cross/list_insert_clamp.almd
 spec/wasm_cross/list_iter_tco.almd
+spec/wasm_cross/list_map_consumed_source.almd
+spec/wasm_cross/list_map_string_call_arguments.almd
 spec/wasm_cross/list_minmax_str.almd
 spec/wasm_cross/list_modify_heap.almd
 spec/wasm_cross/list_of_maps_loop_build.almd
@@ -633,6 +635,7 @@ spec/wasm_cross/list_unique_by_nonscalar_key.almd
 spec/wasm_cross/list_unique_by_str_key.almd
 spec/wasm_cross/list_update_callback_result_ownership.almd
 spec/wasm_cross/list_update_heap.almd
+spec/wasm_cross/list_walks_consumed_source.almd
 spec/wasm_cross/list_window_zero.almd
 spec/wasm_cross/list_windows_zero.almd
 spec/wasm_cross/list_with_capacity.almd
@@ -681,6 +684,7 @@ spec/wasm_cross/match_guard_eq_borrows_binding.almd
 spec/wasm_cross/match_local_scrutinee_dup.almd
 spec/wasm_cross/match_payload_string_literal.almd
 spec/wasm_cross/match_result.almd
+spec/wasm_cross/match_takes_dying_value.almd
 spec/wasm_cross/math_atan_tanh.almd
 spec/wasm_cross/math_choose_exact.almd
 spec/wasm_cross/math_explog.almd

@@ -1,6 +1,6 @@
 # ADR-0034: A slot's credit may move out under a runtime uniqueness test — the take-or-retain site joins both arms at one ownership state, so the code after it is emitted and witnessed once
 
-- **Status**: Accepted (2026-11-15). The owner ruled that this, not the doubled body, is the fix for #4612's wasm `list.map` fast path, and answered ○ to all nine [Owner decisions](#owner-decisions-). Accepted is the design; nothing of it is implemented yet (see the implementation plan in D10).
+- **Status**: Accepted (2026-11-15). The owner ruled that this, not the doubled body, is the fix for #4612's wasm `list.map` fast path, and answered ○ to all nine [Owner decisions](#owner-decisions-). Implemented for `list.map` (2026-12-23): steps 0–10 of D10, taken only where the element goes to a parameter the callee owns, because a borrowing callee gains nothing and pays the probe. Implemented under the same rule for `list.flat_map`, `list.filter_map`, `list.fold` and `for`, and for `list.filter`, whose kept elements move to the result; the checkers did not change. A `for` takes over a list bound by a `let` of its own block and read nowhere else. Implemented for `match` on a dying `let` (2026-12-23) in the shell form of D12, which hands the block straight back instead of emptying its slots. The other sites of D8 are not implemented: a `match` on a parameter, on a type that contains itself, and the last arm of an `ok`/`err` pair keep the old path. A container line with several paths (a check before the list that can abort) is written as one line per path, since the drain rule refuses a probe inside a branch.
 - **Date**: 2026-11-15
 - **Scope**: the ownership witness alphabet (format v8: two new letters), `proofs/OwnershipChecker.v` and its dependants, a new `proofs/UniqueTake.v`, `crates/almide-verify` (ownership), `crates/almide-anchor-check` (rc), the structural recorder (`crates/almide-wasm/src/witness*.rs`), and the emitter's take sites, starting with `lower_list_map` (`list.rs`, `list_take.rs`).
 - **Related**:
@@ -181,6 +181,45 @@ The primitive is "**move a credit out of a slot of a block this frame owns and h
 | `map.update(m, k, f)` in place | `map_inplace.rs` | `f`'s argument: the old value moves out of the entry (after the existing judge, so the block is unique without a `u`; see below) |
 
 Two related shapes **do not** need it: string append when unique and `list.set` when unique are already the copy-on-write judge (`runtime_alloc_cow.rs`, `map_inplace.rs`): the judge returns a unique block on both paths, so ownership never splits. After a judge, a slot take is unconditional; the existing judged spread take (`dying_move.rs` `try_take_slot`) is such a take, and recording it as `k` (held to a judge result instead of a probe flag — a second R2 form) retires its implicit trust. That is a follow-up (Owner decision 5).
+
+### D12. The shell form: a `match` that takes every slot frees the block as it is
+
+Measured before anything was built (hand-edited wasm, CPU median, 2026-12-23), against the path without a take:
+
+| program | empty the slots, then release (D1–D5) | take every slot, free the block |
+|---|---|---|
+| a tree taken apart and rebuilt | +7% to +25% | −37% |
+| a list out of a tuple, updated in place | −25% | −36% |
+| both parts of a tuple stored in a record | +2% | −6% |
+| the payload of an `Option` returned | +2% | −5% |
+| the payload of an `Option` appended to | +4% | −2% |
+
+A list keeps its spine for the whole loop, so its slots have to be emptied one at a time. A `match` reads all of its value at once. Emptying the slots and then walking them does the work of the release for nothing, so the site skips both:
+
+```
+<binds>                                              ;; p1 … pn := X.slot1 … X.slotn
+<the probe of R1, without the flag>  if
+  local.get X ; call $free                           ;; no walk: every slot's credit is p1 … pn's now
+else
+  local.get p1 ; call $rc_inc … local.get pn ; call $rc_inc
+  local.get X ; call $release_of_X
+end
+i32.const 0 ; local.set X
+<the arm's body>
+```
+
+The certificate alphabet and the kernel do not change: `X`'s line is `i u d`, each `p`'s is `{k|a}` followed by the body's events. The block is back on its free list before the body runs, so a value of the same size built there takes it.
+
+**What is new is one obligation: every slot is taken.** A handle left in a block that is freed without a walk keeps a credit nobody holds (`UniqueTake.v` `a_slot_left_leaks`). The anchor check (`rc/shell.rs`) holds the site to:
+
+- **R7 (shape).** From the probe on, the instructions are exactly those above; `$free` is the routine the proof script's list is held to, and the locals retained on the shared arm are the locals taken.
+- **R8 (slots).** Each `p` was loaded from its own slot of `X`, with nothing but local moves and loads between the first load and the probe. The slots taken are the slots `$release_of_X` releases, **read off that routine's shipped body**: a body of any other shape is refused, and the anchor file's `droplayouts` line is not consulted. Where the routine releases by case, the site must sit under the test of that case's tag on `X`.
+- **R9 (left).** No local that holds `X` is read on any path after the block is freed.
+
+A part the body only looks at is taken as well and released at the end of the arm, by the mechanism that already holds a named list rest. The site is taken only when at least one part is handed on: moved into a parameter its callee owns, stored in a new value, or the arm's own value.
+The `let` must have been bound to a fresh value: one bound to another name's value shares that name's line, where the drain rule refuses a probe beside the other holder's later release, and it is shared at run time too.
+
+**Not covered, on purpose.** A `match` on a parameter would need the parameter to become owned. That gains 37% on a tree nothing else holds and loses 21% on one that is used again, so it needs a rule for choosing, which is a decision of its own. A type that contains itself has a release routine with a queue for deep values, which R8 does not read yet.
 
 ### D9. Cost
 

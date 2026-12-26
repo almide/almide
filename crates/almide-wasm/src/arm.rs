@@ -59,7 +59,12 @@ impl crate::emitter::Emitter<'_> {
             self.f.instructions().local_tee(h);
             self.borrowed_temps.push((h, got));
         }
-        if self.witness.is_some() {
+        let settled = match mode {
+            ArgMode::Retain => self.settle_taken(a, 'm'),
+            ArgMode::Borrow if park => self.settle_taken(a, 'd'),
+            _ => false,
+        };
+        if self.witness.is_some() && !settled {
             self.witness_module_arg(a, got, mode, park);
         }
         Ok(got)

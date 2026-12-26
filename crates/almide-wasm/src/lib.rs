@@ -105,6 +105,8 @@ mod kmp;
 mod rem_test;
 pub(crate) mod helper_sig;
 mod runtime_push;
+mod list_take;
+mod match_take;
 mod runtime_grow;
 mod arm_rc;
 mod fan_par;

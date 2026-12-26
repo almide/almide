@@ -71,6 +71,8 @@ fn inert_ty(t: &almide_types::types::Ty) -> bool {
 #[derive(Default)]
 pub(crate) struct BlockMoves {
     pub(crate) temp: Option<VarId>,
+    pub(crate) walked: Option<VarId>,
+    pub(crate) matched: Option<VarId>,
     move_in: Option<MoveIn>,
 }
 
@@ -128,6 +130,35 @@ pub(crate) fn movable_temp(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) ->
     (bound_before && reads_in_block(stmts, tail, *id) == 1).then_some(*id)
 }
 
+fn walked_temp(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<VarId> {
+    let walk = match stmts.get(i).map(|s| &s.kind) {
+        Some(IrStmtKind::Expr { expr }) => expr,
+        Some(_) => return None,
+        None => tail?,
+    };
+    let IrExprKind::ForIn { iterable, .. } = &walk.kind else { return None };
+    let IrExprKind::Var { id } = &iterable.kind else { return None };
+    let bound_before = stmts[..i]
+        .iter()
+        .any(|s| matches!(&s.kind, IrStmtKind::Bind { var, mutability: almide_ir::Mutability::Let, .. } if var == id));
+    (bound_before && reads_in_block(stmts, tail, *id) == 1).then_some(*id)
+}
+
+fn matched_temp<'s>(stmts: &'s [IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<(VarId, &'s IrExpr)> {
+    let taken = match stmts.get(i).map(|s| &s.kind) {
+        Some(IrStmtKind::Expr { expr } | IrStmtKind::Bind { value: expr, .. } | IrStmtKind::Assign { value: expr, .. }) => expr,
+        Some(_) => return None,
+        None => tail?,
+    };
+    let IrExprKind::Match { subject, .. } = &taken.kind else { return None };
+    let IrExprKind::Var { id } = &subject.kind else { return None };
+    let bound = stmts[..i].iter().find_map(|s| match &s.kind {
+        IrStmtKind::Bind { var, mutability: almide_ir::Mutability::Let, value, .. } if var == id => Some(value),
+        _ => None,
+    })?;
+    (reads_in_block(stmts, tail, *id) == 1).then_some((*id, bound))
+}
+
 pub(crate) fn reads_in_block(stmts: &[IrStmt], tail: Option<&IrExpr>, var: VarId) -> usize {
     struct Count(VarId, usize);
     impl IrVisitor for Count {
@@ -149,6 +180,10 @@ pub(crate) fn reads_in_block(stmts: &[IrStmt], tail: Option<&IrExpr>, var: VarId
 }
 
 impl Emitter<'_> {
+    fn matched_fresh(&self, stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize) -> Option<VarId> {
+        matched_temp(stmts, tail, i).filter(|(_, bound)| self.rc_owned_result(bound)).map(|(id, _)| id)
+    }
+
     pub(crate) fn lower_block_stmts(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) -> Result<(), crate::EmitError> {
         self.lower_stmts_moving(stmts, tail, Self::lower_stmt)
     }
@@ -172,7 +207,7 @@ impl Emitter<'_> {
             {
                 settle = Some(m.clone());
             }
-            self.moves = BlockMoves { temp: movable_temp(stmts, tail, i), move_in: MoveIn::joined(site, &outer) };
+            self.moves = BlockMoves { temp: movable_temp(stmts, tail, i), walked: walked_temp(stmts, tail, i), matched: self.matched_fresh(stmts, tail, i), move_in: MoveIn::joined(site, &outer) };
             self.ranges_enter_stmt(s);
             self.release_dead_binds_before_carrier(s);
             self.nulled_by_call.clear();
@@ -200,6 +235,8 @@ impl Emitter<'_> {
         self.known_empty.clear();
         self.judged_global = outer_judged;
         self.moves.move_in = outer;
+        self.moves.walked = walked_temp(stmts, tail, stmts.len());
+        self.moves.matched = self.matched_fresh(stmts, tail, stmts.len());
         self.ranges_leave_list(stmts, tail);
         Ok(())
     }
