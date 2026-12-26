@@ -169,6 +169,7 @@ pub fn almide_rt_string_last_index_of(s: &str, sub: &str) -> Option<i64> { s.rfi
 pub fn almide_rt_string_count_matches(s: &str, sub: &str) -> i64 { s.matches(sub).count() as i64 }
 pub fn almide_rt_string_lines(s: &str) -> AlmideList<AlmideString> { let __almide_v: AlmideList<String> = { s.lines().map(|l| l.to_string()).collect() }; __almide_v.into_almide() }
 pub fn almide_rt_string_is_empty(s: &str) -> bool { s.is_empty() }
+pub fn almide_rt_string_byte_len(s: &str) -> i64 { s.len() as i64 }
 pub fn almide_rt_string_is_whitespace(s: &str) -> bool { s.chars().all(|c| c.is_whitespace()) }
 pub fn almide_rt_string_is_alpha(s: &str) -> bool { !s.is_empty() && s.chars().all(|c| c.is_alphabetic()) }
 pub fn almide_rt_string_is_digit(s: &str) -> bool { !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) }

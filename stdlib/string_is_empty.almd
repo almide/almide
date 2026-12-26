@@ -4,3 +4,7 @@
 fn string_is_empty(s: String) -> Bool = prim.load32(prim.handle(s) + 4) == 0
 
 // LIST_LEN_OFFSET(4)
+
+// The byte length is the header's len field.
+@implements("string.byte_len")
+fn string_byte_len(s: String) -> Int = prim.load32(prim.handle(s) + 4)
