@@ -391,3 +391,7 @@ spec/wasm_cross/heap_payload_result_paths.almd :: f_tupn  # #4402
 # (2026-12-26) one function of the part-read fixture binds a nested list literal, a shape #4402 owns.
 # The native build, --target wasm and --target wasi print the same right answer.
 spec/wasm_cross/part_read_before_whole_written.almd :: matched_in_place  # #4402
+# matched_under_an_option reads a part after its record is written. This rung used to certify it with a
+# witness the kernel-proven checker rejects (a use with no owner), so it now refuses the shape. No open
+# issue names it; #4402 is the nearest.
+spec/wasm_cross/part_read_before_whole_written.almd :: matched_under_an_option  # #4402
