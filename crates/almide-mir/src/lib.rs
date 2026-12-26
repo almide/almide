@@ -26,6 +26,8 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod trace;
+mod flat_map;
+use flat_map::FlatMap;
 
 pub mod affine_shape;
 pub mod alias_safety;

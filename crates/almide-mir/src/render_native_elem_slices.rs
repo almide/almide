@@ -1,4 +1,4 @@
-use crate::render_native_loops::{indent_of, is_note, is_var, mentions};
+use crate::render_native_loops::{indent_of, is_var, var_lines};
 
 pub(crate) fn hoisted_slices(out: String) -> String {
     let mut lines: Vec<String> = out.lines().map(str::to_string).collect();
@@ -9,8 +9,10 @@ pub(crate) fn hoisted_slices(out: String) -> String {
         let body: &[String] = lines.get(s + 1..e).unwrap_or(&[]);
         let moving = body.iter().any(|l| l.contains("move ") || l.contains("spawn"));
         let mut binds: Vec<String> = Vec::new();
-        for v in candidates(body).into_iter().filter(|_| !moving) {
-            let Some(writes) = only_element_access(&lines[s..=e], &v) else { continue };
+        let found = if moving { Vec::new() } else { candidates(body) };
+        let named = if found.is_empty() { Default::default() } else { var_lines(&lines[s..=e]) };
+        for v in found {
+            let Some(writes) = only_element_access(&lines[s..=e], &v, named.get(&v).map_or(&[], |at| at.as_slice())) else { continue };
             let pad = " ".repeat(indent_of(&lines[s]));
             let (name, bind) = if writes {
                 (format!("{v}_w"), format!("{pad}let {v}_w: &mut [i64] = {v}.make_mut();"))
@@ -62,7 +64,7 @@ fn candidates(body: &[String]) -> Vec<String> {
     seen
 }
 
-fn only_element_access(region: &[String], v: &str) -> Option<bool> {
+fn only_element_access(region: &[String], v: &str, named: &[usize]) -> Option<bool> {
     let get = format!("almide_idx_get(&{v}, ");
     let set = format!("almide_idx_set(&mut {v}, ");
     let once = |t: &str| {
@@ -74,7 +76,7 @@ fn only_element_access(region: &[String], v: &str) -> Option<bool> {
             == 1
     };
     let mut writes = false;
-    for l in region.iter().filter(|l| !is_note(l) && mentions(l, v)) {
+    for l in named.iter().map(|&i| &region[i]) {
         let t = l.trim();
         let read = t
             .strip_prefix("let mut ")
