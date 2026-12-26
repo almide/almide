@@ -1,0 +1,30 @@
+// @contract: C-226
+// In a loop, a `match` arm that calls a fallible function with a `mut`
+// argument still reads what the arm bound: the block the outer `match` took
+// apart is alive until the arm is done, on the first round and on every later one.
+fn read(mut at: Int) -> String! = {
+  at = at + 1
+  if at > 3 then err("end ${at}") else ok("value ${at}")
+}
+
+fn keep(v: String, mut log: String) -> String?! = {
+  let filler = string.repeat("x", 7 + string.len(v))
+  string.push(log, string.take(filler, 1))
+  if string.len(v) == 0 then err("empty") else ok(some(v + "/" + int.to_string(string.len(filler))))
+}
+
+effect fn main() -> Unit = {
+  var log = ""
+  var at = 0
+  for i in 0..<4 {
+    match read(at) {
+      ok(v) => match keep(v, log) {
+        ok(some(k)) => println("${int.to_string(i)} ${k} ${v}"),
+        ok(none) => println("none"),
+        err(e) => println("inner ${e}"),
+      },
+      err(e) => println("outer ${e}"),
+    }
+  }
+  println(log)
+}

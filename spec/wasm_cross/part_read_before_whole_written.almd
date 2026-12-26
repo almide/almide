@@ -1,0 +1,143 @@
+// @contract: C-258
+// A part of a value, an element, a field or a map entry, read by a match or an
+// argument and then freed by a write to the whole: what was read keeps its value.
+type J =
+  | N
+  | F(Float)
+  | A(List[Float])
+
+type R = { v: J, names: List[String] }
+
+fn show(v: J) -> String = match v {
+  N => "null",
+  F(x) => float.to_string(x),
+  A(xs) => list.join(list.map(xs, (x) => float.to_string(x)), ","),
+}
+
+fn noise(n: Float) -> List[Float] = [9.0, 9.0, n]
+
+fn taken(mut s: List[J]) -> J = match s[0] {
+  A(xs) => {
+    s[0] = N
+    A(xs)
+  },
+  _ => N,
+}
+
+fn grown(mut s: List[J], x: Float) -> J = match s[0] {
+  A(xs) => {
+    s[0] = N
+    var out = xs
+    list.push(out, x)
+    A(out)
+  },
+  _ => N,
+}
+
+fn clear(mut s: List[J]) -> Float = {
+  s[0] = N
+  noise(1.0)[0]
+}
+
+fn put(mut s: List[J], v: J) -> String = {
+  s[0] = N
+  let t = noise(2.0)
+  show(v) + "/" + float.to_string(t[0])
+}
+
+fn swap(mut r: R, v: J, names: List[String]) -> String = {
+  r.v = F(0.5)
+  r.names = []
+  let t = noise(3.0)
+  show(v) + "/" + list.join(names, "+") + "/" + float.to_string(t[0])
+}
+
+fn two(a: J, b: Float) -> String = show(a) + "/" + float.to_string(b)
+
+fn matched_element() -> Unit = {
+  var s = [
+    A([1.0, 2.0])
+  ]
+  let a = taken(s)
+  let t = noise(4.0)
+  println("taken ${show(a)} ${show(s[0])} ${float.to_string(t[0])}")
+  var g = [
+    A([1.0, 2.0])
+  ]
+  let b = grown(g, 5.0)
+  let u = noise(4.0)
+  println("grown ${show(b)} ${show(g[0])} ${float.to_string(u[0])}")
+}
+
+fn matched_in_place() -> Unit = {
+  var n = [
+    [
+      A([1.0, 2.0])
+    ]
+  ]
+  match n[0][0] {
+    A(xs) if list.len(xs) == 2 => {
+      n[0][0] = N
+      var out = xs
+      let t = noise(5.0)
+      list.push(out, t[2])
+      println("nested ${show(A(out))} ${show(n[0][0])}")
+    },
+    _ => println("nested none"),
+  }
+  var rs = [
+    R { v: A([3.0]), names: ["p"] }
+  ]
+  match rs[0].v {
+    A(xs) => {
+      rs = []
+      var out = xs
+      let t = noise(6.0)
+      list.push(out, t[2])
+      println("field ${show(A(out))} ${int.to_string(list.len(rs))}")
+    },
+    _ => println("field none"),
+  }
+  var m: Map[String, J] = [
+    "k": A([7.0])
+  ]
+  match m["k"] {
+    some(A(xs)) => {
+      m["k"] = N
+      var out = xs
+      let t = noise(8.0)
+      list.push(out, t[2])
+      println("entry ${show(A(out))}")
+    },
+    _ => println("entry none"),
+  }
+}
+
+fn argument() -> Unit = {
+  var s = [
+    A([1.0, 2.0])
+  ]
+  println("later ${two(s[0], clear(s))}")
+  var p = [
+    A([3.0, 4.0]),
+    N
+  ]
+  println("callee ${put(p, p[0])} ${show(p[0])}")
+  var r = R { v: A([5.0]), names: ["a" + int.to_string(1), "b"] }
+  println("fields ${swap(r, r.v, r.names)} ${show(r.v)}")
+  var held = [
+    A([6.0])
+  ]
+  let all = [
+    show(held[0]),
+    show(A([clear(held)])),
+    show(held[0])
+  ]
+  println("list ${list.join(all, ";")}")
+}
+
+fn main() -> Unit = {
+  matched_element()
+  matched_in_place()
+  argument()
+}

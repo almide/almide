@@ -1739,6 +1739,7 @@ since     = "0.27.6"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/effect_unwrap_in_loop.almd", class = "fixture" },
+  { path = "spec/wasm_cross/abort_past_joined_branches.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-120"
@@ -3129,6 +3130,7 @@ evidence  = [
   { path = "spec/wasm_cross/licm_mut_param_named_call.almd", class = "fixture" },
   { path = "spec/integration/licm_module_mut_call/src/main.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_fn_value_alternatives.almd", class = "fixture" },
+  { path = "spec/wasm_cross/loop_match_tail_keeps_subject.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-227"
@@ -3501,6 +3503,7 @@ evidence  = [
   { path = "spec/wasm_cross/arg_rebinds_earlier_arg.almd", class = "fixture" },
   { path = "spec/wasm_cross/arg_call_rebinds_global.almd", class = "fixture" },
   { path = "spec/wasm_cross/callee_rebinds_passed_global.almd", class = "fixture" },
+  { path = "spec/wasm_cross/part_read_before_whole_written.almd", class = "fixture" },
   { path = "spec/wasm_cross/let_bound_closure_scope.almd", class = "fixture" },
   { path = "spec/wasm_cross/native_map_merge_same_binding.almd", class = "fixture" },
   { path = "spec/wasm_cross/native_same_binding_twice_arg.almd", class = "fixture" },
