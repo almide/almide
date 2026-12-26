@@ -1,7 +1,7 @@
 # spec/wasm_cross fixtures whose EVERY frame in the shipped emission pass carries a
 # certificate the portable checker (almide-verify) accepts (#2754). GROW-ONLY; re-anchor with
 # ALMIDE_UPDATE_WITNESS_FLOOR=1 cargo test --release -p almide-wasm --test witness_floor
-# certified: 1115 of 1115
+# certified: 1117 of 1117
 spec/wasm_cross/abort_past_joined_branches.almd
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
@@ -814,6 +814,7 @@ spec/wasm_cross/rc_alloc_stress.almd
 spec/wasm_cross/rc_reclaim_churn.almd
 spec/wasm_cross/record_default_field_omitted.almd
 spec/wasm_cross/record_field_rust_keyword.almd
+spec/wasm_cross/record_field_writes.almd
 spec/wasm_cross/record_forms.almd
 spec/wasm_cross/record_map_field_update.almd
 spec/wasm_cross/record_option_none_cells.almd
@@ -1113,6 +1114,7 @@ spec/wasm_cross/while_loops.almd
 spec/wasm_cross/whilep_str.almd
 spec/wasm_cross/wide_function_body.almd
 spec/wasm_cross/witness_straightline.almd
+spec/wasm_cross/written_argument_before_a_propagation.almd
 spec/wasm_cross/zip_view_shape.almd
 spec/wasm_cross/zlib_call_vs_user_namesake.almd
 spec/wasm_cross/zlib_output_bound.almd

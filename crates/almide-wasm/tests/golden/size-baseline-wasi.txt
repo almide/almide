@@ -527,7 +527,7 @@
 2586	spec/wasm_cross/list_insert_clamp.almd
 3505	spec/wasm_cross/list_iter_tco.almd
 18724	spec/wasm_cross/list_map_consumed_source.almd
-118731	spec/wasm_cross/list_map_string_call_arguments.almd
+118320	spec/wasm_cross/list_map_string_call_arguments.almd
 2794	spec/wasm_cross/list_minmax_str.almd
 7637	spec/wasm_cross/list_modify_heap.almd
 6591	spec/wasm_cross/list_of_maps_loop_build.almd
@@ -810,6 +810,7 @@
 2900	spec/wasm_cross/rc_reclaim_churn.almd
 2924	spec/wasm_cross/record_default_field_omitted.almd
 45504	spec/wasm_cross/record_field_rust_keyword.almd
+14551	spec/wasm_cross/record_field_writes.almd
 1989	spec/wasm_cross/record_forms.almd
 13698	spec/wasm_cross/record_map_field_update.almd
 14831	spec/wasm_cross/record_option_none_cells.almd
@@ -1109,6 +1110,7 @@
 3063	spec/wasm_cross/whilep_str.almd
 5672	spec/wasm_cross/wide_function_body.almd
 20737	spec/wasm_cross/witness_straightline.almd
+45855	spec/wasm_cross/written_argument_before_a_propagation.almd
 7250	spec/wasm_cross/zip_view_shape.almd
 23835	spec/wasm_cross/zlib_call_vs_user_namesake.almd
 20148	spec/wasm_cross/zlib_output_bound.almd
