@@ -193,6 +193,12 @@ impl<'a> WaitReach<'a> {
     }
 }
 
+/// Whether a fan that reaches `module.func` runs its elements in list order
+/// (ADR-0024 D3): the one answer the native and the wasm fan both read.
+pub fn orders_a_fan(module: &str, func: &str) -> bool {
+    Reach::Ordered.stdlib_fn(module, func)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach { Ordered, Waiting }
 
