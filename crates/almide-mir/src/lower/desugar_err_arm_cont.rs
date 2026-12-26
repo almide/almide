@@ -57,6 +57,10 @@ fn bind_err_arm_args(e: &mut IrExpr, binds: &mut Vec<IrStmt>) {
     if !holds_err_arm_match(e) {
         return;
     }
+    let lent = match &e.kind {
+        IrExprKind::Call { target, .. } => lent_positions(target),
+        _ => Vec::new(),
+    };
     let mut args: Vec<&mut IrExpr> = match &mut e.kind {
         IrExprKind::ResultOk { expr } => vec![&mut **expr],
         IrExprKind::Call { args, .. } => args.iter_mut().collect(),
@@ -75,7 +79,7 @@ fn bind_err_arm_args(e: &mut IrExpr, binds: &mut Vec<IrStmt>) {
                 | IrExprKind::LitBool { .. } | IrExprKind::LitStr { .. } | IrExprKind::Unit
                 | IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }
         );
-        if i < last && !named {
+        if i < last && !named && !(lent.contains(&i) && almide_ir::exit_anf::settle_place(a, &mut |index| bind_to_name(index, binds))) {
             bind_to_name(a, binds);
         }
     }

@@ -1,5 +1,7 @@
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
-use almide_ir::{IrExpr, IrExprKind, IrMatchArm, IrStmt, IrStmtKind};
+use almide_ir::call_writes::{call_mut_positions, mut_positions};
+use almide_ir::exit_anf::Written;
+use almide_ir::{CallTarget, IrExpr, IrExprKind, IrMatchArm, IrStmt, IrStmtKind};
 use almide_lang::types::Ty;
 
 const MAX_LIFTED_NODES: usize = 200_000;
@@ -10,11 +12,14 @@ const MAX_LIFTED_NODES: usize = 200_000;
 /// must leave the fn from — [`super::nested_exit::holds_value_exit`]).
 pub fn lift_stmt_arm_exits(program: &mut almide_ir::IrProgram) {
     let every = super::owned_tco_slots();
+    let user = mut_positions(program);
     let vt = &mut program.var_table;
-    let fns = program.functions.iter_mut().chain(program.modules.iter_mut().flat_map(|m| m.functions.iter_mut()));
-    for func in fns.filter(|f| every || super::nested_exit::holds_value_exit(&f.body)) {
+    let entry = program.functions.iter_mut().map(|f| (None, f));
+    let fns = entry.chain(program.modules.iter_mut().flat_map(|m| { let name = m.name; m.functions.iter_mut().map(move |f| (Some(name), f)) }));
+    for (module, func) in fns.filter(|(_, f)| every || super::nested_exit::holds_value_exit(&f.body)) {
         LoopRaises.visit_expr_mut(&mut func.body);
-        if let Some(body) = lift_tail(&func.body, vt).filter(|b| node_count(b) <= MAX_LIFTED_NODES) {
+        let written = |t: &CallTarget| call_mut_positions(t, module, &user).unwrap_or_else(|| super::lent_positions(t));
+        if let Some(body) = lift_tail(&func.body, vt, &written).filter(|b| node_count(b) <= MAX_LIFTED_NODES) {
             func.body = body;
         }
     }
@@ -339,7 +344,7 @@ pub(super) fn bound_branch_with_rest(value: &IrExpr, bind: &IrStmt, rest: &[IrSt
     Some(IrExpr { kind, ty: ty.clone(), span: value.span, def_id: value.def_id })
 }
 
-fn lift_tail(e: &IrExpr, vt: &mut almide_ir::VarTable) -> Option<IrExpr> {
+fn lift_tail(e: &IrExpr, vt: &mut almide_ir::VarTable, written: Written) -> Option<IrExpr> {
     let rebuilt = |kind: IrExprKind| IrExpr { kind, ty: e.ty.clone(), span: e.span, def_id: e.def_id };
     match &e.kind {
         IrExprKind::Block { stmts, expr } => {
@@ -350,11 +355,11 @@ fn lift_tail(e: &IrExpr, vt: &mut almide_ir::VarTable) -> Option<IrExpr> {
             });
             let upto = exiting.unwrap_or(stmts.len());
             let hoist_tail = if exiting.is_none() { expr.as_deref() } else { None };
-            if let Some((mut hoisted, new_tail)) = super::nested_exit::hoist_nested_exit(&stmts[..upto], hoist_tail, vt) {
+            if let Some((mut hoisted, new_tail)) = super::nested_exit::hoist_nested_exit(&stmts[..upto], hoist_tail, vt, written) {
                 hoisted.extend(stmts[upto..].iter().cloned());
                 let tail = if exiting.is_none() { new_tail } else { expr.as_deref().cloned() };
                 let b = rebuilt(IrExprKind::Block { stmts: hoisted, expr: tail.map(Box::new) });
-                return Some(lift_tail(&b, vt).unwrap_or(b));
+                return Some(lift_tail(&b, vt, written).unwrap_or(b));
             }
             if let Some(i) = exiting {
                 let (rest, tail) = (&stmts[i + 1..], expr.as_deref());
@@ -363,14 +368,14 @@ fn lift_tail(e: &IrExpr, vt: &mut almide_ir::VarTable) -> Option<IrExpr> {
                     IrStmtKind::Bind { value, .. } => bound_branch_with_rest(value, &stmts[i], rest, tail, &e.ty)?,
                     _ => return None,
                 };
-                let lifted = lift_tail(&lifted, vt).unwrap_or(lifted);
+                let lifted = lift_tail(&lifted, vt, written).unwrap_or(lifted);
                 return Some(rebuilt(IrExprKind::Block { stmts: stmts[..i].to_vec(), expr: Some(Box::new(lifted)) }));
             }
-            let tail = lift_tail(expr.as_deref()?, vt)?;
+            let tail = lift_tail(expr.as_deref()?, vt, written)?;
             Some(rebuilt(IrExprKind::Block { stmts: stmts.clone(), expr: Some(Box::new(tail)) }))
         }
         IrExprKind::If { cond, then, else_ } => {
-            let (t, f) = (lift_tail(then, vt), lift_tail(else_, vt));
+            let (t, f) = (lift_tail(then, vt, written), lift_tail(else_, vt, written));
             if t.is_none() && f.is_none() {
                 return None;
             }
@@ -381,7 +386,7 @@ fn lift_tail(e: &IrExpr, vt: &mut almide_ir::VarTable) -> Option<IrExpr> {
             }))
         }
         IrExprKind::Match { subject, arms } => {
-            let bodies: Vec<Option<IrExpr>> = arms.iter().map(|a| lift_tail(&a.body, vt)).collect();
+            let bodies: Vec<Option<IrExpr>> = arms.iter().map(|a| lift_tail(&a.body, vt, written)).collect();
             if bodies.iter().all(Option::is_none) {
                 return None;
             }
