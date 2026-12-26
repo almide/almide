@@ -8,12 +8,12 @@
 6206	T3 String	research/benchmark/perf/strchurn/strchurn.almd
 6013	T3 String	research/benchmark/perf/strbuild/strbuild_append.almd
 13669	T3 String	research/benchmark/perf/strchurn/strchurn_case.almd
-17296	T4 List	research/benchmark/perf/listbuild/listbuild_append.almd
-17587	T4 List	research/benchmark/perf/listbuild/listbuild_combinator.almd
+17261	T4 List	research/benchmark/perf/listbuild/listbuild_append.almd
+17552	T4 List	research/benchmark/perf/listbuild/listbuild_combinator.almd
 12071	T5 Map	research/benchmark/perf/mapbuild/mapbuild.almd
 12842	T5 Map	research/benchmark/perf/wordfreq/wordfreq.almd
 12447	T5 Map	research/benchmark/perf/wordfreq/wordfreq_group.almd
 40950	T6 JSON	research/benchmark/perf/decode/decode.almd
 35209	T6 JSON	spec/wasm_cross/json_gltf_walk.almd
 39511	T7 regex	spec/wasm_cross/regex_engine.almd
-230847	Σ	total
+230777	Σ	total

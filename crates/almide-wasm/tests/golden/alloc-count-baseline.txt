@@ -67,6 +67,7 @@
 4	0	64	1	spec/wasm_cross/bytes_index_bounds_write_past_end.almd
 5	1	152	5	spec/wasm_cross/bytes_index_write_truncates.almd
 42	35	589	42	spec/wasm_cross/bytes_is_equal_constant_time.almd
+6	3	135	6	spec/wasm_cross/bytes_item_less_than.almd
 11	7	117	11	spec/wasm_cross/bytes_negative_offset_family.almd
 2	0	27	1	spec/wasm_cross/bytes_new_exhaustion.almd
 5	2	32	3	spec/wasm_cross/bytes_pad_ceiling_oom.almd
@@ -144,6 +145,8 @@
 56	41	808	56	spec/wasm_cross/condition_and_chain_branches.almd
 28	14	256	28	spec/wasm_cross/cons_map_rebuild_swap.almd
 3	2	21	3	spec/wasm_cross/const_fold_nonfinite_float.almd
+432	403	3844	432	spec/wasm_cross/constructor_map_of_heap_values.almd
+320	297	4173	320	spec/wasm_cross/constructor_operand_leaves.almd
 9	0	49	9	spec/wasm_cross/container_alias_return.almd
 1	0	32	1	spec/wasm_cross/control_flow.almd
 35	14	362	16	spec/wasm_cross/count_domain_nonbytes.almd
@@ -176,6 +179,7 @@
 30	17	453	30	spec/wasm_cross/edge_string_unicode.almd
 23	10	247	23	spec/wasm_cross/effect_assign_unwrap.almd
 36	30	481	36	spec/wasm_cross/effect_branch_keeps_result.almd
+70	56	637	70	spec/wasm_cross/effect_branch_value_bang.almd
 10001	9995	2160064	10001	spec/wasm_cross/effect_call_arg_credit.almd
 ~	spec/wasm_cross/effect_closure_from_plain_fn.almd
 271	240	2898	271	spec/wasm_cross/effect_dispatcher_many_arms.almd
@@ -197,6 +201,8 @@
 3	0	48	3	spec/wasm_cross/effect_tco.almd
 ~	spec/wasm_cross/effect_tco_err_rewrap.almd
 19	7	248	19	spec/wasm_cross/effect_tuple_result_tco.almd
+187	157	2116	187	spec/wasm_cross/effect_unit_branch_bang.almd
+18	10	255	13	spec/wasm_cross/effect_unit_branch_bang_exit.almd
 35	24	528	35	spec/wasm_cross/effect_unit_yields_result.almd
 113	90	1321	113	spec/wasm_cross/effect_unwrap_in_loop.almd
 10	0	72	10	spec/wasm_cross/empty_collection_annotated.almd
@@ -271,6 +277,7 @@
 2	1	6	2	spec/wasm_cross/float_clamp_invalid.almd
 7	6	12	7	spec/wasm_cross/float_clamp_negative_zero.almd
 83	77	70363	83	spec/wasm_cross/float_concrete.almd
+49	39	1061	49	spec/wasm_cross/float_doubled_edges.almd
 5	3	27	5	spec/wasm_cross/float_interp_forms.almd
 9	3	1724	9	spec/wasm_cross/float_no_contraction.almd
 85	52	17217	85	spec/wasm_cross/float_parse.almd
@@ -378,6 +385,7 @@
 153	141	1687	153	spec/wasm_cross/half_built_block_released.almd
 80	69	13879	80	spec/wasm_cross/hash_digests.almd
 1873	1827	572047	1873	spec/wasm_cross/hash_hmac_rfc4231.almd
+2085	1523	22103	2085	spec/wasm_cross/heap_payload_result_paths.almd
 5	0	53	5	spec/wasm_cross/heap_result_err_interp.almd
 12	7	53	12	spec/wasm_cross/heap_result_if_append.almd
 15	6	116	15	spec/wasm_cross/heap_result_if_bind.almd
@@ -558,6 +566,7 @@
 186	156	5762056	186	spec/wasm_cross/loop_buffer_churn.almd
 21	14	207	21	spec/wasm_cross/loop_effect_match_stmt.almd
 17	10	119	17	spec/wasm_cross/loop_frame_exit_before_later_let.almd
+51	40	544	51	spec/wasm_cross/loop_match_tail_keeps_subject.almd
 12	6	50	12	spec/wasm_cross/loop_outer_inplace_mutate_rc.almd
 158	127	33414944	158	spec/wasm_cross/loop_push_trailing_increment.almd
 18	6	417	18	spec/wasm_cross/map_core_trio.almd
@@ -657,6 +666,7 @@
 8	5	76	8	spec/wasm_cross/mut_param_effect_never_err.almd
 44	32	642	44	spec/wasm_cross/mut_param_effect_unpropagated.almd
 140	111	1745	140	spec/wasm_cross/mut_param_element_place.almd
+418	368	4043	418	spec/wasm_cross/mut_param_element_writes.almd
 69	16	931	69	spec/wasm_cross/mut_param_err_write_visible.almd
 22	11	207	22	spec/wasm_cross/mut_param_fn_value_alternatives.almd
 22	9	532	22	spec/wasm_cross/mut_param_global_callee_sees_precall.almd
@@ -747,7 +757,7 @@
 66	51	1045	66	spec/wasm_cross/output_line_int_bool.almd
 8	3	106	4	spec/wasm_cross/panic_abort_positions.almd
 3	0	34	2	spec/wasm_cross/panic_value_arm.almd
-141	108	1427	141	spec/wasm_cross/part_read_before_whole_written.almd
+141	110	1427	141	spec/wasm_cross/part_read_before_whole_written.almd
 101	86	592	101	spec/wasm_cross/path_extension_hidden.almd
 139	127	1488	139	spec/wasm_cross/path_safepath_stays_inside.almd
 8	4	76	8	spec/wasm_cross/payload_half_consumed_release.almd
