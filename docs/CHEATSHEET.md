@@ -594,14 +594,22 @@ for (k, v) in config {
   println(k + " = " + v)
 }
 
-for key in m {
-  println(key)           // iterates keys only
-}
-
 for (i, (name, score)) in list.enumerate(pairs) {   // tuples nest, as in `let`
   println("${i} ${name} ${score}")
 }
 ```
+
+A loop over a Map gives `(key, value)` entries in insertion order, so one name
+binds the whole pair, not the key. For the keys alone, loop over `map.keys(m)`:
+
+```almide check
+fn main() -> Unit = {
+  let stock = ["pear": 5, "apple": 2]
+  for (name, n) in stock { println("${name} ${n}") }
+  for name in list.sort(map.keys(stock)) { println(name) }
+}
+```
+
 ### While loop
 ```
 var i = 0
@@ -1543,6 +1551,8 @@ epoch 15; use `hash.sha256`.
 - `List.new()` → **WRONG**. Write `[]`. There is no `new()` for List
 - `{"a": 1}` as a map → **WRONG**. Write `["a": 1]`. Braces `{}` are for records/blocks, brackets `[]` for lists and maps
 - `string.length(s)` → **WRONG**. Write `string.len(s)`. No synonyms
+- `string.chars(s)` → **WRONG** (renamed in dialect epoch 15). Write `string.to_list(s)`: the same `List[String]` of one-character strings, in order
+- `for k in m` over a Map, with `k` used as the key → **WRONG**. `k` is the `(key, value)` pair. Write `for (k, v) in m` or `for k in map.keys(m)`
 - `list.length(xs)` → **WRONG**. Write `list.len(xs)`. No synonyms
 - `matrix.row_dot(m, r, v)` / `matrix.concat_cols_many(ms)` → **WRONG**. Write `matrix.dot_row(m, r, v)` / `matrix.concat_cols(ms)`. No synonyms
 - `string.to_lowercase(s)` → **WRONG**. Write `string.to_lower(s)`. No synonyms
