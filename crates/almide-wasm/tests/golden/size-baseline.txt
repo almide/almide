@@ -411,6 +411,9 @@
 2566	spec/wasm_cross/index_runs_copy_target_short.almd
 2354	spec/wasm_cross/index_runs_first_slot_not_always_read.almd
 4710	spec/wasm_cross/index_runs_flip_until_zero.almd
+4607	spec/wasm_cross/index_runs_long.almd
+2776	spec/wasm_cross/index_runs_long_copy_past_end.almd
+2608	spec/wasm_cross/index_runs_long_swap_past_end.almd
 6988	spec/wasm_cross/index_runs_shift_down.almd
 2494	spec/wasm_cross/index_runs_shift_past_end.almd
 8554	spec/wasm_cross/index_runs_swap_and_copy.almd

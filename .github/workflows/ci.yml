@@ -1395,6 +1395,9 @@ jobs:
           cargo miri setup
           cargo miri test -p almide-str
 
+      - name: Every length of the native swap routine under Miri
+        run: bash scripts/miri-list-flip.sh
+
   miri-asan-slice:
     # #4009, owner ruling 2026-10-30: Miri and AddressSanitizer judge a slice
     # of the spec/wasm_cross corpus's generated crates on every PR, merge
