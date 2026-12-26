@@ -6129,6 +6129,108 @@ effect fn cwd() -> Result[String, String] = _
 @category("Time")
 effect fn sleep_ms(ms: Int) -> Unit = _
 
+
+
+mod type NapStep[T] =
+  | NapDone(T)
+  | NapAsleep(Int, () -> NapStep[T])
+  | NapHeld(() -> NapStep[T])
+  | NapNext(() -> NapStep[T])
+
+fn __step_done[T](x: T) -> NapStep[T] = NapDone(x)
+
+fn __step_nap[T](ms: Int, rest: () -> NapStep[T]) -> NapStep[T] = NapAsleep(
+  if ms < 0 then 0
+  else if ms > 2147483647 then 2147483647 else ms,
+  rest,
+)
+
+fn __step_held[T](rest: () -> NapStep[T]) -> NapStep[T] = NapHeld(rest)
+
+fn __step_next[T](rest: () -> NapStep[T]) -> NapStep[T] = NapNext(rest)
+
+fn __step_started[T](step: Result[NapStep[T], String]) -> NapStep[T] = match step {
+  ok(s) => s,
+  err(why) => NapHeld(() => panic(why)),
+}
+
+fn __step_settle[T](step: NapStep[T], free: Bool) -> NapStep[T] = {
+  var now = step
+  var moving = true
+  while moving {
+    match now {
+      NapNext(more) => {
+        now = more()
+      },
+      NapHeld(more) => if free then {
+        now = more()
+      } else {
+        moving = false
+      },
+      _ => {
+        moving = false
+      },
+    }
+  }
+  now
+}
+
+fn __step_nap_ms[T](step: NapStep[T]) -> Int = match step {
+  NapAsleep(ms, _) => ms,
+  _ => -1,
+}
+
+fn __step_wake[T](step: NapStep[T]) -> NapStep[T] = match step {
+  NapAsleep(_, rest) => rest(),
+  other => other,
+}
+
+fn __step_is_done[T](step: NapStep[T]) -> Bool = match step {
+  NapDone(_) => true,
+  _ => false,
+}
+
+
+
+effect fn __steps_run[T](steps: List[NapStep[T]]) -> Result[List[T], String] = {
+  let n = list.len(steps)
+  var now = list.map(steps, (step) => __step_settle(step, false))
+  var wakes = list.map(now, (step) => __step_nap_ms(step))
+  var at = 0
+  var front = 0
+  while front < n {
+    var nearest = -1
+    for i in front..<n {
+      var step = now[i]
+      if i == front then {
+        step = __step_settle(step, true)
+        if wakes[i] < 0 and __step_nap_ms(step) >= 0 then {
+          wakes[i] = at + __step_nap_ms(step)
+        } else ()
+      } else ()
+      while wakes[i] >= 0 and wakes[i] <= at {
+        step = __step_settle(__step_wake(step), i == front)
+        wakes[i] = if __step_nap_ms(step) < 0 then -1 else at + __step_nap_ms(step)
+      }
+      now[i] = step
+      if wakes[i] >= 0 and (nearest < 0 or wakes[i] < nearest) then {
+        nearest = wakes[i]
+      } else ()
+      if i == front and __step_is_done(step) then {
+        front = front + 1
+      } else ()
+    }
+    if nearest > at then {
+      sleep_ms(nearest - at)
+      at = nearest
+    } else ()
+  }
+  ok(list.filter_map(now, (step) => match step {
+    NapDone(x) => some(x),
+    _ => none,
+  }))
+}
+
 /// Host OS: macos, linux, windows or unknown; "wasi" on wasm (C-189).
 @intrinsic("almide_rt_env_os")
 @category
@@ -11758,23 +11860,12 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
 
 
 
-effect fn __overlap_text(asks: List[(String, String, String, List[(String, String)])]) -> Result[List[Result[String, String]], String] = {
-  var answers: List[Result[String, String]] = []
-  for (method, url, body, headers) in asks {
-    answers = answers + [
-      http.request(method, url, body, headers)
-    ]
-  }
-  ok(answers)
-}
-
-
-
 
 
 mod type HttpStep[T] =
   | StepDone(T)
   | StepAsk((String, String, String, List[(String, String)]), (Result[String, String]) -> HttpStep[T])
+  | StepNap(Int, () -> HttpStep[T])
   | StepHeld(() -> HttpStep[T])
   | StepNext(() -> HttpStep[T])
 
@@ -11785,11 +11876,25 @@ fn __step_ask[T](ask: (String, String, String, List[(String, String)]), rest: (R
   rest,
 )
 
+fn __step_nap[T](ms: Int, rest: () -> HttpStep[T]) -> HttpStep[T] = StepNap(ms, rest)
+
 fn __step_held[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepHeld(rest)
 
 fn __step_next[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepNext(rest)
 
 fn __step_feed[T](rest: (Result[String, String]) -> HttpStep[T], answer: Result[String, String]) -> HttpStep[T] = rest(answer)
+
+fn __step_wake[T](rest: () -> HttpStep[T]) -> HttpStep[T] = rest()
+
+fn __step_is_done[T](step: HttpStep[T]) -> Bool = match step {
+  StepDone(_) => true,
+  _ => false,
+}
+
+fn __step_started[T](step: Result[HttpStep[T], String]) -> HttpStep[T] = match step {
+  ok(s) => s,
+  err(why) => StepHeld(() => panic(why)),
+}
 
 fn __step_settle[T](step: HttpStep[T], free: Bool) -> HttpStep[T] = {
   var now = step
@@ -11816,6 +11921,10 @@ effect fn __overlap_open(ask: (String, String, String, List[(String, String)])) 
 
 effect fn __overlap_take(call: Result[HttpCall, String]) -> Result[String, String] = _
 
+effect fn __overlap_nap(ms: Int) -> Result[Int, String] = _
+
+effect fn __overlap_rest(until: Int) -> Result[Int, String] = _
+
 
 
 
@@ -11823,54 +11932,62 @@ effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = 
   let n = list.len(steps)
   var now = list.map(steps, (step) => __step_settle(step, false))
   var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
+  var wakes = list.map(steps, (_) => 0)
   var front = 0
-  var flying = 0
+  var live = 0
   var fresh = 0
   while front < n {
     for i in front..<n {
-      if i == front then {
-        now[i] = __step_settle(now[i], true)
-      } else ()
-      while fresh < n and flying < 64 {
+      while fresh < n and live < 64 {
         match now[fresh] {
           StepAsk(ask, _) => {
             calls[fresh] = some(__overlap_open(ask))
-            flying = flying + 1
+          },
+          StepNap(ms, _) => {
+            let until: Result[Int, String] = __overlap_nap(ms)
+            wakes[fresh] = until ?? 0
           },
           _ => (),
         }
+        if not __step_is_done(now[fresh]) then {
+          live = live + 1
+        } else ()
         fresh = fresh + 1
       }
-      match now[i] {
-        StepAsk(ask, rest) => {
-          if i < fresh then {
-            if option.is_none(calls[i]) then {
-              flying = flying + 1
-              calls[i] = some(__overlap_open(ask))
-            } else ()
+      if i < fresh and not __step_is_done(now[i]) then {
+        var step = now[i]
+        match step {
+          StepAsk(_, rest) => {
             let call: Result[HttpCall, String] = calls[i] ?? err("the request was not sent")
             let answer: Result[String, String] = __overlap_take(call)
-            let step = __step_settle(__step_feed(rest, answer), i == front)
-            now[i] = step
-            match step {
-              StepAsk(again, _) => {
-                calls[i] = some(__overlap_open(again))
-              },
-              _ => {
-                calls[i] = none
-                flying = flying - 1
-              },
-            }
-          } else ()
-        },
-        _ => (),
-      }
-      match now[i] {
-        StepDone(_) => if i == front then {
-          front = front + 1
-        } else (),
-        _ => (),
-      }
+            calls[i] = none
+            step = __step_feed(rest, answer)
+          },
+          StepNap(_, rest) => {
+            let _: Result[Int, String] = __overlap_rest(wakes[i])
+            step = __step_wake(rest)
+          },
+          _ => (),
+        }
+        step = __step_settle(step, i == front)
+        now[i] = step
+        match step {
+          StepAsk(again, _) => {
+            calls[i] = some(__overlap_open(again))
+          },
+          StepNap(ms, _) => {
+            let until: Result[Int, String] = __overlap_nap(ms)
+            wakes[i] = until ?? 0
+          },
+          StepDone(_) => {
+            live = live - 1
+          },
+          _ => (),
+        }
+      } else ()
+      if i == front and __step_is_done(now[i]) then {
+        front = front + 1
+      } else ()
     }
   }
   ok(list.filter_map(now, (step) => match step {
@@ -12496,6 +12613,8 @@ pub const SRC_HTTP_CALL: &str = r#"
 
 
 
+import datetime
+import env
 import http
 
 fn __hc_cell(s: String) -> String = "${string.len(s)}\n${s}"
@@ -12593,18 +12712,15 @@ effect fn __hc_answer(call: Result[HttpCall, String]) -> Result[String, String] 
   err(e) => err(e),
 }
 
-@implements("http.__overlap_text")
-effect fn __hc_overlap_impl(asks: List[(String, String, String, List[(String, String)])]) -> Result[List[Result[String, String]], String] = {
-  let n = list.len(asks)
-  var calls: List[Result[HttpCall, String]] = []
-  var answers: List[Result[String, String]] = []
-  for i in 0..<n {
-    while list.len(calls) < n and list.len(calls) < i + 64 {
-      calls = calls + [__hc_ask(asks[list.len(calls)])]
-    }
-    answers = answers + [__hc_answer(calls[i])]
-  }
-  ok(answers)
+
+@implements("http.__overlap_nap")
+effect fn __hc_nap(ms: Int) -> Result[Int, String] = ok(datetime.monotonic_ns() + (if ms < 0 then 0
+else if ms > 2147483647 then 2147483647 else ms) * 1000000)
+
+@implements("http.__overlap_rest")
+effect fn __hc_rest(until: Int) -> Result[Int, String] = {
+  env.sleep_ms((until - datetime.monotonic_ns() + 999999) / 1000000)
+  ok(0)
 }
 "#;
 pub const SRC_HTTP_FRAMED: &str = r#"

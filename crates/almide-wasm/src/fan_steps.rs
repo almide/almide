@@ -7,8 +7,39 @@ use std::collections::BTreeSet;
 
 type Key = (Option<Sym>, Sym);
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Over {
+    Http,
+    Sleep,
+}
+
+impl Over {
+    fn module(self) -> &'static str {
+        match self {
+            Over::Http => "http",
+            Over::Sleep => "env",
+        }
+    }
+
+    fn step(self) -> &'static str {
+        match self {
+            Over::Http => "HttpStep",
+            Over::Sleep => "NapStep",
+        }
+    }
+
+    fn stepped(self, name: Sym) -> Sym {
+        sym(&match self {
+            Over::Http => format!("{}__fan_steps", name.as_str()),
+            Over::Sleep => format!("{}__fan_naps", name.as_str()),
+        })
+    }
+}
+
 struct Known {
     waiting: BTreeSet<Key>,
+    asking: BTreeSet<Key>,
+    ordered: BTreeSet<Key>,
     total: BTreeSet<Key>,
     ctors: BTreeSet<Sym>,
 }
@@ -21,8 +52,9 @@ pub fn rewrite(ir: &mut IrProgram) {
         rewrite_in(Some(m.name), &mut m.functions, &mut m.var_table, &known, &mut wanted);
     }
     let mut made = BTreeSet::new();
-    while let Some(key) = wanted.iter().find(|k| !made.contains(*k)).copied() {
-        made.insert(key);
+    while let Some(want) = wanted.iter().find(|k| !made.contains(*k)).copied() {
+        made.insert(want);
+        let (key, over) = want;
         let (functions, vars) = match key.0 {
             None => (&mut ir.functions, &mut ir.var_table),
             Some(name) => match ir.modules.iter_mut().find(|m| m.name == name) {
@@ -32,22 +64,23 @@ pub fn rewrite(ir: &mut IrProgram) {
         };
         let Some(mut f) = functions.iter().find(|f| f.name == key.1).cloned() else { continue };
         let out = Ty::TypeVar(sym(OUT));
-        let then_ty = Ty::Fn { params: vec![f.ret_ty.clone()], ret: Box::new(step_ty(&out)), is_effect: false };
+        let then_ty = Ty::Fn { params: vec![f.ret_ty.clone()], ret: Box::new(step_ty(over, &out)), is_effect: false };
         let then = vars.alloc(sym("__fan_then"), then_ty.clone(), Mutability::Let, None);
-        let mut b = Builder { module: key.0, vars, known: &known, wanted: &mut wanted, asks: 0, out: out.clone(), then: Some((then, then_ty.clone())) };
-        f.body = b.step(f.body, &f.ret_ty);
-        f.name = stepped(f.name);
-        f.ret_ty = step_ty(&out);
+        let mut b = Builder { module: key.0, vars, known: &known, wanted: &mut wanted, asks: 0, over, out: out.clone(), then: Some((then, then_ty.clone())), lane: None };
+        let started = Ty::result(step_ty(over, &out), Ty::String);
+        let step = b.step(f.body, &f.ret_ty);
+        f.body = at(IrExprKind::ResultOk { expr: Box::new(step) }, started.clone(), None);
+        f.name = over.stepped(f.name);
+        f.ret_ty = started;
         f.params.push(owned_param(then, "__fan_then", then_ty));
         f.generics = Some(vec![out_param()]);
-        f.is_effect = false;
         f.def_id = None;
         functions.push(f);
     }
 }
 
-fn rewrite_in(module: Option<Sym>, functions: &mut [IrFunction], vars: &mut VarTable, known: &Known, wanted: &mut BTreeSet<Key>) {
-    let mut v = Fans(Builder { module, vars, known, wanted, asks: 0, out: Ty::Unit, then: None });
+fn rewrite_in(module: Option<Sym>, functions: &mut [IrFunction], vars: &mut VarTable, known: &Known, wanted: &mut BTreeSet<(Key, Over)>) {
+    let mut v = Fans(Builder { module, vars, known, wanted, asks: 0, over: Over::Http, out: Ty::Unit, then: None, lane: None });
     for f in functions.iter_mut() {
         v.visit_expr_mut(&mut f.body);
     }
@@ -59,12 +92,8 @@ fn out_param() -> almide_lang::ast::GenericParam {
     almide_lang::ast::GenericParam { name: sym(OUT), bounds: None, bound_refs: None, bound_spans: Vec::new(), structural_bound: None }
 }
 
-fn stepped(name: Sym) -> Sym {
-    sym(&format!("{}__fan_steps", name.as_str()))
-}
-
-fn step_ty(t: &Ty) -> Ty {
-    Ty::Named(sym("HttpStep"), vec![t.clone()].into())
+fn step_ty(over: Over, t: &Ty) -> Ty {
+    Ty::Named(sym(over.step()), vec![t.clone()].into())
 }
 
 fn callee_key(module: Option<Sym>, target: &CallTarget) -> Option<Key> {
@@ -84,14 +113,26 @@ impl Known {
             })
             .flatten()
             .collect();
-        let mut known = Known { waiting: BTreeSet::new(), total: BTreeSet::new(), ctors };
+        let mut known = Known { waiting: BTreeSet::new(), asking: BTreeSet::new(), ordered: BTreeSet::new(), total: BTreeSet::new(), ctors };
         let all: Vec<(Option<Sym>, &IrFunction)> = ir.functions.iter().map(|f| (None, f))
             .chain(ir.modules.iter().flat_map(|m| m.functions.iter().map(|f| (Some(m.name), f))))
             .filter(|(_, f)| !f.is_test && f.generics.is_none() && f.extern_attrs.is_empty() && f.export_attrs.is_empty()
                 && f.attrs.is_empty() && f.mutated_params.is_empty() && f.params.iter().all(|p| !p.is_mut))
             .collect();
+        let every: Vec<(Option<Sym>, &IrFunction)> = ir.functions.iter().map(|f| (None, f))
+            .chain(ir.modules.iter().flat_map(|m| m.functions.iter().map(|f| (Some(m.name), f))))
+            .collect();
         loop {
-            let before = (known.waiting.len(), known.total.len());
+            let before = known.sizes();
+            for (module, f) in &every {
+                let key = (*module, f.name);
+                if !known.ordered.contains(&key) && known.mentions(*module, &f.body, Known::orders) {
+                    known.ordered.insert(key);
+                }
+                if !known.asking.contains(&key) && known.mentions(*module, &f.body, Known::asks) {
+                    known.asking.insert(key);
+                }
+            }
             for (module, f) in &all {
                 let key = (*module, f.name);
                 if !f.is_effect && known.total(*module, &f.body) {
@@ -101,29 +142,65 @@ impl Known {
                     known.waiting.insert(key);
                 }
             }
-            if before == (known.waiting.len(), known.total.len()) {
+            if before == known.sizes() {
                 return known;
             }
         }
     }
 
-    fn mentions_wait(&self, module: Option<Sym>, e: &IrExpr) -> bool {
-        struct Find<'a>(&'a Known, Option<Sym>, bool);
+    fn sizes(&self) -> [usize; 4] {
+        [&self.waiting, &self.asking, &self.ordered, &self.total].map(BTreeSet::len)
+    }
+
+    fn mentions(&self, module: Option<Sym>, e: &IrExpr, is: fn(&Known, Option<Sym>, &IrExpr) -> bool) -> bool {
+        struct Find<'a>(&'a Known, Option<Sym>, fn(&Known, Option<Sym>, &IrExpr) -> bool, bool);
         impl almide_ir::visit::IrVisitor for Find<'_> {
             fn visit_expr(&mut self, e: &IrExpr) {
-                self.2 = self.2 || self.0.waits(self.1, e);
-                if !self.2 {
+                self.3 = self.3 || (self.2)(self.0, self.1, e);
+                if !self.3 {
                     almide_ir::visit::walk_expr(self, e);
                 }
             }
         }
-        let mut find = Find(self, module, false);
+        let mut find = Find(self, module, is, false);
         almide_ir::visit::IrVisitor::visit_expr(&mut find, e);
-        find.2
+        find.3
+    }
+
+    fn mentions_wait(&self, module: Option<Sym>, e: &IrExpr) -> bool {
+        self.mentions(module, e, Known::waits)
     }
 
     fn waits(&self, module: Option<Sym>, e: &IrExpr) -> bool {
-        request_of(e, &|_| true).is_some() || self.callee(module, e).is_some()
+        request_of(e, &|_| true).is_some() || nap_of(e).is_some() || self.callee(module, e).is_some()
+    }
+
+    fn asks(&self, module: Option<Sym>, e: &IrExpr) -> bool {
+        request_of(e, &|_| true).is_some() || self.named(module, e).is_some_and(|key| self.asking.contains(&key))
+    }
+
+    fn orders(&self, module: Option<Sym>, e: &IrExpr) -> bool {
+        let unseen = match &e.kind {
+            IrExprKind::Call { target: CallTarget::Computed { callee }, .. } => !matches!(callee.kind, IrExprKind::Lambda { .. }),
+            IrExprKind::Call { target: CallTarget::Method { .. }, .. } => true,
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => {
+                almide_types::stdlib_info::is_ordered_stdlib_fn(module.as_str(), func.as_str())
+            }
+            IrExprKind::RuntimeCall { symbol, .. } => almide_types::stdlib_info::is_ordered_runtime_symbol(symbol.as_str()),
+            _ => false,
+        };
+        unseen || self.named(module, e).is_some_and(|key| self.ordered.contains(&key))
+    }
+
+    fn named(&self, module: Option<Sym>, e: &IrExpr) -> Option<Key> {
+        match &e.kind {
+            IrExprKind::Call { target, .. } => callee_key(module, target),
+            IrExprKind::FnRef { name } => Some(match name.as_str().rsplit_once('.') {
+                Some((m, f)) => (Some(sym(m)), sym(f)),
+                None => (module, *name),
+            }),
+            _ => None,
+        }
     }
 
     fn callee(&self, module: Option<Sym>, e: &IrExpr) -> Option<Key> {
@@ -204,14 +281,29 @@ fn total_shape(kind: &IrExprKind) -> bool {
         | IrExprKind::ToOption { .. } | IrExprKind::UnwrapOr { .. })
 }
 
+fn nap_of(e: &IrExpr) -> Option<&IrExpr> {
+    match &e.kind {
+        IrExprKind::Call { args, .. } if is_module_call(e, "env", "sleep_ms") => args.first(),
+        _ => None,
+    }
+}
+
+#[derive(Clone)]
+struct Lane {
+    at: usize,
+    kinds: Vec<Ty>,
+}
+
 struct Builder<'a> {
     module: Option<Sym>,
     vars: &'a mut VarTable,
     known: &'a Known,
-    wanted: &'a mut BTreeSet<Key>,
+    wanted: &'a mut BTreeSet<(Key, Over)>,
     asks: usize,
+    over: Over,
     out: Ty,
     then: Option<(VarId, Ty)>,
+    lane: Option<Lane>,
 }
 
 fn boxed_message(t: &Ty) -> bool {
@@ -255,20 +347,33 @@ impl Builder<'_> {
     }
 
     fn step_ty(&self) -> Ty {
-        step_ty(&self.out)
+        step_ty(self.over, &self.out)
+    }
+
+    fn stepper(&self, name: &str, args: Vec<IrExpr>) -> IrExpr {
+        module_call(self.over.module(), name, args, self.step_ty(), None)
+    }
+
+    fn laned(&self, value: IrExpr) -> IrExpr {
+        let Some(Lane { at: lane, kinds }) = &self.lane else { return value };
+        let mut value = Some(value);
+        let elements = kinds.iter().enumerate()
+            .map(|(k, t)| at(IrExprKind::List { elements: value.take_if(|_| k == *lane).into_iter().collect() }, list(t.clone()), None))
+            .collect();
+        at(IrExprKind::Tuple { elements }, self.out.clone(), None)
     }
 
     fn done(&self, value: IrExpr) -> IrExpr {
         let Some((then, ty)) = &self.then else {
-            return module_call("http", "__step_done", vec![value], self.step_ty(), None);
+            return self.stepper("__step_done", vec![self.laned(value)]);
         };
         let target = CallTarget::Computed { callee: Box::new(self.var(*then, ty)) };
         let next = at(IrExprKind::Call { target, args: vec![value], type_args: Vec::new() }, self.step_ty(), None);
-        module_call("http", "__step_next", vec![self.lambda(Vec::new(), next)], self.step_ty(), None)
+        self.stepper("__step_next", vec![self.lambda(Vec::new(), next)])
     }
 
     fn held(&self, rest: IrExpr) -> IrExpr {
-        module_call("http", "__step_held", vec![self.lambda(Vec::new(), rest)], self.step_ty(), None)
+        self.stepper("__step_held", vec![self.lambda(Vec::new(), rest)])
     }
 
     fn whole(&self, body: IrExpr, t: &Ty) -> IrExpr {
@@ -416,7 +521,10 @@ impl Builder<'_> {
         };
         let answer = if unwrapped { ok_ty(&call.ty)? } else { call.ty.clone() };
         let var = self.vars.alloc(sym("__fan_answer"), answer.clone(), Mutability::Let, None);
-        *slot = at(IrExprKind::Var { id: var }, answer.clone(), span);
+        *slot = match nap_of(&call) {
+            Some(_) => at(IrExprKind::Unit, answer.clone(), span),
+            None => at(IrExprKind::Var { id: var }, answer.clone(), span),
+        };
         let through = known.callee(module, &call);
         self.asks += 1;
         Some(Asked { call, var, answer, unwrapped, through })
@@ -441,29 +549,85 @@ impl Builder<'_> {
         at(IrExprKind::Match { subject: Box::new(result), arms }, t.clone(), None)
     }
 
-    fn mapper(&mut self, call: &mut IrExpr) {
-        let IrExprKind::Call { args, .. } = &mut call.kind else { return };
-        let [xs, cb] = args.as_mut_slice() else { return };
-        let IrExprKind::Lambda { params, body, .. } = &mut cb.kind else { return };
-        if !self.known.mentions_wait(self.module, body) {
-            return;
+    fn overlaps(&mut self, bodies: &[&IrExpr]) -> bool {
+        let known = self.known;
+        let some = |is: fn(&Known, Option<Sym>, &IrExpr) -> bool| bodies.iter().any(|b| known.mentions(self.module, b, is));
+        self.over = if some(Known::asks) { Over::Http } else { Over::Sleep };
+        some(Known::waits) && !some(Known::orders)
+    }
+
+    fn ran(&self, started: IrExpr) -> IrExpr {
+        let out = list(self.out.clone());
+        let run = module_call(self.over.module(), "__steps_run", vec![started], Ty::result(out.clone(), Ty::String), None);
+        let none = at(IrExprKind::List { elements: Vec::new() }, out.clone(), None);
+        at(IrExprKind::UnwrapOr { expr: Box::new(run), fallback: Box::new(none) }, out, None)
+    }
+
+    fn mapper(&mut self, call: &mut IrExpr) -> bool {
+        let IrExprKind::Call { args, .. } = &mut call.kind else { return false };
+        let [xs, cb] = args.as_mut_slice() else { return false };
+        let IrExprKind::Lambda { params, body, .. } = &mut cb.kind else { return false };
+        if !self.overlaps(&[&**body]) {
+            return false;
         }
         let t = body.ty.clone();
-        self.asks = 0;
-        self.out = t.clone();
+        (self.asks, self.out) = (0, t.clone());
         let step = self.step((**body).clone(), &t);
         if self.asks == 0 {
-            return;
+            return false;
         }
         let steps = self.lambda(std::mem::take(params), step);
-        let started = module_call("list", "map", vec![std::mem::take(xs), steps], list(step_ty(&t)), call.span);
-        let run = module_call("http", "__steps_run", vec![started], Ty::result(list(t.clone()), Ty::String), call.span);
-        let none = at(IrExprKind::List { elements: Vec::new() }, list(t.clone()), None);
-        *xs = at(IrExprKind::UnwrapOr { expr: Box::new(run), fallback: Box::new(none) }, list(t.clone()), call.span);
+        let started = module_call("list", "map", vec![std::mem::take(xs), steps], list(self.step_ty()), call.span);
+        *xs = self.ran(started);
         let done = self.fresh("__fan_done", &t);
         let kept = self.var(done, &t);
         let kept = self.rebuilt(kept, &t);
-        *cb = self.lambda(vec![(done, t.clone())], kept);
+        *cb = self.lambda(vec![(done, t)], kept);
+        true
+    }
+
+    fn arms(&mut self, arms: &mut [IrExpr]) -> Option<IrStmt> {
+        let fallible: Vec<bool> = arms.iter().map(leaves_early).collect();
+        let waiting = arms.iter().filter(|a| self.known.mentions_wait(self.module, a)).count();
+        if arms.len() < 2 || waiting == 0 || !self.overlaps(&arms.iter().collect::<Vec<_>>()) {
+            return None;
+        }
+        let ends: Vec<Ty> = arms.iter().zip(&fallible).map(|(a, f)| if *f { Ty::result(a.ty.clone(), Ty::String) } else { a.ty.clone() }).collect();
+        let mut kinds: Vec<Ty> = Vec::new();
+        for t in &ends {
+            if !kinds.contains(t) {
+                kinds.push(t.clone());
+            }
+        }
+        self.out = Ty::Tuple(kinds.iter().cloned().map(list).collect::<Vec<_>>().into());
+        self.asks = 0;
+        let mut steps = Vec::new();
+        for ((arm, end), fallible) in arms.iter().zip(&ends).zip(&fallible) {
+            let lane = kinds.iter().position(|t| t == end)?;
+            self.lane = Some(Lane { at: lane, kinds: kinds.clone() });
+            let body = if *fallible { at(IrExprKind::ResultOk { expr: Box::new(arm.clone()) }, end.clone(), arm.span) } else { arm.clone() };
+            steps.push(self.step(body, end));
+        }
+        self.lane = None;
+        if self.asks == 0 {
+            return None;
+        }
+        let started = at(IrExprKind::List { elements: steps }, list(self.step_ty()), None);
+        let all = list(self.out.clone());
+        let held = self.fresh("__fan_arms", &all);
+        let value = self.ran(started);
+        for (k, ((arm, end), fallible)) in arms.iter_mut().zip(&ends).zip(&fallible).enumerate() {
+            let lane = kinds.iter().position(|t| t == end)?;
+            let nth = |object: IrExpr, index: usize, ty: Ty| at(IrExprKind::IndexAccess {
+                object: Box::new(object),
+                index: Box::new(at(IrExprKind::LitInt { value: index as i64 }, Ty::Int, None)),
+            }, ty, None);
+            let mine = nth(self.var(held, &all), k, self.out.clone());
+            let taken = nth(at(IrExprKind::TupleIndex { object: Box::new(mine), index: lane }, list(end.clone()), None), 0, end.clone());
+            let (ty, span) = (arm.ty.clone(), arm.span);
+            *arm = if *fallible { at(IrExprKind::Unwrap { expr: Box::new(taken) }, ty, span) } else { taken };
+        }
+        Some(IrStmt { kind: IrStmtKind::Bind { var: held, mutability: Mutability::Let, ty: all, value }, span: None })
     }
 }
 
@@ -482,6 +646,10 @@ impl Asked {
             return self.asked(b, then);
         }
         let rest = b.step(body, t);
+        if let Some(ms) = nap_of(&self.call) {
+            let next = b.lambda(Vec::new(), rest);
+            return b.stepper("__step_nap", vec![ms.clone(), next]);
+        }
         let given = self.call.ty.clone();
         let (param, rest) = if self.unwrapped {
             let param = b.fresh("__fan_given", &given);
@@ -497,25 +665,22 @@ impl Asked {
     fn asked(self, b: &mut Builder, next: IrExpr) -> IrExpr {
         let Some(key) = self.through else {
             let ask = request_of(&self.call, &|_| true).unwrap_or(self.call);
-            return module_call("http", "__step_ask", vec![ask, next], b.step_ty(), None);
+            return b.stepper("__step_ask", vec![ask, next]);
         };
-        b.wanted.insert(key);
+        b.wanted.insert((key, b.over));
         let IrExprKind::Call { mut target, mut args, type_args } = self.call.kind else { return next };
         match &mut target {
-            CallTarget::Named { name } => *name = stepped(*name),
+            CallTarget::Named { name } => *name = b.over.stepped(*name),
             CallTarget::Module { func, def_id, .. } => {
-                *func = stepped(*func);
+                *func = b.over.stepped(*func);
                 *def_id = None;
             }
             _ => {}
         }
         args.push(next);
-        at(IrExprKind::Call { target, args, type_args }, b.step_ty(), self.call.span)
+        let started = at(IrExprKind::Call { target, args, type_args }, Ty::result(b.step_ty(), Ty::String), self.call.span);
+        b.stepper("__step_started", vec![started])
     }
-}
-
-fn steps_ran(e: &IrExpr) -> bool {
-    matches!(&e.kind, IrExprKind::UnwrapOr { expr, .. } if is_module_call(expr, "http", "__steps_run"))
 }
 
 struct Fans<'a>(Builder<'a>);
@@ -525,18 +690,26 @@ impl IrMutVisitor for Fans<'_> {
         walk_expr_mut(self, e);
         if is_module_call(e, "fan", "map") {
             self.0.mapper(e);
-        } else if let IrExprKind::Fan { exprs } = &mut e.kind
-            && let [one] = exprs.as_mut_slice()
-            && is_module_call(one, "list", "map")
-        {
-            self.0.mapper(one);
-            if let IrExprKind::Call { args, .. } = &mut one.kind
-                && args[0].ty == e.ty
-                && steps_ran(&args[0])
-            {
-                let ran = std::mem::take(&mut args[0]);
-                *e = ran;
-            }
+            return;
         }
+        let ty = e.ty.clone();
+        let IrExprKind::Fan { exprs } = &mut e.kind else { return };
+        let stmt = match exprs.as_mut_slice() {
+            [one] if is_module_call(one, "list", "map") => {
+                let listed = one.ty == ty;
+                let ran = self.0.mapper(one);
+                if let IrExprKind::Call { args, .. } = &mut one.kind && ran && listed && args[0].ty == ty {
+                    let done = std::mem::take(&mut args[0]);
+                    *e = done;
+                }
+                return;
+            }
+            [IrExpr { kind: IrExprKind::Tuple { elements }, .. }] => self.0.arms(elements),
+            arms => self.0.arms(arms),
+        };
+        let Some(stmt) = stmt else { return };
+        let span = e.span;
+        let fan = std::mem::take(e);
+        *e = at(IrExprKind::Block { stmts: vec![stmt], expr: Some(Box::new(fan)) }, ty, span);
     }
 }
