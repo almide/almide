@@ -239,8 +239,6 @@ impl LowerCtx {
             fuse_index,
         };
         self.bind_defunc_iter_params(func, params, hof_xs, &st);
-        // A callback that leaves with an error leaves with the block being built, which the exit
-        // releases like every other live handle. On wasm the unwritten slots are not yet values.
         let building: Vec<ValueId> = if crate::lower::owned_tco_slots() {
             let acc = st.acc_local.filter(|_| st.heap_fold_acc);
             st.result_list.into_iter().chain(acc).filter(|v| !self.live_heap_handles.contains(v)).collect()

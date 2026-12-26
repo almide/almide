@@ -43,7 +43,6 @@ test "fold" {
 }
 "##;
 
-/// The value a loop is building is released when its callback leaves with an error.
 #[test]
 fn a_test_block_callback_that_leaves_mid_build_stays_on_the_verified_render() {
     let dir = tempfile::tempdir().expect("scratch");
