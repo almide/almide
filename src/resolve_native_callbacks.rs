@@ -12,7 +12,7 @@ pub type SelfVersionedNames = HashMap<String, String>;
 /// (Rust) build only: the wasm legs never compile `native/`.
 pub fn include_native_callback_modules(
     source_file: &str,
-    dep_paths: &[(project::PkgId, PathBuf)],
+    dep_paths: &[project::DepSource],
     resolved: &mut ResolvedModules,
 ) -> Result<SelfVersionedNames, String> {
     let base_dir = Path::new(source_file).parent().unwrap_or(Path::new("."));
@@ -38,7 +38,7 @@ pub fn include_native_callback_modules(
         loading: &mut loading,
         sources: &mut resolved.sources,
         root_requested_by: None,
-        importer_is_dependency: false,
+        importer: None,
         root_pkg: pkg.clone(),
     };
     if src_dir.join("mod.almd").exists() && !ctx.loaded.iter().any(|m| m.3) {

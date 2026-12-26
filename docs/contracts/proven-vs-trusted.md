@@ -1,5 +1,8 @@
 # Proven vs trusted — the boundary map
 
+The one-page summary of what you can rely on, what is trusted and the known
+holes is [threat-model.md](threat-model.md).
+
 The first question an auditor asks about a compiler that ships proofs is *which
 part is proven*. This page answers it, and points at the evidence for each
 answer.
@@ -46,7 +49,8 @@ it is not linked into `almide` or `almide-verify`, so a user's build is not
 anchor-checked, #4849) — the bounds, init and fields events located
 one by one (#4011 (d)), the ownership witness's RC events matched one to one
 to the rc_inc and release calls on the values they name, every matched
-release its local's last read (#4277). That check is unverified code. For
+release its local's last read (#4277), and each element taken out of a consumed
+list held to its uniqueness test and to the slot it empties (ADR-0034). That check is unverified code. For
 one shape the Rocq kernel judges the shipped bytes itself, with no witness:
 where a compare, its aborting arm and the access lie in one straight-line
 run of instructions, `proofs/GuardWindow.v` decodes that window's bytes and

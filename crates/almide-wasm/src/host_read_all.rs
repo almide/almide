@@ -30,6 +30,8 @@ impl Emitter<'_> {
             i.local_get(chunk).call(F_DEC_FLAT);
             i.local_get(acc).call(lossy).local_get(acc).call(F_DEC_FLAT);
         }
+        self.arm_temp_released();
+        self.arm_temp_released();
         self.release_i32();
         self.release_i32();
         self.release_i32();

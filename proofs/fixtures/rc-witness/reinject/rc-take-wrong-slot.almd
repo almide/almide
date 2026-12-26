@@ -1,0 +1,5 @@
+// ADR-0034 drill: a filter empties the slot at its write position, not the one
+// its kept element came from, so that element is released twice.
+effect fn main() -> Unit = {
+  println("${string.split("a,,b", ",") |> list.filter((p) => not string.is_empty(p))}")
+}

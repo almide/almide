@@ -26,6 +26,8 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod trace;
+mod flat_map;
+use flat_map::FlatMap;
 
 pub mod affine_shape;
 pub mod alias_safety;
@@ -66,10 +68,12 @@ mod render_native_cond;
 mod render_native_borrow_read;
 mod render_native_slices;
 mod render_native_elem_slices;
+mod render_native_field_writes;
 mod render_native_appends;
 mod render_native_streams;
 mod render_native_inplace;
 mod render_native_inline;
+mod render_native_swap_runs;
 mod render_native_tail_return;
 mod render_native_keyed;
 mod render_native_str;

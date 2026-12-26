@@ -5,7 +5,7 @@ use crate::fetch::{self, FetchError};
 use crate::git_source::{CommitId, GitSource};
 use crate::package_tree::{self, TreeSum};
 use crate::published_locks::{FetchKey, PublishedLocks, RequiredBy};
-use crate::project::{Dependency, FetchedDep, LockedDep, PkgId, Project, cache_dir, parse_lock_file, parse_toml, write_lock_file};
+use crate::project::{Dependency, FetchedDep, LockedDep, PkgId, Project, Series, cache_dir, parse_lock_file, parse_toml, write_lock_file};
 
 /// Fetch a dependency (or use the cache). Returns its package directory.
 pub fn fetch_dep(dep: &Dependency) -> Result<PathBuf, String> {
@@ -736,12 +736,15 @@ fn walk_graph<'a>(project: &'a Project, locked: &'a [LockedDep]) -> Result<Walk<
             direct: &project.dependencies,
             trusted: &project.trust_owners,
             fetched: Vec::new(),
-            visited: std::collections::HashSet::new(),
+            visited: std::collections::HashMap::new(),
             resolved: Vec::new(),
             published: PublishedLocks::default(),
             disputed: disputed.clone(),
         };
-        walk.deps(&project.dependencies, &[], RequiredBy::Root)?;
+        let asked = walk.deps(&project.dependencies, &[], RequiredBy::Root)?;
+        for dep in walk.fetched.iter_mut() {
+            dep.direct = asked.contains(&dep.pkg_id);
+        }
         let found: Vec<FetchKey> = walk
             .resolved
             .iter()
@@ -750,6 +753,8 @@ fn walk_graph<'a>(project: &'a Project, locked: &'a [LockedDep]) -> Result<Walk<
             .filter(|key| !disputed.contains(key) && walk.published.disagrees_on_branch(key))
             .collect();
         if found.is_empty() {
+            walk.tell_equal_numbers_apart();
+            walk.say_coexisting_majors();
             return Ok(walk);
         }
         disputed.extend(found);
@@ -929,7 +934,7 @@ struct Walk<'a> {
     locked: &'a [LockedDep],
     trusted: &'a [String],
     fetched: Vec<FetchedDep>,
-    visited: std::collections::HashSet<String>,
+    visited: std::collections::HashMap<String, Option<PkgId>>,
     resolved: Vec<Resolution>,
     published: PublishedLocks,
     disputed: Vec<FetchKey>,
@@ -941,7 +946,8 @@ impl Walk<'_> {
         self.direct.iter().find(same).filter(|own| dep_ref_name(own) != dep_ref_name(dep))
     }
 
-    fn deps(&mut self, deps: &[Dependency], chain: &[String], by: RequiredBy) -> Result<(), String> {
+    fn deps(&mut self, deps: &[Dependency], chain: &[String], by: RequiredBy) -> Result<Vec<PkgId>, String> {
+        let mut asked = Vec::new();
         for dep in deps {
             let mut chain = chain.to_vec();
             chain.push(dep.name.clone());
@@ -956,9 +962,42 @@ impl Walk<'_> {
             }
             let (dep, by) = own.as_ref().map_or((dep, by), |own| (own, RequiredBy::Root));
             self.published.request(dep, by);
-            fetch_one_dep_recursive(dep, self, &chain, by)?;
+            asked.extend(fetch_one_dep_recursive(dep, self, &chain, by)?);
         }
-        Ok(())
+        Ok(asked)
+    }
+
+    fn tell_equal_numbers_apart(&mut self) {
+        let majors: Vec<PkgId> = self.fetched.iter().map(|f| f.pkg_id.clone()).filter(|p| p.series == Series::Major).collect();
+        let mark = |p: &mut PkgId| {
+            if p.series == Series::BeforeOne && majors.iter().any(|m| m.name == p.name && m.major == p.major) {
+                p.series = Series::BeforeOneBesideMajor;
+            }
+        };
+        for dep in self.fetched.iter_mut() {
+            mark(&mut dep.pkg_id);
+            dep.requires.iter_mut().for_each(mark);
+        }
+        self.resolved.iter_mut().for_each(|r| mark(&mut r.pkg_id));
+    }
+
+    fn say_coexisting_majors(&self) {
+        static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        for (i, first) in self.fetched.iter().enumerate() {
+            let same_name = |f: &&FetchedDep| f.pkg_id.name == first.pkg_id.name;
+            let others: Vec<&FetchedDep> = self.fetched[i + 1..].iter().filter(same_name).collect();
+            if others.is_empty() || self.fetched[..i].iter().any(|f| same_name(&f)) {
+                continue;
+            }
+            let mut text = format!("warning: package '{}' is required at {} different major versions", first.pkg_id.name, others.len() + 1);
+            for f in std::iter::once(first).chain(others) {
+                text.push_str(&format!("\n  → {} (required by {})", f.pkg_id, f.required_by));
+            }
+            text.push_str("\n  Each importer gets the version its own almide.toml asks for. Their types are incompatible.");
+            if SAID.lock().unwrap_or_else(|e| e.into_inner()).insert(text.clone()) {
+                err(&text);
+            }
+        }
     }
 
     fn published_branch(&self, dep: &Dependency, by: RequiredBy, chain: &[String]) -> Result<Option<Fetched>, String> {
@@ -987,21 +1026,19 @@ impl Walk<'_> {
     }
 }
 
-fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], by: RequiredBy) -> Result<(), String> {
+fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], by: RequiredBy) -> Result<Option<PkgId>, String> {
     let locked = walk.locked;
-    let (fetched, visited) = (&walk.fetched, &mut walk.visited);
+    let visited = &mut walk.visited;
     let version_str = resolve_dep_version(dep);
-    let pkg_id = PkgId::from_version_str(&dep.name, &version_str);
-
     let visit_key = match (&dep.path, &dep.git) {
         (Some(p), _) => format!("path:{}@{}", p, version_str),
         (None, Some(g)) => format!("{}#{}@{}", g, dep.subdir.as_deref().unwrap_or(""), version_str),
         (None, None) => format!("?{}@{}", dep.name, version_str),
     };
-    if visited.contains(&visit_key) {
-        return Ok(());
+    if let Some(package) = visited.get(&visit_key) {
+        return Ok(package.clone());
     }
-    visited.insert(visit_key);
+    visited.insert(visit_key.clone(), None);
     {
         use almide_base::budget::{self, BudgetId};
         let (count, depth) = (visited.len() as u64, chain.len() as u64);
@@ -1028,13 +1065,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
         }
     }
 
-    if let Some(existing) = fetched.iter().find(|f| f.pkg_id.name == pkg_id.name && f.pkg_id.major != pkg_id.major) {
-        err(&format!("warning: package '{}' required at two different major versions", pkg_id.name));
-        err(&format!("  → {} (already loaded)", existing.pkg_id));
-        err(&format!("  → {} (newly required)", pkg_id));
-        err(&format!("  Both versions will coexist. Types from v{} and v{} are incompatible.", existing.pkg_id.major, pkg_id.major));
-    }
-
     let want_ref = dep_ref_name(dep);
     let pin = dep.git.as_ref().and_then(|g| pin_of(locked, g, want_ref, &dep.subdir).map(|l| (l.commit.clone(), l.sum)));
     let shown: Vec<String> = std::iter::once(walk.root.to_string()).chain(chain.iter().cloned()).collect();
@@ -1058,6 +1088,7 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
     let (module_name, source_dir, transitive_deps) = resolve_fetched_dep_manifest(&path, &dep.name, &shown, dep.git.as_ref())?;
 
     let actual_pkg_id = PkgId::from_version_str(&module_name, &version_str);
+    walk.visited.insert(visit_key, Some(actual_pkg_id.clone()));
     if let (Some(git), Some((commit, sum))) = (&dep.git, lockable) {
         resolved.push(Resolution {
             request: dep.clone(),
@@ -1094,19 +1125,22 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
         Some(existing) => {
             if semver_of(&version_str) > semver_of(&existing.version) {
                 existing.version = version_str;
-                existing.source_dir = source_dir;
+                existing.source_dir = source_dir.clone();
+                existing.requires = Vec::new();
                 existing.package_dir = path;
                 existing.source = dep.git.clone();
             }
         }
         None => fetched.push(FetchedDep {
-            pkg_id: actual_pkg_id,
+            pkg_id: actual_pkg_id.clone(),
             origin,
             required_by,
             source: dep.git.clone(),
             version: version_str,
-            source_dir,
+            source_dir: source_dir.clone(),
             package_dir: path,
+            requires: Vec::new(),
+            direct: false,
         }),
     }
 
@@ -1115,9 +1149,12 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
             refuse_escaping_path_deps(&dep.name, &declaring_dir, &transitive_deps, chain)?;
         }
         let by = if dep.git.is_some() { walk.published.read(&dep.name, &declaring_dir, &shown)? } else { by };
-        walk.deps(&transitive_deps, chain, by)?;
+        let requires = walk.deps(&transitive_deps, chain, by)?;
+        if let Some(selected) = walk.fetched.iter_mut().find(|f| f.pkg_id == actual_pkg_id && f.source_dir == source_dir) {
+            selected.requires = requires;
+        }
     }
-    Ok(())
+    Ok(Some(actual_pkg_id))
 }
 
 fn refuse_escaping_path_deps(owner: &str, declaring_dir: &Path, deps: &[Dependency], chain: &[String]) -> Result<(), String> {

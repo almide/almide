@@ -747,6 +747,7 @@ context-specific rules in [E022](docs/diagnostics/E022.md) and
 | [E139](docs/diagnostics/E139.md) | the form of a bytes number not written at the call |
 | [E140](docs/diagnostics/E140.md) | a span cut with `bytes.span` / `bytes.need` used other than read at constant positions inside its length |
 | [E141](docs/diagnostics/E141.md) | a closure captures a `var` that can hold a function |
+| [E142](docs/diagnostics/E142.md) | an unfinished hole `_` or `todo(...)`: its type and what is in scope (warning) |
 | [E420](docs/diagnostics/E420.md) | Function visibility violation |
 
 Retired codes: **E039** (`result.collect` / `collect_map`) and **E040**
@@ -787,6 +788,14 @@ Diagnostics for each carry a `try:` snippet that shows the Almide form.
   (~3.5K tokens text, ~14K JSON).
 - On compile error, read the `hint:` and `try:` sections of the
   diagnostic — they are designed to be copy-pasteable.
+- An agent that loads skills can load
+  [tools/claude-plugin/skills/almide/SKILL.md](tools/claude-plugin/skills/almide/SKILL.md):
+  the edit-and-check loop, and the ways of quieting the compiler that leave
+  the program wrong (`_` / `todo(...)` bodies, catch-all arms, deleted or
+  hollowed tests, widened permissions). The Claude Code plugin installs it.
+- A hole `_` or `todo(...)` checks and builds but is warning E142, which
+  names the type the place needs and what is in scope. A program is
+  finished when `almide check` shows no error and no E142.
 - Do not write `test "…" { }` blocks in harness-submitted code unless
   the harness explicitly asks for them; this is the top parser cascade
   cause.

@@ -1135,6 +1135,16 @@ varies = "landing (2026-10-27): both controls red with a causality violation, th
 blind = "an interleaving past the nested and two-offer models' preemption bounds (3 and 2, where unbounded did not finish in 300 s and 20 min) -> UNCOMPENSATED; a C11 execution loom does not explore (load buffering), or one a SeqCst access admits but the model's fence-sandwiched SeqCst forbids (the fences also order the thread's surrounding non-SeqCst accesses) -> UNCOMPENSATED; more threads, offers or blocks than the models' (one or two offers of two blocks, one helper of two turns) -> scripts/miri-fan-gate.sh (16- and 8-element offers, nested offers under fan arms, four CPUs); the pool's resident loop, wake-ups and thread-count budget, outside the extracted span -> scripts/miri-fan-gate.sh"
 
 [[gate]]
+path = "scripts/miri-list-flip.sh"
+reads = "scalar"
+wired_by = ".github/workflows/ci.yml"
+class = "NEGATIVE_TESTED"
+evidence = "landing (2026-12-25, GCE c4-standard-8, x86_64-linux, nightly-2026-08-01): a clean run counts only when two controls planted in a copy of the routine are caught: an upper bound one past the end must come back 'Undefined Behavior', and ALMIDE_LIST_SHORT_RUN raised by one must reach the assertion in front of the unsafe block. Four faults planted in runtime/rs/src/list.rs itself (`while a <= b`, `a += 2`, `b -= 0`, the cap doubled) each exited 1"
+measures = "whether Miri reports undefined behaviour, a wrong result or a changed neighbour in almide_list_flip for every slice length its unsafe block can run on (0 to ALMIDE_LIST_SHORT_RUN) and the 8 lengths past it, each as a whole allocation and inside a longer list"
+varies = "landing (2026-12-25): unplanted 0 findings over lengths 0..=40, the four planted faults 1 each"
+blind = "a renderer that hands the routine the wrong lo and hi (the routine cuts a safe slice first, so it cannot leave the list) -> proofs/output-parity.sh; a defect of the optimised machine code that Miri, which interprets, does not run -> scripts/miri-asan-slice.sh"
+
+[[gate]]
 path = "scripts/miri-generated.sh"
 reads = "scalar"
 wired_by = ".github/workflows/miri-nightly.yml"

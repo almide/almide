@@ -1,0 +1,6 @@
+fn greet(names: List[String]) -> String = {
+  let first = list.first(names) ?? "nobody"
+  _
+}
+
+fn main() -> Unit = println(greet(["ada"]))

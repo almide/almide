@@ -118,12 +118,18 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
                 IrStmtKind::FieldAssign { target, value, .. } if *target == self.p && field_write_ok(value) => {
                     self.visit_expr(value)
                 }
+                IrStmtKind::IndexAssign { target, index: at, value } | IrStmtKind::MapInsert { target, key: at, value }
+                    if *target == self.p && !self.read_only =>
+                {
+                    self.visit_expr(at);
+                    self.visit_expr(value);
+                }
                 IrStmtKind::FieldAssign { target, .. }
                 | IrStmtKind::IndexAssign { target, .. }
                 | IrStmtKind::MapInsert { target, .. }
                     if *target == self.p =>
                 {
-                    self.no("index or map write")
+                    self.no("read-only field, index or map write")
                 }
                 _ => walk_stmt(self, s),
             }

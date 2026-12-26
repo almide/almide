@@ -131,7 +131,7 @@ almide run hello.almd --target wasm   # same bytes, on wasmtime
 - [Cheatsheet](./docs/CHEATSHEET.md) — syntax, stdlib and idioms; the page a model should load first (see also [`llms.txt`](./llms.txt))
 - [Specification](./docs/SPEC.md) · [grammar](./docs/GRAMMAR.md) · [standard library](./docs/stdlib/) · [design philosophy](./docs/design/DESIGN.md) · [stability policy](./docs/STABILITY.md)
 - [What is measured](./docs/benchmarks/README.md) — LLM writability, byte identity, memory safety, size and speed, each dated and gated · [benchmark methodology](./docs/project/BENCHMARKS.md)
-- [Behavior contracts](./docs/contracts/) — every native ⇄ wasm promise and its evidence · [proven vs trusted](./docs/contracts/proven-vs-trusted.md)
+- [Behavior contracts](./docs/contracts/) — every native ⇄ wasm promise and its evidence · [threat model](./docs/contracts/threat-model.md) · [proven vs trusted](./docs/contracts/proven-vs-trusted.md)
 - [How it works](./docs/how-it-works.md) — the pipeline and the Trust Spine · [architecture](./docs/ARCHITECTURE.md)
 - [Project status](./docs/status.md) — pre-1.0; the LLM-facing surface changes only through a dialect epoch with a migration diagnostic ([stability policy](./docs/STABILITY.md)) · [roadmap](./docs/roadmap/README.md)
 - [Written in Almide](./docs/written-in-almide.md) — agents, parsers, graphics and libraries outside this repository · editors: [vscode-almide](https://github.com/almide/vscode-almide), [tree-sitter-almide](https://github.com/almide/tree-sitter-almide)

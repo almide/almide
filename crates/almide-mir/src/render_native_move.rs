@@ -32,7 +32,7 @@ pub(crate) fn drill_no_moves() -> bool {
     almide_base::env::flag("ALMIDE_NATIVE_DRILL_NO_MOVES")
 }
 
-fn loop_of(func: &MirFunction) -> Vec<Option<usize>> {
+pub(crate) fn loop_of(func: &MirFunction) -> Vec<Option<usize>> {
     let mut stack: Vec<usize> = Vec::new();
     func.ops
         .iter()
@@ -118,11 +118,10 @@ pub(crate) fn dying_after(
     if func.params.iter().any(|p| p.value == src) && !owned {
         return false;
     }
-    let owned_param = owned && !func.ops.iter().any(|op| matches!(op, Op::SetLocal { local, .. } if *local == src));
-    let joined = func
-        .ops
-        .iter()
-        .any(|op| matches!(op, Op::Dup { dst, src: s } if *s == src && borrow_arms.contains(dst)));
+    let index = crate::mir_liveness::uses(func);
+    let owned_param = owned
+        && !crate::mir_liveness::ops_of(&index.binds, src).iter().any(|&i| matches!(&func.ops[i], Op::SetLocal { local, .. } if *local == src));
+    let joined = crate::mir_liveness::joined_copy(func, src, borrow_arms);
     if joined {
         return false;
     }
@@ -133,15 +132,7 @@ pub(crate) fn dying_after(
         return false;
     }
     let loops = crate::mir_liveness::per_function(func, "loops", || loop_of(func));
-    let defs: Vec<usize> = func
-        .ops
-        .iter()
-        .enumerate()
-        .filter(|(_, op)| {
-            crate::mir_ops::defined_value(op) == Some(src) || matches!(op, Op::SetLocal { local, .. } if *local == src)
-        })
-        .map(|(i, _)| i)
-        .collect();
+    let defs = crate::mir_liveness::ops_of(&index.binds, src);
     let within = |d: usize| {
         let mut l = loops[d];
         loop {
@@ -164,6 +155,52 @@ pub(crate) fn carrier_dies_after(func: &MirFunction, at: usize, src: ValueId, bo
     !func.inout_params.contains(&src) && carrier_dies_after_reading(func, at, src, borrow_arms, false)
 }
 
+type ScalarReads = std::collections::HashMap<usize, usize>;
+
+fn scalar_reads(func: &MirFunction, src: ValueId, slots: bool) -> ScalarReads {
+    let index = crate::mir_liveness::uses(func);
+    let readers = &index.readers;
+    let of_src = crate::mir_liveness::ops_of(readers, src);
+    let mut out = ScalarReads::new();
+    let mut note = |op: usize, from: usize| {
+        let last = out.entry(op).or_insert(from);
+        *last = from.max(*last);
+    };
+    for &j in of_src {
+        let direct = match &func.ops[j] {
+            Op::ListGetScalar { list, .. } => *list == src,
+            Op::Prim { kind: crate::PrimKind::Handle, dst: Some(d), args } => args.as_slice() == [src] && !readers.contains_key(d),
+            _ => false,
+        };
+        if direct {
+            note(j, j);
+        }
+    }
+    let scalar_slot = |j: usize, d: ValueId| -> Vec<usize> {
+        let mut ops = vec![j];
+        let mut next: std::collections::BTreeSet<usize> = readers.get(&d).into_iter().flatten().copied().collect();
+        while let Some(k) = next.pop_first() {
+            ops.push(k);
+            match &func.ops[k] {
+                Op::IntBinOp { dst, op: crate::IntOp::Add, .. } => {
+                    next.extend(readers.get(dst).into_iter().flatten().copied().filter(|r| *r > k));
+                }
+                Op::Prim { kind: crate::PrimKind::Load { .. }, .. } => {}
+                _ => return Vec::new(),
+            }
+        }
+        ops
+    };
+    for &j in of_src.iter().filter(|_| slots) {
+        if let Op::Prim { kind: crate::PrimKind::Handle, dst: Some(d), args } = &func.ops[j] {
+            if args.as_slice() == [src] {
+                scalar_slot(j, *d).into_iter().for_each(|k| note(k, j));
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn carrier_dies_after_reading(
     func: &MirFunction,
     at: usize,
@@ -171,53 +208,19 @@ pub(crate) fn carrier_dies_after_reading(
     borrow_arms: &std::collections::BTreeSet<ValueId>,
     slots: bool,
 ) -> bool {
-    let unread = |d: ValueId| {
-        !func.ops.iter().any(|op| {
-            let mut reads = Vec::new();
-            crate::mir_ops::op_reads(op, &mut reads);
-            reads.contains(&d)
-        })
-    };
-    let mut scalar_reads: std::collections::BTreeSet<usize> = func.ops[at + 1..]
-        .iter()
-        .enumerate()
-        .filter(|(_, op)| match op {
-            Op::ListGetScalar { list, .. } => *list == src,
-            Op::Prim { kind: crate::PrimKind::Handle, dst: Some(d), args } => args.as_slice() == [src] && unread(*d),
-            _ => false,
-        })
-        .map(|(j, _)| at + 1 + j)
-        .collect();
-    let scalar_slot = |j: usize, d: ValueId| -> Vec<usize> {
-        let mut addrs = vec![d];
-        let mut ops = vec![j];
-        let mut other = false;
-        for (k, op) in func.ops.iter().enumerate() {
-            let mut reads = Vec::new();
-            crate::mir_ops::op_reads(op, &mut reads);
-            if reads.iter().any(|r| addrs.contains(r)) {
-                ops.push(k);
-                addrs.extend(match op {
-                    Op::IntBinOp { dst, op: crate::IntOp::Add, .. } => Some(*dst),
-                    _ => None,
-                });
-                other |= !matches!(op, Op::IntBinOp { op: crate::IntOp::Add, .. } | Op::Prim { kind: crate::PrimKind::Load { .. }, .. });
-            }
-        }
-        ops.into_iter().filter(|_| !other).collect()
-    };
-    for (j, op) in func.ops.iter().enumerate().skip(at + 1).filter(|_| slots) {
-        if let Op::Prim { kind: crate::PrimKind::Handle, dst: Some(d), args } = op {
-            if args.as_slice() == [src] {
-                scalar_reads.extend(scalar_slot(j, *d));
-            }
-        }
-    }
-    SKIP_READS.with(|m| *m.borrow_mut() = scalar_reads);
+    type Skips = std::cell::RefCell<std::collections::HashMap<(ValueId, bool), std::rc::Rc<ScalarReads>>>;
+    let known = crate::mir_liveness::per_function(func, "scalar_reads", Skips::default);
+    let cached = known.borrow().get(&(src, slots)).cloned();
+    let skips = cached.unwrap_or_else(|| {
+        let made = std::rc::Rc::new(scalar_reads(func, src, slots));
+        known.borrow_mut().insert((src, slots), made.clone());
+        made
+    });
+    SKIP_READS.with(|m| *m.borrow_mut() = Some((skips, at)));
     CARRIER_SCAN.with(|m| m.set(true));
     let dies = dying_after(func, at, src, borrow_arms);
     CARRIER_SCAN.with(|m| m.set(false));
-    SKIP_READS.with(|m| m.borrow_mut().clear());
+    SKIP_READS.with(|m| *m.borrow_mut() = None);
     dies
 }
 
@@ -229,18 +232,61 @@ fn addresses_into(func: &MirFunction, src: ValueId) -> std::collections::BTreeSe
     if CARRIER_SCAN.with(|m| m.get()) {
         return std::collections::BTreeSet::new();
     }
-    crate::render_native_borrow_read::roots_shared(func).iter().filter(|(_, r)| **r == src).map(|(a, _)| *a).collect()
+    let addresses = crate::mir_liveness::per_function(func, "addresses", || {
+        let mut of: std::collections::BTreeMap<ValueId, std::collections::BTreeSet<ValueId>> = std::collections::BTreeMap::new();
+        for (a, r) in crate::render_native_borrow_read::roots_shared(func).iter() {
+            of.entry(*r).or_default().insert(*a);
+        }
+        of
+    });
+    addresses.get(&src).cloned().unwrap_or_default()
 }
 
 thread_local! {
-    static SKIP_READS: std::cell::RefCell<std::collections::BTreeSet<usize>> =
-        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    static SKIP_READS: std::cell::RefCell<Option<(std::rc::Rc<ScalarReads>, usize)>> = const { std::cell::RefCell::new(None) };
 }
 
 pub(crate) fn else_arm_after(func: &MirFunction, at: usize) -> Option<std::ops::Range<usize>> {
-    if crate::mir_liveness::per_function(func, "loops", || loop_of(func))[at].is_some() {
-        return None;
+    crate::mir_liveness::per_function(func, "else_arms", || else_arms(func))[at].clone()
+}
+
+fn else_arms(func: &MirFunction) -> Vec<Option<std::ops::Range<usize>>> {
+    let loops = crate::mir_liveness::per_function(func, "loops", || loop_of(func));
+    let arms = nested_else_arms(func);
+    (0..func.ops.len())
+        .map(|at| match (loops[at], &arms) {
+            (Some(_), _) => None,
+            (None, Some(arms)) => arms[at].clone(),
+            (None, None) => else_arm_from(func, at),
+        })
+        .collect()
+}
+
+fn nested_else_arms(func: &MirFunction) -> Option<Vec<Option<std::ops::Range<usize>>>> {
+    let mut stack: Vec<(usize, Option<usize>)> = Vec::new();
+    let mut then_of: Vec<Option<usize>> = Vec::with_capacity(func.ops.len());
+    let mut arm_of: std::collections::HashMap<usize, std::ops::Range<usize>> = std::collections::HashMap::new();
+    for (i, op) in func.ops.iter().enumerate() {
+        match op {
+            Op::IfThen { .. } => stack.push((i, None)),
+            Op::Else { .. } => {
+                let top = stack.last_mut()?;
+                if top.1.replace(i + 1).is_some() {
+                    return None;
+                }
+            }
+            Op::EndIf { .. } => {
+                let (start, els) = stack.pop()?;
+                arm_of.extend(els.map(|e| (start, e..i)));
+            }
+            _ => {}
+        }
+        then_of.push(stack.last().filter(|(_, els)| els.is_none()).map(|(start, _)| *start));
     }
+    stack.is_empty().then(|| then_of.into_iter().map(|b| b.and_then(|b| arm_of.get(&b).cloned())).collect())
+}
+
+fn else_arm_from(func: &MirFunction, at: usize) -> Option<std::ops::Range<usize>> {
     let mut depth = 0usize;
     let mut else_at = None;
     for (k, op) in func.ops.iter().enumerate().skip(at + 1) {
@@ -255,44 +301,58 @@ pub(crate) fn else_arm_after(func: &MirFunction, at: usize) -> Option<std::ops::
     None
 }
 
-fn scan_after_copy(func: &MirFunction, at: usize, src: ValueId, owned_param: bool) -> Option<bool> {
-    let skip = SKIP_READS.with(|m| m.borrow().clone());
-    let addrs = addresses_into(func, src);
-    let mut depth = 0i32;
-    let mut straight = true;
-    let mut reads = Vec::new();
-    let else_arm = else_arm_after(func, at);
-    for (j, op) in func.ops.iter().enumerate().skip(at + 1) {
-        if skip.contains(&j) || else_arm.as_ref().is_some_and(|r| r.contains(&j)) {
-            continue;
-        }
-        if straight {
+fn straight_runs(func: &MirFunction) -> Vec<usize> {
+    let mut runs = vec![0usize];
+    let mut fresh = 0usize;
+    func.ops
+        .iter()
+        .map(|op| {
             match op {
-                Op::IfThen { .. } | Op::LoopStart => depth += 1,
-                Op::EndIf { .. } | Op::LoopEnd => {
-                    depth -= 1;
-                    straight = depth >= 0;
+                Op::IfThen { .. } | Op::LoopStart => {
+                    fresh += 1;
+                    runs.push(fresh);
                 }
-                Op::Else { .. } | Op::Return { .. } | Op::LoopBreakUnless { .. } if depth == 0 => straight = false,
+                Op::EndIf { .. } | Op::LoopEnd => {
+                    runs.pop();
+                    if runs.is_empty() {
+                        fresh += 1;
+                        runs.push(fresh);
+                    }
+                }
+                Op::Else { .. } | Op::Return { .. } | Op::LoopBreakUnless { .. } => {
+                    fresh += 1;
+                    runs.pop();
+                    runs.push(fresh);
+                }
                 _ => {}
             }
-        }
-        if bookkeeping(op) {
-            if straight && depth == 0 && !owned_param && released(op, src) {
-                return Some(true);
+            *runs.last().expect("a run")
+        })
+        .collect()
+}
+
+fn scan_after_copy(func: &MirFunction, at: usize, src: ValueId, owned_param: bool) -> Option<bool> {
+    let skips = SKIP_READS.with(|m| m.borrow().clone());
+    let skip = |j: usize| skips.as_ref().is_some_and(|(from, at)| from.get(&j).is_some_and(|last| last > at));
+    let addrs = addresses_into(func, src);
+    let index = crate::mir_liveness::uses(func);
+    let runs = crate::mir_liveness::per_function(func, "runs", || straight_runs(func));
+    let else_arm = else_arm_after(func, at);
+    let after = |v: ValueId| crate::mir_liveness::ops_after(&index.readers, v, at).iter().copied();
+    let first = |v: ValueId, src: ValueId| {
+        after(v).find_map(|j| {
+            if skip(j) || else_arm.as_ref().is_some_and(|r| r.contains(&j)) {
+                return None;
             }
-            continue;
-        }
-        reads.clear();
-        crate::mir_ops::op_reads(op, &mut reads);
-        if reads.contains(&src) || reads.iter().any(|r| addrs.contains(r)) {
-            return Some(false);
-        }
-        if matches!(op, Op::SetLocal { local, .. } if *local == src) {
-            return Some(false);
-        }
-    }
-    None
+            let op = &func.ops[j];
+            if bookkeeping(op) {
+                let ends = v == src && runs[j] == runs[at] && !owned_param && released(op, src);
+                return ends.then_some((j, true));
+            }
+            Some((j, false))
+        })
+    };
+    std::iter::once(src).chain(addrs).filter_map(|v| first(v, src)).min().map(|(_, dies)| dies)
 }
 
 pub(crate) fn moves_at_call(
@@ -314,10 +374,7 @@ pub(crate) fn moves_at_call(
     if func.params.iter().any(|p| p.value == src) && !func.owned_params.contains(&src) {
         return false;
     }
-    let joined = func
-        .ops
-        .iter()
-        .any(|op| matches!(op, Op::Dup { dst, src: s } if *s == src && borrow_arms.contains(dst)));
+    let joined = crate::mir_liveness::joined_copy(func, src, borrow_arms);
     !joined && rebind::rebound_before_read(func, at, src, false)
 }
 
@@ -495,16 +552,20 @@ pub(crate) fn set_moving_args(
 
 fn view_read_after(func: &MirFunction, at: usize, src: ValueId, tys: &std::collections::BTreeMap<ValueId, NTy>) -> bool {
     let view = |d: &ValueId| matches!(tys.get(d), Some(NTy::StrRef | NTy::VecRef | NTy::VecStrRef | NTy::RecRef(_)));
+    let index = crate::mir_liveness::uses(func);
     let mut derived = std::collections::BTreeSet::from([src]);
-    for op in &func.ops {
-        let into = match op {
+    let mut next: std::collections::BTreeSet<usize> = crate::mir_liveness::ops_of(&index.readers, src).iter().copied().collect();
+    while let Some(k) = next.pop_first() {
+        let into = match &func.ops[k] {
             Op::Prim { kind: crate::PrimKind::Handle | crate::PrimKind::ElemAddr, dst: Some(d), args } => args.first().filter(|a| derived.contains(a)).map(|_| *d),
             Op::Prim { kind: crate::PrimKind::LoadHandle, dst: Some(d), args } => args.first().filter(|a| derived.contains(a) && view(d)).map(|_| *d),
             Op::IntBinOp { dst, op: crate::IntOp::Add, a, b } => (derived.contains(a) || derived.contains(b)).then_some(*dst),
             Op::Dup { dst, src: s } => derived.contains(s).then_some(*dst),
             _ => None,
         };
-        derived.extend(into);
+        if let Some(d) = into.filter(|d| derived.insert(*d)) {
+            next.extend(crate::mir_liveness::ops_after(&index.readers, d, k));
+        }
     }
     derived.into_iter().filter(|d| *d != src && view(d)).any(|d| crate::mir_liveness::bound_read_after(func, at, d))
 }

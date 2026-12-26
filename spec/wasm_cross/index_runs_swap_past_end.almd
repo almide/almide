@@ -1,0 +1,16 @@
+// @contract: C-067
+// A swap from both ends whose upper index starts AT the length: one past is out.
+effect fn main() -> Unit = {
+  var xs = [1, 2, 3]
+  var lo = 0
+  var hi = list.len(xs)
+  println("before")
+  while lo < hi {
+    let tmp = xs[lo]
+    xs[lo] = xs[hi]
+    xs[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+  println(int.to_string(xs[0]))
+}

@@ -3,9 +3,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn arm_releases(func: &MirFunction, flag_exits: &BTreeSet<usize>) -> BTreeMap<usize, ValueId> {
     let ops = &func.ops;
+    let mut first_def: std::collections::HashMap<ValueId, usize> = std::collections::HashMap::new();
+    for (k, op) in ops.iter().enumerate() {
+        if let Some(d) = crate::mir_ops::defined_value(op) {
+            first_def.entry(d).or_insert(k);
+        }
+    }
+    let def = |v: ValueId| first_def.get(&v).map(|&k| &ops[k]);
     let mut out = BTreeMap::new();
     for (k, op) in ops.iter().enumerate() {
-        let Some((t, c)) = tag_of(ops, op) else { continue };
+        let Some((t, c)) = tag_of(&def, op) else { continue };
         if let Some((i1, i2)) = dispatch(ops, k, t, c, flag_exits) {
             out.insert(i1, c);
             out.insert(i2, c);
@@ -14,7 +21,7 @@ pub(crate) fn arm_releases(func: &MirFunction, flag_exits: &BTreeSet<usize>) -> 
     out
 }
 
-fn tag_of(ops: &[Op], op: &Op) -> Option<(ValueId, ValueId)> {
+fn tag_of<'o>(def: &dyn Fn(ValueId) -> Option<&'o Op>, op: &Op) -> Option<(ValueId, ValueId)> {
     match op {
         Op::Prim { kind: PrimKind::ResTag, dst: Some(t), args } => match args.as_slice() {
             [c] => Some((*t, *c)),
@@ -22,12 +29,12 @@ fn tag_of(ops: &[Op], op: &Op) -> Option<(ValueId, ValueId)> {
         },
         Op::Prim { kind: PrimKind::Load { width: 4 }, dst: Some(t), args } => {
             let [a] = args.as_slice() else { return None };
-            let Some(Op::IntBinOp { op: IntOp::Add, a: h, b: off, .. }) = def(ops, *a) else { return None };
+            let Some(Op::IntBinOp { op: IntOp::Add, a: h, b: off, .. }) = def(*a) else { return None };
             let tag_words = [crate::render_native_addr::carrier::RESULT_TAG_OFFSET, i64::from(crate::lower::layout::BLOCK_LEN_OFFSET)];
-            if !matches!(def(ops, *off), Some(Op::ConstInt { value, .. }) if tag_words.contains(value)) {
+            if !matches!(def(*off), Some(Op::ConstInt { value, .. }) if tag_words.contains(value)) {
                 return None;
             }
-            match def(ops, *h)? {
+            match def(*h)? {
                 Op::Prim { kind: PrimKind::Handle, args, .. } => match args.as_slice() {
                     [c] => Some((*t, *c)),
                     _ => None,
@@ -37,10 +44,6 @@ fn tag_of(ops: &[Op], op: &Op) -> Option<(ValueId, ValueId)> {
         }
         _ => None,
     }
-}
-
-fn def(ops: &[Op], v: ValueId) -> Option<&Op> {
-    ops.iter().find(|o| crate::mir_ops::defined_value(o) == Some(v))
 }
 
 fn views_of(ops: &[Op], c: ValueId) -> (BTreeSet<ValueId>, BTreeSet<ValueId>) {
@@ -163,11 +166,10 @@ fn only_views_before(ops: &[Op], (k, i2, release): (usize, usize, usize), carrie
 pub(crate) fn release_line(text: &str, name: &str) -> Option<String> {
     let b = text.as_bytes();
     let mut bound = false;
-    let mut from = 0;
-    while let Some(k) = text[from..].find(name) {
-        let at = from + k;
+    let mut upto = text.len();
+    while let Some(at) = text[..upto].rfind(name).filter(|_| !bound) {
         let end = at + name.len();
-        from = end;
+        upto = at;
         let word = (at == 0 || !(b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_'))
             && (end == b.len() || !(b[end].is_ascii_alphanumeric() || b[end] == b'_'));
         if !word {

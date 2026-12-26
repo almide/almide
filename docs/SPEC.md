@@ -983,7 +983,7 @@ fn parse(text: String) -> Ast = _                     // hole (type-checked stub
 fn optimize(ast: Ast) -> Ast = todo("implement later") // todo with message
 ```
 
-`_` (hole) and `todo(msg)` accept any expected type. The compiler reports the expected type, available variables, and suggestions.
+`_` (hole) and `todo(msg)` accept any expected type. Each one is warning E142, which names the expected type, the variables in scope of that type and the rest of the variables in scope. The program builds, and reaching a hole aborts. The body `_` of an `@extern` or `@intrinsic` declaration is not a hole.
 
 ---
 

@@ -33,7 +33,7 @@ impl Emitter<'_> {
             .rc_frame_params
             .iter()
             .copied()
-            .filter(|p| !owned.contains(p) && !self.tail_consumed.contains(p))
+            .filter(|p| !owned.contains(p) && !self.tail_consumed.contains(p) && !self.spent_params.contains(p))
             .collect();
         (owned, params)
     }
@@ -130,8 +130,26 @@ impl Emitter<'_> {
         }
     }
 
+    pub(crate) fn lower_part(&mut self, e: &almide_ir::IrExpr, ty: SliceTy) -> Result<SliceTy, EmitError> {
+        self.half_built += 1;
+        let got = self.lower(e, Some(ty));
+        self.half_built -= 1;
+        got
+    }
+
+    fn witness_half_built_left(&mut self, plan: &ExitPlan) {
+        if matches!(plan.continuation, Continuation::ReturnError | Continuation::GuardReturn)
+            && let Some(w) = self.witness.as_mut()
+        {
+            (0..self.half_built).for_each(|_| {
+                w.temp_born();
+            });
+        }
+    }
+
     pub(crate) fn emit_exit(&mut self, plan: &ExitPlan) {
         self.record_exit(plan);
+        self.witness_half_built_left(plan);
         let omit_first = OMIT_FIRST_RELEASE.load(std::sync::atomic::Ordering::Relaxed);
         for (k, &idx) in plan.released.iter().enumerate() {
             if omit_first && k == 0 {

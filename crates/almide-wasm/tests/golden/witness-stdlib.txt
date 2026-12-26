@@ -788,6 +788,7 @@ __selfhost_.set_remove
 __selfhost_.set_symmetric_difference
 __selfhost_.set_to_list
 __selfhost_.set_union
+__selfhost_.string_byte_len
 __selfhost_.string_byte_slice
 __selfhost_.string_capitalize
 __selfhost_.string_char_at
@@ -1136,6 +1137,7 @@ bytes.span
 bytes.split_at
 bytes.strip_prefix
 bytes.strip_suffix
+bytes.swap
 bytes.take
 bytes.take_end
 bytes.to_bytes
@@ -1178,7 +1180,9 @@ bytes.try_get_u32_be_array
 bytes.try_get_u32_le
 bytes.try_get_u32_le_array
 bytes.try_get_u8
+bytes.try_grow
 bytes.window
+bytes.zero
 deque.__almd_mono_from_list__Int
 deque.__almd_mono_to_list__Int
 env.__place_admitted
@@ -1347,6 +1351,7 @@ http.__method_ok
 http.__mounted
 http.__name_of
 http.__not_allowed
+http.__overlap_text
 http.__overlaps
 http.__pairs
 http.__param_bad
@@ -1509,7 +1514,9 @@ list.__almd_mono___fallible_map__Int_cOption_lInt_r_cString
 list.__almd_mono___fallible_map__Int_cOption_lList_lInt_r_r_cString
 list.__almd_mono___fallible_map__Int_cOption_lString_r_cString
 list.__almd_mono___fallible_map__Int_cString_cString
+list.__almd_mono___fallible_map__String_cBytes_cString
 list.__almd_mono___fallible_map__String_cInt_cString
+list.__almd_mono___fallible_map__String_cString_cString
 list.__almd_mono___fallible_map__String_cTup_lString_cString_r_cString
 list.__almd_mono___fallible_map__Tup_lString_cInt_r_cInt_cString
 list.__almd_mono___fallible_map___nT_cInt_cString
@@ -1699,10 +1706,10 @@ set.__almd_mono_max___nBigInt
 set.__almd_mono_min___nBigInt
 set.__almd_mono_sort__Int
 set.__almd_mono_sort___nBigInt
+string.__almd_mono_fold__Int
 string.__join
 string.__string_media_type
 string.__string_to_bytes
-string.byte_len
 string.chunk
 string.count
 string.dedup

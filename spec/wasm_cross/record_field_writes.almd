@@ -1,0 +1,95 @@
+// @contract: C-226
+// One field of a record written through a `mut` parameter: the others keep what
+// they had, a value read before the write keeps its own, and a field joined
+// with itself reads the old text.
+type V = | Num(Float) | Str(String)
+
+type Src = { name: String, at: Int, buf: Bytes }
+
+type St = { a: List[Int], g: List[V], out: String, m: Map[String, V], n: Int, x: Float, log: List[String], srcs: List[Src], ts: List[Map[String, V]] }
+
+fn setg(mut st: St, k: Int, v: V) -> Unit = {
+  st.g[k] = v
+}
+
+fn setm(mut st: St, k: String, v: V) -> Unit = {
+  st.m[k] = v
+}
+
+fn setn(mut st: St, k: Int) -> Unit = {
+  st.n = st.n + k
+}
+
+fn seta(mut st: St, id: Int, k: Int) -> Unit = {
+  st.srcs[id].at = k
+}
+
+fn sett(mut st: St, id: Int, k: String, v: V) -> Unit = {
+  st.ts[id][k] = v
+}
+
+fn sets(mut st: St, s: String) -> Unit = {
+  st.out = s
+}
+
+fn addall(mut st: St, xs: List[String]) -> Unit = {
+  for x in xs {
+    string.push(st.out, x)
+    string.push(st.out, " ")
+  }
+}
+
+fn note(mut st: St, s: String) -> Unit = {
+  list.push(st.log, s)
+}
+
+fn twice(mut st: St) -> Unit = {
+  string.push(st.out, st.out)
+  list.push(st.log, st.out)
+}
+
+fn swap_in(mut st: St, k: Int) -> Unit = {
+  st.a = [
+    k,
+    st.n
+  ]
+  st.n = list.len(st.a) + k
+  st.x = float.from(k)
+}
+
+fn main() -> Unit = {
+  var st = St {
+    a: [],
+    g: [Num(0.0), Num(1.0)],
+    out: "",
+    m: [:],
+    n: 0,
+    x: 0.5,
+    log: [],
+    srcs: [
+      Src { name: "s", at: 0, buf: bytes.from_string("ab") }
+    ],
+    ts: [
+      [:]
+    ],
+  }
+  for i in 0..<3 {
+    setg(st, i % 2, Str("g${i}"))
+    setm(st, "k${i % 2}", Num(float.from(i)))
+    setn(st, i)
+    seta(st, 0, i)
+    sett(st, 0, "t", Str("${i}"))
+    addall(st, ["p", "q"])
+  }
+  let before = st.out
+  let logged = st.log
+  note(st, before)
+  twice(st)
+  swap_in(st, 4)
+  sets(st, "z")
+  addall(st, [
+    before,
+    st.out
+  ])
+  println("${st.out} ${map.len(st.m)} ${st.n} ${st.srcs[0].at} ${map.len(st.ts[0])} ${list.len(st.g)} ${before}|${logged} ${st.log} ${st.a} ${st.x}")
+}

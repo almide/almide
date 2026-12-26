@@ -1,0 +1,83 @@
+// @contract: C-135
+// An `effect fn` declared `-> Unit` still answers with an error when a `!` in
+// one of its branches fails: the error leaves the function from inside the
+// branch, whatever the call it follows was handed (a lambda, a list, a text)
+// and whatever is still held there.
+type Job = { fast: Bool, words: List[String], limit: Int }
+
+fn size_of(s: String) -> Int! = if s == "" then err("empty word") else ok(string.len(s))
+
+fn doubled(s: String) -> String! = if string.len(s) > 4 then err("too long: ${s}") else ok(s + s)
+
+fn cut(b: String) -> Bytes! = if b == "bad" then err("bad bytes") else ok(bytes.from_string(b))
+
+effect fn scalars(j: Job) -> Unit = {
+  var total = 0
+  if j.fast then println("fast")
+  else {
+    let sizes = list.map(j.words, (w) => size_of(w)!)!
+    for n in sizes {
+      total = total + n
+    }
+  }
+  println("total ${total}")
+}
+
+effect fn texts(j: Job) -> Unit = {
+  let held = "held-" + string.repeat("x", j.limit)
+  var out: List[String] = [held]
+  if j.fast then list.push(out, "fast")
+  else {
+    let twice = list.map(j.words, (w) => doubled(w)!)!
+    list.push(out, list.join(twice, "+"))
+  }
+  println(list.join(out, "|"))
+}
+
+effect fn nested(j: Job) -> Unit = {
+  var seen = 0
+  if j.fast then println("skipped")
+  else {
+    for round in 0..<j.limit {
+      if round % 2 == 1 then {
+        let parts = list.map(j.words, (w) => cut(w)!)!
+        seen = seen + bytes.len(parts[0]) + round
+      } else println("round ${round}")
+    }
+  }
+  println("seen ${seen}")
+}
+
+effect fn matched(j: Job) -> Unit = {
+  match list.first(j.words) {
+    some(w) => {
+      let one = list.map([w], (x) => doubled(x)!)!
+      println(one[0])
+    },
+    none => println("no words"),
+  }
+  println("after")
+}
+
+effect fn shown(name: String, r: Result[Unit, String]) -> Unit = match r {
+  ok(_) => println("${name}: ok"),
+  err(e) => println("${name}: err ${e}"),
+}
+
+effect fn main() -> Unit = {
+  let jobs = [
+    Job { fast: true, words: ["", "bad"], limit: 3 },
+    Job { fast: false, words: ["ab", "cde"], limit: 3 },
+    Job { fast: false, words: ["ab", "", "longer"], limit: 2 },
+    Job { fast: false, words: ["bad", "ab"], limit: 4 },
+    Job { fast: false, words: ["longer"], limit: 1 },
+    Job { fast: false, words: [], limit: 1 }
+  ]
+  for j in jobs {
+    shown("scalars", scalars(j))!
+    shown("texts", texts(j))!
+    shown("matched", matched(j))!
+    if not list.is_empty(j.words) then shown("nested", nested(j))!
+    else ()
+  }
+}

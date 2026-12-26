@@ -1,27 +1,51 @@
 use crate::{IntOp, MirFunction, Op, PrimKind, ValueId};
 use std::collections::BTreeSet;
 
-pub(super) fn read_after(f: &MirFunction, at: usize, source: ValueId) -> bool {
-    let mut addresses = BTreeSet::new();
-    for op in &f.ops[..at] {
-        match op {
+type SlotAddress = (usize, usize, ValueId);
+
+fn slot_addresses(f: &MirFunction, source: ValueId) -> Vec<SlotAddress> {
+    use crate::mir_liveness::{ops_after, ops_of, uses};
+    let index = uses(f);
+    let mut known = BTreeSet::new();
+    let mut out = Vec::new();
+    let mut next: BTreeSet<usize> = ops_of(&index.readers, source).iter().copied().collect();
+    while let Some(k) = next.pop_first() {
+        let made = match &f.ops[k] {
             Op::Prim { kind: PrimKind::Handle | PrimKind::ElemAddr, dst: Some(d), args }
-                if args.first().is_some_and(|v| *v == source || addresses.contains(v)) => { addresses.insert(*d); }
+                if args.first().is_some_and(|v| *v == source || known.contains(v)) => *d,
             Op::IntBinOp { dst, op: IntOp::Add, a, b }
-                if addresses.contains(a) || addresses.contains(b) => { addresses.insert(*dst); }
-            _ => {}
+                if known.contains(a) || known.contains(b) => *dst,
+            _ => continue,
+        };
+        if known.insert(made) {
+            next.extend(ops_after(&index.readers, made, k).iter().copied());
+            let read = ops_of(&index.readers, made).iter().rev().find(|j| !super::bookkeeping(&f.ops[**j]));
+            let last = if f.ret == Some(made) { usize::MAX } else { read.copied().unwrap_or(0) };
+            out.push((k, last, made));
         }
     }
-    if addresses.is_empty() { return false; }
-    let mut reads = Vec::new();
-    let skip = super::else_arm_after(f, at);
-    for (j, op) in f.ops.iter().enumerate().skip(at + 1) {
-        if super::bookkeeping(op) || skip.as_ref().is_some_and(|r| r.contains(&j)) { continue; }
-        reads.clear();
-        crate::mir_ops::op_reads(op, &mut reads);
-        if reads.iter().any(|v| addresses.contains(v)) { return true; }
-    }
-    f.ret.is_some_and(|v| addresses.contains(&v))
+    out
+}
+
+pub(super) fn read_after(f: &MirFunction, at: usize, source: ValueId) -> bool {
+    type Known = std::cell::RefCell<std::collections::HashMap<ValueId, std::rc::Rc<Vec<SlotAddress>>>>;
+    let known = crate::mir_liveness::per_function(f, "slot_addresses", Known::default);
+    let cached = known.borrow().get(&source).cloned();
+    let addresses = cached.unwrap_or_else(|| {
+        let made = std::rc::Rc::new(slot_addresses(f, source));
+        known.borrow_mut().insert(source, made.clone());
+        made
+    });
+    let mut live = addresses.iter().take_while(|(made, _, _)| *made < at).filter(|(_, last, _)| *last > at).peekable();
+    if live.peek().is_none() { return false; }
+    let Some(skip) = super::else_arm_after(f, at) else { return true };
+    let index = crate::mir_liveness::uses(f);
+    live.any(|(_, last, v)| {
+        *last == usize::MAX
+            || crate::mir_liveness::ops_after(&index.readers, *v, at)
+                .iter()
+                .any(|j| !super::bookkeeping(&f.ops[*j]) && !skip.contains(j))
+    })
 }
 
 #[cfg(test)]

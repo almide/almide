@@ -326,9 +326,25 @@ impl Emitter<'_> {
     }
 }
 
+fn doubled<'e>(op: BinOp, left: &'e IrExpr, right: &'e IrExpr) -> Option<&'e IrExpr> {
+    let two = |e: &IrExpr| matches!(e.kind, IrExprKind::LitFloat { value } if value == 2.0);
+    match op {
+        BinOp::MulFloat if two(left) => Some(right),
+        BinOp::MulFloat if two(right) => Some(left),
+        _ => None,
+    }
+}
+
 impl Emitter<'_> {
     fn lower_float_arith(&mut self, op: BinOp, left: &IrExpr, right: &IrExpr) -> Result<SliceTy, EmitError> {
         use BinOp::*;
+        if let Some(once) = doubled(op, left, right) {
+            self.lower(once, Some(FLOAT))?;
+            let held = self.hold_f64()?;
+            self.f.instructions().local_tee(held).local_get(held).f64_add();
+            self.release_f64();
+            return Ok(FLOAT);
+        }
         self.lower(left, Some(FLOAT))?;
         self.lower(right, Some(FLOAT))?;
         let mut i = self.f.instructions();
