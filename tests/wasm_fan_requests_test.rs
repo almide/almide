@@ -251,6 +251,33 @@ fn elements_that_ask_many_times_answer_as_their_sequential_run_and_native_do() {
     assert!(sequential.0.ends_with("d 3\ne 3\n") && sequential.0.contains("ok 100"), "{}", sequential.0);
 }
 
+const DEEP: &str = r#"import http
+
+effect fn down(base: String, n: Int, seen: Int) -> Result[Int, String] = {
+  let page = http.get("${base}/${n}")!
+  if n == 0 then ok(seen) else down(base, n - 1, seen + string.len(page))
+}
+
+effect fn sum(base: String, n: Int) -> Result[Int, String] = {
+  let page = http.get("${base}/${n}")!
+  if n == 0 then ok(0) else {
+    let below = sum(base, n - 1)!
+    ok(below + string.len(page))
+  }
+}
+
+effect fn main() -> Unit = {
+  let base = "http://127.0.0.1:PORT"
+  println("${fan.settle([0, 1], (k) => down(base, 1500 + k, 0))} ${fan.settle([0, 1], (k) => sum(base, 1500 + k))}")
+}
+"#;
+
+#[test]
+fn a_deep_recursion_of_requests_grows_no_stack() {
+    let (out, err, code) = run(&DEEP.replace("PORT", &echo().to_string()), Some("wasm"), &[]);
+    assert_eq!((out.as_str(), code), ("[ok(6393), ok(6398)] [ok(6393), ok(6398)]\n", Some(0)), "{err}");
+}
+
 const BESIDE_A_FULL_RESPONSE: &str = r#"import http
 
 effect fn main() -> Unit = {
