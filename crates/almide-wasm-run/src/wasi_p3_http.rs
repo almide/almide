@@ -98,12 +98,14 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
         (10, ValType::I32),
         (3, ValType::I32),
         (3, ValType::I64),
+        (1, ValType::I32),
     ]);
     let ll = LossyLocals { k: 78, b0: 79, extra: 80, lo: 81, hi: 82, vlen: 83, ok: 84, j: 85, c: 86, chars: 87 };
     let al = AuthLocals { ui_ptr: 60, ui_len: 61, j: 62, b: 63, v: 64, w: 65, dec: 66, dlen: 67, enc: 68, flag: 69 };
     let pl = PortLocals { e: 70, j: 71, ps: 72, v: 73, ok: 74, b: 75, q: 76, qn: 77 };
     let (blk, trl_buf, sret) = (88u32, 89u32, 90u32);
     let (lim_total, lim_idle, now) = (91u32, 92u32, 93u32);
+    let plain = 94u32;
     let mut i = f.instructions();
     i.i32_const((park + RET + 16) as i32).local_set(trl_buf);
     i.i32_const((park + SENDRET) as i32).local_set(sret);
@@ -123,7 +125,7 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
         }
     }
     if let Some(hf) = hc {
-        hc_open_frame(&mut i, (g, t, fns, hf), (cur, cell_len, frame_end, tmp, digit), (lim_total, lim_idle));
+        hc_open_frame(&mut i, (g, t, fns, hf), (cur, cell_len, frame_end, tmp, digit), (lim_total, lim_idle, plain));
         hc_open_block(&mut i, g, (a_ptr, a_len, b_ptr, b_len), (blk, trl_buf, sret, tmp));
     }
     i.local_get(cur).local_set(hdr_ptr);
@@ -249,7 +251,7 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
     i.end();
 
     i.i32_const(t.key_timeout.at).i32_const(t.key_timeout.len).i64_const(30).call(fns.num).local_set(secs);
-    i.local_get(op).i32_const(OP_HC_OPEN).i32_eq().if_(BlockType::Empty);
+    i.local_get(op).i32_const(OP_HC_OPEN).i32_eq().local_get(plain).i32_eqz().i32_and().if_(BlockType::Empty);
     i.i64_const(0).local_set(secs);
     i.end();
     i.i32_const(0).local_set(opts_some);
@@ -385,7 +387,7 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
     if let Some(hf) = hc {
         i.local_get(op).i32_const(OP_HC_OPEN).i32_eq().if_(BlockType::Empty);
         let ex = HcOpen { trl_tx, trl_pend, str_tx, str_pend, b_ptr, b_len, sentfut, hws, n };
-        hc_open_tail(&mut i, (g, hf), ex, (blk, (lim_total, lim_idle, now)));
+        hc_open_tail(&mut i, (g, hf), ex, (blk, (lim_total, lim_idle, now), plain));
         i.end();
     }
     i.local_get(n).i32_const(15).i32_and().i32_const(2).i32_eq().if_(BlockType::Empty);

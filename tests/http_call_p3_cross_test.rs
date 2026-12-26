@@ -94,3 +94,159 @@ fn an_http_bodied_fan_mapper_runs_alike_on_native_and_the_p3_component() {
     let p3 = observe(run, "wasmtime run");
     assert_eq!((&p3.0, p3.1), (&native.0, native.1), "the p3 component diverged from native\n--- p3 stderr\n{}", p3.2);
 }
+
+const FAN_SHAPES: &str = r#"import http
+
+effect fn page(u: String, tag: String) -> Result[Int, String] = {
+  let body = http.request("POST", u, tag, [("x-tag", tag)])!
+  println("got ${tag} ${body}")
+  if string.ends_with(body, "3") then err("no ${body}") else ok(string.len(body))
+}
+
+effect fn main() -> Unit = {
+  let base = "http://127.0.0.1:PORT"
+  let ns = list.range(0, 5)
+  let a = fan.map(ns, (n) => {
+    let body = http.get("${base}/a${n}")!
+    println("a ${n} ${body}")
+    ok(string.len(body) + n)
+  })!
+  println("${a}")
+  println("${fan.settle(["${base}/c", "http://127.0.0.1:1/x", "nonsense", "${base}/binary", "${base}/large", "ftp://x/y"], (u) => http.get(u))}")
+  let bad = fan.settle(["a b", "ok"], (k) => http.request("GET", "${base}/h", "", [(k, "v")]))
+  println("${bad}")
+  println("${fan.settle(ns, (n) => page("${base}/p${n}", "t${n}"))}")
+  let big = string.repeat("x", 300000)
+  println("${fan.settle(ns, (n) => string.len(http.request("POST", "${base}/big${n}", big, [])!))}")
+  let (l, r) = fan { http.get("${base}/left")!, string.len(http.get("${base}/right")!) }
+  println("${l} ${r}")
+}
+"#;
+
+fn fan_peer() -> u16 {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.expect("accept"));
+                let (mut path, mut len, mut line) = (String::new(), 0usize, String::new());
+                while r.read_line(&mut line).expect("head") > 2 {
+                    if path.is_empty() {
+                        path = line.split(' ').nth(1).expect("path").to_string();
+                    }
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = n.trim().parse().expect("length");
+                    }
+                    line.clear();
+                }
+                let mut sent = vec![0u8; len];
+                r.read_exact(&mut sent).expect("body");
+                let body = match path.as_str() {
+                    "/binary" => b"\xffa\xc3\xa9\xe2\x82".to_vec(),
+                    "/large" => vec![b'z'; 5000],
+                    _ => path.into_bytes(),
+                };
+                let mut s = r.into_inner();
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).expect("answer");
+                s.write_all(&body).expect("answer");
+            });
+        }
+    });
+    port
+}
+
+fn built_component(source: &str, sequential: bool) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (src, wasm) = (dir.path().join("fan.almd"), dir.path().join("fan.wasm"));
+    std::fs::write(&src, source).expect("source");
+    let mut c = Command::new(almide_bin());
+    c.arg("build").arg(&src).args(["--target", "wasm", "-o"]).arg(&wasm).env_remove("ALMIDE_COMPONENT_P3");
+    if sequential {
+        c.env("ALMIDE_FAN_SEQUENTIAL", "1");
+    }
+    let (_, code, err) = observe(c, "almide build");
+    assert_eq!(code, Some(0), "the build failed:\n{err}");
+    (dir, wasm)
+}
+
+fn component_run(wasm: &Path, vars: &[&str]) -> (String, Option<i32>, String) {
+    let mut run = Command::new("wasmtime");
+    run.args(["run", "-S", "http"]);
+    for v in vars {
+        run.args(["--env", v]);
+    }
+    run.arg(wasm);
+    observe(run, "wasmtime run")
+}
+
+#[test]
+fn a_built_fan_answers_as_its_sequential_build_and_native_do() {
+    if !wasmtime_runs_p3() {
+        return;
+    }
+    const LIMIT: &str = "ALMIDE_HTTP_MAX_RESPONSE_BYTES=4096";
+    let source = FAN_SHAPES.replace("PORT", &fan_peer().to_string());
+    let (dir, overlapped) = built_component(&source, false);
+    let (_seq, sequential) = built_component(&source, true);
+    let mut native = Command::new(almide_bin());
+    native.arg("run").arg(dir.path().join("fan.almd")).env("ALMIDE_HTTP_MAX_RESPONSE_BYTES", "4096");
+    let native = observe(native, "almide run");
+    let sequential = component_run(&sequential, &[LIMIT]);
+    let overlapped = component_run(&overlapped, &[LIMIT]);
+    assert_eq!((&overlapped.0, overlapped.1), (&sequential.0, sequential.1), "{}", overlapped.2);
+    assert_eq!((&overlapped.0, overlapped.1), (&native.0, native.1), "{}", native.2);
+    assert!(native.0.contains("4096") && native.0.contains("no /p3"), "{}", native.0);
+}
+
+#[test]
+fn a_built_fan_overlaps_its_requests() {
+    if !wasmtime_runs_p3() {
+        return;
+    }
+    use std::io::{Read, Write};
+    const PEERS: usize = 40;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let peer = std::thread::spawn(move || {
+        let mut open: Vec<_> = (0..PEERS).map(|_| listener.accept().expect("accept").0).collect();
+        for s in &mut open {
+            let mut buf = [0u8; 4096];
+            assert!(s.read(&mut buf).expect("request") > 0);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").expect("answer");
+        }
+    });
+    let (_dir, wasm) = built_component(
+        &format!("import http\n\neffect fn main() -> Unit = {{\n  let xs = fan.map(list.range(0, {PEERS}), (i) => http.get(\"http://127.0.0.1:{port}/${{i}}\"))!\n  println(\"${{list.len(xs)}}\")\n}}\n"),
+        false,
+    );
+    let out = component_run(&wasm, &["ALMIDE_HTTP_TIMEOUT_SECS=20"]);
+    assert_eq!((out.0.as_str(), out.1), ("40\n", Some(0)), "{}", out.2);
+    peer.join().expect("peer");
+}
+
+#[test]
+fn a_built_fan_keeps_the_http_get_timeout() {
+    if !wasmtime_runs_p3() {
+        return;
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let source = format!("import http\n\neffect fn main() -> Unit = println(\"${{fan.settle([1, 2], (i) => http.get(\"http://127.0.0.1:{port}/${{i}}\"))}}\")\n");
+    let (_a, overlapped) = built_component(&source, false);
+    let (_b, sequential) = built_component(&source, true);
+    let brief = ["ALMIDE_HTTP_TIMEOUT_SECS=1"];
+    let (overlapped, sequential) = (component_run(&overlapped, &brief), component_run(&sequential, &brief));
+    assert_eq!((&overlapped.0, overlapped.1), (&sequential.0, sequential.1), "{}", overlapped.2);
+    assert!(overlapped.0.contains("err("), "{}", overlapped.0);
+    drop(listener);
+}
+
+#[test]
+fn a_service_that_fans_over_requests_still_builds() {
+    built_component(
+        "import http\n\neffect fn main() -> Unit = {\n  http.serve(18951, (req) => {\n    let xs = fan.map([1, 2], (n) => http.get(\"http://127.0.0.1:1/${n}\"))\n    match xs { ok(v) => http.response(200, list.join(v, \",\")), err(e) => http.response(500, e) }\n  })\n}\n",
+        false,
+    );
+}
