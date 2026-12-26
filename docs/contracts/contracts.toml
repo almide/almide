@@ -3135,6 +3135,7 @@ since     = "0.56.2"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/mut_param_call_chain.almd", class = "fixture" },
+  { path = "spec/wasm_cross/mut_param_element_writes.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_copy_kept_when_read.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_copy_kept_closure.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_copy_moved_when_dead.almd", class = "fixture" },
