@@ -401,3 +401,8 @@ spec/wasm_cross/mut_param_element_writes.almd :: guarded  # #4402
 spec/wasm_cross/mut_param_element_writes.almd :: both  # #4402
 spec/wasm_cross/mut_param_element_writes.almd :: values  # #4402
 spec/wasm_cross/mut_param_element_writes.almd :: collected  # #4402
+
+# matched_under_an_option reads a part after its record is written. This rung used to certify it with a
+# witness the kernel-proven checker rejects (a use with no owner), so it now refuses the shape. No open
+# issue names it; #4402 is the nearest.
+spec/wasm_cross/part_read_before_whole_written.almd :: matched_under_an_option  # #4402
