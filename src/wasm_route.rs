@@ -250,7 +250,7 @@ pub fn render_wasm_routed(
 pub fn route_wasm_tests(
     file: &str,
     source_text: &str,
-    dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
+    dep_paths: &[crate::project::DepSource],
     run_filter: Option<&str>,
     mark: Option<&almide_driver::test_progress::ProgressMark>,
     gate: &dyn Fn(&IrProgram) -> Result<(), String>,

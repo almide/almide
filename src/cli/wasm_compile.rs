@@ -24,18 +24,11 @@ fn lower_one_wasm_module(
     let (name, mod_prog, pkg_id, _) = module;
     if almide::stdlib::is_stdlib_module(name) && !almide::stdlib::is_bundled_module(name) { return; }
     let saved_self = checker.env.self_module_name;
-    if let Some(pid) = pkg_id.as_ref() {
-        checker.env.self_module_name = Some(almide::intern::sym(&pid.name));
+    if pkg_id.is_some() {
+        checker.env.self_module_name = Some(almide::intern::sym(almide::project::package_module(name)));
     }
     crate::compile_driver::infer_module_capturing(checker, name, mod_prog, sources, module_diags);
-    let versioned = pkg_id.as_ref().map(|pid| {
-        let base = pid.mod_name();
-        if let Some(suffix) = name.strip_prefix(&pid.name) {
-            format!("{}{}", base, suffix)
-        } else {
-            base
-        }
-    });
+    let versioned = almide::wasm_leg::versioned_module_name(name, pkg_id.as_ref());
     if let Some(ref v) = versioned {
         checker.env.module_versioned_names.insert(almide::intern::sym(name), almide::intern::sym(v));
     }
@@ -51,7 +44,7 @@ fn lower_one_wasm_module(
 }
 
 #[allow(clippy::type_complexity)]
-pub(crate) fn parse_and_resolve_wasm(file: &str) -> Result<(almide::ast::Program, String, resolve::ResolvedModules, Vec<(project::PkgId, std::path::PathBuf)>), ()> {
+pub(crate) fn parse_and_resolve_wasm(file: &str) -> Result<(almide::ast::Program, String, resolve::ResolvedModules, Vec<project::DepSource>), ()> {
     let (program, source_text, parse_errors) = parse_file(file);
 
     if !parse_errors.is_empty() {
@@ -61,9 +54,9 @@ pub(crate) fn parse_and_resolve_wasm(file: &str) -> Result<(almide::ast::Program
         return Err(());
     }
 
-    let dep_paths: Vec<(project::PkgId, std::path::PathBuf)> = match project::permissions_project_for(file) {
+    let dep_paths: Vec<project::DepSource> = match project::permissions_project_for(file) {
         Some(proj) => match project_fetch::fetch_all_deps(&proj) {
-            Ok(deps) => deps.into_iter().map(|fd| (fd.pkg_id, fd.source_dir)).collect(),
+            Ok(deps) => project::dep_sources(deps),
             Err(e) => { err(&format!("{}", e)); return Err(()); }
         },
         None => vec![],
@@ -505,7 +498,7 @@ fn render_wasm_module_routed(
     library_ok: bool,
     serve_export: bool,
     inputs: almide::wasm_route::RouteInputs,
-    dep_paths: &[(project::PkgId, std::path::PathBuf)],
+    dep_paths: &[project::DepSource],
     resolved: &resolve::ResolvedModules,
 ) -> Result<(Vec<u8>, Vec<i32>), ()> {
     use almide::wasm_route::{route_wasm, ModuleSource, RouteOptions};

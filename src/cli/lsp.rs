@@ -11,10 +11,10 @@ struct AnalyzedDoc {
     lsp_diagnostics: Vec<Diagnostic>,
 }
 
-type DepCache = HashMap<std::path::PathBuf, (u64, Vec<(crate::project::PkgId, std::path::PathBuf)>)>;
+type DepCache = HashMap<std::path::PathBuf, (u64, Vec<crate::project::DepSource>)>;
 
 impl AnalyzedDoc {
-    fn analyze(source: &str, file_path: Option<&str>, deps: &[(crate::project::PkgId, std::path::PathBuf)]) -> Self {
+    fn analyze(source: &str, file_path: Option<&str>, deps: &[crate::project::DepSource]) -> Self {
         let src_lines: Vec<&str> = source.lines().collect();
         let tokens = crate::lexer::Lexer::tokenize(source);
         let mut parser = crate::parser::Parser::new(tokens);

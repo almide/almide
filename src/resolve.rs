@@ -31,13 +31,13 @@ pub struct ResolvedModules {
 
 struct ResolveCtx<'a> {
     base_dir: &'a Path,
-    dep_paths: &'a [(project::PkgId, PathBuf)],
+    dep_paths: &'a [project::DepSource],
     loaded: &'a mut Vec<(String, ast::Program, Option<project::PkgId>, bool)>,
     loaded_names: &'a mut HashSet<String>,
     loading: &'a mut HashSet<String>,
     sources: &'a mut std::collections::HashMap<String, (String, String)>,
     root_requested_by: Option<String>,
-    importer_is_dependency: bool,
+    importer: Option<project::PkgId>,
     root_pkg: String,
 }
 
@@ -49,10 +49,58 @@ fn root_package_name(project_root: Option<&PathBuf>) -> String {
 }
 
 fn as_importer<T>(ctx: &mut ResolveCtx, pkg_id: &Option<project::PkgId>, f: impl FnOnce(&mut ResolveCtx) -> T) -> T {
-    let outer = std::mem::replace(&mut ctx.importer_is_dependency, pkg_id.is_some());
+    let outer = std::mem::replace(&mut ctx.importer, pkg_id.clone());
     let out = f(ctx);
-    ctx.importer_is_dependency = outer;
+    ctx.importer = outer;
     out
+}
+
+fn imported_module(name: &str, ctx: &ResolveCtx) -> Result<String, String> {
+    let same_name: Vec<&project::DepSource> = ctx.dep_paths.iter().filter(|d| d.pkg_id.name == name).collect();
+    if same_name.is_empty() && ctx.dep_paths.iter().any(|d| d.module == name) {
+        return Err(format!("module '{name}' not found\n  note: `{name}` is how almide tells one version of a package from another; it is not a name to import"));
+    }
+    if same_name.len() < 2 {
+        return Ok(name.to_string());
+    }
+    let asked: Vec<&project::DepSource> = match &ctx.importer {
+        Some(own) if own.name == name => same_name.iter().copied().filter(|d| d.pkg_id == *own).collect(),
+        Some(own) => {
+            let requires = ctx.dep_paths.iter().find(|d| d.pkg_id == *own).map(|d| d.requires.as_slice()).unwrap_or_default();
+            same_name.iter().copied().filter(|d| requires.contains(&d.pkg_id)).collect()
+        }
+        None => same_name.iter().copied().filter(|d| d.direct).collect(),
+    };
+    if let [one] = asked.as_slice() {
+        return Ok(one.module.clone());
+    }
+    let importer = ctx.importer.as_ref().map_or("this project".to_string(), |own| format!("`{}`", own.name));
+    let versions: Vec<String> = same_name.iter().map(|d| d.pkg_id.to_string()).collect();
+    let why = if asked.is_empty() { "asks for none of them" } else { "asks for more than one of them" };
+    Err(format!(
+        "error: `import {name}` is ambiguous: the build holds {} versions of `{name}` ({}), and the almide.toml of {importer} {why}\n  \
+         hint: name exactly one version of `{name}` in the [dependencies] of {importer}",
+        versions.len(),
+        versions.join(", ")
+    ))
+}
+
+fn pin_imports(program: &mut ast::Program, ctx: &ResolveCtx) -> Result<(), String> {
+    for import in &mut program.imports {
+        let ast::Decl::Import { path, alias, .. } = import else { continue };
+        let Some(written) = path.first().copied() else { continue };
+        if written.as_str() == "self" || stdlib::is_stdlib_module(&written) || stdlib::get_bundled_source(&written).is_some() {
+            continue;
+        }
+        let module = imported_module(&written, ctx)?;
+        if module != written.as_str() {
+            path[0] = crate::intern::sym(&module);
+            if path.len() == 1 && alias.is_none() {
+                *alias = Some(written);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn record_module_source(ctx: &mut ResolveCtx, name: &str, file_path: &Path, source: String) {
@@ -140,8 +188,8 @@ pub fn refresh_module_toplets(
             continue;
         }
         let saved_self = checker.env.self_module_name;
-        if let Some(pid) = pkg_id.as_ref() {
-            checker.env.self_module_name = Some(crate::intern::sym(&pid.name));
+        if pkg_id.is_some() {
+            checker.env.self_module_name = Some(crate::intern::sym(project::package_module(name)));
         }
         checker.refresh_module_top_lets(mod_prog, name);
         checker.env.self_module_name = saved_self;
@@ -220,7 +268,7 @@ fn resolve_named_import(path: &[crate::intern::Sym], ctx: &mut ResolveCtx) -> Re
 pub fn resolve_imports_with_deps(
     source_file: &str,
     program: &ast::Program,
-    dep_paths: &[(project::PkgId, PathBuf)],
+    dep_paths: &[project::DepSource],
 ) -> Result<ResolvedModules, String> {
     let base_dir = Path::new(source_file).parent().unwrap_or(Path::new("."));
     let project_root = find_project_root(base_dir);
@@ -228,8 +276,9 @@ pub fn resolve_imports_with_deps(
     let mut loaded_names: HashSet<String> = HashSet::new();
     let mut loading: HashSet<String> = HashSet::new();
     let mut sources: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
-    let mut ctx = ResolveCtx { base_dir, dep_paths, loaded: &mut loaded, loaded_names: &mut loaded_names, loading: &mut loading, sources: &mut sources, root_requested_by: None, importer_is_dependency: false, root_pkg: root_package_name(project_root.as_ref()) };
+    let mut ctx = ResolveCtx { base_dir, dep_paths, loaded: &mut loaded, loaded_names: &mut loaded_names, loading: &mut loading, sources: &mut sources, root_requested_by: None, importer: None, root_pkg: root_package_name(project_root.as_ref()) };
 
+    pin_imports(&mut program.clone(), &ctx)?;
     for import in &program.imports {
         if let ast::Decl::Import { path, .. } = import {
             let is_self_import = path.first().map(|s| s.as_str()) == Some("self");
@@ -366,11 +415,11 @@ fn load_self_module_import(path: &[crate::intern::Sym], importer: &str, src_dir:
 /// key, so the project's module under that key made the dependency's import
 /// resolve to the project's file — reported as a circular import when that
 /// file was still loading.
-pub fn self_module_canonical(mod_path: &[crate::intern::Sym], dep_paths: &[(project::PkgId, PathBuf)]) -> String {
+pub fn self_module_canonical(mod_path: &[crate::intern::Sym], dep_paths: &[project::DepSource]) -> String {
     let joined = mod_path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(".");
     if stdlib::is_stdlib_module(&joined)
         || stdlib::get_bundled_source(&joined).is_some()
-        || dep_paths.iter().any(|(pkg, _)| pkg.name == joined)
+        || dep_paths.iter().any(|dep| dep.pkg_id.name == joined || dep.module == joined)
     {
         format!("self.{joined}")
     } else {
@@ -378,7 +427,7 @@ pub fn self_module_canonical(mod_path: &[crate::intern::Sym], dep_paths: &[(proj
     }
 }
 
-pub fn root_module_canonical(pkg_name: &str, dep_paths: &[(project::PkgId, PathBuf)]) -> String {
+pub fn root_module_canonical(pkg_name: &str, dep_paths: &[project::DepSource]) -> String {
     if pkg_name.is_empty() {
         return "self".to_string();
     }
@@ -418,8 +467,9 @@ fn load_self_module(
 
     let file_path = find_self_module_file(mod_path, src_dir)?;
     let display_label = format!("self.{}", mod_path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("."));
-    let (program, mod_source) = parse_module_source("module", &display_label, &file_path)?;
+    let (mut program, mod_source) = parse_module_source("module", &display_label, &file_path)?;
     record_module_source(ctx, mod_name, &file_path, mod_source);
+    pin_imports(&mut program, ctx)?;
 
     for import in &program.imports {
         if let ast::Decl::Import { path, .. } = import {
@@ -484,14 +534,17 @@ fn load_module(name: &str, ctx: &mut ResolveCtx) -> Result<(), String> {
     }
     ctx.loading.insert(name.to_string());
 
-    if !ctx.importer_is_dependency {
+    if ctx.importer.is_none() {
         refuse_ambiguous_import(name, ctx.base_dir, ctx.dep_paths)?;
     }
     let (file_path, pkg_id) = find_module_file(name, ctx.base_dir, ctx.dep_paths)?;
-    let (program, mod_source) = parse_module_source("module", name, &file_path)?;
+    let (mut program, mod_source) = parse_module_source("module", name, &file_path)?;
     record_module_source(ctx, name, &file_path, mod_source);
 
-    as_importer(ctx, &pkg_id, |ctx| load_module_imports(name, &program, ctx))?;
+    as_importer(ctx, &pkg_id, |ctx| {
+        pin_imports(&mut program, ctx)?;
+        load_module_imports(name, &program, ctx)
+    })?;
     ctx.loading.remove(name);
     ctx.loaded_names.insert(name.to_string());
     ctx.loaded.push((name.to_string(), program, pkg_id.clone(), false));
@@ -562,9 +615,12 @@ fn load_sub_namespace_file(root: &str, pkg_name: &str, file_path: &Path, pkg_id:
     if ctx.loaded_names.contains(&sub_name) {
         return Ok(());
     }
-    let (program, mod_source) = parse_almd_file(file_path, &sub_name)?;
+    let (mut program, mod_source) = parse_almd_file(file_path, &sub_name)?;
     record_module_source(ctx, &sub_name, file_path, mod_source);
-    as_importer(ctx, pkg_id, |ctx| resolve_submodule_imports(&program, root, ctx))?;
+    as_importer(ctx, pkg_id, |ctx| {
+        pin_imports(&mut program, ctx)?;
+        resolve_submodule_imports(&program, root, ctx)
+    })?;
     ctx.loaded_names.insert(sub_name.clone());
     ctx.loaded.push((sub_name, program, pkg_id.clone(), false));
     Ok(())
@@ -576,9 +632,12 @@ fn load_sub_namespace_dir(root: &str, pkg_name: &str, subdir: &Path, pkg_id: &Op
     if !ctx.loaded_names.contains(&sub_name) {
         let sub_mod = subdir.join("mod.almd");
         if in_tree_file(&sub_mod) {
-            let (program, mod_source) = parse_almd_file(&sub_mod, &sub_name)?;
+            let (mut program, mod_source) = parse_almd_file(&sub_mod, &sub_name)?;
             record_module_source(ctx, &sub_name, &sub_mod, mod_source);
-            as_importer(ctx, pkg_id, |ctx| resolve_submodule_imports(&program, root, ctx))?;
+            as_importer(ctx, pkg_id, |ctx| {
+        pin_imports(&mut program, ctx)?;
+        resolve_submodule_imports(&program, root, ctx)
+    })?;
             ctx.loaded_names.insert(sub_name.clone());
             ctx.loaded.push((sub_name.clone(), program, pkg_id.clone(), false));
         }
@@ -637,7 +696,7 @@ fn load_submodule(pkg_name: &str, sub_path: &[crate::intern::Sym], mod_name: &st
         return Ok(());
     }
 
-    if !ctx.importer_is_dependency {
+    if ctx.importer.is_none() {
         refuse_ambiguous_import(pkg_name, ctx.base_dir, ctx.dep_paths)?;
     }
     let (src_dir, pkg_id) = find_package_src_dir(pkg_name, ctx.base_dir, ctx.dep_paths)?;
@@ -661,10 +720,11 @@ fn load_submodule(pkg_name: &str, sub_path: &[crate::intern::Sym], mod_name: &st
         ))?;
 
     let display_label = format!("{}.{}", pkg_name, sub_path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("."));
-    let (program, mod_source) = parse_module_source("sub-module", &display_label, file_path)?;
+    let (mut program, mod_source) = parse_module_source("sub-module", &display_label, file_path)?;
     record_module_source(ctx, mod_name, file_path, mod_source);
 
     as_importer(ctx, &pkg_id, |ctx| -> Result<(), String> {
+        pin_imports(&mut program, ctx)?;
         for import in &program.imports {
             if let ast::Decl::Import { path, .. } = import {
                 let dep_name = &path[0];
@@ -696,7 +756,7 @@ fn load_submodule(pkg_name: &str, sub_path: &[crate::intern::Sym], mod_name: &st
 fn find_package_src_dir(
     pkg_name: &str,
     base_dir: &Path,
-    dep_paths: &[(project::PkgId, PathBuf)],
+    dep_paths: &[project::DepSource],
 ) -> Result<(PathBuf, Option<project::PkgId>), String> {
     let local_src = base_dir.join(pkg_name).join("src");
     if local_src.is_dir() {
@@ -707,17 +767,17 @@ fn find_package_src_dir(
         return Ok((local_dir, None));
     }
 
-    for (pkg_id, dep_dir) in dep_paths {
-        if pkg_id.name == pkg_name {
-            return Ok((dep_dir.clone(), Some(pkg_id.clone())));
+    for dep in dep_paths {
+        if dep.module == pkg_name {
+            return Ok((dep.source_dir.clone(), Some(dep.pkg_id.clone())));
         }
     }
 
     Err(format!("package '{}' not found in dependencies", pkg_name))
 }
 
-fn refuse_ambiguous_import(name: &str, base_dir: &Path, dep_paths: &[(project::PkgId, PathBuf)]) -> Result<(), String> {
-    let dep_dirs: Vec<&PathBuf> = dep_paths.iter().filter(|(p, _)| p.name == name).map(|(_, d)| d).collect();
+fn refuse_ambiguous_import(name: &str, base_dir: &Path, dep_paths: &[project::DepSource]) -> Result<(), String> {
+    let dep_dirs: Vec<&PathBuf> = dep_paths.iter().filter(|d| d.module == name).map(|d| &d.source_dir).collect();
     if dep_dirs.is_empty() {
         return Ok(());
     }
@@ -735,13 +795,13 @@ fn refuse_ambiguous_import(name: &str, base_dir: &Path, dep_paths: &[(project::P
     ))
 }
 
-fn find_module_file(name: &str, base_dir: &Path, dep_paths: &[(project::PkgId, PathBuf)]) -> Result<(PathBuf, Option<project::PkgId>), String> {
-    for (pkg_id, dep_dir) in dep_paths {
-        if pkg_id.name == name {
+fn find_module_file(name: &str, base_dir: &Path, dep_paths: &[project::DepSource]) -> Result<(PathBuf, Option<project::PkgId>), String> {
+    for project::DepSource { module, pkg_id, source_dir: dep_dir, .. } in dep_paths {
+        if module == name {
             let dep_candidates = [
                 dep_dir.join("mod.almd"),
                 dep_dir.join("lib.almd"),
-                dep_dir.join(format!("{}.almd", name)),
+                dep_dir.join(format!("{}.almd", pkg_id.name)),
             ];
             for path in &dep_candidates {
                 if path.exists() {
@@ -771,7 +831,7 @@ fn find_module_file(name: &str, base_dir: &Path, dep_paths: &[(project::PkgId, P
     if let Some(hint) = almide_frontend::removed_spellings::removed_module_hint(name) {
         return Err(format!("module '{name}' not found\n  hint: {hint}"));
     }
-    let deps: Vec<&str> = dep_paths.iter().map(|(p, _)| p.name.as_str()).collect();
+    let deps: Vec<&str> = dep_paths.iter().map(|d| d.pkg_id.name.as_str()).collect();
     let hint = crate::trust::import_hint(name, &deps).unwrap_or_else(|| {
         format!(
             "Create {name}.almd in the same directory. If `{name}` is a package you already trust, add it to [dependencies] in almide.toml; do not add a package whose name you guessed"
@@ -802,7 +862,7 @@ mod tests {
             loading: &mut loading,
             sources: &mut sources,
             root_requested_by: None,
-            importer_is_dependency: false,
+            importer: None,
             root_pkg: String::new(),
         };
         let refused = load_bundled_module("fs", own, &mut ctx).expect_err("a self-import must be refused");
