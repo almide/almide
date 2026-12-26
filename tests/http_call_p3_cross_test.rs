@@ -98,6 +98,19 @@ fn an_http_bodied_fan_mapper_runs_alike_on_native_and_the_p3_component() {
 const FAN_SHAPES: &str = r#"import env
 import http
 
+effect fn late(base: String) -> Result[String, String] = {
+  env.sleep_ms(30)
+  println("slept")
+  let x = http.get("${base}/x")!
+  ok(x)
+}
+
+effect fn twice_asleep() -> Result[Float, String] = {
+  env.sleep_ms(10)
+  env.sleep_ms(10)
+  ok(2.5)
+}
+
 effect fn page(u: String, tag: String) -> Result[Int, String] = {
   let body = http.request("POST", u, tag, [("x-tag", tag)])!
   println("got ${tag} ${body}")
@@ -127,15 +140,7 @@ effect fn main() -> Unit = {
   })}")
   let (l, r) = fan { http.get("${base}/left")!, string.len(http.get("${base}/right")!) }
   println("${l} ${r}")
-  let (x, y, z) = fan {
-    { env.sleep_ms(30)
-      println("slept")
-      http.get("${base}/x")! },
-    string.len(http.get("${base}${http.get("${base}/y")!}/again")!),
-    { env.sleep_ms(10)
-      env.sleep_ms(10)
-      2.5 },
-  }
+  let (x, y, z) = fan { late(base)!, string.len(http.get("${base}${http.get("${base}/y")!}/again")!), twice_asleep()! }
   println("${x} ${y} ${z}")
 }
 "#;

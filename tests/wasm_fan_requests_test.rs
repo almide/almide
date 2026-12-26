@@ -278,17 +278,21 @@ effect fn slow(n: Int) -> Result[Int, String] = {
   if n == 3 then err("three") else ok(n)
 }
 
+effect fn first() -> Result[Int, String] = {
+  env.sleep_ms(150)
+  println("a")
+  ok(1)
+}
+
+effect fn second() -> Result[String, String] = {
+  println("b")
+  env.sleep_ms(150)
+  ok("two")
+}
+
 effect fn main() -> Unit = {
   println("${fan.settle(list.range(0, 40), (n) => slow(n))}")
-  let (a, b, c) = fan {
-    { env.sleep_ms(150)
-      println("a")
-      1 },
-    { println("b")
-      env.sleep_ms(150)
-      "two" },
-    3.5,
-  }
+  let (a, b, c) = fan { first()!, second()!, 1.0 + 2.5 }
   println("${a} ${b} ${c}")
 }
 "#;
