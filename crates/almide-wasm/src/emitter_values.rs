@@ -110,16 +110,22 @@ impl Emitter<'_> {
                         .instructions()
                         .i32_const(size as i32)
                         .call(F_ALLOC)
-                        .local_tee(hb)
-                        .i32_const(slot as i32)
-                        .i32_store(slot_memarg(0));
+                        .local_tee(hb);
+                    let env: Vec<(u32, u32)> = [(0, 4), (ENV_DROP_OFF, 4)]
+                        .into_iter()
+                        .chain(captures.iter().map(|&(_, t, off, is_cell)| (off, if is_cell { 4 } else { Self::fw_slot_width(t) })))
+                        .collect();
+                    let site = self.fw_shape_site(size, &env);
+                    self.f.instructions().i32_const(slot as i32).i32_store(slot_memarg(0));
+                    self.fw_store(site, 0);
                     let drop_slot = self.env_drop_slot(&captures);
                     self.f
                         .instructions()
                         .local_get(hb)
                         .i32_const(drop_slot as i32)
                         .i32_store(slot_memarg(ENV_DROP_OFF));
-                    for (v, t, off, is_cell) in &captures {
+                    self.fw_store(site, 1);
+                    for (at, (v, t, off, is_cell)) in captures.iter().enumerate() {
                         let (idx, _) = self.locals[v];
                         self.f.instructions().local_get(hb).local_get(idx);
                         self.witness_capture(idx, *t, *is_cell);
@@ -130,6 +136,7 @@ impl Emitter<'_> {
                             self.share_handle_top(*t);
                             self.store_ty_slot(*t, *off);
                         }
+                        self.fw_store(site, at + 2);
                     }
                     self.f.instructions().local_get(hb);
                     self.release_i32();

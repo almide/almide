@@ -1,0 +1,1 @@
+ANCHORS REJECT: rc: function 29: recorded events with no call [a1 (no callee in its window declares that it consumes it)]; calls with no recorded event []

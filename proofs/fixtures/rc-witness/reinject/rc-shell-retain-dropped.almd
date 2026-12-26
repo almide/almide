@@ -1,0 +1,14 @@
+// ADR-0034 drill: the shared arm retains no part, so the parts and the block
+// another holder keeps are released once too often.
+fn grow(xs: List[Int], i: Int) -> List[Int] = list.set(xs, 0, i)
+
+fn pair(i: Int) -> (List[Int], String) = ([i, i + 1], "k" + int.to_string(i))
+
+fn size(i: Int) -> Int =
+  match pair(i) {
+    (xs, s) => list.len(grow(xs, i)) + string.len(s),
+  }
+
+effect fn main() -> Unit = {
+  println(int.to_string(size(3)))
+}

@@ -1,0 +1,12 @@
+diff --git a/crates/almide-wasm/src/list.rs b/crates/almide-wasm/src/list.rs
+--- a/crates/almide-wasm/src/list.rs
++++ b/crates/almide-wasm/src/list.rs
+@@ -546,7 +546,7 @@ impl Emitter<'_> {
+         self.lower(body, Some(BOOL))?;
+         self.f.instructions().if_(BlockType::Empty);
+         if let Some(take) = take {
+-            self.keep_elem(take, elem, (bh, ih), params[0]);
++            self.keep_elem(take, elem, (bh, hw), params[0]);
+         }
+         self.witness_loop_close();
+         self.f

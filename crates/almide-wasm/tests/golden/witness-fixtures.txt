@@ -1,7 +1,7 @@
 # spec/wasm_cross fixtures whose EVERY frame in the shipped emission pass carries a
 # certificate the portable checker (almide-verify) accepts (#2754). GROW-ONLY; re-anchor with
 # ALMIDE_UPDATE_WITNESS_FLOOR=1 cargo test --release -p almide-wasm --test witness_floor
-# certified: 1082 of 1082
+# certified: 1089 of 1089
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
 spec/wasm_cross/adr0005_operator_equivalence.almd
@@ -378,6 +378,7 @@ spec/wasm_cross/guard_only_use_liveness.almd
 spec/wasm_cross/guard_statement.almd
 spec/wasm_cross/guard_value_exit_in_loop.almd
 spec/wasm_cross/gzip_inflate_members.almd
+spec/wasm_cross/half_built_block_released.almd
 spec/wasm_cross/hash_digests.almd
 spec/wasm_cross/hash_hmac_rfc4231.almd
 spec/wasm_cross/heap_result_err_interp.almd
@@ -506,6 +507,8 @@ spec/wasm_cross/list_index_element_append.almd
 spec/wasm_cross/list_index_element_append_oob.almd
 spec/wasm_cross/list_insert_clamp.almd
 spec/wasm_cross/list_iter_tco.almd
+spec/wasm_cross/list_map_consumed_source.almd
+spec/wasm_cross/list_map_string_call_arguments.almd
 spec/wasm_cross/list_minmax_str.almd
 spec/wasm_cross/list_modify_heap.almd
 spec/wasm_cross/list_of_maps_loop_build.almd
@@ -533,6 +536,7 @@ spec/wasm_cross/list_unique_by_nonscalar_key.almd
 spec/wasm_cross/list_unique_by_str_key.almd
 spec/wasm_cross/list_update_callback_result_ownership.almd
 spec/wasm_cross/list_update_heap.almd
+spec/wasm_cross/list_walks_consumed_source.almd
 spec/wasm_cross/list_window_zero.almd
 spec/wasm_cross/list_windows_zero.almd
 spec/wasm_cross/list_with_capacity.almd
@@ -581,6 +585,8 @@ spec/wasm_cross/match_guard_eq_borrows_binding.almd
 spec/wasm_cross/match_local_scrutinee_dup.almd
 spec/wasm_cross/match_payload_string_literal.almd
 spec/wasm_cross/match_result.almd
+spec/wasm_cross/match_takes_dying_value.almd
+spec/wasm_cross/match_takes_owned_parameter.almd
 spec/wasm_cross/math_atan_tanh.almd
 spec/wasm_cross/math_choose_exact.almd
 spec/wasm_cross/math_explog.almd
@@ -1061,6 +1067,7 @@ spec/wasm_cross/value_codec_matrix_temporaries_release.almd
 spec/wasm_cross/value_deep_eq.almd
 spec/wasm_cross/value_domain_arith.almd
 spec/wasm_cross/value_eq.almd
+spec/wasm_cross/value_handed_over_at_last_read.almd
 spec/wasm_cross/value_keys_non_object.almd
 spec/wasm_cross/value_merge.almd
 spec/wasm_cross/value_merge_duplicate_keys.almd

@@ -57,12 +57,16 @@ pub(crate) struct Emitter<'a> {
     pub(crate) raw_map_read: bool,
     pub(crate) tomb_tail: std::collections::HashSet<usize>,
     pub(crate) moves: crate::writeback_move::BlockMoves,
+    pub(crate) shell_source: Option<crate::match_take::ShellSource>,
+    pub(crate) matched_params: HashMap<VarId, bool>,
+    pub(crate) spent_params: std::collections::BTreeSet<u32>,
     pub(crate) nulled_by_call: Vec<u32>,
     pub(crate) known_empty: std::collections::HashSet<u32>,
     pub(crate) once_bound: std::collections::HashSet<VarId>,
     pub(crate) bind_into_null: Option<VarId>,
     pub(crate) owed_empty: Vec<VarId>,
     pub(crate) null_temps: std::collections::HashSet<u32>,
+    pub(crate) half_built: usize,
     pub(crate) region_repair: Option<(u32, u32)>,
     pub(crate) loop_ctl: Option<(u32, u32)>,
     pub(crate) hoisted_counts: HashMap<VarId, u32>,
@@ -455,7 +459,7 @@ impl Emitter<'_> {
                 let site = crate::witness::init::site(almide_layout::PAYLOAD, stride, elements.len(), h.index() as u32, self.f);
                 for (i, el) in elements.iter().enumerate() {
                     self.f.instructions().local_get(hold);
-                    self.lower(el, Some(elem))?;
+                    self.lower_part(el, elem)?;
                     self.rc_share_guard(el, elem);
                     self.witness_store(el, elem);
                     self.store_ty_slot(elem, i as u32 * stride);
