@@ -445,8 +445,8 @@ fn almide_map_flood_bound(slot_len: usize) -> usize {
 /// replaced was O(n) per call.
 #[derive(Clone, Debug, Default)]
 pub struct AlmideKeyIndex {
-    hashes: std::vec::Vec<u64>,
-    slots: std::vec::Vec<u64>,
+    hashes: AlmideList<u64>,
+    slots: AlmideList<u64>,
     /// An insert probed past [`almide_map_flood_bound`] (#4104).
     flooded: bool,
 }
@@ -454,7 +454,7 @@ pub struct AlmideKeyIndex {
 impl AlmideKeyIndex {
     pub fn with_capacity(n: usize) -> Self {
         let slot_len = (n * 2).next_power_of_two().max(32);
-        AlmideKeyIndex { hashes: std::vec::Vec::with_capacity(n), slots: ::std::vec![ALMIDE_MAP_SLOT_EMPTY; slot_len], flooded: false }
+        AlmideKeyIndex { hashes: AlmideList::with_capacity(n), slots: AlmideList::from_elem(ALMIDE_MAP_SLOT_EMPTY, slot_len), flooded: false }
     }
 
     /// Position of the entry whose hash is `h` and whose key `eq` confirms.
@@ -520,7 +520,7 @@ impl AlmideKeyIndex {
     }
 
     fn grow(&mut self, slot_len: usize) {
-        let old = std::mem::replace(&mut self.slots, ::std::vec![ALMIDE_MAP_SLOT_EMPTY; slot_len]);
+        let old = std::mem::replace(&mut self.slots, AlmideList::from_elem(ALMIDE_MAP_SLOT_EMPTY, slot_len));
         for s in old {
             if s != ALMIDE_MAP_SLOT_EMPTY && s != ALMIDE_MAP_SLOT_DEAD {
                 let p = (s & !ALMIDE_MAP_SLOT_TAG) as u32;
@@ -627,7 +627,7 @@ impl AlmideKeyLookup {
 /// the live entries.
 #[derive(Clone, Debug)]
 pub struct AlmideMap<K, V> {
-    entries: std::vec::Vec<Option<(K, V)>>,
+    entries: AlmideList<Option<(K, V)>>,
     dead: usize,
     lookup: AlmideKeyLookup,
 }
@@ -638,7 +638,7 @@ impl<K, V> Default for AlmideMap<K, V> {
 
 impl<K, V> AlmideMap<K, V> {
     pub fn new() -> Self {
-        AlmideMap { entries: std::vec::Vec::new(), dead: 0, lookup: AlmideKeyLookup::Linear }
+        AlmideMap { entries: AlmideList::new(), dead: 0, lookup: AlmideKeyLookup::Linear }
     }
     pub fn len(&self) -> usize {
         self.entries.len() - self.dead
@@ -664,13 +664,13 @@ impl<K, V> AlmideMap<K, V> {
         (k, v)
     }
     pub fn clear(&mut self) {
-        self.entries.clear();
+        self.entries = AlmideList::new();
         self.dead = 0;
         self.lookup = AlmideKeyLookup::Linear;
     }
 }
 
-impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
+impl<K: PartialEq + Clone + 'static, V: Clone> AlmideMap<K, V> {
     #[inline]
     fn position_with<Q: ?Sized + AlmideKeySame>(&self, k: &Q, h: Option<u64>) -> Option<usize>
     where K: std::borrow::Borrow<Q> {
@@ -869,13 +869,13 @@ impl<K: AlmideRepr, V: AlmideRepr> AlmideRepr for AlmideMap<K, V> {
     }
 }
 
-impl<K: PartialEq + 'static, V: PartialEq> PartialEq for AlmideMap<K, V> {
+impl<K: PartialEq + Clone + 'static, V: PartialEq + Clone> PartialEq for AlmideMap<K, V> {
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len() && self.iter().all(|(k, v)| other.get(k) == Some(v))
     }
 }
 
-impl<K: PartialEq + 'static, V> FromIterator<(K, V)> for AlmideMap<K, V> {
+impl<K: PartialEq + Clone + 'static, V: Clone> FromIterator<(K, V)> for AlmideMap<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
         let mut m = AlmideMap::new();
         for (k, v) in iter {
@@ -885,20 +885,20 @@ impl<K: PartialEq + 'static, V> FromIterator<(K, V)> for AlmideMap<K, V> {
     }
 }
 
-impl<K: PartialEq + 'static, V, const N: usize> From<[(K, V); N]> for AlmideMap<K, V> {
+impl<K: PartialEq + Clone + 'static, V: Clone, const N: usize> From<[(K, V); N]> for AlmideMap<K, V> {
     fn from(arr: [(K, V); N]) -> Self {
         arr.into_iter().collect()
     }
 }
 
-impl<K: AlmideIntoStr, V: AlmideIntoStr> AlmideIntoStr for AlmideMap<K, V> where K::Out: PartialEq + 'static {
+impl<K: AlmideIntoStr + Clone, V: AlmideIntoStr + Clone> AlmideIntoStr for AlmideMap<K, V> where K::Out: PartialEq + Clone + 'static, V::Out: Clone {
     type Out = AlmideMap<K::Out, V::Out>;
     fn into_almide(self) -> Self::Out { self.into_iter().map(|(k, v)| (k.into_almide(), v.into_almide())).collect() }
 }
 
-impl<K, V> IntoIterator for AlmideMap<K, V> {
+impl<K: Clone, V: Clone> IntoIterator for AlmideMap<K, V> {
     type Item = (K, V);
-    type IntoIter = std::iter::Flatten<std::vec::IntoIter<Option<(K, V)>>>;
+    type IntoIter = std::iter::Flatten<<AlmideList<Option<(K, V)>> as IntoIterator>::IntoIter>;
     fn into_iter(self) -> Self::IntoIter {
         self.entries.into_iter().flatten()
     }
@@ -907,13 +907,13 @@ impl<K, V> IntoIterator for AlmideMap<K, V> {
 pub fn almide_rt_map_new<K, V>() -> AlmideMap<K, V> { AlmideMap::new() }
 pub fn almide_rt_map_len<K, V>(m: &AlmideMap<K, V>) -> i64 { m.len() as i64 }
 pub fn almide_rt_map_is_empty<K, V>(m: &AlmideMap<K, V>) -> bool { m.is_empty() }
-pub fn almide_rt_map_get<K: PartialEq + 'static, V: Clone, Q: ?Sized + AlmideKeySame + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> Option<V>
+pub fn almide_rt_map_get<K: PartialEq + Clone + 'static, V: Clone, Q: ?Sized + AlmideKeySame + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> Option<V>
 where K: std::borrow::Borrow<Q> { m.get(k).cloned() }
 pub fn almide_rt_map_set<K: PartialEq + Clone + 'static, V: Clone>(mut m: AlmideMap<K, V>, k: K, v: V) -> AlmideMap<K, V> { m.insert(k, v); m }
-pub fn almide_rt_map_upsert<K: PartialEq + 'static, V: Clone>(m: AlmideMap<K, V>, k: K, init: V, f: std::rc::Rc<dyn Fn(V) -> V>) -> AlmideMap<K, V> {
+pub fn almide_rt_map_upsert<K: PartialEq + Clone + 'static, V: Clone>(m: AlmideMap<K, V>, k: K, init: V, f: std::rc::Rc<dyn Fn(V) -> V>) -> AlmideMap<K, V> {
     almide_rt_map_upsert_fn(m, k, init, move |v| f(v))
 }
-pub fn almide_rt_map_upsert_fn<K: PartialEq + 'static, V: Clone, F: Fn(V) -> V>(mut m: AlmideMap<K, V>, k: K, init: V, f: F) -> AlmideMap<K, V> {
+pub fn almide_rt_map_upsert_fn<K: PartialEq + Clone + 'static, V: Clone, F: Fn(V) -> V>(mut m: AlmideMap<K, V>, k: K, init: V, f: F) -> AlmideMap<K, V> {
     if let Some(v) = m.get_mut(&k) {
         let old = std::mem::replace(v, init);
         *v = f(old);
@@ -945,7 +945,7 @@ pub fn almide_rt_map_set_str<V: Clone>(mut m: AlmideMap<AlmideString, V>, k: &st
     __almide_v
 }
 pub fn almide_rt_map_set_mut<K: PartialEq + Clone + 'static, V: Clone>(m: &mut AlmideMap<K, V>, k: K, v: V) { m.insert(k, v); }
-pub fn almide_rt_map_upsert_mut<K: PartialEq + 'static, V: Clone>(m: &mut AlmideMap<K, V>, k: K, init: V, f: impl Fn(V) -> V) {
+pub fn almide_rt_map_upsert_mut<K: PartialEq + Clone + 'static, V: Clone>(m: &mut AlmideMap<K, V>, k: K, init: V, f: impl Fn(V) -> V) {
     if let Some(v) = m.get_mut(&k) {
         let old = std::mem::replace(v, init);
         *v = f(old);
@@ -969,7 +969,7 @@ pub fn almide_rt_map_upsert_mut_by_ref<K: PartialEq + Clone + 'static, V: Clone>
 }
 pub fn almide_rt_map_remove<K: PartialEq + Clone + 'static, V: Clone>(m: &AlmideMap<K, V>, k: K) -> AlmideMap<K, V> { let mut r = m.clone(); r.remove(&k); r }
 pub fn almide_rt_map_remove_owned<K: PartialEq + Clone + 'static, V: Clone>(mut m: AlmideMap<K, V>, k: K) -> AlmideMap<K, V> { m.remove(&k); m }
-pub fn almide_rt_map_contains<K: PartialEq + 'static, V, Q: ?Sized + AlmideKeySame + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> bool
+pub fn almide_rt_map_contains<K: PartialEq + Clone + 'static, V: Clone, Q: ?Sized + AlmideKeySame + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> bool
 where K: std::borrow::Borrow<Q> { m.contains_key(k) }
 pub fn almide_rt_map_keys<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> AlmideList<K> { m.keys().cloned().collect() }
 pub fn almide_rt_map_values<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> AlmideList<V> { m.values().cloned().collect() }
@@ -977,7 +977,7 @@ pub fn almide_rt_map_entries<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> AlmideL
 pub fn almide_rt_map_keys_owned<K: Clone, V: Clone>(m: AlmideMap<K, V>) -> AlmideList<K> { m.into_iter().map(|(k, _)| k).collect() }
 pub fn almide_rt_map_values_owned<K: Clone, V: Clone>(m: AlmideMap<K, V>) -> AlmideList<V> { m.into_iter().map(|(_, v)| v).collect() }
 pub fn almide_rt_map_entries_owned<K: Clone, V: Clone>(m: AlmideMap<K, V>) -> AlmideList<(K, V)> { m.entries.into_iter().flatten().collect() }
-pub fn almide_rt_map_map_values_owned<K, V, W>(m: AlmideMap<K, V>, f: std::rc::Rc<dyn Fn(V) -> W>) -> AlmideMap<K, W> {
+pub fn almide_rt_map_map_values_owned<K: Clone, V: Clone, W: Clone>(m: AlmideMap<K, V>, f: std::rc::Rc<dyn Fn(V) -> W>) -> AlmideMap<K, W> {
     let AlmideMap { entries, dead, lookup } = m;
     AlmideMap { entries: entries.into_iter().map(|e| e.map(|(k, v)| (k, f(v)))).collect(), dead, lookup }
 }
@@ -989,12 +989,12 @@ pub fn almide_rt_map_filter<K: PartialEq + Clone + 'static, V: Clone>(m: &Almide
     m.iter().filter(|(k, v)| f(((*k).clone(), (*v).clone()))).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
-pub fn almide_rt_map_map_values<K: PartialEq + Clone + 'static, V: Clone, W>(m: &AlmideMap<K, V>, f: std::rc::Rc<dyn Fn(V) -> W>) -> AlmideMap<K, W> {
+pub fn almide_rt_map_map_values<K: PartialEq + Clone + 'static, V: Clone, W: Clone>(m: &AlmideMap<K, V>, f: std::rc::Rc<dyn Fn(V) -> W>) -> AlmideMap<K, W> {
     let f = move |a| f(a);
     m.iter().map(|(k, v)| (k.clone(), f((*v).clone()))).collect()
 }
 
-pub fn almide_rt_map_from_entries<K: PartialEq + 'static, V>(entries: impl IntoIterator<Item = (K, V)>) -> AlmideMap<K, V> { entries.into_iter().collect() }
+pub fn almide_rt_map_from_entries<K: PartialEq + Clone + 'static, V: Clone>(entries: impl IntoIterator<Item = (K, V)>) -> AlmideMap<K, V> { entries.into_iter().collect() }
 pub fn almide_rt_map_from_list<K: PartialEq + Clone + 'static, V: Clone>(keys: &[K], values: &[V]) -> AlmideMap<K, V> { keys.iter().cloned().zip(values.iter().cloned()).collect() }
 
 pub fn almide_rt_map_fold<K: Clone, V: Clone, A>(m: &AlmideMap<K, V>, init: A, f: std::rc::Rc<dyn Fn(A, (K, V)) -> A>) -> A {
