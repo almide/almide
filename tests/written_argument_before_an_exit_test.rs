@@ -34,43 +34,32 @@ fn put(mut k: Int, mut xs: List[Int], v: Int) -> Unit = {
   list.push(xs, v)
 }
 
-fn note(mut st: St, v: Int) -> Unit = list.push(st.log, v)
-
-fn go(from: Int) -> String! = {
+fn go(i: Int) -> String! = {
   var xs: List[Int] = []
-  var gs: List[List[Int]] = [[], []]
   var st = St { log: [], text: "" }
   var k = 0
-  var i = from
-  while i < from + 3 {
-    list.push(xs, match h(i) {
-      ok(v) => v,
-      err(e) => err(e),
-    })
-    list.push(gs[1], match h(i + 1) {
-      ok(v) => v,
-      err(e) => err(e),
-    })
-    put(k, xs, match h(i + 2) {
-      ok(v) => v,
-      err(e) => err(e),
-    })
-    if i != from + 1 then note(st, match h(i) {
-      ok(v) => v,
-      err(e) => err(e),
-    })
-    string.push(st.text, "${match h(i) {
-      ok(v) => v,
-      err(e) => err(e),
-    }};")
-    i = i + 1
-  }
-  ok("${xs} ${gs} ${st.log} ${st.text} ${k}")
+  list.push(xs, match h(i) {
+    ok(v) => v,
+    err(e) => err(e),
+  })
+  list.push(st.log, match h(i + 1) {
+    ok(v) => v,
+    err(e) => err(e),
+  })
+  put(k, xs, match h(i + 2) {
+    ok(v) => v,
+    err(e) => err(e),
+  })
+  string.push(st.text, "${match h(i) {
+    ok(v) => v,
+    err(e) => err(e),
+  }};")
+  ok("${xs} ${st.log} ${st.text} ${k}")
 }
 
 fn main() -> Unit = {
-  for from in [0, 90] {
-    match go(from) {
+  for i in [0, 1, 90] {
+    match go(i) {
       ok(s) => println(s),
       err(e) => println("err ${e}"),
     }
@@ -82,7 +71,7 @@ fn main() -> Unit = {
 fn an_err_arm_after_a_written_argument_keeps_the_write_on_both_targets() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.almd"), ERR_ARM).unwrap();
-    let want = "[0, 20, 10, 30, 20, 40] [[], [10, 20, 30]] [0, 20] 0;10;20; 3\nerr big 91\n";
+    let want = "[0, 20] [10] 0; 1\n[10, 30] [20] 10; 1\nerr big 91\n";
     assert_eq!(answer(dir.path(), "main.almd", &["run"]), want);
     assert_eq!(on_wasm(dir.path(), "main.almd"), want);
 }

@@ -41193,7 +41193,6 @@ fn string_is_empty(s: String) -> Bool = prim.load32(prim.handle(s) + 4) == 0
 
 
 
-
 @implements("string.byte_len")
 fn string_byte_len(s: String) -> Int = prim.load32(prim.handle(s) + 4)
 "#;
