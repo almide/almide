@@ -90,7 +90,7 @@ pub(crate) fn ref_dups(func: &MirFunction) -> BTreeMap<ValueId, BTreeSet<ValueId
         let (last, dups) = borrow_span(func, i, *d);
         let fixed = |v: &ValueId| func.ret != Some(*v) && !moved.contains(v);
         let borrowing = |(j, v): &(usize, ValueId)| fixed(v) && last_borrowing_use_at(func, *j, *v, &root, &readers).is_some();
-        if dups.iter().all(borrowing) && block_untouched(func, i, last, base, &root) {
+        if dups.iter().all(borrowing) && sources_untouched(func, i, last, base, (&root, &reads)) {
             for (_, v) in dups {
                 out.entry(v).or_default().insert(*d);
             }
@@ -102,6 +102,31 @@ pub(crate) fn ref_dups(func: &MirFunction) -> BTreeMap<ValueId, BTreeSet<ValueId
         }
     }
     out
+}
+
+fn sources_untouched(
+    func: &MirFunction,
+    from: usize,
+    to: usize,
+    base: ValueId,
+    (root, views): (&BTreeMap<ValueId, ValueId>, &BTreeSet<ValueId>),
+) -> bool {
+    let mut held = base;
+    let mut seen = BTreeSet::new();
+    while seen.insert(held) {
+        if !block_untouched(func, from, to, held, root) {
+            return false;
+        }
+        let read_from = func.ops[..from].iter().rev().find_map(|op| match op {
+            Op::Prim { kind: PrimKind::LoadHandle, dst: Some(d), args } if *d == held => args.first().and_then(|a| root.get(a)),
+            _ => None,
+        });
+        match read_from.filter(|_| views.contains(&held)) {
+            Some(&up) => held = up,
+            None => break,
+        }
+    }
+    true
 }
 
 pub(crate) fn lent_param_copy(func: &MirFunction, at: usize, root: &BTreeMap<ValueId, ValueId>) -> Option<ValueId> {
