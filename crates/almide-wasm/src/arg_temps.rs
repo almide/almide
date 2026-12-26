@@ -203,6 +203,33 @@ impl Binder<'_> {
         *stmts = out;
     }
 
+    fn hoist_propagating_map_values(&mut self, stmts: &mut Vec<IrStmt>) {
+        let leaves = |s: &IrStmt| matches!(&s.kind, IrStmtKind::MapInsert { value, .. } if leaves_this_frame(value));
+        if !stmts.iter().any(leaves) {
+            return;
+        }
+        *self.changed = true;
+        let mut out = Vec::with_capacity(stmts.len() + 2);
+        for mut s in std::mem::take(stmts) {
+            if leaves(&s)
+                && let IrStmtKind::MapInsert { key, value, .. } = &mut s.kind
+            {
+                for a in [key, value] {
+                    if is_plain_read(a) {
+                        continue;
+                    }
+                    let (ty, span) = (a.ty.clone(), a.span);
+                    let id = self.vars.alloc(sym("__map_write_tmp"), ty.clone(), Mutability::Let, span);
+                    let value =
+                        std::mem::replace(a, IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id: None });
+                    out.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty, value }, span });
+                }
+            }
+            out.push(s);
+        }
+        *stmts = out;
+    }
+
     fn hoist_propagating_elements(&mut self, e: &mut IrExpr) -> bool {
         let operands: Vec<&mut IrExpr> = match &mut e.kind {
             IrExprKind::List { elements } | IrExprKind::Tuple { elements } => elements.iter_mut().collect(),
@@ -422,9 +449,13 @@ impl IrMutVisitor for Binder<'_> {
         match &mut e.kind {
             IrExprKind::Block { stmts, .. } | IrExprKind::While { body: stmts, .. } => {
                 self.name_destructure_subjects(stmts);
+                self.hoist_propagating_map_values(stmts);
                 return;
             }
-            IrExprKind::ForIn { body, .. } => self.name_destructure_subjects(body),
+            IrExprKind::ForIn { body, .. } => {
+                self.name_destructure_subjects(body);
+                self.hoist_propagating_map_values(body);
+            }
             _ => {}
         }
         if let IrExprKind::StringInterp { parts } = &mut e.kind {
