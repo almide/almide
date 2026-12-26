@@ -628,6 +628,7 @@ statement = "Record construction/field-access, variant construction (tuple/recor
 since     = "0.24.0"
 status    = "active"
 evidence  = [
+  { path = "spec/wasm_cross/constructor_map_of_heap_values.almd", class = "fixture" },
   { path = "spec/wasm_cross/records_variants.almd", class = "fixture" },
   { path = "spec/wasm_cross/record_variant_field_literal.almd", class = "fixture" },
   { path = "spec/wasm_cross/positional_variant_field_literal.almd", class = "fixture" },
@@ -1627,6 +1628,8 @@ statement = "The Result-unwrap operator `!` and its `let`-bound forms desugar to
 since     = "0.27.6"
 status    = "active"
 evidence  = [
+  { path = "spec/wasm_cross/heap_payload_result_paths.almd", class = "fixture" },
+  { path = "spec/wasm_cross/constructor_operand_leaves.almd", class = "fixture" },
   { path = "spec/wasm_cross/unwrap_in_callarg.almd", class = "fixture" },
   { path = "spec/wasm_cross/unwrap_in_if_arm.almd", class = "fixture" },
   { path = "spec/wasm_cross/unwrap_in_recursion.almd", class = "fixture" },

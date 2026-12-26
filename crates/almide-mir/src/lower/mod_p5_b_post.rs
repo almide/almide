@@ -82,6 +82,10 @@ fn tco_slot_empty(ty: &Ty, decls: TcoDecls<'_>, depth: u8) -> Option<IrExpr> {
             })
         });
     }
+    if let Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Result, a) = ty {
+        let ok = tco_slot_empty(a.first()?, decls, depth - 1)?;
+        return Some(tco_ir(IrExprKind::ResultOk { expr: Box::new(ok) }, ty.clone()));
+    }
     if let Ty::Tuple(tys) = ty {
         let elements = tys.iter().map(|t| tco_slot_empty(t, decls, depth - 1)).collect::<Option<Vec<_>>>()?;
         return Some(tco_ir(IrExprKind::Tuple { elements }, ty.clone()));

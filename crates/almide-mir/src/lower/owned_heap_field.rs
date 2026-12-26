@@ -264,6 +264,11 @@ impl LowerCtx {
                 }
                 self.track_owned_field(obj)
             }
+            IrExprKind::Tuple { elements }
+                if crate::lower::owned_tco_slots() && elements.iter().any(|e| is_heap_ty(&e.ty)) =>
+            {
+                self.build_tracked_tuple(elements)?
+            }
             IrExprKind::Record { .. } | IrExprKind::Tuple { .. } => {
                 return self.lower_scalar_only_aggregate_field(expr);
             }

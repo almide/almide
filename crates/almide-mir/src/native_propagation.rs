@@ -59,6 +59,29 @@ impl Propagation<'_> {
         e.kind = IrExprKind::Block { stmts: stmts.clone(), expr: Some(Box::new(tail)) };
     }
 
+    /// Runs a constructor's failing operands before the block is built. A plain variable read ahead
+    /// of one stays where it is unless a later operand writes it: a copy held across the failing
+    /// exit of a loop body has no line in the ownership certificate.
+    fn constructor_failing_operands(&mut self, e: &mut IrExpr) {
+        let IrExprKind::Call { target: CallTarget::Named { name }, args, .. } = &mut e.kind else { return; };
+        if !name.as_str().starts_with(|c: char| c.is_ascii_uppercase()) { return; }
+        let failing = |a: &IrExpr| matches!(a.kind, IrExprKind::OptionSome { .. } | IrExprKind::Match { .. }) && propagates(a);
+        let Some(last) = args.iter().rposition(failing) else { return; };
+        let mut stmts = Vec::new();
+        for k in 0..=last {
+            let kept = matches!(args[k].kind, IrExprKind::Var { id } if !args[k + 1..=last].iter().any(|a| assigns(a, id)));
+            let arg = &mut args[k];
+            match &mut arg.kind {
+                IrExprKind::OptionSome { expr } => **expr = self.bind((**expr).clone(), &mut stmts),
+                IrExprKind::OptionNone | IrExprKind::Lambda { .. } => {}
+                _ if kept => {}
+                _ => *arg = self.bind(arg.clone(), &mut stmts),
+            }
+        }
+        let tail = e.clone();
+        e.kind = IrExprKind::Block { stmts, expr: Some(Box::new(tail)) };
+    }
+
     fn tuple_literal_reader(&mut self, e: &mut IrExpr) {
         let IrExprKind::TupleIndex { object, .. } = &mut e.kind else { return; };
         if !matches!(object.kind, IrExprKind::Tuple { .. }) { return; }
@@ -67,6 +90,28 @@ impl Propagation<'_> {
         let tail = e.clone();
         e.kind = IrExprKind::Block { stmts, expr: Some(Box::new(tail)) };
     }
+}
+
+fn assigns(e: &IrExpr, id: VarId) -> bool {
+    struct Scan(VarId, bool);
+    impl almide_ir::IrVisitor for Scan {
+        fn visit_stmt(&mut self, s: &IrStmt) {
+            self.1 |= match &s.kind {
+                IrStmtKind::Assign { var, .. } => *var == self.0,
+                IrStmtKind::FieldAssign { target, .. } | IrStmtKind::IndexAssign { target, .. } => *target == self.0,
+                IrStmtKind::MapInsert { target, .. }
+                | IrStmtKind::ListSwap { target, .. }
+                | IrStmtKind::ListReverse { target, .. }
+                | IrStmtKind::ListRotateLeft { target, .. }
+                | IrStmtKind::ListCopySlice { dst: target, .. } => *target == self.0,
+                _ => false,
+            };
+            almide_ir::walk_stmt(self, s);
+        }
+    }
+    let mut scan = Scan(id, false);
+    almide_ir::IrVisitor::visit_expr(&mut scan, e);
+    scan.1
 }
 
 fn unwrapped(e: &IrExpr) -> Option<&IrExpr> {
@@ -121,6 +166,7 @@ impl IrMutVisitor for Propagation<'_> {
         self.spread_operands(e);
         self.result_payload_block(e);
         self.tuple_literal_reader(e);
+        self.constructor_failing_operands(e);
         self.interpolation_operands(e);
         let result = match &e.kind {
             IrExprKind::Match { arms, .. } => result_type(&arms.iter().map(|a| &a.body).collect::<Vec<_>>(), &e.ty),
