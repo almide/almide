@@ -645,6 +645,7 @@
 2692	spec/wasm_cross/mut_param_effect_never_err.almd
 6065	spec/wasm_cross/mut_param_effect_unpropagated.almd
 22336	spec/wasm_cross/mut_param_element_place.almd
+22537	spec/wasm_cross/mut_param_element_writes.almd
 11096	spec/wasm_cross/mut_param_err_write_visible.almd
 4259	spec/wasm_cross/mut_param_fn_value_alternatives.almd
 4829	spec/wasm_cross/mut_param_global_callee_sees_precall.almd
