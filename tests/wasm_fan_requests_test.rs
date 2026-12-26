@@ -148,6 +148,21 @@ fn agree(leg: impl Fn(Option<&str>, &[(&str, &str)]) -> (String, String, Option<
     assert!(sequential.0.contains(expected), "{}", sequential.0);
 }
 
+const BESIDE_A_FULL_RESPONSE: &str = r#"import http
+
+effect fn main() -> Unit = {
+  let whole = http.get_response("http://127.0.0.1:PORT/whole")!
+  let xs = fan.map([1, 2, 3], (n) => http.get("http://127.0.0.1:PORT/${n}"))!
+  println("${http.status(whole)} ${xs}")
+}
+"#;
+
+#[test]
+fn a_fan_beside_a_full_response_still_runs() {
+    let source = BESIDE_A_FULL_RESPONSE.replace("PORT", &echo().to_string());
+    agree(|target, env| run(&source, target, env), "200 [\"/1\", \"/2\", \"/3\"]");
+}
+
 const CLIENT: &str = r#"import http
 
 pub effect fn fetch(url: String, tag: String) -> Result[String, String] = {
