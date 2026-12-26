@@ -788,6 +788,7 @@ __selfhost_.set_remove
 __selfhost_.set_symmetric_difference
 __selfhost_.set_to_list
 __selfhost_.set_union
+__selfhost_.string_byte_len
 __selfhost_.string_byte_slice
 __selfhost_.string_capitalize
 __selfhost_.string_char_at
@@ -1709,7 +1710,6 @@ string.__almd_mono_fold__Int
 string.__join
 string.__string_media_type
 string.__string_to_bytes
-string.byte_len
 string.chunk
 string.count
 string.dedup

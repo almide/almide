@@ -810,6 +810,7 @@
 65808	spec/wasm_cross/rc_reclaim_churn.almd
 66112	spec/wasm_cross/record_default_field_omitted.almd
 72272	spec/wasm_cross/record_field_rust_keyword.almd
+67648	spec/wasm_cross/record_field_writes.almd
 65760	spec/wasm_cross/record_forms.almd
 105232	spec/wasm_cross/record_map_field_update.almd
 68048	spec/wasm_cross/record_option_none_cells.almd
@@ -1109,6 +1110,7 @@
 65920	spec/wasm_cross/whilep_str.almd
 69584	spec/wasm_cross/wide_function_body.almd
 73104	spec/wasm_cross/witness_straightline.almd
+67568	spec/wasm_cross/written_argument_before_a_propagation.almd
 67600	spec/wasm_cross/zip_view_shape.almd
 87872	spec/wasm_cross/zlib_call_vs_user_namesake.almd
 88352	spec/wasm_cross/zlib_output_bound.almd
