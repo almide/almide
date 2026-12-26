@@ -362,6 +362,107 @@ fn a_fan_that_writes_a_file_sends_its_requests_in_order() {
     peer.join().expect("peer");
 }
 
+const TALKS: &str = r#"effect fn pages(base: String, i: Int) -> Result[String, String] = {
+  var last = "${i}"
+  var seen = 0
+  for round in ["a", "b"] {
+    let page = http.get("${base}/${round}${last}")!
+    seen = seen + 1
+    last = page
+    var sum = 0
+    for k in 0..<seen { sum = sum + k }
+    if sum > 5 then println("never") else ()
+  }
+  ok(last)
+}
+"#;
+
+#[test]
+fn a_loop_of_requests_overlaps_every_turn() {
+    finishes_only_if_both_rounds_overlap_with(PEERS, TALKS, |port| format!(
+        "  let xs = fan.map(list.range(0, {PEERS}), (i) => {{\n    println(\"${{i}} starts\")\n    let last = pages(\"http://127.0.0.1:{port}\", i)!\n    println(\"${{i}} ends\")\n    ok(last)\n  }})!\n  println(\"${{list.last(xs) ?? \"\"}}\")"),
+        &((0..PEERS).map(|i| format!("{i} starts\n{i} ends\n")).collect::<String>() + "/b/a39\n"));
+}
+
+const FLOWS: &str = r#"import env
+import http
+
+type Kind = | Even(Int) | Odd { n: Int, tag: String } | Zero
+
+fn kind(n: Int) -> Kind = if n == 0 then Zero else if n % 2 == 0 then Even(n) else Odd { n: n, tag: "o${n}" }
+
+effect fn ask(base: String, n: Int) -> Result[String, String] = {
+  var got: List[String] = []
+  var total = 0
+  for k in 1...4 {
+    let b = http.get("${base}/${n}${k}")!
+    if k > n then break else ()
+    if k == 2 then continue else ()
+    println("${n}.${k} ${b}")
+    got = got + [b]
+    total = total + string.len(b) * k
+  }
+  let size = if n > 1 then {
+    println("big ${n}")
+    http.get("${base}/b${total}")!
+  } else "small"
+  match kind(n) {
+    Even(k) => { total = total + string.len(http.get("${base}/m${k}")!) },
+    Odd { n: m, tag } => {
+      println("${tag} ${m}")
+      total = -total
+    },
+    Zero => (),
+  }
+  var next = "/w"
+  while string.len(next) < 4 {
+    let hop = http.get("${base}${next}${n}")!
+    env.sleep_ms(n * 3)
+    eprintln("${n} at ${hop}")
+    next = hop
+  }
+  guard n != 3 else err("three ${total}")
+  println("${n} ends")
+  ok("${got} ${size} ${total} ${next}")
+}
+
+effect fn main() -> Unit = {
+  let base = "http://127.0.0.1:PORT"
+  println("${fan.settle([0, 1, 2, 3, 4], (n) => ask(base, n))}")
+  let down: Result[List[String], String] = fan.map([4, 2, 1, 0], (n) => ask(base, n))
+  println(match down { ok(x) => "ok ${list.len(x)}", err(e) => "err ${e}" })
+  let (a, b, c) = fan { ask(base, 1)!, string.len(ask(base, 4)!), ask(base, 2) }
+  println("${a} ${b} ${c}")
+}
+"#;
+
+#[test]
+fn loops_branches_and_prints_between_waits_answer_as_the_sequential_run_does() {
+    let source = FLOWS.replace("PORT", &uneven().to_string());
+    let sequential = run(&source, Some("wasm"), &[("ALMIDE_FAN_SEQUENTIAL", "1")]);
+    let overlapped = run(&source, Some("wasm"), &[]);
+    assert_eq!(sequential.2, Some(0), "{}", sequential.1);
+    assert_eq!(overlapped, sequential);
+    assert!(sequential.0.contains("err(\"three ") && sequential.0.contains("ok 4\n") && sequential.1.contains("4 at /w4"), "{}", sequential.0);
+}
+
+fn uneven() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            std::thread::spawn(move || {
+                let mut s = s.expect("accept");
+                let path = read_path(&mut s);
+                let spread = path.bytes().map(u64::from).sum::<u64>() * 7 % 11;
+                std::thread::sleep(std::time::Duration::from_millis(spread * 5));
+                answer(&mut s, &path);
+            });
+        }
+    });
+    port
+}
+
 const DEEP: &str = r#"import http
 
 effect fn down(base: String, n: Int, seen: Int) -> Result[Int, String] = {
