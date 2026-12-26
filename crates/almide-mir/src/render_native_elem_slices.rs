@@ -21,7 +21,9 @@ pub(crate) fn hoisted_slices(out: String) -> String {
             };
             for l in &mut lines[s + 1..e] {
                 *l = l.replace(&format!("almide_idx_get(&{v}, "), &format!("almide_idx_get({name}, "));
-                *l = l.replace(&format!("almide_idx_set(&mut {v}, "), &format!("almide_idx_set({name}, "));
+                for place in ["&mut ", "&mut *"] {
+                    *l = l.replace(&format!("almide_idx_set({place}{v}, "), &format!("almide_idx_set({name}, "));
+                }
             }
             binds.push(bind);
         }
@@ -50,7 +52,7 @@ fn close_of(lines: &[String], s: usize) -> Option<usize> {
 fn candidates(body: &[String]) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     for l in body {
-        for pat in ["almide_idx_get(&", "almide_idx_set(&mut "] {
+        for pat in ["almide_idx_get(&", "almide_idx_set(&mut ", "almide_idx_set(&mut *"] {
             let mut rest = l.as_str();
             while let Some(k) = rest.find(pat) {
                 rest = &rest[k + pat.len()..];
@@ -66,7 +68,7 @@ fn candidates(body: &[String]) -> Vec<String> {
 
 fn only_element_access(region: &[String], v: &str, named: &[usize]) -> Option<bool> {
     let get = format!("almide_idx_get(&{v}, ");
-    let set = format!("almide_idx_set(&mut {v}, ");
+    let sets = [format!("almide_idx_set(&mut {v}, "), format!("almide_idx_set(&mut *{v}, ")];
     let once = |t: &str| {
         let b = t.as_bytes();
         let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -82,7 +84,7 @@ fn only_element_access(region: &[String], v: &str, named: &[usize]) -> Option<bo
             .strip_prefix("let mut ")
             .and_then(|r| r.split_once(": i64 = "))
             .is_some_and(|(x, rhs)| is_var(x) && rhs.starts_with(&get) && rhs.ends_with(");"));
-        let write = t.starts_with(&set) && t.ends_with(");");
+        let write = sets.iter().any(|set| t.starts_with(set)) && t.ends_with(");");
         if !(read || write) || !once(t) {
             return None;
         }
