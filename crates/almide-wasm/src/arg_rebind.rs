@@ -58,8 +58,6 @@ fn plain_read_root(e: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// The variable whose block a match subject reads into: a write to it frees what the arm's
-/// binders view, whether the subject is a field of it or an element of it.
 fn viewed_root(e: &IrExpr) -> Option<VarId> {
     match &e.kind {
         IrExprKind::Var { id } => Some(*id),
@@ -71,8 +69,6 @@ fn viewed_root(e: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// The variable an operand's block hangs off when the operand is a part of it, a field or an
-/// element: a later operand or the callee that writes the variable frees the part.
 fn part_read_root(e: &IrExpr) -> Option<VarId> {
     let copied = matches!(e.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit);
     if copied || matches!(e.kind, IrExprKind::Var { .. }) || !crate::arg_temps::bindable_ty(&e.ty) {
@@ -200,8 +196,6 @@ impl IrMutVisitor for Orderer<'_, '_> {
             s.extend(self.writes.assigned_by(ops[i + 1]));
             later[i] = s;
         }
-        // A `mut` argument reaches here as a plain read the callee hands back through a slot it
-        // writes, so a callee that writes anything may be writing the values it was handed whole.
         let handed: HashSet<u32> = if user_call && !(acts.is_empty() && mut_ops.is_empty()) {
             ops.iter().filter_map(|a| if let IrExprKind::Var { id } = &a.kind { Some(id.0) } else { None }).collect()
         } else {
