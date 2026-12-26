@@ -2,12 +2,21 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+#[path = "support/verifier.rs"]
+mod support_verifier;
+use support_verifier::path_with_verifier;
+
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
 fn answer(dir: &Path, file: &str, args: &[&str]) -> String {
     let out = Command::new(almide()).args(args).arg(file).current_dir(dir).output().expect("run almide");
+    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+}
+
+fn judged(dir: &Path, file: &str) -> String {
+    let out = Command::new(almide()).args(["verify", "--mir", file]).env("PATH", path_with_verifier(None)).current_dir(dir).output().expect("run almide");
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
@@ -137,8 +146,8 @@ fn state_kept_in_one_record_is_certified_and_right() {
     let want = "7 0 1 0 1 [\"2\", \"1\", \"0\"] [0, 2, 3]\n";
     assert_eq!(answer(dir.path(), "main.almd", &["run"]), want);
     assert_eq!(on_wasm(dir.path(), "main.almd"), want);
-    let judged = answer(dir.path(), "main.almd", &["verify", "--mir"]);
-    assert!(judged.contains("-> CERTIFIED"), "{judged}");
+    let verdict = judged(dir.path(), "main.almd");
+    assert!(verdict.contains("-> CERTIFIED"), "{verdict}");
 }
 
 #[test]
@@ -158,8 +167,8 @@ fn a_bool_call_ending_a_branch_of_a_passed_on_effect_fn_is_certified() {
     )
     .unwrap();
     assert_eq!(answer(dir.path(), "src/main.almd", &["run"]), "false u1\ntrue p\n");
-    let judged = answer(dir.path(), "src/main.almd", &["verify", "--mir"]);
-    assert!(judged.contains("-> CERTIFIED"), "{judged}");
+    let verdict = judged(dir.path(), "src/main.almd");
+    assert!(verdict.contains("-> CERTIFIED"), "{verdict}");
 }
 
 const GROWS: &str = r#"type St = { out: String, log: List[String], n: Int }
