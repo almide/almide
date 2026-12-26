@@ -237,6 +237,7 @@ impl Binder<'_> {
     }
 
     fn hoist_args_before_propagation(&mut self, e: &mut IrExpr) -> bool {
+        let boxed = matches!(&e.kind, IrExprKind::Call { target: CallTarget::Named { name }, .. } if self.ctors.contains(name));
         let operands: Vec<&mut IrExpr> = match &mut e.kind {
             IrExprKind::Call { target, args, .. } => {
                 let head = match target {
@@ -260,7 +261,7 @@ impl Binder<'_> {
                         | IrExprKind::ClosureCreate { .. }
                 )
         };
-        if !operands[..last].iter().any(|a| bindable_ty(&a.ty)) {
+        if !boxed && !operands[..last].iter().any(|a| bindable_ty(&a.ty)) {
             return false;
         }
         let mut binds = Vec::new();
