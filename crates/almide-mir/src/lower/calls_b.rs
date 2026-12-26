@@ -248,6 +248,7 @@ impl LowerCtx {
         }
         let (target, args) = match &call.kind {
             IrExprKind::Call { target, args, .. } => (target, args),
+            IrExprKind::Unit => return Ok(()),
             other => {
                 return Err(LowerError::Unsupported(format!(
                     "effect statement {} is not a call",

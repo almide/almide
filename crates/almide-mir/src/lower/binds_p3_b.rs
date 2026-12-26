@@ -9,7 +9,7 @@ impl LowerCtx {
             })
             .or_else(|| {
                 use almide_lang::types::constructor::TypeConstructorId as TC;
-                let heap_ctor = matches!(elem_ty, Ty::Applied(TC::Option | TC::Result, a)
+                let heap_ctor = matches!(elem_ty, Ty::Applied(TC::Option | TC::Result | TC::Map, a)
                     if a.iter().any(is_heap_ty)
                         && a.iter().all(|t| !is_heap_ty(t) || self.bang_tuple_slots_typed(t)));
                 (crate::lower::owned_tco_slots()
