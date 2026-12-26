@@ -1,0 +1,5 @@
+// ADR-0034 drill: the certificate takes an element that the anchor line does
+// not place in the bytes.
+effect fn main() -> Unit = {
+  println("${string.split(" a, b ,c", ",") |> list.map((p) => string.to_upper(string.trim(p)))}")
+}

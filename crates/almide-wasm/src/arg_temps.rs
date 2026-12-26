@@ -1,6 +1,6 @@
 use almide_base::intern::sym;
 use almide_ir::visit_mut::{walk_expr_mut, walk_stmt_mut, IrMutVisitor};
-use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, Mutability, VarTable};
+use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, IrTypeDeclKind, Mutability, VarTable};
 use almide_types::types::constructor::TypeConstructorId;
 use almide_types::types::Ty;
 
@@ -8,9 +8,11 @@ pub(crate) fn bind_native_temporaries(ir: IrProgram) -> IrProgram {
     let mut out = crate::arg_rebind::bind_reads_before_rebinds(&ir).unwrap_or(ir);
     let yielders = address_yielder_names(&out);
     let yielders = &yielders;
+    let ctors = variant_case_names(&out);
+    let ctors = &ctors;
     let mut changed = false;
     {
-        let mut v = Binder { vars: &mut out.var_table, changed: &mut changed, tail: false, yielders };
+        let mut v = Binder { vars: &mut out.var_table, changed: &mut changed, tail: false, yielders, ctors };
         for f in out.functions.iter_mut() {
             v.visit_with_tail(&mut f.body, true);
         }
@@ -19,7 +21,7 @@ pub(crate) fn bind_native_temporaries(ir: IrProgram) -> IrProgram {
         }
     }
     for m in out.modules.iter_mut() {
-        let mut v = Binder { vars: &mut m.var_table, changed: &mut changed, tail: false, yielders };
+        let mut v = Binder { vars: &mut m.var_table, changed: &mut changed, tail: false, yielders, ctors };
         for f in m.functions.iter_mut() {
             v.visit_with_tail(&mut f.body, true);
         }
@@ -45,6 +47,15 @@ fn address_yielder_names(ir: &IrProgram) -> std::collections::HashSet<almide_bas
             return out;
         }
     }
+}
+
+fn variant_case_names(ir: &IrProgram) -> std::collections::HashSet<almide_base::intern::Sym> {
+    let decls = ir.type_decls.iter().chain(ir.modules.iter().flat_map(|m| m.type_decls.iter()));
+    let cases = decls.filter_map(|d| match &d.kind {
+        IrTypeDeclKind::Variant { cases, .. } => Some(cases),
+        _ => None,
+    });
+    cases.flatten().map(|c| c.name).collect()
 }
 
 fn is_address_source(t: &CallTarget, yielders: &std::collections::HashSet<almide_base::intern::Sym>) -> bool {
@@ -108,6 +119,11 @@ fn leaves_this_frame(e: &IrExpr) -> bool {
                 _ => almide_ir::visit::walk_expr(self, e),
             }
         }
+
+        fn visit_stmt(&mut self, s: &IrStmt) {
+            self.0 |= matches!(s.kind, IrStmtKind::Guard { .. });
+            almide_ir::visit::walk_stmt(self, s);
+        }
     }
     let mut s = Scan(false);
     almide_ir::visit::IrVisitor::visit_expr(&mut s, e);
@@ -145,6 +161,7 @@ struct Binder<'a> {
     changed: &'a mut bool,
     tail: bool,
     yielders: &'a std::collections::HashSet<almide_base::intern::Sym>,
+    ctors: &'a std::collections::HashSet<almide_base::intern::Sym>,
 }
 
 impl Binder<'_> {
@@ -194,6 +211,7 @@ impl Binder<'_> {
             IrExprKind::SpreadRecord { base, fields } => {
                 std::iter::once(base.as_mut()).chain(fields.iter_mut().map(|(_, v)| v)).collect()
             }
+            IrExprKind::Call { target: CallTarget::Named { name }, args, .. } if self.ctors.contains(name) => args.iter_mut().collect(),
             IrExprKind::MapLiteral { entries } => entries.iter_mut().flat_map(|(k, v)| [k, v]).collect(),
             _ => return false,
         };

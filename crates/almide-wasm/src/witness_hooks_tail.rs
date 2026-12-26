@@ -100,6 +100,9 @@ impl Emitter<'_> {
     }
 
     pub(crate) fn witness_arm_value(&mut self, e: &almide_ir::IrExpr) {
+        if self.settle_taken(crate::rc_ownership::rc_tail(e), 'm') {
+            return;
+        }
         if self.witness.as_ref().is_some_and(|w| !w.dead()) {
             self.witness_share_or_move(e, "arm-value:borrowed-temp");
         }

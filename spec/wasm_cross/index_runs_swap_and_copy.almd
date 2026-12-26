@@ -1,0 +1,97 @@
+// @contract: C-067
+// The two loops the wasm emitter lowers to a pointer walk behind one guard: a
+// swap from both ends (`while lo < hi`) and an element copy (`for i in 0..<n`).
+// Every bound here is in range, or the loop runs no round at all, so the walk
+// must leave the same lists and the same `lo` / `hi` as the loop it replaces:
+// odd and even lengths, a start above 0, an `end` of 0 on an empty list, a
+// negative `end`, a list another name still holds, and Float and String lists.
+fn show(xs: List[Int]) -> String = xs |> list.map((x) => int.to_string(x)) |> list.join(",")
+
+fn upto(n: Int) -> List[Int] = {
+  var xs: List[Int] = []
+  for i in 0..<n {
+    list.push(xs, i + 1)
+  }
+  xs
+}
+
+fn flip(n: Int, from: Int, end: Int) -> String = {
+  var xs = upto(n)
+  let kept = xs
+  var lo = from
+  var hi = end
+  while lo < hi {
+    let tmp = xs[lo]
+    xs[lo] = xs[hi]
+    xs[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+  "${show(xs)} | ${show(kept)} | ${int.to_string(lo)} ${int.to_string(hi)}"
+}
+
+fn copied(have: Int, n: Int) -> String = {
+  let src = upto(have)
+  var dst = list.map(src, (x) => 0 - x)
+  let kept = dst
+  for i in 0..<n {
+    dst[i] = src[i]
+  }
+  "${show(dst)} | ${show(kept)} | ${show(src)}"
+}
+
+fn floats() -> String = {
+  let src = [1.5, 2.5, 3.5]
+  var dst = [0.0, 0.0, 0.0]
+  for i in 0..<3 {
+    dst[i] = src[i]
+  }
+  var lo = 0
+  var hi = 2
+  while lo < hi {
+    let tmp = dst[lo]
+    dst[lo] = dst[hi]
+    dst[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+  dst |> list.map((x) => float.to_string(x)) |> list.join(",")
+}
+
+fn strings() -> String = {
+  let src = ["a", "b", "c", "d"]
+  var dst = ["", "", "", ""]
+  for i in 0..<4 {
+    dst[i] = src[i] + "!"
+  }
+  for i in 0..<3 {
+    dst[i] = src[i]
+  }
+  var lo = 0
+  var hi = 3
+  while lo < hi {
+    let tmp = dst[lo]
+    dst[lo] = dst[hi]
+    dst[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+  "${list.join(dst, ",")} | ${list.join(src, ",")}"
+}
+
+effect fn main() -> Unit = {
+  for n in 0..<8 {
+    println(flip(n, 0, n - 1))
+    println(copied(n, n))
+  }
+  println(flip(6, 2, 5))
+  println(flip(6, 0, 3))
+  println(flip(3, 0, 0 - 4))
+  println(flip(3, 0 - 5, 0 - 7))
+  println(flip(0, 0, 0))
+  println(copied(6, 3))
+  println(copied(6, 1))
+  println(copied(6, 0 - 3))
+  println(floats())
+  println(strings())
+}
