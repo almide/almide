@@ -573,13 +573,11 @@ fn meter_in_codegen(metered: almide::ir::IrProgram, opts: &crate::codegen::Codeg
     crate::codegen_metered(metered, opts)
 }
 
-pub(crate) fn dep_paths_for(entry: &str) -> Vec<(crate::project::PkgId, std::path::PathBuf)> {
+pub(crate) fn dep_paths_for(entry: &str) -> Vec<crate::project::DepSource> {
     match crate::project::permissions_project_for(entry) {
-        Some(proj) => crate::project_fetch::fetch_all_deps(&proj)
-            .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); })
-            .into_iter()
-            .map(|fd| (fd.pkg_id, fd.source_dir))
-            .collect(),
+        Some(proj) => crate::project::dep_sources(
+            crate::project_fetch::fetch_all_deps(&proj).unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); }),
+        ),
         None => vec![],
     }
 }

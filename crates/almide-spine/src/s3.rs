@@ -67,8 +67,8 @@ pub fn check_file_json(db: &dyn salsa::Database, file: SourceFile) -> CheckOutpu
             continue;
         }
         let saved_self = checker.env.self_module_name;
-        if let Some(pid) = pkg_id.as_ref() {
-            checker.env.self_module_name = Some(almide::intern::sym(&pid.name));
+        if pkg_id.is_some() {
+            checker.env.self_module_name = Some(almide::intern::sym(almide::project::package_module(name)));
         }
         infer_module_capturing(&mut checker, name, mod_prog, &sources, &mut module_diags);
         checker.env.self_module_name = saved_self;
