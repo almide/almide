@@ -198,7 +198,9 @@ impl Emitter<'_> {
         i.local_get(hr).call(F_DEC_FLAT);
         i.end();
         i.local_get(hs);
-        let _ = i;
+        for _ in 0..3 {
+            self.arm_temp_released();
+        }
         self.release_i32();
         self.release_i32();
         self.release_i32();

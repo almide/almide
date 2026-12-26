@@ -79,6 +79,7 @@ impl crate::emitter::Emitter<'_> {
         let ty = l.ty;
         if self.rc_droppable(ty) {
             self.rc_inc_top();
+            self.arm_share_stored();
             return Lowered::owned(ty);
         }
         let tmp = self.scr_i32_local;
@@ -98,10 +99,13 @@ impl crate::emitter::Emitter<'_> {
                 }
                 let mut i = self.f.instructions();
                 i.local_set(tmp);
-                for off in slots {
+                for &off in &slots {
                     i.local_get(tmp).i32_load(crate::slot_memarg(off)).call(crate::F_INC);
                 }
                 i.local_get(tmp);
+                for _ in slots {
+                    self.arm_share_stored();
+                }
             }
             _ => {}
         }
