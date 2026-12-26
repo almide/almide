@@ -1,7 +1,7 @@
 # spec/wasm_cross fixtures the verified native renderer (v1 trust spine,
 # almide_mir::pipeline::try_render_rust_source) renders, #4006. GROW-ONLY; re-anchor with
 # ALMIDE_UPDATE_NATIVE_VERIFIED_FLOOR=1 cargo test --test native_verified_floor_test
-# rendered: 1086 of 1087
+# rendered: 1090 of 1091
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
 spec/wasm_cross/adr0005_operator_equivalence.almd
@@ -69,6 +69,7 @@ spec/wasm_cross/bytes_index_bounds_write_negative.almd
 spec/wasm_cross/bytes_index_bounds_write_past_end.almd
 spec/wasm_cross/bytes_index_write_truncates.almd
 spec/wasm_cross/bytes_is_equal_constant_time.almd
+spec/wasm_cross/bytes_item_less_than.almd
 spec/wasm_cross/bytes_negative_offset_family.almd
 spec/wasm_cross/bytes_new_exhaustion.almd
 spec/wasm_cross/bytes_pad_ceiling_oom.almd
@@ -178,6 +179,7 @@ spec/wasm_cross/edge_map_order.almd
 spec/wasm_cross/edge_string_unicode.almd
 spec/wasm_cross/effect_assign_unwrap.almd
 spec/wasm_cross/effect_branch_keeps_result.almd
+spec/wasm_cross/effect_branch_value_bang.almd
 spec/wasm_cross/effect_call_arg_credit.almd
 spec/wasm_cross/effect_closure_from_plain_fn.almd
 spec/wasm_cross/effect_dispatcher_many_arms.almd
@@ -199,6 +201,8 @@ spec/wasm_cross/effect_tail_carrier_family.almd
 spec/wasm_cross/effect_tco.almd
 spec/wasm_cross/effect_tco_err_rewrap.almd
 spec/wasm_cross/effect_tuple_result_tco.almd
+spec/wasm_cross/effect_unit_branch_bang.almd
+spec/wasm_cross/effect_unit_branch_bang_exit.almd
 spec/wasm_cross/effect_unit_yields_result.almd
 spec/wasm_cross/effect_unwrap_in_loop.almd
 spec/wasm_cross/empty_collection_annotated.almd

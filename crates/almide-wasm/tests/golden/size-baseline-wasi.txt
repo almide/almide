@@ -66,6 +66,7 @@
 2777	spec/wasm_cross/bytes_index_bounds_write_past_end.almd
 3410	spec/wasm_cross/bytes_index_write_truncates.almd
 4173	spec/wasm_cross/bytes_is_equal_constant_time.almd
+3327	spec/wasm_cross/bytes_item_less_than.almd
 10088	spec/wasm_cross/bytes_negative_offset_family.almd
 2126	spec/wasm_cross/bytes_new_exhaustion.almd
 2437	spec/wasm_cross/bytes_pad_ceiling_oom.almd
@@ -175,6 +176,7 @@
 29771	spec/wasm_cross/edge_string_unicode.almd
 3086	spec/wasm_cross/effect_assign_unwrap.almd
 3449	spec/wasm_cross/effect_branch_keeps_result.almd
+14716	spec/wasm_cross/effect_branch_value_bang.almd
 7229	spec/wasm_cross/effect_call_arg_credit.almd
 5158	spec/wasm_cross/effect_closure_from_plain_fn.almd
 11922	spec/wasm_cross/effect_dispatcher_many_arms.almd
@@ -196,6 +198,8 @@
 2739	spec/wasm_cross/effect_tco.almd
 9307	spec/wasm_cross/effect_tco_err_rewrap.almd
 4234	spec/wasm_cross/effect_tuple_result_tco.almd
+8325	spec/wasm_cross/effect_unit_branch_bang.almd
+3787	spec/wasm_cross/effect_unit_branch_bang_exit.almd
 4810	spec/wasm_cross/effect_unit_yields_result.almd
 18278	spec/wasm_cross/effect_unwrap_in_loop.almd
 5367	spec/wasm_cross/empty_collection_annotated.almd

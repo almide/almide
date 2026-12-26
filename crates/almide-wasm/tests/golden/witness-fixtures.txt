@@ -1,7 +1,7 @@
 # spec/wasm_cross fixtures whose EVERY frame in the shipped emission pass carries a
 # certificate the portable checker (almide-verify) accepts (#2754). GROW-ONLY; re-anchor with
 # ALMIDE_UPDATE_WITNESS_FLOOR=1 cargo test --release -p almide-wasm --test witness_floor
-# certified: 1082 of 1082
+# certified: 1086 of 1086
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
 spec/wasm_cross/adr0005_operator_equivalence.almd
@@ -70,6 +70,7 @@ spec/wasm_cross/bytes_index_bounds_write_negative.almd
 spec/wasm_cross/bytes_index_bounds_write_past_end.almd
 spec/wasm_cross/bytes_index_write_truncates.almd
 spec/wasm_cross/bytes_is_equal_constant_time.almd
+spec/wasm_cross/bytes_item_less_than.almd
 spec/wasm_cross/bytes_negative_offset_family.almd
 spec/wasm_cross/bytes_new_exhaustion.almd
 spec/wasm_cross/bytes_pad_ceiling_oom.almd
@@ -179,6 +180,7 @@ spec/wasm_cross/edge_map_order.almd
 spec/wasm_cross/edge_string_unicode.almd
 spec/wasm_cross/effect_assign_unwrap.almd
 spec/wasm_cross/effect_branch_keeps_result.almd
+spec/wasm_cross/effect_branch_value_bang.almd
 spec/wasm_cross/effect_call_arg_credit.almd
 spec/wasm_cross/effect_closure_from_plain_fn.almd
 spec/wasm_cross/effect_dispatcher_many_arms.almd
@@ -200,6 +202,8 @@ spec/wasm_cross/effect_tail_carrier_family.almd
 spec/wasm_cross/effect_tco.almd
 spec/wasm_cross/effect_tco_err_rewrap.almd
 spec/wasm_cross/effect_tuple_result_tco.almd
+spec/wasm_cross/effect_unit_branch_bang.almd
+spec/wasm_cross/effect_unit_branch_bang_exit.almd
 spec/wasm_cross/effect_unit_yields_result.almd
 spec/wasm_cross/effect_unwrap_in_loop.almd
 spec/wasm_cross/empty_collection_annotated.almd
