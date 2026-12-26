@@ -31,19 +31,26 @@ fn dying_at_every_site(name: &str, k: usize) -> bool {
     DYING_SITES.with(|d| d.borrow().contains(&(name.to_string(), k)))
 }
 
-fn dying_sites(functions: &[MirFunction]) -> BTreeSet<(String, usize)> {
+/// The argument positions whose value dies at every site, and those some site keeps.
+fn dying_and_kept(functions: &[MirFunction]) -> (BTreeSet<(String, usize)>, BTreeSet<(String, usize)>) {
+    let mut kept: BTreeSet<(String, usize)> = BTreeSet::new();
     let mut seen: BTreeMap<(String, usize), bool> = BTreeMap::new();
     for f in functions {
+        let _flow = crate::mir_liveness::FlowScope::enter(f);
         let depth = depths(f);
         for (i, op) in f.ops.iter().enumerate() {
             let Op::CallFn { name, args, .. } = op else { continue };
             for (k, a) in args.iter().enumerate() {
+                let handle = matches!(a, crate::CallArg::Handle(_));
                 let dies = matches!(a, crate::CallArg::Handle(v) if release_after(f, i, *v, &depth).is_some());
+                if handle && !dies {
+                    kept.insert((name.clone(), k));
+                }
                 *seen.entry((name.clone(), k)).or_insert(true) &= dies;
             }
         }
     }
-    seen.into_iter().filter(|(_, d)| *d).map(|(s, _)| s).collect()
+    (seen.into_iter().filter(|(_, d)| *d).map(|(s, _)| s).collect(), kept)
 }
 
 fn taken_functions(functions: &[MirFunction]) -> BTreeSet<String> {
@@ -151,22 +158,6 @@ fn not_handle_positions(functions: &[MirFunction], table: &[(String, Vec<bool>)]
         }
     }
     out
-}
-
-fn kept_positions(functions: &[MirFunction]) -> BTreeSet<(String, usize)> {
-    let mut kept: BTreeSet<(String, usize)> = BTreeSet::new();
-    for f in functions {
-        let depth = depths(f);
-        for (i, op) in f.ops.iter().enumerate() {
-            let Op::CallFn { name, args, .. } = op else { continue };
-            for (k, a) in args.iter().enumerate() {
-                if matches!(a, crate::CallArg::Handle(v) if release_after(f, i, *v, &depth).is_none()) {
-                    kept.insert((name.clone(), k));
-                }
-            }
-        }
-    }
-    kept
 }
 
 fn dead_arm_releases(func: &MirFunction, p: ValueId, given: &[usize]) -> Option<Vec<usize>> {

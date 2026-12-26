@@ -1,7 +1,7 @@
 pub fn verify_ownership(func: &MirFunction) -> Result<(), Vec<Violation>> {
-    let mut object_of: BTreeMap<ValueId, ValueId> = BTreeMap::new();
-    let rc: BTreeMap<ValueId, i64> = BTreeMap::new();
-    let mut dead: BTreeMap<ValueId, bool> = BTreeMap::new();
+    let mut object_of: FlatMap<ValueId> = FlatMap::new();
+    let rc: FlatMap<i64> = FlatMap::new();
+    let mut dead: FlatMap<bool> = FlatMap::new();
     let violations: Vec<Violation> = Vec::new();
 
     let mut borrowed: BTreeSet<ValueId> = BTreeSet::new();
@@ -21,7 +21,7 @@ pub fn verify_ownership(func: &MirFunction) -> Result<(), Vec<Violation>> {
         branches: Vec::new(),
         violations,
         diverged: false,
-        addr_of: BTreeMap::new(),
+        addr_of: FlatMap::new(),
         child_parent: BTreeMap::new(),
         out_of_path: BTreeSet::new(),
         rebound: BTreeSet::new(),

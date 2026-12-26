@@ -1,10 +1,15 @@
 impl OwnershipScan {
-    fn defined_keys(&self) -> BTreeSet<ValueId> {
-        self.object_of.keys().chain(self.addr_of.keys()).copied().collect()
+    /// In order, so a lookup is a binary search.
+    fn defined_keys(&self) -> Vec<ValueId> {
+        self.object_of.beside(&self.addr_of).map(|(k, _, _)| k).collect()
     }
 
-    fn retire_arm_keys(&mut self, entry: &BTreeSet<ValueId>) {
-        let arm: Vec<ValueId> = self.defined_keys().into_iter().filter(|k| !entry.contains(k)).collect();
+    fn retire_arm_keys(&mut self, entry: &[ValueId]) {
+        let mut known = entry.iter().peekable();
+        let arm = self.object_of.beside(&self.addr_of).map(|(k, _, _)| k).filter(|k| {
+            while known.next_if(|e| *e < k).is_some() {}
+            known.peek() != Some(&k)
+        });
         self.out_of_path.extend(arm);
     }
 
@@ -124,8 +129,8 @@ impl OwnershipScan {
         &mut self,
         slot: ValueId,
         (then_object, else_object): (ValueId, ValueId),
-        then_rc: &mut BTreeMap<ValueId, i64>,
-        then_obj: &mut BTreeMap<ValueId, ValueId>,
+        then_rc: &mut FlatMap<i64>,
+        then_obj: &mut FlatMap<ValueId>,
     ) {
         let held_then = then_rc.get(&then_object).copied().unwrap_or(0);
         let held_else = self.rc.get(&else_object).copied().unwrap_or(0);

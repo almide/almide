@@ -434,16 +434,19 @@ fn drop_unread_static_strs(out: String) -> String {
         let (name, tail) = rest.split_once(": AlmideString = { static S: crate::almide_str_block::AlmideStrStatic<")?;
         tail.ends_with("AlmideString::from_static(&S) };").then(|| name.to_string())
     };
-    let used = |name: &str| {
-        lines.iter().filter(|l| {
-            l.match_indices(name).any(|(at, _)| {
-                let before = l[..at].chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-                let after = l[at + name.len()..].chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-                before && after
-            })
-        })
-        .count()
-    };
+    if !lines.iter().any(|l| name_of(l).is_some()) {
+        return out;
+    }
+    let mut named: std::collections::HashMap<&str, (usize, usize)> = std::collections::HashMap::new();
+    for (i, l) in lines.iter().enumerate() {
+        for word in l.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| w.starts_with('v')) {
+            let (count, last) = named.entry(word).or_insert((0, usize::MAX));
+            if *last != i {
+                (*count, *last) = (*count + 1, i);
+            }
+        }
+    }
+    let used = |name: &str| named.get(name).map_or(0, |(count, _)| *count);
     let mut kept = String::with_capacity(out.len());
     for l in &lines {
         if name_of(l).is_some_and(|n| used(&n) == 1) {
