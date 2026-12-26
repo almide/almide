@@ -342,3 +342,49 @@ spec/wasm_cross/list_of_maps_loop_build.almd :: main  # #5399
 spec/wasm_cross/effect_branch_value_bang.almd :: gathered  # #4402
 spec/wasm_cross/effect_unit_branch_bang.almd :: matched  # #4402
 spec/wasm_cross/effect_unit_branch_bang.almd :: texts  # #4402
+
+# (2026-12-26) 40 functions of three new fixtures. The certified native render, --target wasm and
+# --target wasi all print the same right answer, and the native walls stay at 0; only this rung
+# refuses them. 24 are the heap-result if/match and nested list literal of #4402. The other 16 (an ok
+# or a constructor over a recursive payload, a `!` bound to a let, a map.fold callback, a list
+# argument) match no open issue exactly and are listed under the nearest one.
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_str  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_by  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_li  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_ls  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_opt  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_rec  # #4402
+spec/wasm_cross/constructor_map_of_heap_values.almd :: mk_mv_tup  # #4402
+spec/wasm_cross/constructor_operand_leaves.almd :: grow_grow3  # #4402
+spec/wasm_cross/constructor_operand_leaves.almd :: f  # #4402
+spec/wasm_cross/constructor_operand_leaves.almd :: f_on3  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_a_ok  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_entry  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_fold  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: fold_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_letbang  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_more  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_more2  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_more3  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_mutp  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_arm  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: o_arm_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_let  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_lit  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_merge  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_o_ok  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_obj  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_pair_a  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: pair_a_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_pair_o  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: pair_o_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: slotu_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_slot  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: slot_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_tco  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: tco_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_tco2  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: tco2_main  # #4402
+spec/wasm_cross/heap_payload_result_paths.almd :: f_tupn  # #4402
