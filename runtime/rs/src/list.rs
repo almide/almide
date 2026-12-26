@@ -919,6 +919,36 @@ pub const ALMIDE_MAX_WITH_CAPACITY_PREALLOC_BYTES: usize = 64 * 1024 * 1024;
     let max_cap = ALMIDE_MAX_WITH_CAPACITY_PREALLOC_BYTES / elem_size;
     AlmideList::with_capacity((cap.max(0) as usize).min(max_cap))
 }
+pub const ALMIDE_LIST_SHORT_RUN: usize = 32;
+#[inline(always)]
+pub fn almide_list_flip(xs: &mut [i64], lo: i64, hi: i64, out_of_range: fn() -> !) -> i64 {
+    if lo < 0 || hi as usize >= xs.len().min(ALMIDE_LIST_SHORT_RUN) {
+        if lo < 0 || hi as usize >= xs.len() { out_of_range() }
+        let run = &mut xs[lo as usize..hi as usize + 1];
+        run.reverse();
+        return (run.len() / 2) as i64;
+    }
+    let run = &mut xs[lo as usize..hi as usize + 1];
+    let (mut a, mut b) = (0usize, run.len().saturating_sub(1));
+    while a < b {
+        // SAFETY: a < b <= run.len() - 1: `a` only rises, `b` only falls, and the loop tests a < b before every round.
+        unsafe {
+            let (front, back) = (*run.get_unchecked(a), *run.get_unchecked(b));
+            *run.get_unchecked_mut(a) = back;
+            *run.get_unchecked_mut(b) = front;
+        }
+        a += 1;
+        b -= 1;
+    }
+    a as i64
+}
+#[cold]
+#[inline(never)]
+pub fn almide_list_copy_long(to: &mut [i64], from: &[i64], n: i64) -> bool {
+    if n < 0 || n > to.len() as i64 || n > from.len() as i64 { return false; }
+    to[..n as usize].copy_from_slice(&from[..n as usize]);
+    true
+}
 pub fn almide_rt_list_pop<A: Clone>(xs: &mut AlmideList<A>) -> Option<A> { xs.pop() }
 pub fn almide_rt_list_clear<A: Clone>(xs: &mut AlmideList<A>) { xs.clear(); }
 

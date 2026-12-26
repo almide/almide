@@ -1,9 +1,9 @@
 diff --git a/crates/almide-wasm/src/emitter.rs b/crates/almide-wasm/src/emitter.rs
-index d7bd210..92395c7 100644
+index 3d75ce357e..78ce942f42 100644
 --- a/crates/almide-wasm/src/emitter.rs
 +++ b/crates/almide-wasm/src/emitter.rs
-@@ -460,7 +460,7 @@ impl Emitter<'_> {
-                     self.lower(el, Some(elem))?;
+@@ -459,7 +459,7 @@ impl Emitter<'_> {
+                     self.lower_part(el, elem)?;
                      self.rc_share_guard(el, elem);
                      self.witness_store(el, elem);
 -                    self.store_ty_slot(elem, i as u32 * stride);

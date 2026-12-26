@@ -1,0 +1,19 @@
+// @contract: C-067
+// An element copy of 600 that runs one past the source's end aborts, long as it is.
+fn zeros(n: Int) -> List[Int] = {
+  var xs: List[Int] = []
+  for _ in 0..<n {
+    list.push(xs, 0)
+  }
+  xs
+}
+
+effect fn main() -> Unit = {
+  let src = zeros(599)
+  var dst = zeros(600)
+  println("before")
+  for i in 0..<600 {
+    dst[i] = src[i]
+  }
+  println(int.to_string(dst[0]))
+}

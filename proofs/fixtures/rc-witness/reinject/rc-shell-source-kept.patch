@@ -1,0 +1,12 @@
+diff --git a/crates/almide-wasm/src/match_take.rs b/crates/almide-wasm/src/match_take.rs
+--- a/crates/almide-wasm/src/match_take.rs
++++ b/crates/almide-wasm/src/match_take.rs
+@@ -165,7 +165,7 @@
+         self.f.instructions().local_get(source).call(dec);
+         self.witness_dec(source);
+         self.witness_branch_close();
+-        self.f.instructions().end().i32_const(0).local_set(source);
++        self.f.instructions().end();
+         if let Some(w) = self.witness.as_mut() {
+             w.empty_local(source);
+         }
