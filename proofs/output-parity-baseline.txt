@@ -765,11 +765,11 @@ spec/wasm_cross/mut_param_closure_field_path_write.almd
 spec/wasm_cross/mut_param_copy_kept_closure.almd
 spec/wasm_cross/mut_param_copy_kept_when_read.almd
 spec/wasm_cross/mut_param_copy_moved_when_dead.almd
-spec/wasm_cross/mut_param_element_writes.almd
 spec/wasm_cross/mut_param_effect_can_err.almd
 spec/wasm_cross/mut_param_effect_never_err.almd
 spec/wasm_cross/mut_param_effect_unpropagated.almd
 spec/wasm_cross/mut_param_element_place.almd
+spec/wasm_cross/mut_param_element_writes.almd
 spec/wasm_cross/mut_param_err_write_visible.almd
 spec/wasm_cross/mut_param_fn_value_alternatives.almd
 spec/wasm_cross/mut_param_global_callee_sees_precall.almd
