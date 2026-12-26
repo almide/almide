@@ -736,7 +736,7 @@
 5207	spec/wasm_cross/output_line_int_bool.almd
 4515	spec/wasm_cross/panic_abort_positions.almd
 3020	spec/wasm_cross/panic_value_arm.almd
-17637	spec/wasm_cross/part_read_before_whole_written.almd
+18751	spec/wasm_cross/part_read_before_whole_written.almd
 4278	spec/wasm_cross/path_extension_hidden.almd
 7265	spec/wasm_cross/path_safepath_stays_inside.almd
 2700	spec/wasm_cross/payload_half_consumed_release.almd
