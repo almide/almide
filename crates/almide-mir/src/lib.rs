@@ -68,6 +68,7 @@ mod render_native_cond;
 mod render_native_borrow_read;
 mod render_native_slices;
 mod render_native_elem_slices;
+mod render_native_field_writes;
 mod render_native_appends;
 mod render_native_streams;
 mod render_native_inplace;
