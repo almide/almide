@@ -304,7 +304,7 @@ fn lower_resolved_as(
             counts = almide_driver::test_runner::synthesize_test_run_main(&mut ir, &files, run_filter, mark).map_err(|e| format!("tests: {e}"))?;
         }
     }
-    almide_wasm::fan_requests::overlap(&mut ir);
+    almide_wasm::fan_requests::overlap(&mut ir, crate::codegen::pass_fan_lowering::orders_a_fan);
     link_self_host(&mut ir, &mut checker, &sources);
     almide_driver::link_ir(&mut ir);
     if let Some(d) = almide_driver::budget_refusal() {

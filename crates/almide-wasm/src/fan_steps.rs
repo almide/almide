@@ -37,6 +37,7 @@ impl Over {
 }
 
 struct Known {
+    orders_a_fan: fn(&str, &str) -> bool,
     waiting: BTreeSet<Key>,
     asking: BTreeSet<Key>,
     ordered: BTreeSet<Key>,
@@ -44,8 +45,8 @@ struct Known {
     ctors: BTreeSet<Sym>,
 }
 
-pub fn rewrite(ir: &mut IrProgram) {
-    let known = Known::of(ir);
+pub fn rewrite(ir: &mut IrProgram, orders: fn(&str, &str) -> bool) {
+    let known = Known::of(ir, orders);
     let mut wanted = BTreeSet::new();
     rewrite_in(None, &mut ir.functions, &mut ir.var_table, &known, &mut wanted);
     for m in ir.modules.iter_mut() {
@@ -105,7 +106,7 @@ fn callee_key(module: Option<Sym>, target: &CallTarget) -> Option<Key> {
 }
 
 impl Known {
-    fn of(ir: &IrProgram) -> Self {
+    fn of(ir: &IrProgram, orders_a_fan: fn(&str, &str) -> bool) -> Self {
         let ctors = ir.type_decls.iter().chain(ir.modules.iter().flat_map(|m| m.type_decls.iter()))
             .filter_map(|d| match &d.kind {
                 almide_ir::IrTypeDeclKind::Variant { cases, .. } => Some(cases.iter().map(|c| c.name)),
@@ -113,7 +114,7 @@ impl Known {
             })
             .flatten()
             .collect();
-        let mut known = Known { waiting: BTreeSet::new(), asking: BTreeSet::new(), ordered: BTreeSet::new(), total: BTreeSet::new(), ctors };
+        let mut known = Known { orders_a_fan, waiting: BTreeSet::new(), asking: BTreeSet::new(), ordered: BTreeSet::new(), total: BTreeSet::new(), ctors };
         let all: Vec<(Option<Sym>, &IrFunction)> = ir.functions.iter().map(|f| (None, f))
             .chain(ir.modules.iter().flat_map(|m| m.functions.iter().map(|f| (Some(m.name), f))))
             .filter(|(_, f)| !f.is_test && f.generics.is_none() && f.extern_attrs.is_empty() && f.export_attrs.is_empty()
@@ -183,10 +184,8 @@ impl Known {
         let unseen = match &e.kind {
             IrExprKind::Call { target: CallTarget::Computed { callee }, .. } => !matches!(callee.kind, IrExprKind::Lambda { .. }),
             IrExprKind::Call { target: CallTarget::Method { .. }, .. } => true,
-            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => {
-                almide_types::stdlib_info::is_ordered_stdlib_fn(module.as_str(), func.as_str())
-            }
-            IrExprKind::RuntimeCall { symbol, .. } => almide_types::stdlib_info::is_ordered_runtime_symbol(symbol.as_str()),
+            IrExprKind::RuntimeCall { .. } => true,
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => (self.orders_a_fan)(module.as_str(), func.as_str()),
             _ => false,
         };
         unseen || self.named(module, e).is_some_and(|key| self.ordered.contains(&key))

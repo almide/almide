@@ -22,11 +22,11 @@ impl Drop for ServedGuard {
     }
 }
 
-pub fn overlap(ir: &mut IrProgram) {
+pub fn overlap(ir: &mut IrProgram, orders: fn(&str, &str) -> bool) {
     if !SERVED.with(Cell::get) || almide_base::env::flag("ALMIDE_FAN_SEQUENTIAL") || !has_fan(ir) {
         return;
     }
-    crate::fan_steps::rewrite(ir);
+    crate::fan_steps::rewrite(ir, orders);
 }
 
 fn has_fan(ir: &IrProgram) -> bool {
