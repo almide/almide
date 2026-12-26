@@ -1,7 +1,5 @@
 use crate::ValueId;
 
-/// A map from value to `V` kept as one ordered run. Values are numbered in the order they are
-/// made, so an insert is almost always a push, and the copy a branch takes is one block copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FlatMap<V>(Vec<(ValueId, V)>);
 
@@ -88,7 +86,6 @@ impl<V> FlatMap<V> {
         self.0.iter_mut().map(|(_, v)| v)
     }
 
-    /// Every key either side holds, in order, with what each side holds for it.
     pub(crate) fn beside<'a>(&'a self, other: &'a FlatMap<V>) -> impl Iterator<Item = (ValueId, Option<&'a V>, Option<&'a V>)> {
         let (mut a, mut b) = (self.0.iter().peekable(), other.0.iter().peekable());
         std::iter::from_fn(move || {
@@ -102,7 +99,6 @@ impl<V> FlatMap<V> {
         })
     }
 
-    /// The union of both, in order; `both` settles a key the two sides share.
     pub(crate) fn merged(&self, other: &FlatMap<V>, both: impl Fn(&V, &V) -> V) -> FlatMap<V>
     where
         V: Clone,
@@ -120,7 +116,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// The ordered run answers as the tree map the verifier used before it, step by step.
     #[test]
     fn answers_as_a_tree_map() {
         let (mut flat, mut tree) = (FlatMap::new(), BTreeMap::new());

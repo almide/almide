@@ -55,8 +55,6 @@ fn compute_successors(func: &MirFunction) -> Option<Vec<Vec<usize>>> {
     Some(succ)
 }
 
-/// The values each op mentions, defines or releases, by value: what every scan for one value's
-/// uses reads instead of walking the whole function again.
 pub(crate) struct UseIndex {
     pub(crate) readers: HashMap<ValueId, Vec<usize>>,
     pub(crate) names: HashMap<ValueId, Vec<usize>>,
@@ -101,7 +99,6 @@ pub(crate) fn uses(func: &MirFunction) -> std::rc::Rc<UseIndex> {
     per_function(func, "uses", || index_uses(func))
 }
 
-/// [`uses`] inside a [`FlowScope`] of `func`; outside one it would be built for a single answer.
 pub(crate) fn scoped_uses(func: &MirFunction) -> Option<std::rc::Rc<UseIndex>> {
     let scoped = FLOW.with(|f| f.borrow().as_ref().is_some_and(|c| c.key == flow_key(func)));
     scoped.then(|| uses(func))
@@ -111,7 +108,6 @@ pub(crate) fn ops_of(index: &HashMap<ValueId, Vec<usize>>, v: ValueId) -> &[usiz
     index.get(&v).map_or(&[], |ops| ops.as_slice())
 }
 
-/// The ops after `at` that mention `v`.
 pub(crate) fn ops_after(index: &HashMap<ValueId, Vec<usize>>, v: ValueId, at: usize) -> &[usize] {
     let ops = ops_of(index, v);
     &ops[ops.partition_point(|&k| k <= at)..]
@@ -312,7 +308,6 @@ pub(crate) fn dead_after(
     !borrowed_param && !joined && func.ret != Some(src) && !live_after(func, at, src)
 }
 
-/// Whether a branch that lends its result copies `src`.
 pub(crate) fn joined_copy(func: &MirFunction, src: ValueId, borrow_arms: &BTreeSet<ValueId>) -> bool {
     !borrow_arms.is_empty()
         && ops_of(&uses(func).readers, src)

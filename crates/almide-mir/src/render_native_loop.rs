@@ -20,8 +20,6 @@ struct FnLoop<'a> {
     declared: Declared,
 }
 
-/// The locals the rendered text declares as `let mut vN:`, and the slot snapshots it declares as
-/// `let vN_rc:`, read off each stretch of text once.
 #[derive(Default)]
 struct Declared {
     names: std::collections::HashSet<u32>,
@@ -31,7 +29,6 @@ struct Declared {
 
 impl Declared {
     fn read(&mut self, out: &str) {
-        // A join's declaration lands ahead of `upto`, which only moves later text further along.
         let from = out.get(..self.upto).and_then(|done| done.rfind('\n')).unwrap_or(0);
         for (at, head) in out[from..].match_indices("let ") {
             let rest = &out[from + at + head.len()..];

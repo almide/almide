@@ -1,7 +1,6 @@
 use crate::{IntOp, MirFunction, Op, PrimKind, ValueId};
 use std::collections::BTreeSet;
 
-/// An address made from `source`'s block: the op that makes it, the last op that reads it, itself.
 type SlotAddress = (usize, usize, ValueId);
 
 fn slot_addresses(f: &MirFunction, source: ValueId) -> Vec<SlotAddress> {

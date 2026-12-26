@@ -26,8 +26,6 @@ pub(crate) fn is_var(s: &str) -> bool {
     s.len() > 1 && s.starts_with('v') && s[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
-/// The lines of `region`, comments aside, that [`mentions`] each local, so a loop with many
-/// candidates reads its text once.
 pub(crate) fn var_lines(region: &[String]) -> std::collections::HashMap<String, Vec<usize>> {
     let mut out: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
     for (i, l) in region.iter().enumerate().filter(|(_, l)| !is_note(l)) {

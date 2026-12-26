@@ -167,7 +167,6 @@ pub(crate) fn release_line(text: &str, name: &str) -> Option<String> {
     let b = text.as_bytes();
     let mut bound = false;
     let mut upto = text.len();
-    // From the end back to the declaration, ahead of which nothing can name the local.
     while let Some(at) = text[..upto].rfind(name).filter(|_| !bound) {
         let end = at + name.len();
         upto = at;

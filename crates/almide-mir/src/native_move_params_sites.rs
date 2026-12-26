@@ -31,7 +31,6 @@ fn dying_at_every_site(name: &str, k: usize) -> bool {
     DYING_SITES.with(|d| d.borrow().contains(&(name.to_string(), k)))
 }
 
-/// The argument positions whose value dies at every site, and those some site keeps.
 fn dying_and_kept(functions: &[MirFunction]) -> (BTreeSet<(String, usize)>, BTreeSet<(String, usize)>) {
     let mut kept: BTreeSet<(String, usize)> = BTreeSet::new();
     let mut seen: BTreeMap<(String, usize), bool> = BTreeMap::new();
