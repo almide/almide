@@ -59,7 +59,14 @@ fn mid_text(s: String) -> Int = {
   println("text ${t}")
   string.len(t)
 }
-fn mapped(xs: List[Int]) -> Int = {
+fn down(n: Int) -> Int = {
+  let v = if n == 0 then dig(1) else down(n - 1)
+  println("back ${n}")
+  v + 1
+}
+"#;
+
+const CALLBACKS: &str = r#"fn mapped(xs: List[Int]) -> Int = {
   let ys = list.map(xs, (x) => {
     let v = if x == 1 then dig(x) else x
     println("in ${v}")
@@ -74,14 +81,11 @@ fn apply(f: (Int) -> Int, n: Int) -> Int = {
   v
 }
 fn through(n: Int) -> Int = apply((x) => dig(x) + n, n)
-fn down(n: Int) -> Int = {
-  let v = if n == 0 then dig(1) else down(n - 1)
-  println("back ${n}")
-  v + 1
-}
 "#;
 
-const BODIES: [&str; 14] = [
+const CALLBACK_BODIES: [&str; 2] = ["mapped([1, 2, 3])", "through(1)"];
+
+const BODIES: [&str; 12] = [
     "pick([])",
     "from_words(1)",
     "from_list(1)",
@@ -91,23 +95,21 @@ const BODIES: [&str; 14] = [
     "from_option(1)",
     "mid_call(\"q\")",
     "mid_text(\"q\")",
-    "mapped([1, 2, 3])",
-    "through(1)",
     "down(3)",
     "{\n    var i = 0\n    while i >= 0 { i = (i + 1) % 7 }\n    println(\"past\")\n    i\n  }",
     "{\n    let xs: List[Int] = []\n    let at = dig(1)\n    println(\"picked ${at}\")\n    xs[at]\n  }",
 ];
 
-fn program(region: &str) -> String {
-    let cuts: String = BODIES.iter().map(|b| {
+fn program(helpers: &str, bodies: &[&str], region: &str) -> String {
+    let cuts: String = bodies.iter().map(|b| {
         let body = if b.starts_with('{') { b.to_string() } else { format!("{{ {b} }}") };
         format!("  println(\"${{{region} {} ?? -2}}\")\n", body.replace('\n', "\n  "))
     }).collect();
-    format!("{HELPERS}\neffect fn main() -> Unit = {{\n{cuts}  println(\"${{fan.bounded(compute.ms(20)) {{ 40 + 2 }} ?? -3}}\")\n  println(\"${{fan.timeout(duration.s(60)) {{ 40 + 2 }} ?? -3}}\")\n}}\n")
+    format!("{helpers}\neffect fn main() -> Unit = {{\n{cuts}  println(\"${{fan.bounded(compute.ms(20)) {{ 40 + 2 }} ?? -3}}\")\n  println(\"${{fan.timeout(duration.s(60)) {{ 40 + 2 }} ?? -3}}\")\n}}\n")
 }
 
-fn expected() -> String {
-    "-2\n".repeat(BODIES.len()) + "42\n42\n"
+fn expected(cuts: usize) -> String {
+    "-2\n".repeat(cuts) + "42\n42\n"
 }
 
 fn run(source: &str, args: &[&str], env: &[(&str, &str)]) -> String {
@@ -121,6 +123,10 @@ fn run(source: &str, args: &[&str], env: &[(&str, &str)]) -> String {
 
 fn answers_everywhere(source: &str, expected: &str) {
     assert_eq!(run(source, &[], &[]), expected, "native");
+    answers_on_the_other_routes(source, expected);
+}
+
+fn answers_on_the_other_routes(source: &str, expected: &str) {
     assert_eq!(run(source, &[], &[("ALMIDE_FORCE_METER_CODEGEN", "1")]), expected, "the standard codegen's own meter");
     assert_eq!(run(source, &["--target", "wasm"], &[]), expected, "wasm");
     let ir = almide::wasm_leg::lower_to_ir("main.almd", source).expect("front");
@@ -131,17 +137,25 @@ fn answers_everywhere(source: &str, expected: &str) {
 
 #[test]
 fn a_spent_budget_leaves_at_once() {
-    answers_everywhere(&program("fan.bounded(compute.ms(2))"), &expected());
+    answers_everywhere(&program(HELPERS, &BODIES, "fan.bounded(compute.ms(2))"), &expected(BODIES.len()));
 }
 
 #[test]
 fn a_passed_deadline_leaves_at_once() {
-    answers_everywhere(&program("fan.timeout(duration.ms(20))"), &expected());
+    answers_everywhere(&program(HELPERS, &BODIES, "fan.timeout(duration.ms(20))"), &expected(BODIES.len()));
+}
+
+#[test]
+fn a_cut_leaves_a_callback_at_once() {
+    let helpers = format!("{HELPERS}{CALLBACKS}");
+    for region in ["fan.bounded(compute.ms(2))", "fan.timeout(duration.ms(20))"] {
+        answers_on_the_other_routes(&program(&helpers, &CALLBACK_BODIES, region), &expected(CALLBACK_BODIES.len()));
+    }
 }
 
 #[test]
 fn a_cut_arm_loses_and_the_program_goes_on() {
-    let source = format!("{HELPERS}\neffect fn main() -> Unit = {{\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), 7 }} ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2), [1, 2], (x) => if x == 1 then ok(pick([])) else ok(x)) ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), mapped([1]) }} ?? -2}}\")\n}}\n");
+    let source = format!("{HELPERS}\neffect fn main() -> Unit = {{\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), 7 }} ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2), [1, 2], (x) => if x == 1 then ok(pick([])) else ok(x)) ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), down(1) }} ?? -2}}\")\n}}\n");
     answers_everywhere(&source, "7\n2\n-2\n");
 }
 

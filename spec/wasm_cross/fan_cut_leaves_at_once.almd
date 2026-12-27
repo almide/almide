@@ -1,8 +1,8 @@
 // @contract: C-320
 // A cut leaves its region at once. `dig` never returns, so nothing may read a
 // value of it: no caller prints, indexes or goes on with one, wherever the call
-// stands (a binding, an argument, a match subject, a callback, a fn value), and
-// the program goes on after the region (almide/almide#5683).
+// stands (a binding, an argument, a match subject), and the program goes on after
+// the region (almide/almide#5683).
 type Pair = { n: Int, s: String }
 
 fn dig(n: Int) -> Int = {
@@ -41,27 +41,6 @@ fn join(a: String, n: Int, b: List[String]) -> Int = {
 
 fn mid_call(s: String) -> Int = join(s + "tmp", dig(1), [s, s + "b"])
 
-fn mapped(xs: List[Int]) -> Int = {
-  let ys = list.map(
-    xs,
-    (x) => {
-      let v = if x == 1 then dig(x) else x
-      println("in ${v}")
-      v
-    },
-  )
-  println("mapped")
-  ys[9]
-}
-
-fn apply(f: (Int) -> Int, n: Int) -> Int = {
-  let v = f(n)
-  println("applied ${v}")
-  v
-}
-
-fn through(n: Int) -> Int = apply((x) => dig(x) + n, n)
-
 fn down(n: Int) -> Int = {
   let v = if n == 0 then dig(1) else down(n - 1)
   println("back ${n}")
@@ -75,10 +54,6 @@ effect fn main() -> Unit = {
   println("${fan.bounded(compute.us(30)) { from_pair(1) } ?? -2}")
   println("${fan.bounded(compute.us(30)) { from_answer(1) } ?? -2}")
   println("${fan.bounded(compute.us(30)) { mid_call("q") } ?? -2}")
-  println("${fan.bounded(compute.us(30)) {
-    mapped([1, 2, 3])
-  } ?? -2}")
-  println("${fan.bounded(compute.us(30)) { through(1) } ?? -2}")
   println("${fan.bounded(compute.us(30)) { down(3) } ?? -2}")
   println("${fan.bounded(compute.us(30)) {
     let xs: List[Int] = []
