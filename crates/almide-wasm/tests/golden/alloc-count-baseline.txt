@@ -595,7 +595,7 @@
 178	145	1792	178	spec/wasm_cross/map_set_typechange.almd
 18	5	172	18	spec/wasm_cross/map_upsert_str.almd
 10	4	192	10	spec/wasm_cross/map_wide_int_key.almd
-48	39	343	48	spec/wasm_cross/match_binder_stored_owned.almd
+48	40	343	48	spec/wasm_cross/match_binder_stored_owned.almd
 4	1	80	4	spec/wasm_cross/match_box_pattern_backstop.almd
 41	30	649	41	spec/wasm_cross/match_catchall_binder_eq.almd
 29	16	216	29	spec/wasm_cross/match_container_literal.almd
