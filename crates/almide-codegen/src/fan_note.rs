@@ -74,7 +74,7 @@ fn note(program: &IrProgram, file: &str, span: Span, why: &Why) -> Diagnostic {
             "Nothing is wrong: the result is the same, only the time differs. To let the elements overlap, call a function by its name instead.",
         ),
     };
-    Diagnostic::note("this fan runs its elements one at a time", hint, "fan").with_code("E142").with_note(reason).at_span(file, span)
+    Diagnostic::note("this fan runs its elements one at a time", hint, "fan").with_code("E143").with_note(reason).at_span(file, span)
 }
 
 fn ordered(program: &IrProgram, why: &Ordered) -> (String, &'static str) {

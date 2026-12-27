@@ -297,7 +297,7 @@ There are three kinds of entry:
 | 19 | CHEATSHEET:705-708, SPEC §13.5 | race is generic over `T` | Float/List winners do not compile | Issue #3782 |
 | 20 | — | (nothing promised) | empty bounded/timeout body: native ok, wasm E082 | Issue #3783 |
 | 21 | — | (nothing promised) | single-call arguments run outside the meter / deadline | ADR-0028 E; fixed in #3790 |
-| 22 | ADR-0024 D4 | a note when a fan runs sequentially | E142 since 2026-12-27 (#5652) | ADR-0028 test plan (diagnostic) |
+| 22 | ADR-0024 D4 | a note when a fan runs sequentially | E143 since 2026-12-27 (#5652) | ADR-0028 test plan (diagnostic) |
 | 23 | C-200 / ADR-0024 D6 | the substrate "stops starting elements" after a trap | nothing stops starting; only output is gated | ADR-0028 test plan |
 | 24 | diagnostics | — | the clock-type mismatch and "plain value" errors have no code; one E006 cascades into E001/E041; `fan.settle(xs, f)` non-Result E001 is garbled | ADR-0028 §Diagnostics |
 | 25 | `docs/specs/cli.md`, C-006, C-214 | "fan.timeout does not exist / stayed removed" | the `fan.timeout(d) { }` head exists | C-006 / C-214 wording → als first |
