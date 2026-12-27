@@ -139,6 +139,28 @@ pub(crate) struct NativeSink<'a, 'f> {
 }
 
 fn render_call_fn(call: NativeCall<'_>, sink: NativeSink<'_, '_>) -> Result<(), LowerError> {
+    if !(crate::charge_probe::timeout_used() && starts_within_a_deadline(call.name)) {
+        return render_call_itself(call, sink);
+    }
+    let NativeSink { user_fns, sigs, tys, out, indent, used_shims } = sink;
+    let pad = "    ".repeat(indent);
+    used_shims.push(crate::render_native_shims::CUT_SHIM);
+    used_shims.push(crate::render_native_shims::TIMEOUT_SHIM.as_str());
+    writeln!(out, "{pad}__almd_wait_check();").unwrap();
+    render_call_itself(call, NativeSink { user_fns, sigs, tys, out: &mut *out, indent, used_shims })?;
+    writeln!(out, "{pad}__almd_wait_after();").unwrap();
+    Ok(())
+}
+
+fn starts_within_a_deadline(name: &str) -> bool {
+    let (module, func) = match crate::host_ops::host_op_for_call_name(name) {
+        Some(row) => (row.module, row.func),
+        None => name.split_once('.').unwrap_or(("", name)),
+    };
+    almide_ir::runtime_use::starts_within_a_deadline(module, func)
+}
+
+fn render_call_itself(call: NativeCall<'_>, sink: NativeSink<'_, '_>) -> Result<(), LowerError> {
     let NativeSink { user_fns, sigs, tys, out, indent, used_shims } = sink;
     let name = call.name;
     if crate::native_hof::parallel_selected(name) {

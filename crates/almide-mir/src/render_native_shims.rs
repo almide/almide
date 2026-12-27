@@ -161,6 +161,12 @@ fn __almd_wait_check() {
         __almd_wall_leave();
     }
 }
+pub(crate) fn __almd_wait_after() {
+    let dl = __ALMD_T_DEADLINE.with(|d| d.get());
+    if __ALMD_OMEGA < 0 && dl != i64::MAX && __almd_now_ns() >= dl {
+        __almd_wall_leave();
+    }
+}
 #[cold]
 #[inline(never)]
 fn __almd_wall_leave() -> ! {

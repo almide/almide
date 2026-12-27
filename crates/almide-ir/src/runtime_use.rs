@@ -83,6 +83,12 @@ pub fn starts_within_a_deadline(module: &str, func: &str) -> bool {
         && !crate::effect::stdlib_call_effect(module, func).is_empty()
 }
 
+/// Can `module.func`, which [`starts_within_a_deadline`], wait for something
+/// other than this machine's files, so the deadline has to end the wait itself?
+pub fn waits_on_the_outside(module: &str, func: &str) -> bool {
+    starts_within_a_deadline(module, func) && !matches!(module, "fs" | "kv")
+}
+
 /// The name prefix of a heap-valued `if` the optimizer moved into its own fn:
 /// its operands arrive as arguments, evaluated on either branch.
 pub const LIFTED_BRANCH_PREFIX: &str = "__almd_lift_";

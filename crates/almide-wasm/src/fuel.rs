@@ -108,6 +108,28 @@ impl Emitter<'_> {
                 self.f.instructions().i64_extend_i32_u();
                 Ok(Some(INT))
             }
+            (crate::cut_points::OP_BEFORE, []) => {
+                self.emit_det_cut_check();
+                self.f.instructions().i64_const(0);
+                Ok(Some(INT))
+            }
+            (crate::cut_points::OP_AFTER, []) => {
+                self.emit_past_deadline_cut();
+                self.f.instructions().i64_const(0);
+                Ok(Some(INT))
+            }
+            (crate::cut_points::WAIT_BEFORE, []) => {
+                self.emit_det_cut_check();
+                self.emit_wait_limit(true);
+                self.f.instructions().i64_const(0);
+                Ok(Some(INT))
+            }
+            (crate::cut_points::WAIT_AFTER, []) => {
+                self.emit_wait_limit(false);
+                self.emit_wait_cut();
+                self.f.instructions().i64_const(0);
+                Ok(Some(INT))
+            }
             (crate::cut_points::CUT_CHECK, []) => {
                 self.emit_cut_check();
                 self.f.instructions().i64_const(0);
@@ -214,6 +236,41 @@ impl Emitter<'_> {
         self.f.instructions().global_get(G_T_HIT).if_(BlockType::Empty);
         self.emit_cut_return(None);
         self.f.instructions().end();
+    }
+
+    fn emit_wait_limit(&mut self, on: bool) {
+        if !self.metered || omega_replay() >= 0 {
+            return;
+        }
+        self.note_host_op(crate::fs_meta::OP_WAIT_LIMIT);
+        let mut i = self.f.instructions();
+        i.i32_const(crate::fs_meta::OP_WAIT_LIMIT);
+        i.global_get(G_T_DEADLINE).i32_wrap_i64();
+        i.global_get(G_T_DEADLINE).i64_const(32).i64_shr_u().i32_wrap_i64();
+        i.i32_const(i32::from(on)).i32_const(0).call(F_FS_CALL);
+        if on {
+            i.drop();
+        } else {
+            i.i32_wrap_i64().global_get(G_T_HIT).i32_or().global_set(G_T_HIT);
+        }
+    }
+
+    fn emit_past_deadline_cut(&mut self) {
+        if !self.metered || omega_replay() >= 0 {
+            return;
+        }
+        self.note_host_op(crate::fs_meta::OP_METER_CLOCK);
+        self.work.meter_reads_pending.set(self.work.meter_reads_pending.get() + 1);
+        let mut i = self.f.instructions();
+        i.global_get(G_T_DEADLINE).i64_const(i64::MAX).i64_ne().if_(BlockType::Empty);
+        i.i32_const(crate::fs_meta::OP_METER_CLOCK);
+        i.i32_const(0).i32_const(0).i32_const(0).i32_const(0).call(F_FS_CALL);
+        i.global_get(G_T_DEADLINE).i64_ge_s().if_(BlockType::Empty);
+        i.i32_const(1).global_set(G_T_HIT);
+        i.end();
+        i.end();
+        let _ = i;
+        self.emit_wait_cut();
     }
 
     fn emit_cut_check(&mut self) {

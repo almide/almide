@@ -115,12 +115,6 @@ const METER_ENTRY_POINTS: &str = "fn __almd_meter_judge() {
 pub(super) fn __almd_wait_before() {
     __almd_wait_check();
 }
-pub(super) fn __almd_wait_after() {
-    let dl = __ALMD_T_DEADLINE.with(|d| d.get());
-    if __ALMD_OMEGA < 0 && dl != i64::MAX && __almd_now_ns() >= dl {
-        __almd_wall_leave();
-    }
-}
 pub(super) fn __almd_meter_tick(cost: i64) {
     __almd_charge(0, cost, false);
     __almd_meter_judge();

@@ -12,8 +12,6 @@ fn almide_rt_io_stdin_ready() -> bool {
     almide_rt_wait_until().is_none() || almide_rt_wait_off_thread(|| {}, || std::io::stdin().lock().fill_buf().map(|b| b.len())).is_some()
 }
 
-/// Reads stdin into `out` through the end `stop` finds, or to the end of the
-/// input. A read a time limit ends gives its bytes back to the next one.
 fn almide_rt_io_stdin_until(out: &mut std::vec::Vec<u8>, stop: impl Fn(&[u8]) -> Option<usize>) -> std::io::Result<usize> {
     use std::io::BufRead;
     let from = out.len();

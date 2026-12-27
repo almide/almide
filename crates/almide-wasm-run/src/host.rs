@@ -291,6 +291,25 @@ pub enum StdinSource {
     RealOnce,
 }
 
+static STDIN_BACK: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+thread_local! {
+    static STDIN_TAKEN: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn stdin_given_back(n: usize) -> Vec<u8> {
+    let mut back = STDIN_BACK.lock().expect("stdin given back");
+    let k = n.min(back.len());
+    back.drain(..k).collect()
+}
+
+fn settle_stdin(over: bool) {
+    let taken = STDIN_TAKEN.take();
+    if over {
+        STDIN_BACK.lock().expect("stdin given back").splice(0..0, taken);
+    }
+}
+
 impl StdinSource {
     fn take(&mut self, n: usize) -> Vec<u8> {
         if n == 0 {
@@ -301,10 +320,26 @@ impl StdinSource {
                 let k = n.min(b.len());
                 b.drain(..k).collect()
             }
+            StdinSource::RealOnce if almide_rt_core::wait_core::almide_rt_wait_until().is_some() => {
+                use std::io::BufRead;
+                let mut out = stdin_given_back(n);
+                while out.len() < n {
+                    let ready = almide_rt_core::wait_core::almide_rt_wait_off_thread(|| {}, || std::io::stdin().lock().fill_buf().map(<[u8]>::len));
+                    if !matches!(ready, Some(Ok(1..))) {
+                        break;
+                    }
+                    let mut stdin = std::io::stdin().lock();
+                    let got = stdin.fill_buf().map(|b| b[..b.len().min(n - out.len())].to_vec()).unwrap_or_default();
+                    stdin.consume(got.len());
+                    out.extend(got);
+                }
+                STDIN_TAKEN.with_borrow_mut(|t| t.extend_from_slice(&out));
+                out
+            }
             StdinSource::RealOnce => {
                 use std::io::Read;
                 const CHUNK: usize = 64 * 1024;
-                let mut out = Vec::new();
+                let mut out = stdin_given_back(n);
                 let mut stdin = std::io::stdin().lock();
                 while out.len() < n {
                     let want = (n - out.len()).min(CHUNK);
@@ -711,9 +746,19 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
                 return Ok(0);
             }
             if op == 60 {
-                static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-                let start = ORIGIN.get_or_init(std::time::Instant::now);
-                return Ok(start.elapsed().as_nanos() as i64);
+                return Ok(monotonic_origin().elapsed().as_nanos() as i64);
+            }
+            if almide_wasm::host_ops::WAIT_LIMIT.contains(&op) {
+                let ns = i64::from(a_ptr as u32) | (i64::from(a_len) << 32);
+                let until = (ns != i64::MAX).then(|| monotonic_origin().checked_add(std::time::Duration::from_nanos(ns.max(0) as u64))).flatten();
+                if b_ptr != 0 {
+                    almide_rt_core::wait_core::almide_rt_wait_set(until);
+                    return Ok(0);
+                }
+                let over = until.is_some_and(|t| std::time::Instant::now() >= t);
+                almide_rt_core::wait_core::almide_rt_wait_set(None);
+                settle_stdin(over);
+                return Ok(i64::from(over));
             }
             if (54..=59).contains(&op) {
                 let calls = caller.data().calls.clone();
@@ -821,6 +866,11 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
         },
     )?;
     Ok(linker)
+}
+
+fn monotonic_origin() -> std::time::Instant {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *ORIGIN.get_or_init(std::time::Instant::now)
 }
 
 fn abort_site_op(caller: &wasmtime::Caller<'_, Host>, op: i32, a_len: i32) -> i64 {
