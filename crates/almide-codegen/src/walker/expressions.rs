@@ -288,7 +288,7 @@ fn render_expr_index_access(ctx: &RenderContext, object: &IrExpr, index: &IrExpr
     let base = ctx.templates.render_with("index_access", None, &[], &[("object", obj_str.as_str()), ("index", idx.as_str())])
         .unwrap_or_else(|| "idx[...]".into());
     if matches!(object.ty, Ty::Bytes) {
-        format!("{} as i64", base)
+        format!("({} as i64)", base)
     } else {
         base
     }

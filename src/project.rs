@@ -9,6 +9,20 @@ use almide_base::diagnostic::Diagnostic;
 pub struct PkgId {
     pub name: String,
     pub major: u64,
+    pub series: Series,
+}
+
+/// What `PkgId::major` counts. `0.2` and `2.0` are both numbered 2 and are two
+/// different majors, so the number alone is not an identity.
+#[derive(Debug, Clone, Copy, Hash, Eq, PartialEq)]
+pub enum Series {
+    /// `N.x.y`, and `0.0.x` as 0.
+    Major,
+    /// `0.N.x`: the minor is the major before 1.0.
+    BeforeOne,
+    /// `0.N.x` in a graph that also holds `N.x.y` of the same package, so its
+    /// module name says which one it is (`z_v0_2` beside `z_v2`).
+    BeforeOneBesideMajor,
 }
 
 impl PkgId {
@@ -16,6 +30,7 @@ impl PkgId {
         PkgId {
             name: name.to_string(),
             major: if version.major == 0 { version.minor } else { version.major },
+            series: if version.major == 0 && version.minor > 0 { Series::BeforeOne } else { Series::Major },
         }
     }
 
@@ -23,20 +38,67 @@ impl PkgId {
         if let Ok(v) = semver::Version::parse(ver_str) {
             Self::from_version(name, &v)
         } else {
-            PkgId { name: name.to_string(), major: 0 }
+            PkgId { name: name.to_string(), major: 0, series: Series::Major }
         }
     }
 
     /// Module name used in generated Rust code: "json_v2"
     pub fn mod_name(&self) -> String {
-        format!("{}_v{}", self.name, self.major)
+        match self.series {
+            Series::Major | Series::BeforeOne => format!("{}_v{}", self.name, self.major),
+            Series::BeforeOneBesideMajor => format!("{}_v0_{}", self.name, self.major),
+        }
     }
+}
 
+/// The package part of a dependency module's resolved name: `z` of `z.fmt`.
+pub fn package_module(module: &str) -> &str {
+    module.split('.').next().unwrap_or(module)
+}
+
+/// One package of the graph as import resolution sees it.
+#[derive(Debug, Clone)]
+pub struct DepSource {
+    /// The name its modules are loaded under. The package's own name, except
+    /// where the graph holds several majors of it: then only the one the root
+    /// asks for keeps that name, and each other one is its `mod_name`.
+    pub module: String,
+    pub pkg_id: PkgId,
+    pub source_dir: PathBuf,
+    /// The packages its own manifest asks for.
+    pub requires: Vec<PkgId>,
+    /// Whether the root's manifest asks for it.
+    pub direct: bool,
+}
+
+pub fn dep_sources(fetched: Vec<FetchedDep>) -> Vec<DepSource> {
+    let modules: Vec<String> = fetched
+        .iter()
+        .map(|dep| {
+            let name = &dep.pkg_id.name;
+            let same_name = || fetched.iter().filter(|other| other.pkg_id.name == *name);
+            let the_direct_one = dep.direct && same_name().filter(|other| other.direct).count() == 1;
+            if same_name().count() == 1 || the_direct_one {
+                return name.clone();
+            }
+            let mut module = dep.pkg_id.mod_name();
+            while fetched.iter().any(|other| other.pkg_id.name == module) {
+                module.push('_');
+            }
+            module
+        })
+        .collect();
+    fetched
+        .into_iter()
+        .zip(modules)
+        .map(|(dep, module)| DepSource { module, pkg_id: dep.pkg_id, source_dir: dep.source_dir, requires: dep.requires, direct: dep.direct })
+        .collect()
 }
 
 impl std::fmt::Display for PkgId {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{} v{}.x", self.name, self.major)
+        let zero = if self.series == Series::Major { "" } else { "0." };
+        write!(f, "{} v{zero}{}.x", self.name, self.major)
     }
 }
 
@@ -184,6 +246,10 @@ pub struct FetchedDep {
     /// build reads this package's `native/` from HERE, so the Rust modules
     /// and the `.almd` sources come from one checkout (#3094).
     pub package_dir: PathBuf,
+    /// The packages the selected version's own manifest asks for.
+    pub requires: Vec<PkgId>,
+    /// Whether the root's manifest asks for it.
+    pub direct: bool,
 }
 
 #[derive(Debug, Clone)]

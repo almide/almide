@@ -23,6 +23,7 @@ impl Emitter<'_> {
             i.i32_const(almide_layout::NULL_ADDR as i32);
             i.end();
         }
+        self.arm_temp_released();
         self.release_i32();
         self.release_i32();
         Ok(())
@@ -76,6 +77,8 @@ impl Emitter<'_> {
             i.local_get(line).local_get(len).i32_store(len_memarg());
             i.local_get(line).call(lossy).local_get(line).call(F_DEC_FLAT);
         }
+        self.arm_temp_released();
+        self.arm_temp_released();
         self.release_i32();
         self.release_i32();
         self.release_i32();

@@ -1,11 +1,11 @@
 diff --git a/crates/almide-wasm/src/emitter.rs b/crates/almide-wasm/src/emitter.rs
-index d7bd210..a76b008 100644
+index 5e6e455..0d94300 100644
 --- a/crates/almide-wasm/src/emitter.rs
 +++ b/crates/almide-wasm/src/emitter.rs
-@@ -151,7 +151,7 @@ impl Emitter<'_> {
+@@ -165,7 +165,7 @@ impl Emitter<'_> {
          self.lower(index, Some(INT))?;
          let idx = self.hold_i64()?;
-         let site = self.bounds_site(list_var, index);
+         let site = fixed.unwrap_or_else(|| self.bounds_site(list_var, index));
 -        if known {
 +        if known || true {
              self.f.instructions().local_set(idx);

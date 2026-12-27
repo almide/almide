@@ -1,4 +1,4 @@
-use crate::render_native_loops::{indent_of, is_note, is_var, mentions};
+use crate::render_native_loops::{indent_of, is_var, var_lines};
 
 pub(crate) fn hoisted_slices(out: String) -> String {
     let mut lines: Vec<String> = out.lines().map(str::to_string).collect();
@@ -9,8 +9,10 @@ pub(crate) fn hoisted_slices(out: String) -> String {
         let body: &[String] = lines.get(s + 1..e).unwrap_or(&[]);
         let moving = body.iter().any(|l| l.contains("move ") || l.contains("spawn"));
         let mut binds: Vec<String> = Vec::new();
-        for v in candidates(body).into_iter().filter(|_| !moving) {
-            let Some(writes) = only_element_access(&lines[s..=e], &v) else { continue };
+        let found = if moving { Vec::new() } else { candidates(body) };
+        let named = if found.is_empty() { Default::default() } else { var_lines(&lines[s..=e]) };
+        for v in found {
+            let Some(writes) = only_element_access(&lines[s..=e], &v, named.get(&v).map_or(&[], |at| at.as_slice())) else { continue };
             let pad = " ".repeat(indent_of(&lines[s]));
             let (name, bind) = if writes {
                 (format!("{v}_w"), format!("{pad}let {v}_w: &mut [i64] = {v}.make_mut();"))
@@ -19,7 +21,9 @@ pub(crate) fn hoisted_slices(out: String) -> String {
             };
             for l in &mut lines[s + 1..e] {
                 *l = l.replace(&format!("almide_idx_get(&{v}, "), &format!("almide_idx_get({name}, "));
-                *l = l.replace(&format!("almide_idx_set(&mut {v}, "), &format!("almide_idx_set({name}, "));
+                for place in ["&mut ", "&mut *"] {
+                    *l = l.replace(&format!("almide_idx_set({place}{v}, "), &format!("almide_idx_set({name}, "));
+                }
             }
             binds.push(bind);
         }
@@ -48,7 +52,7 @@ fn close_of(lines: &[String], s: usize) -> Option<usize> {
 fn candidates(body: &[String]) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     for l in body {
-        for pat in ["almide_idx_get(&", "almide_idx_set(&mut "] {
+        for pat in ["almide_idx_get(&", "almide_idx_set(&mut ", "almide_idx_set(&mut *"] {
             let mut rest = l.as_str();
             while let Some(k) = rest.find(pat) {
                 rest = &rest[k + pat.len()..];
@@ -62,9 +66,9 @@ fn candidates(body: &[String]) -> Vec<String> {
     seen
 }
 
-fn only_element_access(region: &[String], v: &str) -> Option<bool> {
+fn only_element_access(region: &[String], v: &str, named: &[usize]) -> Option<bool> {
     let get = format!("almide_idx_get(&{v}, ");
-    let set = format!("almide_idx_set(&mut {v}, ");
+    let sets = [format!("almide_idx_set(&mut {v}, "), format!("almide_idx_set(&mut *{v}, ")];
     let once = |t: &str| {
         let b = t.as_bytes();
         let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -74,13 +78,13 @@ fn only_element_access(region: &[String], v: &str) -> Option<bool> {
             == 1
     };
     let mut writes = false;
-    for l in region.iter().filter(|l| !is_note(l) && mentions(l, v)) {
+    for l in named.iter().map(|&i| &region[i]) {
         let t = l.trim();
         let read = t
             .strip_prefix("let mut ")
             .and_then(|r| r.split_once(": i64 = "))
             .is_some_and(|(x, rhs)| is_var(x) && rhs.starts_with(&get) && rhs.ends_with(");"));
-        let write = t.starts_with(&set) && t.ends_with(");");
+        let write = sets.iter().any(|set| t.starts_with(set)) && t.ends_with(");");
         if !(read || write) || !once(t) {
             return None;
         }

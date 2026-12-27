@@ -198,7 +198,9 @@ impl Emitter<'_> {
         i.local_get(hr).call(F_DEC_FLAT);
         i.end();
         i.local_get(hs);
-        let _ = i;
+        for _ in 0..3 {
+            self.arm_temp_released();
+        }
         self.release_i32();
         self.release_i32();
         self.release_i32();
@@ -216,12 +218,21 @@ impl Emitter<'_> {
         i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32).i32_add().call(F_HOST_READ);
         let hs = self.tmp_i32_local;
         i.i32_const(16).call(F_ALLOC).local_set(hs);
-        i.local_get(hs).i32_const(1).i32_store(slot_memarg(almide_layout::SUM_TAG));
-        i.local_get(hs).local_get(hb).i32_store(slot_memarg(almide_layout::SUM_FIELD));
+        let failed = self.fw_res_site(STR);
+        self.f.instructions().local_get(hs).i32_const(1).i32_store(slot_memarg(almide_layout::SUM_TAG));
+        self.fw_store(failed, 0);
+        self.f.instructions().local_get(hs).local_get(hb).i32_store(slot_memarg(almide_layout::SUM_FIELD));
+        self.fw_store(failed, 1);
+        let mut i = self.f.instructions();
         i.local_get(hs);
         i.else_();
-        i.i32_const(16).call(F_ALLOC).local_tee(hb).i32_const(0).i32_store(slot_memarg(almide_layout::SUM_TAG));
-        i.local_get(hb).i32_const(0).i32_store(slot_memarg(almide_layout::SUM_FIELD));
+        i.i32_const(16).call(F_ALLOC).local_tee(hb);
+        let done = self.fw_res_site(SliceTy::Unit);
+        self.f.instructions().i32_const(0).i32_store(slot_memarg(almide_layout::SUM_TAG));
+        self.fw_store(done, 0);
+        self.f.instructions().local_get(hb).i32_const(0).i32_store(slot_memarg(almide_layout::SUM_FIELD));
+        self.fw_store(done, 1);
+        let mut i = self.f.instructions();
         i.local_get(hb);
         i.end();
         let _ = i;

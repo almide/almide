@@ -1,0 +1,298 @@
+// @contract: C-036
+// A map field of a constructor whose values own memory (texts, bytes, lists,
+// options, records, tuples), built in place and from a variable, then copied.
+type R = { n: Int, s: String }
+
+type V = | E | H(Map[String, Float], Int) | K(Map[Int, Float])
+
+fn mk(k: Int) -> V! = {
+  var m: Map[String, Float] = [:]
+  m["a"] = 1.5
+  if k == 0 then ok(H(m, 1))
+  else if k == 1 then ok(K([7: 1.5]))
+  else if k == 2 then err("no")
+  else ok(E)
+}
+
+fn sh(x: Float) -> String = float.to_string(x)
+
+fn show(v: V) -> String = match v {
+  E => "e",
+  H(m, n) => int.to_string(n) + list.join(list.map(map.to_list(m), (e) => e.0 + sh(e.1)), ","),
+  K(m) => list.join(list.map(map.to_list(m), (e) => int.to_string(e.0) + sh(e.1)), ","),
+}
+
+effect fn mv_fl_main() -> Unit = {
+  for k in 0..<4 {
+    match mk(k) {
+      ok(v) => {
+        let w = v
+        println(show(v) + show(w))
+      },
+      err(e) => println(e),
+    }
+  }
+}
+
+type VMvStr = | EMvStr | HMvStr(Map[String, String], Int) | KMvStr(Map[Int, String])
+
+fn mk_mv_str(k: Int) -> VMvStr! = {
+  var m: Map[String, String] = [:]
+  m["a"] = "v"
+  if k == 0 then ok(HMvStr(m, 1))
+  else if k == 1 then ok(KMvStr([7: "v"]))
+  else if k == 2 then err("no")
+  else ok(EMvStr)
+}
+
+fn sh_mv_str(x: String) -> String = x
+
+fn show_mv_str(v: VMvStr) -> String = match v {
+  EMvStr => "e",
+  HMvStr(m, n) => int.to_string(n) + list.join(
+    list.map(map.to_list(m), (e) => e.0 + sh_mv_str(e.1)),
+    ",",
+  ),
+  KMvStr(m) => list.join(list.map(map.to_list(m), (e) => int.to_string(e.0) + sh_mv_str(e.1)), ","),
+}
+
+effect fn mv_str_main() -> Unit = {
+  for k in 0..<4 {
+    match mk_mv_str(k) {
+      ok(v) => {
+        let w = v
+        println(show_mv_str(v) + show_mv_str(w))
+      },
+      err(e) => println(e),
+    }
+  }
+}
+
+type VMvBy = | EMvBy | HMvBy(Map[String, Bytes], Int) | KMvBy(Map[Int, Bytes])
+
+fn mk_mv_by(k: Int) -> VMvBy! = {
+  var m: Map[String, Bytes] = [:]
+  m["a"] = bytes.from_string("ab")
+  if k == 0 then ok(HMvBy(m, 1))
+  else if k == 1 then ok(KMvBy([7: bytes.from_string("ab")]))
+  else if k == 2 then err("no")
+  else ok(EMvBy)
+}
+
+fn sh_mv_by(x: Bytes) -> String = int.to_string(bytes.len(x))
+
+fn show_mv_by(v: VMvBy) -> String = match v {
+  EMvBy => "e",
+  HMvBy(m, n) => int.to_string(n) + list.join(
+    list.map(map.to_list(m), (e) => e.0 + sh_mv_by(e.1)),
+    ",",
+  ),
+  KMvBy(m) => list.join(list.map(map.to_list(m), (e) => int.to_string(e.0) + sh_mv_by(e.1)), ","),
+}
+
+effect fn mv_by_main() -> Unit = {
+  for k in 0..<4 {
+    match mk_mv_by(k) {
+      ok(v) => {
+        let w = v
+        println(show_mv_by(v) + show_mv_by(w))
+      },
+      err(e) => println(e),
+    }
+  }
+}
+
+type VMvLi = | EMvLi | HMvLi(Map[String, List[Int]], Int) | KMvLi(Map[Int, List[Int]])
+
+fn mk_mv_li(k: Int) -> VMvLi! = {
+  var m: Map[String, List[Int]] = [:]
+  m["a"] = [1, 2]
+  if k == 0 then ok(HMvLi(m, 1))
+  else if k == 1 then ok(KMvLi([
+    7: [1, 2]
+  ]))
+  else if k == 2 then err("no")
+  else ok(EMvLi)
+}
+
+fn sh_mv_li(x: List[Int]) -> String = int.to_string(list.len(x))
+
+fn show_mv_li(v: VMvLi) -> String = match v {
+  EMvLi => "e",
+  HMvLi(m, n) => int.to_string(n) + list.join(
+    list.map(map.to_list(m), (e) => e.0 + sh_mv_li(e.1)),
+    ",",
+  ),
+  KMvLi(m) => list.join(list.map(map.to_list(m), (e) => int.to_string(e.0) + sh_mv_li(e.1)), ","),
+}
+
+effect fn mv_li_main() -> Unit = {
+  for k in 0..<4 {
+    match mk_mv_li(k) {
+      ok(v) => {
+        let w = v
+        println(show_mv_li(v) + show_mv_li(w))
+      },
+      err(e) => println(e),
+    }
+  }
+}
+
+type VMvLs = | EMvLs | HMvLs(Map[String, List[String]], Int) | KMvLs(Map[Int, List[String]])
+
+fn mk_mv_ls(k: Int) -> VMvLs! = {
+  var m: Map[String, List[String]] = [:]
+  m["a"] = ["p"]
+  if k == 0 then ok(HMvLs(m, 1))
+  else if k == 1 then ok(KMvLs([
+    7: ["p"]
+  ]))
+  else if k == 2 then err("no")
+  else ok(EMvLs)
+}
+
+fn sh_mv_ls(x: List[String]) -> String = list.join(x, "/")
+
+fn show_mv_ls(v: VMvLs) -> String = match v {
+  EMvLs => "e",
+  HMvLs(m, n) => int.to_string(n) + list.join(
+    list.map(map.to_list(m), (e) => e.0 + sh_mv_ls(e.1)),
+    ",",
+  ),
+  KMvLs(m) => list.join(list.map(map.to_list(m), (e) => int.to_string(e.0) + sh_mv_ls(e.1)), ","),
+}
+
+effect fn mv_ls_main() -> Unit = {
+  for k in 0..<4 {
+    match mk_mv_ls(k) {
+      ok(v) => {
+        let w = v
+        println(show_mv_ls(v) + show_mv_ls(w))
+      },
+      err(e) => println(e),
+    }
+  }
+}
+
+type VMvOpt = | EMvOpt | HMvOpt(Map[String, String?], Int) | KMvOpt(Map[Int, String?])
+
+fn mk_mv_opt(k: Int) -> VMvOpt! = {
+  var m: Map[String, String?] = [:]
+  m["a"] = some("o")
+  if k == 0 then ok(HMvOpt(m, 1))
+  else if k == 1 then ok(KMvOpt([7: some("o")]))
+  else if k == 2 then err("no")
+  else ok(EMvOpt)
+}
+
+fn sh_mv_opt(x: String?) -> String = x ?? "-"
+
+fn show_mv_opt(v: VMvOpt) -> String = match v {
+  EMvOpt => "e",
+  HMvOpt(m, n) => int.to_string(n) + list.join(
+    list.map(map.to_list(m), (e) => e.0 + sh_mv_opt(e.1)),
+    ",",
+  ),
+  KMvOpt(m) => list.join(list.map(map.to_list(m), (e) => int.to_string(e.0) + sh_mv_opt(e.1)), ","),
+}
+
+effect fn mv_opt_main() -> Unit = {
+  for k in 0..<4 {
+    match mk_mv_opt(k) {
+      ok(v) => {
+        let w = v
+        println(show_mv_opt(v) + show_mv_opt(w))
+      },
+      err(e) => println(e),
+    }
+  }
+}
+
+type VMvRec = | EMvRec | HMvRec(Map[String, R], Int) | KMvRec(Map[Int, R])
+
+fn mk_mv_rec(k: Int) -> VMvRec! = {
+  var m: Map[String, R] = [:]
+  m["a"] = R { n: 1, s: "s" }
+  if k == 0 then ok(HMvRec(m, 1))
+  else if k == 1 then ok(KMvRec([
+    7: R { n: 1, s: "s" }
+  ]))
+  else if k == 2 then err("no")
+  else ok(EMvRec)
+}
+
+fn sh_mv_rec(x: R) -> String = x.s + int.to_string(x.n)
+
+fn show_mv_rec(v: VMvRec) -> String = match v {
+  EMvRec => "e",
+  HMvRec(m, n) => int.to_string(n) + list.join(
+    list.map(map.to_list(m), (e) => e.0 + sh_mv_rec(e.1)),
+    ",",
+  ),
+  KMvRec(m) => list.join(list.map(map.to_list(m), (e) => int.to_string(e.0) + sh_mv_rec(e.1)), ","),
+}
+
+effect fn mv_rec_main() -> Unit = {
+  for k in 0..<4 {
+    match mk_mv_rec(k) {
+      ok(v) => {
+        let w = v
+        println(show_mv_rec(v) + show_mv_rec(w))
+      },
+      err(e) => println(e),
+    }
+  }
+}
+
+type VMvTup = | EMvTup | HMvTup(Map[String, (String, Int)], Int) | KMvTup(Map[Int, (String, Int)])
+
+fn mk_mv_tup(k: Int) -> VMvTup! = {
+  var m: Map[String, (String, Int)] = [:]
+  m["a"] = ("t", 4)
+  if k == 0 then ok(HMvTup(m, 1))
+  else if k == 1 then ok(KMvTup([7: ("t", 4)]))
+  else if k == 2 then err("no")
+  else ok(EMvTup)
+}
+
+fn sh_mv_tup(x: (String, Int)) -> String = x.0 + int.to_string(x.1)
+
+fn show_mv_tup(v: VMvTup) -> String = match v {
+  EMvTup => "e",
+  HMvTup(m, n) => int.to_string(n) + list.join(
+    list.map(map.to_list(m), (e) => e.0 + sh_mv_tup(e.1)),
+    ",",
+  ),
+  KMvTup(m) => list.join(list.map(map.to_list(m), (e) => int.to_string(e.0) + sh_mv_tup(e.1)), ","),
+}
+
+effect fn mv_tup_main() -> Unit = {
+  for k in 0..<4 {
+    match mk_mv_tup(k) {
+      ok(v) => {
+        let w = v
+        println(show_mv_tup(v) + show_mv_tup(w))
+      },
+      err(e) => println(e),
+    }
+  }
+}
+
+effect fn main() -> Unit = {
+  println("mv_fl")
+  mv_fl_main()!
+  println("mv_str")
+  mv_str_main()!
+  println("mv_by")
+  mv_by_main()!
+  println("mv_li")
+  mv_li_main()!
+  println("mv_ls")
+  mv_ls_main()!
+  println("mv_opt")
+  mv_opt_main()!
+  println("mv_rec")
+  mv_rec_main()!
+  println("mv_tup")
+  mv_tup_main()!
+}

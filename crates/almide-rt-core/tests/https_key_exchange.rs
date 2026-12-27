@@ -16,7 +16,6 @@ fn classical_groups() -> Groups {
     vec![
         rustls::crypto::ring::kx_group::X25519,
         rustls::crypto::ring::kx_group::SECP256R1,
-        rustls::crypto::ring::kx_group::SECP384R1,
     ]
 }
 

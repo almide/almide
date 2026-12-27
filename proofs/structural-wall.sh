@@ -443,8 +443,8 @@ if tot["operands"] != tot["accesses"]:
     sys.exit(f"STRUCTURAL WALL FAIL: {tot['accesses']} located access(es) but {tot['operands']} held to their guard's operands")
 # #4277: and every matched release on a local held to that local's last
 # read (anchor-check rc/after.rs) — a line without that count is no verdict.
-rcpat = re.compile(r"RC OK: (\d+) frame\(s\), (\d+) event\(s\) matched to (\d+) call\(s\), (\d+) rebind\(s\) with no instruction, (\d+) judge\(s\) with no rebind, (\d+) signed consumption\(s\), (\d+) release\(s\) the last read of their local")
-rk = ["frames", "events", "calls", "rebind", "judges", "signed", "last_reads"]
+rcpat = re.compile(r"RC OK: (\d+) frame\(s\), (\d+) event\(s\) matched to (\d+) call\(s\), (\d+) rebind\(s\) with no instruction, (\d+) judge\(s\) with no rebind, (\d+) signed consumption\(s\), (\d+) release\(s\) the last read of their local, (\d+) element take\(s\) held to their probe")
+rk = ["frames", "events", "calls", "rebind", "judges", "signed", "last_reads", "takes"]
 rc = dict.fromkeys(rk, 0)
 for f in os.listdir(out):
     if f.endswith(".anchor"):
@@ -454,7 +454,7 @@ for f in os.listdir(out):
         for k, v in zip(rk, m.groups()):
             rc[k] += int(v)
 print(f"  [rc] RC OK on every artifact: {rc['frames']} frame(s), {rc['events']} event(s) matched to {rc['calls']} call(s); "
-      f"{rc['signed']} signed consumption(s), {rc['last_reads']} release(s) held to their local's last read; counted (#4278): "
+      f"{rc['signed']} signed consumption(s), {rc['last_reads']} release(s) held to their local's last read, {rc['takes']} element take(s) held to their probe; counted (#4278): "
       f"{rc['rebind']} rebind(s) with no instruction, {rc['judges']} judge(s) with no rebind")
 print(f"  [anchors] ANCHORS OK on every artifact: {tot['init_sites']} site(s) / {tot['init_stores']} store(s) and {tot['fills']} fill(s), "
       f"{tot['checks']} check(s) and {tot['accesses']} access(es) held to the shipped bytes, every access's guard operands to it; unlocated (dead bodies): "

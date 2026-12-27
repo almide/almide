@@ -138,7 +138,7 @@ impl Derive<'_> {
         }
         if let Ty::Tuple(es) = t {
             self.decls.entry(tuple_key(t)).or_insert((false, vec![(0, es.iter().cloned().collect())]));
-            if !es.is_empty() && es.iter().all(is_lane_scalar) {
+            if !es.is_empty() && es.iter().all(|e| is_lane_scalar(e) || matches!(e, Ty::Unit)) {
                 self.anons.insert(tuple_key(t));
             }
         }

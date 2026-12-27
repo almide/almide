@@ -373,6 +373,8 @@ impl Emitter<'_> {
             let mut i = self.f.instructions();
             i.local_set(hb);
             i.i32_const(0).call(F_ALLOC).local_set(hacc);
+            self.fw_empty_site();
+            let mut i = self.f.instructions();
             i.i32_const(0).local_set(hc);
             i.block(BlockType::Empty).loop_(BlockType::Empty);
             i.local_get(hc).local_get(hb).i32_load(len_memarg()).i32_ge_u().br_if(1);

@@ -1,0 +1,115 @@
+// @contract: C-066
+// #5637: a block is allocated for a constructor, a record, a tuple, a list or
+// a map before its parts are written. When a part leaves the function on the
+// way, with a failing `!` or a `guard`, nothing held that block and it was
+// never released: a variant constructor leaked on `!`, and every one of them
+// on `guard`. The parts are now evaluated first. Each row takes the failing
+// path and the finishing path, and nothing may be live at exit.
+type T = | A | L(T) | S(String) | P(String, String) | N(Int) | I(Int, String) | Q(List[String])
+
+type R = { a: String, b: String }
+
+fn str(s: String) -> String! = if string.len(s) > 1 then ok(s + "!") else err("short " + s)
+
+fn num(s: String) -> Int! = if string.len(s) > 1 then ok(string.len(s)) else err("short " + s)
+
+fn tree(s: String) -> T! = if string.len(s) > 1 then ok(S(s)) else err("short " + s)
+
+fn show(t: T) -> String = match t {
+  A => "A",
+  L(x) => "L(" + show(x) + ")",
+  S(s) => "S " + s,
+  P(a, b) => "P " + a + " " + b,
+  N(n) => "N ${n}",
+  I(n, s) => "I ${n} " + s,
+  Q(xs) => "Q " + list.join(xs, " "),
+}
+
+fn wrap(t: T) -> T = L(t)
+
+fn joined(a: String, b: String) -> String = a + b
+
+fn one(s: String) -> T! = ok(S(str(s)!))
+
+fn scalar(s: String) -> T! = ok(N(num(s)!))
+
+fn first(s: String) -> T! = ok(P(str(s)!, "x"))
+
+fn second(s: String) -> T! = ok(P("x" + s, str(s)!))
+
+fn after_scalar(s: String) -> T! = ok(I(1, str(s)!))
+
+fn nested(s: String) -> T! = ok(L(L(tree(s)!)))
+
+fn as_argument(s: String) -> T! = ok(wrap(L(tree(s)!)))
+
+fn in_an_arm(s: String) -> T! = match s {
+  "Q" => ok(A),
+  _ => ok(L(tree(s)!)),
+}
+
+fn guarded(s: String) -> T! = ok(L({
+  guard string.len(s) > 1 else err("guard " + s)
+  S("x" + s)
+}))
+
+fn guarded_record(s: String) -> R! = ok(R {
+  a: "a" + s,
+  b: {
+    guard string.len(s) > 1 else err("guard " + s)
+    "b" + s
+  },
+})
+
+fn guarded_tuple(s: String) -> (String, String)! = ok(("a" + s, {
+  guard string.len(s) > 1 else err("guard " + s)
+  "b" + s
+}))
+
+fn guarded_list(s: String) -> T! = ok(Q({
+  guard string.len(s) > 1 else err("guard " + s)
+  ["b" + s]
+}))
+
+fn guarded_option(s: String) -> String?! = ok(some({
+  guard string.len(s) > 1 else err("guard " + s)
+  "b" + s
+}))
+
+fn line(name: String, got: Result[T, String]) -> Unit = match got {
+  ok(t) => println(name + ": " + show(t)),
+  err(e) => println(name + ": " + e),
+}
+
+fn record_line(got: Result[R, String]) -> Unit = match got {
+  ok(r) => println("record: " + r.a + " " + r.b),
+  err(e) => println("record: " + e),
+}
+
+fn tuple_line(got: Result[(String, String), String]) -> Unit = match got {
+  ok(t) => println("tuple: " + t.0 + " " + t.1),
+  err(e) => println("tuple: " + e),
+}
+
+fn option_line(got: Result[String?, String]) -> Unit = match got {
+  ok(o) => println("option: " + (o ?? "none")),
+  err(e) => println("option: " + e),
+}
+
+effect fn main() -> Unit = {
+  for s in ["q", "qq"] {
+    line("one", one(s))
+    line("scalar", scalar(s))
+    line("first", first(s))
+    line("second", second(s))
+    line("after_scalar", after_scalar(s))
+    line("nested", nested(s))
+    line("as_argument", as_argument(s))
+    line("in_an_arm", in_an_arm(s))
+    line("guarded", guarded(s))
+    line("guarded_list", guarded_list(s))
+    record_line(guarded_record(s))
+    tuple_line(guarded_tuple(s))
+    option_line(guarded_option(s))
+  }
+}

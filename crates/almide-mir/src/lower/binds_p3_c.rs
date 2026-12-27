@@ -1,16 +1,6 @@
 impl LowerCtx {
     fn lower_variant_ctor_field_tail(&mut self, arg: &IrExpr) -> Option<(ValueId, bool)> {
-        if crate::lower::owned_tco_slots()
-            && matches!(&arg.ty, Ty::Named(name, args) if args.is_empty()
-                && crate::native_runtime_types::RuntimeType::of(name.as_str()).is_some())
-        {
-            return self.lower_owned_heap_field(arg).map(|v| (v, true));
-        }
-        if crate::lower::owned_tco_slots()
-            && matches!(&arg.ty, Ty::Applied(almide_lang::types::constructor::TypeConstructorId::List, a)
-                if a.len() == 1
-                    && (self.aggregate_field_tys(&a[0]).is_some() || self.variant_layouts.field_is_variant(&a[0])))
-        {
+        if crate::lower::owned_tco_slots() && is_heap_ty(&arg.ty) {
             return self.lower_owned_heap_field(arg).map(|v| (v, true));
         }
         if let Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Option, a) = &arg.ty {

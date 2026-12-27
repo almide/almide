@@ -648,6 +648,11 @@ severity = "error"
 since = "0.72.0"
 decision = "no"
 
+[E142]
+severity = "warning"
+since = "0.73.0"
+decision = "no"
+
 [E420]
 severity = "error"
 since = "0.13.3"

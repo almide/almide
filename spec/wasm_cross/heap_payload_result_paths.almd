@@ -1,0 +1,555 @@
+// @contract: C-108
+// Results carrying a value that owns lists and maps, through the paths a
+// function leaves by: a branch, a loop, a tail call, a `mut` parameter.
+type J = | N | F(Float) | S(String) | A(List[J]) | O(Map[String, J])
+
+type Stop = | Raised(J)
+
+fn show(v: J) -> String = match v {
+  N => "null",
+  F(x) => float.to_string(x),
+  S(s) => s,
+  A(xs) => "[" + list.join(list.map(xs, (x) => show(x)), ",") + "]",
+  O(m) => "{" + list.join(list.map(map.to_list(m), (e) => e.0 + ":" + show(e.1)), ",") + "}",
+}
+
+fn f(v: List[J], w: List[J]) -> J!Stop = ok(A(v + w))
+
+effect fn a_cat_main() -> Unit = {
+  match f([N], [S("x")]) {
+    ok(x) => println(show(x)),
+    err(_) => println("e"),
+  }
+}
+
+fn f_a_ok(v: List[J]) -> J!Stop = ok(A(v))
+
+effect fn a_ok_main() -> Unit = {
+  match f_a_ok([N]) {
+    ok(x) => println(show(x)),
+    err(_) => println("e"),
+  }
+}
+
+fn a(mut p: Int) -> (J, J)! = {
+  p = p + 1
+  if p > 3 then err("x") else ok((F(float.from(p)), N))
+}
+
+fn f_entry(mut p: Int, k: Int) -> (J, J)! = match k {
+  0 => ok((S("k"), a(p)!.0)),
+  1 => a(p),
+  _ => err("bad"),
+}
+
+effect fn entry_main() -> Unit = {
+  for k in 0..<3 {
+    var p = k
+    match f_entry(p, k) {
+      ok(x) => println(show(x.0) + show(x.1) + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+fn f_expect(mut p: Int, n: Int) -> Unit! = if p == n then {
+  p = p + 1
+  ok(())
+} else err("no ${p}")
+
+fn g(mut p: Int) -> Int! = {
+  f_expect(p, 1)!
+  f_expect(p, 2)!
+  ok(p)
+}
+
+effect fn expect_main() -> Unit = {
+  for k in 1..<4 {
+    var p = k
+    match g(p) {
+      ok(x) => println("${x} ${p}"),
+      err(e) => println("e ${e} ${p}"),
+    }
+  }
+}
+
+fn f_fold(a: Map[String, J], b: Map[String, J]) -> Map[String, J] = map.fold(
+  b,
+  a,
+  (acc, (k, y)) => match (map.get(acc, k), y) {
+    (some(O(i)), O(o)) => map.set(acc, k, O(f_fold(i, o))),
+    _ => map.set(acc, k, y),
+  },
+)
+
+effect fn fold_main() -> Unit = {
+  println(show(O(f_fold([
+    "a": O(["x": N])
+  ], [
+    "a": O(["y": F(1.0)]),
+    "b": N
+  ]))))
+}
+
+fn bad(v: J) -> J!Stop = err(Raised(v))
+
+fn f_letbang(xs: List[J]) -> J!Stop = {
+  var n = 0
+  for x in xs {
+    match x {
+      N => {
+        n = n + 1
+      },
+      other => {
+        let _ = bad(other)!
+      },
+    }
+  }
+  ok(F(float.from(n)))
+}
+
+effect fn letbang_main() -> Unit = {
+  match f_letbang([N, S("x")]) {
+    ok(x) => println(show(x)),
+    err(Raised(e)) => println("err " + show(e)),
+  }
+}
+
+fn rd(mut p: Int) -> J! = if p > 9 then err("far")
+else {
+  p = p + 1
+  ok(F(float.from(p)))
+}
+
+fn more(mut p: Int) -> Bool! = {
+  p = p + 1
+  if p > 8 then err("end") else ok(p < 5)
+}
+
+fn f_more(mut p: Int) -> J! = {
+  var out: List[J] = []
+  p = p + 1
+  if p == 3 then {
+    p = p + 1
+    ok(A(out))
+  } else {
+    var open = true
+    while open {
+      list.push(out, rd(p)!)
+      open = more(p)!
+    }
+    ok(A(out))
+  }
+}
+
+effect fn more_main() -> Unit = {
+  for k in 0..<10 {
+    var p = k
+    match f_more(p) {
+      ok(x) => println(show(x) + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+fn f_more2(mut p: Int) -> Int! = {
+  var n = 0
+  var open = true
+  while open {
+    n = n + 1
+    open = more(p)!
+  }
+  ok(n)
+}
+
+effect fn more2_main() -> Unit = {
+  for k in 0..<10 {
+    var p = k
+    match f_more2(p) {
+      ok(x) => println(int.to_string(x) + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+fn f_more3(mut p: Int) -> String! = if p == 0 then ok("z")
+else {
+  var n = 0
+  var open = true
+  while open {
+    n = n + 1
+    open = more(p)!
+  }
+  ok(int.to_string(n))
+}
+
+effect fn more3_main() -> Unit = {
+  for k in 0..<10 {
+    var p = k
+    match f_more3(p) {
+      ok(x) => println(x + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+fn rd_mutp(mut p: Int) -> J! = if p > 5 then err("far")
+else {
+  p = p + 1
+  ok(F(float.from(p)))
+}
+
+fn f_mutp(mut p: Int) -> J! = {
+  var out: List[J] = []
+  p = p + 1
+  if p == 3 then {
+    p = p + 1
+    ok(A(out))
+  } else {
+    var open = true
+    while open {
+      list.push(out, rd_mutp(p)!)
+      open = p < 4
+    }
+    ok(A(out))
+  }
+}
+
+effect fn mutp_main() -> Unit = {
+  for k in 0..<6 {
+    var p = k
+    match f_mutp(p) {
+      ok(x) => println(show(x) + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+fn f_o_arm(v: J) -> J!Stop = match v {
+  O(m) => ok(O(m)),
+  A(xs) => ok(A(xs)),
+  _ => err(Raised(v)),
+}
+
+effect fn o_arm_main() -> Unit = {
+  match f_o_arm(O(["a": N])) {
+    ok(x) => println(show(x)),
+    err(_) => println("e"),
+  }
+}
+
+fn f_o_let(v: J) -> J = {
+  var m: Map[String, J] = [:]
+  m["a"] = v
+  O(m)
+}
+
+effect fn o_let_main() -> Unit = {
+  println(show(f_o_let(F(1.0))))
+}
+
+fn f_o_lit(v: J) -> J = O(["a": v])
+
+effect fn o_lit_main() -> Unit = {
+  println(show(f_o_lit(F(1.0))))
+}
+
+fn f_o_merge(v: Map[String, J], w: Map[String, J]) -> J!Stop = ok(O(map.merge(v, w)))
+
+effect fn o_merge_main() -> Unit = {
+  match f_o_merge(["a": N], ["b": S("x")]) {
+    ok(x) => println(show(x)),
+    err(_) => println("e"),
+  }
+}
+
+fn f_o_ok(v: J) -> J!Stop = {
+  var m: Map[String, J] = [:]
+  m["a"] = v
+  ok(O(m))
+}
+
+effect fn o_ok_main() -> Unit = {
+  match f_o_ok(N) {
+    ok(x) => println(show(x)),
+    err(_) => println("e"),
+  }
+}
+
+fn key(mut p: Int) -> String! = {
+  p = p + 1
+  if p > 8 then err("key") else ok("k" + int.to_string(p))
+}
+
+fn bad_obj(p: Int) -> Unit! = err("bad ${p}")
+
+fn f_obj(mut p: Int, d: Int) -> J! = {
+  var out: Map[String, J] = [:]
+  p = p + 1
+  if p == 3 then {
+    p = p + 1
+    ok(O(out))
+  } else {
+    var open = true
+    while open {
+      if p == 7 then bad_obj(p)!
+      else ()
+      let k = key(p)!
+      out[k] = if d > 1 then N
+      else f_obj(p, d + 1)!
+      open = more(p)!
+    }
+    ok(O(out))
+  }
+}
+
+effect fn obj_main() -> Unit = {
+  for k in 0..<10 {
+    var p = k
+    match f_obj(p, 0) {
+      ok(x) => println(show(x) + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+fn f_pair(a: J, b: J) -> J!Stop = match (a, b) {
+  (N, _) => ok(b),
+  (F(x), F(y)) => ok(F(x + y)),
+  (S(x), S(y)) => ok(S(x + y)),
+  _ => err(Raised(a)),
+}
+
+effect fn pair_main() -> Unit = {
+  match f_pair(F(1.0), F(2.0)) {
+    ok(x) => println(show(x)),
+    err(_) => println("e"),
+  }
+}
+
+fn f_pair_a(a: J, b: J) -> J!Stop = match (a, b) {
+  (N, _) => ok(b),
+  (A(x), A(y)) => ok(A(x + y)),
+  _ => err(Raised(a)),
+}
+
+effect fn pair_a_main() -> Unit = {
+  match f_pair_a(A([N]), A([F(2.0)])) {
+    ok(x) => println(show(x)),
+    err(_) => println("e"),
+  }
+}
+
+fn f_pair_o(a: J, b: J) -> J!Stop = match (a, b) {
+  (N, _) => ok(b),
+  (O(x), O(y)) => ok(O(map.merge(x, y))),
+  _ => err(Raised(a)),
+}
+
+effect fn pair_o_main() -> Unit = {
+  match f_pair_o(O(["k": N]), O(["l": F(2.0)])) {
+    ok(x) => println(show(x)),
+    err(_) => println("e"),
+  }
+}
+
+fn f_slotu(mut s: List[J], v: J) -> Unit = match s[0] {
+  A(xs) => {
+    s[0] = N
+    var out = xs
+    out[0] = v
+    s[0] = A(out)
+  },
+  O(m) => {
+    s[0] = N
+    var out = m
+    out["z"] = v
+    s[0] = O(out)
+  },
+  _ => (),
+}
+
+effect fn slotu_main() -> Unit = {
+  var s = [
+    A([F(1.0)])
+  ]
+  f_slotu(s, S("q"))
+  println(show(s[0]))
+}
+
+fn f_slot(mut s: List[J], v: J) -> J!Stop = match s[0] {
+  A(xs) => {
+    s[0] = N
+    var out = xs
+    list.push(out, v)
+    ok(A(out))
+  },
+  O(m) => {
+    s[0] = N
+    var out = m
+    out["z"] = v
+    ok(O(out))
+  },
+  _ => ok(N),
+}
+
+effect fn slot_main() -> Unit = {
+  var s = [
+    A([F(1.0)])
+  ]
+  match f_slot(s, S("q")) {
+    ok(x) => println(show(x) + show(s[0])),
+    err(_) => println("e"),
+  }
+}
+
+fn spill(v: J, d: Float, mut out: List[J]) -> Unit = match v {
+  A(xs) => {
+    for x in xs {
+      match x {
+        A(_) if d > 0.0 => spill(x, d - 1.0, out),
+        _ => list.push(out, x),
+      }
+    }
+  },
+  _ => (),
+}
+
+fn f_tco(v: J, d: Float) -> J!Stop = match v {
+  A(_) => {
+    var out: List[J] = []
+    spill(v, d, out)
+    ok(A(out))
+  },
+  O(m) => f_tco(A(map.values(m)), d),
+  _ => err(Raised(v)),
+}
+
+effect fn tco_main() -> Unit = {
+  for v in [
+    A([
+      A([N]),
+      S("a")
+    ]),
+    O([
+      "k": A([F(1.0)]),
+      "l": N
+    ]),
+    N
+  ] {
+    match f_tco(v, 1.0) {
+      ok(x) => println(show(x)),
+      err(Raised(e)) => println("err " + show(e)),
+    }
+  }
+}
+
+fn f_tco2(v: J, n: Int) -> J = match v {
+  A(xs) => if n > 0 and list.len(xs) > 0 then f_tco2(xs[0], n - 1) else v,
+  O(m) => f_tco2(A(map.values(m)), n),
+  _ => v,
+}
+
+effect fn tco2_main() -> Unit = {
+  var deep = N
+  for i in 0..<200 {
+    deep = if i % 3 == 0 then O(["k": deep])
+    else A([deep, S("t")])
+  }
+  println(show(f_tco2(deep, 100000)))
+  println(show(f_tco2(A([F(1.0)]), 0)))
+}
+
+type Q = | Z | Pair(Q, Q) | Opt(Q?) | L(List[(Q, Q)]) | M(Q, String, Q?)
+
+fn sq(q: Q) -> String = match q {
+  Z => "z",
+  Pair(a, b) => "(" + sq(a) + sq(b) + ")",
+  Opt(some(a)) => "?" + sq(a),
+  Opt(none) => "?",
+  L(xs) => list.join(list.map(xs, (x) => sq(x.0) + "=" + sq(x.1)), ","),
+  M(a, s, b) => sq(a) + s + sq(b ?? Z),
+}
+
+fn g_tupn(mut p: Int) -> Q! = {
+  p = p + 1
+  if p > 4 then err("deep") else ok(Pair(Z, Z))
+}
+
+fn f_tupn(mut p: Int, k: Int) -> Q! = match k {
+  0 => ok(Opt(some(g_tupn(p)!))),
+  1 => ok(L([
+    (g_tupn(p)!, Z)
+  ])),
+  2 => {
+    let a = g_tupn(p)!
+    let b = if p == 2 then some(g_tupn(p)!)
+    else none
+    ok(M(a, "-", b))
+  },
+  3 => ok(Opt(none)),
+  _ => err("no"),
+}
+
+effect fn tupn_main() -> Unit = {
+  for k in 0..<5 {
+    for s in 0..<4 {
+      var p = s
+      match f_tupn(p, k) {
+        ok(x) => println(sq(x) + int.to_string(p)),
+        err(e) => println("e " + e + int.to_string(p)),
+      }
+    }
+  }
+}
+
+effect fn main() -> Unit = {
+  println("a_cat")
+  a_cat_main()!
+  println("a_ok")
+  a_ok_main()!
+  println("entry")
+  entry_main()!
+  println("expect")
+  expect_main()!
+  println("fold")
+  fold_main()!
+  println("letbang")
+  letbang_main()!
+  println("more")
+  more_main()!
+  println("more2")
+  more2_main()!
+  println("more3")
+  more3_main()!
+  println("mutp")
+  mutp_main()!
+  println("o_arm")
+  o_arm_main()!
+  println("o_let")
+  o_let_main()!
+  println("o_lit")
+  o_lit_main()!
+  println("o_merge")
+  o_merge_main()!
+  println("o_ok")
+  o_ok_main()!
+  println("obj")
+  obj_main()!
+  println("pair")
+  pair_main()!
+  println("pair_a")
+  pair_a_main()!
+  println("pair_o")
+  pair_o_main()!
+  println("slotu")
+  slotu_main()!
+  println("slot")
+  slot_main()!
+  println("tco")
+  tco_main()!
+  println("tco2")
+  tco2_main()!
+  println("tupn")
+  tupn_main()!
+}

@@ -78,6 +78,20 @@
 //! the kernel to judge with `proofs/GuardLoop.v`. No bound, stride, offset
 //! or width is tested here.
 //!
+//! RUNS (runs.rs): a `swaps`, `copies` or `shifts` site is a closed instruction
+//! list, matched whole, from the guard that reads the blocks' counts to the
+//! end of the loop that walks them. SWAP: `lo >=u hi | hi >=u count` aborts
+//! (so `0 <= lo < hi < count`), then two pointers start at slots `lo` and
+//! `hi`, exchange 8 bytes, step towards each other and stop once they meet.
+//! A swap from slot 0 has no `lo`: `hi >=u count` alone aborts, the front
+//! pointer starts at the block itself, and `hi = 0` exchanges slot 0 with
+//! itself once and stops (a block is never placed below address 8).
+//! COPY: under `n >=u 2 & n <=u count(to) & n <=u count(from)`, two pointers
+//! walk `n & -2` slots 16 bytes at a time. SHIFT: under
+//! `n >=u 1 & n <u count`, one pointer walks slots `0..n`, storing into each
+//! the slot after it, the last one read being slot `n`. Any other instruction in the list
+//! REJECTS, so no dataflow is read; the slots are 8 bytes by representation.
+//!
 //! TRUSTED: the representation R (init); the rest of operands.rs's,
 //! routines.rs's, proved.rs's, window.rs's, fresh.rs's and loops.rs's TRUSTED
 //! lists.
@@ -96,6 +110,7 @@ mod operands;
 mod proved;
 pub mod rc;
 mod routines;
+mod runs;
 pub mod window;
 pub mod fresh;
 pub mod loops;
@@ -105,6 +120,7 @@ pub use census::{census, census_with, Census, Tally};
 pub use rc::{check_rc, RcFns, RcReport};
 pub use proved::{shipped_routines, Differences};
 pub use routines::check_named_routines;
+pub use runs::check_runs;
 use anchors::{helper_sigs, proved_anchors, rc_names};
 use proved::check_proved_routines;
 pub use decode::{branch_target, decode, function_imports, store_width, Body};
@@ -145,6 +161,10 @@ pub struct Report {
     pub bounds_unlocated: usize,
     /// Located accesses whose guard's operands were held to them.
     pub bounds_operands: usize,
+    /// The `swaps` and `copies` sites held to their instruction list (runs.rs).
+    pub swap_runs: usize,
+    pub copy_runs: usize,
+    pub shift_runs: usize,
     /// #4013 / #4279: the fields witness's located construction sites,
     /// their field stores, field accesses (of which `field_guarded` are
     /// variant case fields held to their tag test), tag reads, and events
@@ -316,6 +336,21 @@ fn rc_frames_cover(bundle: &[u8], anchors: &str, frames: Option<&[(usize, String
     Ok(names.iter().filter(|(p, _)| p.is_none()).count())
 }
 
+fn take_letters_agree(bundle: &[u8], anchors: &str, frames: &[(usize, String)]) -> Result<(), String> {
+    let names = rc_names(anchors)?.unwrap_or_default();
+    for (function, cert) in bundle_records(bundle, "ownership")? {
+        let Some(at) = names.iter().find(|(_, n)| *n == function).and_then(|(p, _)| *p) else { continue };
+        let events = frames.iter().find(|(p, _)| *p == at).map_or("", |(_, e)| e.as_str());
+        for letter in ['k', 'u'] {
+            let certified = cert.contains([letter, letter.to_ascii_uppercase()]);
+            if certified != events.split_whitespace().any(|t| t.starts_with(letter)) {
+                return Err(format!("rc: function {at} (`{function}`): `{letter}` is on one of its certificate and its anchor line only"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The whole check: the shipped bytes, the bundle's two witnesses and the
 /// anchor file (whose `alloc` is a function index, as a `call` names it).
 pub fn check(wasm: &[u8], bundle: &[u8], anchors: &str) -> Result<Report, String> {
@@ -343,11 +378,13 @@ pub fn check(wasm: &[u8], bundle: &[u8], anchors: &str) -> Result<Report, String
         proved_line.unwrap_or((None, None)),
     )?;
     check_bounds_alloc(&bodies, &required_witness(bundle, "bounds")?, &ba, Sites { judges: &judges, holds: &holds, imports: function_imports(wasm) }, alloc, &mut rep)?;
+    check_runs(&bodies, anchors, &mut rep)?;
     check_fields(&bodies, function_imports(wasm), alloc, &required_witness(bundle, "fields")?, &fields_anchors(anchors), &mut rep)?;
     if let Some((inc, decs, frames, arms, routines, helpers)) = rc_lines {
         let mut r = RcReport::default();
+        take_letters_agree(bundle, anchors, &frames)?;
         let sigs = helper_sigs(bundle, function_imports(wasm), &frames, &helpers)?;
-        check_rc(&bodies, function_imports(wasm), RcFns { inc, releases: &decs, sigs: &sigs, judges: &judges, alloc: Some(alloc) }, &frames, &[arms, routines], &mut r)?;
+        check_rc(&bodies, function_imports(wasm), RcFns { inc, releases: &decs, sigs: &sigs, judges: &judges, alloc: Some(alloc), flat: proved_line.and_then(|p| p.0), free: proved_line.and_then(|p| p.1) }, &frames, &[arms, routines], &mut r)?;
         rep.rc = Some(r);
     }
     Ok(rep)

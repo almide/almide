@@ -1,0 +1,12 @@
+diff --git a/crates/almide-wasm/src/witness_recorder_tail.rs b/crates/almide-wasm/src/witness_recorder_tail.rs
+--- a/crates/almide-wasm/src/witness_recorder_tail.rs
++++ b/crates/almide-wasm/src/witness_recorder_tail.rs
+@@ -26,7 +26,7 @@
+         if !self.held_ops(local, "k") {
+             self.poisoned = true;
+         } else if !self.branches.dead() {
+-            crate::witness::rc::event_at('k', Some(local), window);
++            let _ = window;
+         }
+     }
+ 

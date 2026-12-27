@@ -95,6 +95,67 @@ fn consumed_propagating_fan_map_callback(e: &IrExpr) -> Option<&IrExpr> {
     lambda_body_propagates(body).then_some(callback)
 }
 
+pub(crate) fn wall_parts_read_past_a_write(body: &IrExpr, params: &[almide_ir::IrParam]) -> Result<(), LowerError> {
+    use almide_ir::visit::{walk_expr, IrVisitor};
+    fn root(e: &IrExpr) -> Option<VarId> {
+        match &e.kind {
+            IrExprKind::Var { id } => Some(*id),
+            IrExprKind::Member { object, .. } | IrExprKind::TupleIndex { object, .. } | IrExprKind::IndexAccess { object, .. } => {
+                root(object)
+            }
+            _ => None,
+        }
+    }
+    struct Reads<'a>(&'a std::collections::HashSet<VarId>, bool);
+    impl IrVisitor for Reads<'_> {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            self.1 |= matches!(&e.kind, IrExprKind::Var { id } if self.0.contains(id)) && is_heap_ty(&e.ty);
+            walk_expr(self, e);
+        }
+    }
+    struct Find<'a> {
+        params: &'a [almide_ir::IrParam],
+        hit: Option<Option<almide_ir::Span>>,
+    }
+    impl IrVisitor for Find<'_> {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            let matched = match &e.kind {
+                IrExprKind::Match { subject, arms } if !matches!(subject.kind, IrExprKind::Var { .. }) => {
+                    root(subject).map(|v| (v, arms))
+                }
+                _ => None,
+            };
+            if let Some((v, arms)) = matched.filter(|(v, _)| !self.params.iter().any(|p| p.var == *v)) {
+                for arm in arms {
+                    let mut written = std::collections::HashSet::new();
+                    almide_ir::collect_assigned_vars(&arm.body, &mut written);
+                    if !written.contains(&v.0) {
+                        continue;
+                    }
+                    let mut bound = std::collections::HashSet::new();
+                    almide_ir::free_vars::collect_pattern_bindings(&arm.pattern, &mut bound);
+                    let mut reads = Reads(&bound, false);
+                    reads.visit_expr(&arm.body);
+                    if reads.1 {
+                        self.hit = Some(e.span);
+                    }
+                }
+            }
+            walk_expr(self, e);
+        }
+    }
+    let mut f = Find { params, hit: None };
+    f.visit_expr(body);
+    match f.hit {
+        None => Ok(()),
+        Some(span) => Err(LowerError::at(
+            span,
+            "a match arm that writes the variable it matched and reads a part its pattern took is not lowered by \
+             the incumbent leg (the native and structural legs serve it)",
+        )),
+    }
+}
+
 pub(crate) fn wall_fan_map_propagating_callbacks(body: &IrExpr) -> Result<(), LowerError> {
     use almide_ir::visit::{walk_expr, IrVisitor};
     struct Find {

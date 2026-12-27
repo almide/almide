@@ -133,7 +133,7 @@ almide run hello.almd --target wasm   # 相同的字节，在 wasmtime 上
 - [速查表](./docs/CHEATSHEET.md) —— 语法、stdlib 与惯用法；模型应当最先读的一页（另见 [`llms.txt`](./llms.txt)）
 - [规范](./docs/SPEC.md) · [文法](./docs/GRAMMAR.md) · [标准库](./docs/stdlib/) · [设计哲学](./docs/design/DESIGN.md) · [稳定性策略](./docs/STABILITY.md)
 - [测量了什么](./docs/benchmarks/README.md) —— LLM 可写性、逐字节相同、内存安全、体积与速度，均带日期并有门禁 · [基准方法](./docs/project/BENCHMARKS.md)
-- [行为契约](./docs/contracts/) —— 原生 ⇄ wasm 的每一项承诺及其证据 · [证明与信任的边界](./docs/contracts/proven-vs-trusted.md)
+- [行为契约](./docs/contracts/) —— 原生 ⇄ wasm 的每一项承诺及其证据 · [威胁模型](./docs/contracts/threat-model.md) · [证明与信任的边界](./docs/contracts/proven-vs-trusted.md)
 - [工作原理](./docs/how-it-works.md) —— 流水线与信任主干 · [架构](./docs/ARCHITECTURE.md)
 - [项目状态](./docs/status.md) —— 1.0 之前；面向 LLM 的表面只通过附带迁移诊断的 dialect epoch 变更（[稳定性策略](./docs/STABILITY.md)） · [路线图](./docs/roadmap/README.md)
 - [用 Almide 写成的](./docs/written-in-almide.md) —— 本仓库之外的智能体、解析器、图形与库 · 编辑器：[vscode-almide](https://github.com/almide/vscode-almide)、[tree-sitter-almide](https://github.com/almide/tree-sitter-almide)

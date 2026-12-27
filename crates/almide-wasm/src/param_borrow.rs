@@ -4,12 +4,14 @@ use almide_ir::visit::{IrVisitor, walk_expr, walk_stmt};
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrStmt, IrStmtKind, VarId};
 
 use crate::FnTable;
+use crate::param_take::{Caller, Choice};
 use crate::types_table::TypeTable;
 
 pub(crate) fn infer(
     program_fns: &[(&IrFunction, Option<String>, u32)],
     table: &FnTable,
     types: &TypeTable,
+    outside: &[Caller<'_>],
 ) -> Vec<Vec<bool>> {
     let n = program_fns.len();
     let mut owned: Vec<Vec<bool>> = (0..n)
@@ -33,6 +35,32 @@ pub(crate) fn infer(
             }
         }
     }
+    let inside = program_fns.iter().enumerate().map(|(i, (f, qual, _))| Caller {
+        body: &f.body,
+        module: crate::emit::fn_module(qual.as_deref(), f).map(str::to_string),
+        params: Some((i, *f)),
+    });
+    let callers: Vec<Caller<'_>> = inside.chain(outside.iter().cloned()).collect();
+    let choice = Choice { callers: &callers, table, types };
+    loop {
+        close(program_fns, table, types, &all_owned, &mut owned);
+        let gained = choice.worth_owning(&all_owned, &owned);
+        if gained.is_empty() {
+            return owned;
+        }
+        for (i, k) in gained {
+            owned[i][k] = true;
+        }
+    }
+}
+
+fn close(
+    program_fns: &[(&IrFunction, Option<String>, u32)],
+    table: &FnTable,
+    types: &TypeTable,
+    all_owned: &[bool],
+    owned: &mut [Vec<bool>],
+) {
     loop {
         let mut changed = false;
         for (i, (f, qual, _)) in program_fns.iter().enumerate() {
@@ -51,7 +79,7 @@ pub(crate) fn infer(
                 table,
                 types,
                 module,
-                owned: &owned,
+                owned,
                 me: i,
                 mark: Vec::new(),
                 cross: Vec::new(),
@@ -70,10 +98,10 @@ pub(crate) fn infer(
                     changed = true;
                 }
             }
-            changed |= mark_callee_params(table, types, &mut owned, cross);
+            changed |= mark_callee_params(table, types, owned, cross);
         }
         if !changed {
-            return owned;
+            return;
         }
     }
 }

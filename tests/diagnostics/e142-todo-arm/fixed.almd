@@ -1,0 +1,8 @@
+type Shape = | Circle(Float) | Square(Float)
+
+fn area(s: Shape) -> Float = match s {
+  Circle(r) => 3.14159 * r * r,
+  Square(w) => w * w,
+}
+
+fn main() -> Unit = println("${area(Square(2.0))}")

@@ -1,20 +1,21 @@
 diff --git a/crates/almide-mir/src/native_move_params.rs b/crates/almide-mir/src/native_move_params.rs
-index e532814..7ac3de8 100644
+index 114b13bc4a..8e830eb469 100644
 --- a/crates/almide-mir/src/native_move_params.rs
 +++ b/crates/almide-mir/src/native_move_params.rs
-@@ -438,10 +438,7 @@ fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
+@@ -480,11 +480,7 @@ fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
                  }
              }
          }
 -        for (n, v) in consumes.into_iter().enumerate() {
 -            f.ops.insert(call + 1 + n, Op::Consume { v });
+-            depth.insert(call + 1 + n, depth[call]);
 -            f.call_moves.insert(call + 1 + n);
 -        }
 +        let _ = consumes;
          i = call + 1;
      }
      f
-@@ -592,12 +589,8 @@ fn solve_modes<'t>(
+@@ -638,12 +634,8 @@ fn solve_modes<'t>(
              return Some((functions.to_vec(), owned));
          }
          for (f, before) in next.iter_mut().zip(functions) {

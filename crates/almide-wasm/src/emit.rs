@@ -138,6 +138,10 @@ fn accumulate_binary_recursion(ir: &IrProgram) -> Option<IrProgram> {
     Some(out)
 }
 
+fn outside_call(body: &almide_ir::IrExpr, module: Option<String>) -> crate::param_take::Caller<'_> {
+    crate::param_take::Caller { body, module, params: None }
+}
+
 #[derive(Clone)]
 struct Pass {
     bytes: Vec<u8>,
@@ -209,7 +213,10 @@ fn emit_program_pass(
             diverges: false,
         });
     }
-    for (i, owned) in crate::param_borrow::infer(&program_fns, &table, &types).into_iter().enumerate() {
+    let mut callers = vec![outside_call(main_body, None)];
+    callers.extend(ir.top_lets.iter().map(|t| outside_call(&t.value, None)));
+    callers.extend(ir.modules.iter().flat_map(|m| m.top_lets.iter().map(|t| outside_call(&t.value, Some(m.name.to_string())))));
+    for (i, owned) in crate::param_borrow::infer(&program_fns, &table, &types, &callers).into_iter().enumerate() {
         table.infos[i].param_owned = owned;
     }
     for (i, y) in crate::exit_plan::address_yielders(&program_fns, &table).into_iter().enumerate() {

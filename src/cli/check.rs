@@ -81,8 +81,8 @@ fn resolve_and_typecheck_for_check(file: &str, program: &mut almide::ast::Progra
     for (name, mod_prog, pkg_id, _) in &mut resolved.modules {
         if almide::stdlib::is_stdlib_module(name) && !almide::stdlib::is_bundled_module(name) { continue; }
         let saved_self = checker.env.self_module_name;
-        if let Some(pid) = pkg_id.as_ref() {
-            checker.env.self_module_name = Some(almide::intern::sym(&pid.name));
+        if pkg_id.is_some() {
+            checker.env.self_module_name = Some(almide::intern::sym(almide::project::package_module(name)));
         }
         crate::compile_driver::infer_module_capturing(
             &mut checker, name, mod_prog, &sources, &mut module_diags,

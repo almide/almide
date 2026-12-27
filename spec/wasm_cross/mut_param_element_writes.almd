@@ -1,0 +1,233 @@
+// @contract: C-226
+// Elements and map entries written through a `mut` parameter: the caller sees
+// every write, and a value taken before the call keeps what it had.
+type J =
+  | N
+  | F(Float)
+  | S(String)
+  | A(List[J])
+  | O(Map[String, J])
+
+type Stop = | Raised(J)
+
+fn show(v: J) -> String = match v {
+  N => "null",
+  F(x) => float.to_string(x),
+  S(s) => s,
+  A(xs) => "[" + list.join(list.map(xs, (x) => show(x)), ",") + "]",
+  O(m) => "{" + list.join(list.map(map.to_list(m), (e) => e.0 + ":" + show(e.1)), ",") + "}",
+}
+
+fn shown(xs: List[J]) -> String = show(A(xs))
+
+fn ints(xs: List[Int]) -> String = list.join(list.map(xs, (x) => int.to_string(x)), ",")
+
+fn mark(mut xs: List[Int], at: Int, table: List[Int]) -> Unit = {
+  for i in 0..<list.len(table) {
+    if table[i] == 0 then {
+      xs[at + i] = i
+      xs[at + i + 1] = 7
+    } else {
+      let o = xs[at] + list.len(xs)
+      xs[at + i] = o
+    }
+  }
+}
+
+fn bump(mut xs: List[Int], i: Int) -> Int = {
+  xs[i] = xs[i] + 1
+  xs[i]
+}
+
+fn step(mut xs: List[Int], i: Int) -> Int = {
+  xs[i] = xs[i] + 1
+  xs[i]
+}
+
+fn own_operand(mut xs: List[Int]) -> Unit = {
+  xs[step(xs, 0)] = step(xs, 1) * 10
+}
+
+fn swap(mut xs: List[J], i: Int, j: Int) -> Unit = {
+  let t = xs[i]
+  xs[i] = xs[j]
+  xs[j] = t
+}
+
+fn whole(mut xs: List[J]) -> Unit = {
+  xs[0] = A(xs)
+}
+
+fn add(mut xs: List[J], at: Int, v: J) -> Unit = match xs[at] {
+  A(ys) => {
+    xs[at] = N
+    var out = ys
+    list.push(out, v)
+    xs[at] = A(out)
+  },
+  O(m) => {
+    xs[at] = N
+    var out = m
+    out["k" + int.to_string(map.len(m))] = v
+    xs[at] = O(out)
+  },
+  _ => (),
+}
+
+fn guarded(mut xs: List[J]) -> String = match xs[0] {
+  A(ys) if list.len(ys) > 1 => {
+    xs[0] = S("cut")
+    show(A(ys))
+  },
+  A(ys) => {
+    xs[0] = A(ys + ys)
+    show(A(ys)) + "/" + show(xs[0])
+  },
+  _ => "none",
+}
+
+fn count(mut m: Map[String, Int], k: String) -> Unit = {
+  m[k] = (map.get(m, k) ?? 0) + 1
+}
+
+fn fill(mut m: Map[String, List[Int]], k: String, n: Int) -> Unit = {
+  if n > 0 then {
+    m[k] = (map.get(m, k) ?? []) + [n]
+    fill(m, k, n - 1)
+  } else ()
+}
+
+fn failing(mut xs: List[J], i: Int) -> J!Stop = {
+  xs[0] = F(9.0)
+  if i > 1 then err(Raised(xs[0]))
+  else {
+    xs[1] = S("kept")
+    ok(xs[0])
+  }
+}
+
+fn both(mut xs: List[J], mut marks: List[Int]) -> Int = {
+  marks[0] = marks[0] + 1
+  xs[marks[0]] = F(float.from(marks[0]))
+  if marks[0] < 2 then both(xs, marks) else marks[0]
+}
+
+fn flattened(v: J, depth: Float, mut out: List[J]) -> Unit = match v {
+  A(xs) => {
+    for x in xs {
+      match x {
+        A(_) if depth > 0.0 => flattened(x, depth - 1.0, out),
+        _ => list.push(out, x),
+      }
+    }
+  },
+  _ => (),
+}
+
+fn paths(v: J, mut at: List[J], mut out: List[J]) -> Unit = match v {
+  A(xs) => {
+    for (i, x) in list.enumerate(xs) {
+      list.push(at, F(float.from(i)))
+      list.push(out, A(at))
+      paths(x, at, out)
+      let _ = list.pop(at)
+    }
+  },
+  _ => (),
+}
+
+fn integers() -> Unit = {
+  var xs = [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ]
+  let before = xs
+  mark(xs, 1, [0, 1, 0])
+  println("${ints(xs)} ${ints(before)}")
+  let a = bump(xs, 0)
+  let b = bump(xs, 0)
+  println("${int.to_string(a + b)} ${ints(xs)}")
+  own_operand(xs)
+  println(ints(xs))
+}
+
+fn values() -> Unit = {
+  var xs = [
+    A([F(1.0)]),
+    O([:]),
+    N
+  ]
+  let before = xs
+  let first = xs[0]
+  swap(xs, 0, 2)
+  println("${shown(xs)} ${shown(before)}")
+  add(xs, 2, S("a"))
+  add(xs, 2, S("b"))
+  add(xs, 1, first)
+  add(xs, 1, N)
+  println("${shown(xs)} ${show(first)} ${shown(before)}")
+  swap(xs, 0, 2)
+  let cut = guarded(xs)
+  println("${cut} ${shown(xs)}")
+  xs[0] = first
+  let grown = guarded(xs)
+  println("${grown} ${shown(xs)} ${show(first)}")
+  whole(xs)
+  println(shown(xs))
+}
+
+fn entries() -> Unit = {
+  var m: Map[String, Int] = [:]
+  count(m, "a")
+  let held = m
+  count(m, "a")
+  count(m, "b")
+  println("${int.to_string(m["a"] ?? 0)} ${int.to_string(held["a"] ?? 0)} ${int.to_string(map.len(held))}")
+  var ls: Map[String, List[Int]] = [:]
+  fill(ls, "x", 3)
+  println(ints(ls["x"] ?? []))
+}
+
+fn leaving() -> Unit = {
+  for i in 0..<3 {
+    var xs = [N, N]
+    let before = xs
+    match failing(xs, i) {
+      ok(v) => println("ok ${show(v)} ${shown(xs)} ${shown(before)}"),
+      err(Raised(v)) => println("err ${show(v)} ${shown(xs)} ${shown(before)}"),
+    }
+  }
+}
+
+fn collected() -> Unit = {
+  var xs = [N, N, N]
+  var marks = [0]
+  let n = both(xs, marks)
+  println("${int.to_string(n)} ${shown(xs)} ${ints(marks)}")
+  let deep = A([
+    N,
+    A([
+      S("a"),
+      A([S("b")])
+    ])
+  ])
+  var out: List[J] = []
+  flattened(deep, 1.0, out)
+  println(shown(out))
+  var at: List[J] = []
+  var all: List[J] = []
+  paths(deep, at, all)
+  println("${shown(all)} ${int.to_string(list.len(at))}")
+}
+
+fn main() -> Unit = {
+  integers()
+  values()
+  entries()
+  leaving()
+  collected()
+}

@@ -170,10 +170,10 @@ jobs:
       - name: Install wasmtime
         run: |
           bash scripts/fetch-pinned.sh \
-            https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-x86_64-linux.tar.xz \
+            https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.2/wasmtime-v51.0.2-x86_64-linux.tar.xz \
             /tmp/wasmtime.tar.xz
           tar -xf /tmp/wasmtime.tar.xz -C /tmp
-          sudo mv /tmp/wasmtime-v51.0.1-x86_64-linux/wasmtime /usr/local/bin/
+          sudo mv /tmp/wasmtime-v51.0.2-x86_64-linux/wasmtime /usr/local/bin/
           wasmtime --version
 
       - name: Install wasm-opt (binaryen)

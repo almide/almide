@@ -1,0 +1,5 @@
+// ADR-0034 drill: the shared arm hands the element on without a reference of
+// its own, while its event stays.
+effect fn main() -> Unit = {
+  println("${string.split(" a, b ,c", ",") |> list.map((p) => string.to_upper(string.trim(p)))}")
+}

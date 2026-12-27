@@ -131,7 +131,8 @@ compiler with qualified use in safety-critical settings).
   `InitCert.v` subsequently replaces initialization/layout assumptions with
   accepted construction sites; the structural emitter records `init`
   witnesses for list literals and range lists, and `fields` witnesses for
-  record, tuple and variant construction (`FieldCert.v`), not all allocation sites. `read_before_init_not_initialized` is its
+  fixed-size construction (`FieldCert.v`: records, tuples, variants, Option and
+  Result blocks, JSON values, closures), not all allocation sites. `read_before_init_not_initialized` is its
   control. The link from the certificates' events to the bytes is checked per
   build (`almide-anchor-check`: bounds, init and fields events located one by
   one, RC events matched to the shipped calls), not proven.

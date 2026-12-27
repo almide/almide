@@ -1,0 +1,12 @@
+diff --git a/crates/almide-wasm/src/match_take.rs b/crates/almide-wasm/src/match_take.rs
+--- a/crates/almide-wasm/src/match_take.rs
++++ b/crates/almide-wasm/src/match_take.rs
+@@ -106,7 +106,7 @@
+                 (self.is_owned_handle(*fty) && !self.cells.contains(var)).then_some(Slot { local, ty: *fty, read })
+             })
+             .collect();
+-        slots.filter(|s| s.iter().any(|s| s.read.is_some()))
++        slots.map(|s| s.into_iter().filter(|s| s.read.is_some()).collect()).filter(|s: &Vec<_>| !s.is_empty())
+     }
+ 
+     pub(crate) fn shell_open<'e>(&mut self, arm: &'e IrMatchArm, ty: SliceTy, valued: bool) -> Option<ShellTake<'e>> {

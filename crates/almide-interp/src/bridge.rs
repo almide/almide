@@ -418,6 +418,7 @@ fn string_fn(func: &str, args: &[Value]) -> Option<Flow> {
 fn string_fn_whole(func: &str, args: &[Value]) -> Option<Flow> {
     let f = match func {
         "len" | "length" => Flow::val(Value::Int(as_str(args.first())?.chars().count() as i64)),
+        "byte_len" => Flow::val(Value::Int(as_str(args.first())?.len() as i64)),
         "to_upper" => Flow::val(Value::str(to_upper_no_ascii_fold(as_str(args.first())?))),
         "trim" => Flow::val(Value::str(as_str(args.first())?.trim().to_string())),
         "contains" => Flow::val(Value::Bool(

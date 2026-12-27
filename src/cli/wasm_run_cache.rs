@@ -6,7 +6,7 @@ pub(super) fn entry_path(
     file: &str,
     source_text: &str,
     resolved: &crate::resolve::ResolvedModules,
-    dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
+    dep_paths: &[crate::project::DepSource],
     verified: bool,
     certifying: bool,
 ) -> Option<std::path::PathBuf> {
@@ -38,8 +38,8 @@ pub(super) fn entry_path(
     let mut names: Vec<&str> = resolved.modules.iter().map(|(n, ..)| n.as_str()).collect();
     names.sort_unstable();
     field("module-set", names.join(",").as_bytes());
-    for (pkg, dir) in dep_paths {
-        field("dep", format!("{pkg:?}={}", dir.display()).as_bytes());
+    for dep in dep_paths {
+        field("dep", format!("{dep:?}").as_bytes());
     }
     let mut vars = super::crate_inputs::env_pairs(|k| k.starts_with("ALMIDE_"));
     vars.sort();

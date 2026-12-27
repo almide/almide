@@ -1,0 +1,11 @@
+// @contract: C-067
+// An element copy that runs past the SOURCE's end aborts; the target is long enough.
+effect fn main() -> Unit = {
+  let src = [1, 2, 3]
+  var dst = [0, 0, 0, 0]
+  println("before")
+  for i in 0..<4 {
+    dst[i] = src[i]
+  }
+  println(int.to_string(dst[0]))
+}

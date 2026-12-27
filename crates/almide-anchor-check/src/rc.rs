@@ -9,6 +9,8 @@ use crate::operands::{chain, global_sets, Flow, GlobalSets, Src, T, FUEL};
 mod after;
 mod events;
 mod matching;
+mod shell;
+mod take;
 
 use events::Events;
 
@@ -37,6 +39,8 @@ pub struct RcFns<'r> {
     /// a live block, never 0 — the last-read walk (after.rs) takes only the
     /// arm a test of that local selects.
     pub alloc: Option<u32>,
+    pub flat: Option<u32>,
+    pub free: Option<u32>,
 }
 
 /// What the RC check saw.
@@ -51,6 +55,7 @@ pub struct RcReport {
     pub signed: usize,
     /// Live release calls on a local held to no later read of it (after.rs).
     pub last_reads: usize,
+    pub takes: usize,
 }
 
 struct Construct {
@@ -231,6 +236,7 @@ pub fn check_rc(
         rep.calls += fr.calls[..fr.live].iter().filter(|c| c.1 != 'j').count();
         rep.events += fr.ev.evs.len();
         fr.verdict(rep)?;
+        fr.takes(rc_fns, rep)?;
         fr.last_reads(rc_fns.alloc, rep)?;
         rep.frames += 1;
     }
@@ -248,6 +254,7 @@ struct Frame<'x, 'a> {
     fl: Flow<'x, 'a>,
     windows: &'x [Vec<(usize, usize, usize)>; 2],
     sigs: &'x HashMap<u32, Vec<bool>>,
+    releases: &'x HashSet<u32>,
     calls: Vec<Call>,
     live: usize,
     nc: usize,
@@ -282,6 +289,7 @@ impl<'x, 'a> Frame<'x, 'a> {
             fl: Flow::new(b, HashSet::new()).with_global_sets(sets.clone()),
             windows,
             sigs: rc_fns.sigs,
+            releases: rc_fns.releases,
             calls: Vec::new(),
             live: 0,
             nc: 0,
@@ -321,14 +329,14 @@ impl<'x, 'a> Frame<'x, 'a> {
     }
 
     fn collect_calls(&mut self, dead: &[bool], rc_fns: RcFns<'_>) {
-        let RcFns { inc, releases, .. } = rc_fns;
+        let RcFns { inc, releases, free, .. } = rc_fns;
         let b = self.b;
         let mut dead_calls: Vec<Call> = Vec::new();
         for (k, op) in b.ops.iter().enumerate() {
             let Op::Call { function_index } = op else { continue };
             let kind = if Some(*function_index) == inc {
                 'a'
-            } else if releases.contains(function_index) {
+            } else if releases.contains(function_index) || self.frees_a_shell(k, free) {
                 'd'
             } else if self.judged.contains(&k) {
                 'j'
