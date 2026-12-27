@@ -153,6 +153,77 @@ fn a_cut_leaves_a_callback_at_once() {
     }
 }
 
+const NO_DEFAULT: &str = r#"type Shape = | Circle { r: Int } | Box { w: Int, h: Int }
+
+fn dig(n: Int) -> Int = {
+  var i = 0
+  while i >= 0 { i = (i + n) % 1000003 }
+  i
+}
+fn shape(n: Int) -> Shape = {
+  let k = if n == 0 then dig(1) else n
+  println("shape ${k}")
+  Circle { r: k }
+}
+fn adder(n: Int) -> (Int) -> Int = {
+  let k = if n == 0 then dig(1) else n
+  println("adder ${k}")
+  (x) => x + k
+}
+fn risky(n: Int) -> Result[Shape, String] = {
+  let s = shape(n)
+  if n > 5 then err("big") else ok(s)
+}
+fn show(r: Result[Shape, String]) -> String = match r {
+  ok(Circle { r }) => "circle ${r}",
+  ok(Box { w, h }) => "box ${w * h}",
+  err(_) => "cut",
+}
+fn call(r: Result[(Int) -> Int, String]) -> Int = match r { ok(f) => f(1), err(_) => -2 }
+
+effect fn main() -> Unit = {
+  println(show(fan.bounded(compute.ms(2)) { shape(0) }))
+  println(show(fan.bounded(compute.ms(2)) { shape(3) }))
+  println(show(fan.timeout(duration.ms(20)) { shape(0) }))
+  println(show(fan.timeout(duration.s(60)) { shape(4) }))
+  println("${call(fan.bounded(compute.ms(2)) { adder(0) })} ${call(fan.bounded(compute.ms(2)) { adder(2) })}")
+  println(show(fan.min(compute.ms(2)) { shape(0), shape(5) }))
+  println(show(fan.min(compute.ms(2)) { shape(0), shape(0) }))
+  println(show(fan.min(compute.ms(2)) { risky(0), risky(9), risky(2) }))
+  println(show(fan.min(compute.ms(2), [0, 9], (n) => risky(n))))
+  let none_won = fan.min(compute.ms(2)) { shape(0), shape(0) } ?? Box { w: 2, h: 3 }
+  println(show(ok(none_won)))
+  let one_won = fan.min(compute.ms(2)) { shape(0), shape(1) } ?? Box { w: 2, h: 3 }
+  println(show(ok(one_won)))
+}
+"#;
+
+const NO_DEFAULT_SAYS: &str = "cut
+shape 3
+circle 3
+cut
+shape 4
+circle 4
+adder 2
+-2 3
+shape 5
+circle 5
+cut
+shape 9
+shape 2
+circle 2
+shape 9
+cut
+box 6
+shape 1
+circle 1
+";
+
+#[test]
+fn a_cut_value_without_a_default_is_not_made_up() {
+    answers_on_the_other_routes(NO_DEFAULT, NO_DEFAULT_SAYS);
+}
+
 #[test]
 fn a_cut_arm_loses_and_the_program_goes_on() {
     let source = format!("{HELPERS}\neffect fn main() -> Unit = {{\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), 7 }} ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2), [1, 2], (x) => if x == 1 then ok(pick([])) else ok(x)) ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), down(1) }} ?? -2}}\")\n}}\n");
@@ -166,5 +237,39 @@ fn a_window_inside_a_region_gives_its_memory_back() {
     let window = rust.split("\nfn ").find(|f| f.starts_with("almd___fuel____rgn_window")).expect("the region's window");
     for part in ["almide_region_save()", "__AlmdOnLeave(", "almide_region_restore("] {
         assert!(window.contains(part), "{part} is missing:\n{window}");
+    }
+}
+
+const IN_A_MODULE: &str = r#"fn dig(n: Int) -> Int = {
+  var i = 0
+  while i >= 0 { i = (i + n) % 1000003 }
+  i
+}
+effect fn bounded() -> Int = fan.bounded(compute.ms(2)) { dig(1) } ?? -1
+effect fn timed() -> Int = fan.timeout(duration.ms(20)) { dig(1) } ?? -2
+effect fn first(n: Int) -> Int = fan.min(compute.ms(2)) { dig(1), n } ?? -3
+"#;
+
+#[test]
+fn a_region_inside_an_imported_module_is_cut() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let src = dir.path().join("src");
+    std::fs::create_dir(&src).expect("src");
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"cut\"\nversion = \"0.1.0\"\n").expect("manifest");
+    std::fs::write(src.join("lib1.almd"), IN_A_MODULE).expect("module");
+    std::fs::write(
+        src.join("main.almd"),
+        "import self.lib1\neffect fn main() -> Unit = println(\"${lib1.bounded()!} ${lib1.timed()!} ${lib1.first(7)!}\")\n",
+    )
+    .expect("entry");
+    for (args, env) in [(&[][..], None), (&[], Some("1")), (&["--target", "wasm"], None)] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
+        cmd.arg("run").args(args).arg("src/main.almd").current_dir(dir.path());
+        if let Some(on) = env {
+            cmd.env("ALMIDE_FORCE_METER_CODEGEN", on);
+        }
+        let out = cmd.output().expect("almide");
+        assert!(out.status.success(), "{args:?} {env:?}\n{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "-1 -2 7\n", "{args:?} {env:?}");
     }
 }

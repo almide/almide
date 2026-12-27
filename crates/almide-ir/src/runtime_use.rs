@@ -55,9 +55,25 @@ pub fn uses_metered_prims(program: &IrProgram) -> bool {
 /// codegen hands each one to the v1-rendered region module (#3669).
 pub const METERED_REGION_PREFIX: &str = "__almd_bounded_";
 
-/// Is `name` an outlined metered region fn ([`METERED_REGION_PREFIX`])?
+/// Is `name` an outlined metered region fn ([`METERED_REGION_PREFIX`])? A
+/// region of an imported module is spelled `almide_rt_<module>_<region>` once
+/// the module is flattened into the program.
 pub fn is_metered_region(name: &str) -> bool {
     name.starts_with(METERED_REGION_PREFIX)
+        || name.strip_prefix("almide_rt_").is_some_and(|n| {
+            n.split_once(METERED_REGION_PREFIX).is_some_and(|(module, ordinal)| {
+                module.ends_with('_') && !ordinal.is_empty() && ordinal.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+}
+
+/// The name prefix of a heap-valued `if` the optimizer moved into its own fn:
+/// its operands arrive as arguments, evaluated on either branch.
+pub const LIFTED_BRANCH_PREFIX: &str = "__almd_lift_";
+
+/// Is `name` a lifted branch ([`LIFTED_BRANCH_PREFIX`])?
+pub fn is_lifted_branch(name: &str) -> bool {
+    name.starts_with(LIFTED_BRANCH_PREFIX)
 }
 
 /// How a value of one type crosses the boundary between the standard native
