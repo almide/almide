@@ -154,3 +154,19 @@ fn a_changed_copy_of_a_split_record_is_one_block() {
     assert_eq!(out, "19.0\n");
     assert_eq!(few - none, 5, "five turns build one record each");
 }
+
+#[test]
+fn helpers_that_read_a_buffer_or_pass_fields_on_do_not_allocate() {
+    let helpers = "fn at(s: Span, i: Int) -> Float = bytes.get_float(s, i * 8, F64Le)\n\n\
+fn point(s: Span, i: Int) -> V2 = { x: at(s, i), y: at(s, i + 1) }\n\n\
+fn low(a: Float, b: Float) -> Float = if a < b then a else b\n\n\
+fn near(c: V2, r: Float, a: V2, b: V2) -> Bool = low(a.x, b.x) <= c.x + r and low(a.y, b.y) <= c.y + r\n\n\
+fn scan(t: Span, c: V2, turns: Int) -> Float = {\n  var sum = 0.0\n  for i in 0..<turns {\n    let a = point(t, i % 2)\n    let b = point(t, i % 3)\n    \
+if near(c, 1.0, a, b) then { sum = sum + a.x + b.y } else ()\n  }\n  sum\n}\n\n";
+    let program = |turns: usize| {
+        format!("{helpers}fn main() -> Unit = {{\n  var t: Buf = bytes.buf(64)\n  for i in 0..<8 {{ bytes.put_float(t, i * 8, float.from(i), F64Le) }}\n  println(float.to_string(scan(t, {{ x: 0.5, y: 0.25 }}, {turns})))\n}}\n")
+    };
+    let (_, few) = run(&program(10));
+    let (_, many) = run(&program(1000));
+    assert_eq!(few, many, "the allocation count must not follow the turn count");
+}
