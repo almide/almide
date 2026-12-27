@@ -101,6 +101,11 @@ impl Emitter<'_> {
                 self.f.instructions().global_get(G_DET_SPEND);
                 Ok(Some(INT))
             }
+            (crate::cut_callbacks::CUT_TEST, []) => {
+                self.emit_was_cut();
+                self.f.instructions().i64_extend_i32_u();
+                Ok(Some(INT))
+            }
             (crate::cut_points::CUT_CHECK, []) => {
                 self.emit_cut_check();
                 self.f.instructions().i64_const(0);
@@ -181,13 +186,17 @@ impl Emitter<'_> {
         if !self.metered {
             return;
         }
+        self.emit_was_cut();
+        self.f.instructions().if_(BlockType::Empty);
+        self.emit_cut_return(None);
+        self.f.instructions().end();
+    }
+
+    fn emit_was_cut(&mut self) {
         let mut i = self.f.instructions();
         i.global_get(G_DET_DEPTH).i32_const(0).i32_gt_s();
         i.global_get(G_DET_FUEL).i64_const(0).i64_lt_s().i32_and();
         i.global_get(G_T_HIT).i32_or();
-        i.if_(BlockType::Empty);
-        self.emit_cut_return(None);
-        self.f.instructions().end();
     }
 
     fn emit_region_repair(&mut self) {

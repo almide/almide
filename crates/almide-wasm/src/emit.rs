@@ -331,7 +331,8 @@ fn emit_program_pass(
                 env_captures: None,
                 metered: charging.contains(f.name.as_str()),
                 charge_entry: charging.contains(f.name.as_str())
-                    && !meter.exempt.contains(f.name.as_str()),
+                    && !meter.exempt.contains(f.name.as_str())
+                    && !crate::cut_callbacks::is_outlined_callback(f.name.as_str()),
                 var_space: *space,
                 name: qual.clone().unwrap_or_else(|| f.name.as_str().to_string()),
                 witness_name: Some(

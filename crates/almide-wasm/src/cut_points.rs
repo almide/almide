@@ -1,5 +1,5 @@
 use crate::arg_temps::{bindable_ty, leaves_this_frame};
-use almide_base::intern::sym;
+use almide_base::intern::{sym, Sym};
 use almide_ir::meter_plan::{program_has_regions, MeterPlan};
 use almide_ir::runtime_use::is_metered_region;
 use almide_ir::visit::{walk_expr, IrVisitor};
@@ -74,7 +74,7 @@ impl IrVisitor for Mentions {
     }
 }
 
-struct Reach {
+pub(crate) struct Reach {
     cut: HashSet<String>,
     inside: HashSet<String>,
 }
@@ -112,6 +112,12 @@ impl Reach {
         Reach { cut, inside }
     }
 
+    pub(crate) fn body_may_be_cut(&self, body: &IrExpr) -> bool {
+        let mut m = Mentions::default();
+        m.visit_expr(body);
+        m.charges || m.names.iter().any(|n| self.cut.contains(n))
+    }
+
     fn may_be_cut(&self, target: &CallTarget, args: &[IrExpr]) -> bool {
         match target {
             CallTarget::Named { name } => self.cut.contains(name.as_str()),
@@ -121,21 +127,32 @@ impl Reach {
     }
 }
 
-fn rewrite(functions: &mut [IrFunction], vars: &mut VarTable, reach: &Reach) {
+fn rewrite(functions: &mut Vec<IrFunction>, vars: &mut VarTable, reach: &Reach) {
+    let mut made = Vec::new();
     for f in functions.iter_mut() {
         let on = reach.inside.contains(f.name.as_str());
-        let mut v = Checks { vars, reach, on, operand: false, tail: true };
+        let mut v = Checks { vars, reach, on, operand: false, tail: true, owner: f.name, made: &mut made };
         match &mut f.body.kind {
             IrExprKind::Block { stmts, .. } if is_metered_region(f.name.as_str()) => v.region_body(stmts),
             _ => v.visit_expr_mut(&mut f.body),
         }
     }
+    while !made.is_empty() {
+        let mut more = Vec::new();
+        for f in made.iter_mut() {
+            Checks { vars, reach, on: true, operand: false, tail: true, owner: f.name, made: &mut more }.visit_expr_mut(&mut f.body);
+        }
+        functions.append(&mut made);
+        made = more;
+    }
 }
 
-struct Checks<'a> {
-    vars: &'a mut VarTable,
-    reach: &'a Reach,
-    on: bool,
+pub(crate) struct Checks<'a> {
+    pub(crate) vars: &'a mut VarTable,
+    pub(crate) reach: &'a Reach,
+    pub(crate) on: bool,
+    pub(crate) owner: Sym,
+    pub(crate) made: &'a mut Vec<IrFunction>,
     operand: bool,
     tail: bool,
 }
@@ -160,7 +177,7 @@ impl Checks<'_> {
         (self.operand, self.tail) = outer;
     }
 
-    fn held(&mut self, e: &mut IrExpr) -> IrStmt {
+    pub(crate) fn held(&mut self, e: &mut IrExpr) -> IrStmt {
         let value = std::mem::take(e);
         let (ty, span) = (value.ty.clone(), value.span);
         let var = self.vars.alloc(sym("__cut_tmp"), ty.clone(), Mutability::Let, span);
@@ -176,12 +193,12 @@ impl Checks<'_> {
         } else {
             self.held(e)
         };
-        let check = self.check(span);
+        let check = self.check(CUT_CHECK, span);
         *e = block(vec![first, check], std::mem::take(e));
     }
 
-    fn check(&mut self, span: Option<almide_ir::Span>) -> IrStmt {
-        let kind = IrExprKind::RuntimeCall { symbol: sym(CUT_CHECK), args: Vec::new() };
+    pub(crate) fn check(&mut self, prim: &str, span: Option<almide_ir::Span>) -> IrStmt {
+        let kind = IrExprKind::RuntimeCall { symbol: sym(prim), args: Vec::new() };
         self.held(&mut IrExpr { kind, ty: Ty::Int, span, def_id: None })
     }
 
@@ -250,6 +267,7 @@ impl IrMutVisitor for Checks<'_> {
             }
             IrExprKind::Match { subject, arms } => self.match_parts(subject, arms),
             _ => {
+                self.inlined_callbacks(e);
                 self.operands(e);
                 if self.on {
                     let checked = self.leaves_unread(e);
