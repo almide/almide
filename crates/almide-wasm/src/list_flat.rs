@@ -44,19 +44,19 @@ impl Emitter<'_> {
         let hj = self.hold_i32()?;
         let he = self.hold_i32()?;
         let mut i = self.f.instructions();
-        i.local_get(hs).i32_load(len_memarg()).local_set(he);
+        i.local_get(hs).i32_load(len_memarg()).i32_const(stride).i32_div_u().local_set(he);
         i.i32_const(0).local_set(hj);
         i.block(BlockType::Empty).loop_(BlockType::Empty);
         i.local_get(hj).local_get(he).i32_ge_u().br_if(1);
         i.local_get(hacc);
-        i.local_get(hs).local_get(hj).i32_add();
+        i.local_get(hs).local_get(hj).i32_const(stride).i32_mul().i32_add();
         if stride == 8 {
             i.i64_load(slot_memarg(0)).call(F_LIST_PUSH_8);
         } else {
             i.i32_load(slot_memarg(0)).call(F_LIST_PUSH_4);
         }
         i.local_set(hacc);
-        i.local_get(hj).i32_const(stride).i32_add().local_set(hj);
+        i.local_get(hj).i32_const(1).i32_add().local_set(hj);
         i.br(0).end().end();
         self.release_i32();
         self.release_i32();

@@ -19,8 +19,10 @@
 # test and the access from locals in which `n` holds the captured count, with
 # 32-bit wrap-around. `loop_class` adds what stands behind the length word
 # still being the one the capture read: nothing in between writes memory or
-# calls (pure), the loop holds its own share of the block (held), or the
-# block's local is read nowhere but for the access (kept). No witness is
+# calls (pure), the loop holds its own share of the block (held), the
+# block's local is read nowhere but for the access (kept), or what it holds
+# is followed and reaches only loads, the source of a copy, comparisons and a
+# constant's store to the slot the access has just read (read). No witness is
 # read; the anchor file gives one number, the increment routine's index.
 #
 #   proofs/check-shipped-loops.sh <dump> <work-dir> <leg>
@@ -188,7 +190,7 @@ bad = [r for r, v in zip(rows, c) if v == 0]
 with_one = len({r[1] for r, v in zip(rows, c) if v > 4})
 print(f"shipped loop reads [{leg}]: {mods} module(s), {named} naming an increment routine, {proposed} read(s) proposed as {distinct} distinct: {ok} accepted, {len(bare)} with nothing behind the length word, {len(bad)} refused")
 floor_says = f"a 1-in-{slice_k} CI slice: the floor of {floor} counts the whole list and is NOT judged here; a full run judges it" if sliced else f"floor {floor}"
-print(f"  accepted: pure {sum(1 for v in c if v > 4 and v & 1)}, held {sum(1 for v in c if v > 4 and v & 2)}, kept {sum(1 for v in c if v > 4 and v & 8)} (a read may be more than one), in {with_one} module(s) ({floor_says}); nothing behind: {len(bare)} (ceiling {ceiling}); refused: {len(bad)} (ceiling {refusals})")
+print(f"  accepted: pure {sum(1 for v in c if v > 4 and v & 1)}, held {sum(1 for v in c if v > 4 and v & 2)}, kept {sum(1 for v in c if v > 4 and v & 8)}, read {sum(1 for v in c if v > 4 and v & 16)} (a read may be more than one), in {with_one} module(s) ({floor_says}); nothing behind: {len(bare)} (ceiling {ceiling}); refused: {len(bad)} (ceiling {refusals})")
 failed = False
 if len(bad) > refusals:
     for i, label, func, acc in bad[:20]:
