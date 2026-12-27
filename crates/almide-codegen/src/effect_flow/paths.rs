@@ -99,13 +99,17 @@ struct Steps {
 
 impl Steps {
     fn push(&mut self, label: Option<&str>) {
-        let Some(label) = label else { return };
+        let Some(label) = label.filter(|l| !names_an_outlined_fn(l)) else { return };
         if self.parts.last().is_some_and(|l| l == label || l.strip_prefix("e.g. ") == Some(label)) {
             return;
         }
         let text = if std::mem::take(&mut self.example) { format!("e.g. {label}") } else { label.to_string() };
         self.parts.push(text);
     }
+}
+
+fn names_an_outlined_fn(label: &str) -> bool {
+    label.rsplit('.').next().is_some_and(|n| n.starts_with("__almd_"))
 }
 
 fn search(g: &Graph, out: &[Vec<(usize, Role)>], c: u64) -> HashMap<NodeId, Hop> {

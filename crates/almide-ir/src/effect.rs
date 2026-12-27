@@ -353,6 +353,14 @@ pub fn runtime_symbol_classified(symbol: &str) -> bool {
     intrinsic_declaration(symbol).is_some() || runtime_symbol_module(symbol).is_some()
 }
 
+const TIMEOUT_ENTER: &str = "almide_rt_prim_timeout_enter";
+
+/// How a runtime call is named in a permission report: a `fan.timeout` reads
+/// the clock to set its deadline, so it is a use of `Time`.
+pub fn runtime_symbol_shown(symbol: &str) -> &str {
+    if symbol == TIMEOUT_ENTER { "fan.timeout" } else { symbol }
+}
+
 /// The categories a runtime call (`almide_rt_<module>_<fn>`, the `@intrinsic`
 /// mangling; `http` / `json` / `regex` also use `almide_<module>_<fn>`)
 /// carries. The module is the longest table entry (or alias) the symbol's
@@ -361,6 +369,9 @@ pub fn runtime_symbol_classified(symbol: &str) -> bool {
 /// symbol whose head names no classified module is unknown: every category
 /// ([`unknown_call_effects`]).
 pub fn runtime_symbol_effect(symbol: &str) -> Vec<Effect> {
+    if symbol == TIMEOUT_ENTER {
+        return vec![Effect::Time];
+    }
     if let Some((m, d)) = intrinsic_declaration(symbol) {
         return module_effects(m).map_or_else(unknown_call_effects, |row| decl_effects(row, d));
     }

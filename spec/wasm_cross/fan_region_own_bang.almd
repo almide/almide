@@ -1,0 +1,56 @@
+// @contract: C-500
+// A `!` written in the body of a `fan` form ends that body with its err, never
+// the function around the form: `fan.timeout` and `fan.bounded` hand the err
+// back, an arm of `fan.min` is out of the running. A typed error arrives as its
+// interpolation text.
+type Oops =
+  | Bad(Int)
+  | Lost
+
+fn pick(n: Int) -> Result[Int, String] = if n > 1 then err("big ${n}") else ok(n)
+
+fn typed(n: Int) -> Result[Int, Oops] = if n > 1 then err(Bad(n)) else ok(n)
+
+fn found(n: Int) -> Int? = if n > 1 then none else some(n)
+
+fn shown(r: Result[Int, String]) -> String = match r {
+  ok(v) => "ok ${v}",
+  err(e) => "err ${e}",
+}
+
+effect fn main() -> Unit = {
+  println("timeout ok: " + shown(fan.timeout(duration.s(60)) {
+    pick(1)! + 1
+  }))
+  println("timeout err: " + shown(fan.timeout(duration.s(60)) {
+    pick(2)! + 1
+  }))
+  println("timeout typed: " + shown(fan.timeout(duration.s(60)) {
+    typed(3)! + 1
+  }))
+  println("timeout none: " + shown(fan.timeout(duration.s(60)) {
+    found(4)! + 1
+  }))
+  println("bounded ok: " + shown(fan.bounded(compute.ms(5)) {
+    pick(1)! + 1
+  }))
+  println("bounded err: " + shown(fan.bounded(compute.ms(5)) {
+    pick(2)! + 1
+  }))
+  let mid: Result[Int, String] = fan.timeout(duration.s(60)) {
+    let a = pick(1)!
+    let b = pick(5)!
+    println("never")
+    a + b
+  }
+  println("after a let: " + shown(mid))
+  println("min skips: " + shown(fan.min(compute.ms(5)) {
+    pick(2)! + 1
+    pick(1)! + 1
+  }))
+  println("min none left: " + shown(fan.min(compute.ms(5)) {
+    pick(2)! + 1
+    pick(3)! + 1
+  }))
+  println("the function went on")
+}
