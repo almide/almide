@@ -144,3 +144,13 @@ fn a_cut_arm_loses_and_the_program_goes_on() {
     let source = format!("{HELPERS}\neffect fn main() -> Unit = {{\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), 7 }} ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2), [1, 2], (x) => if x == 1 then ok(pick([])) else ok(x)) ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), mapped([1]) }} ?? -2}}\")\n}}\n");
     answers_everywhere(&source, "7\n2\n-2\n");
 }
+
+#[test]
+fn a_window_inside_a_region_gives_its_memory_back() {
+    let source = "type Tree = | Leaf | Node(Tree, Tree)\nfn make(d: Int) -> Tree = if d == 0 then Leaf else Node(make(d - 1), make(d - 1))\nfn count(t: Tree) -> Int = match t { Leaf => 1, Node(l, r) => 1 + count(l) + count(r) }\nfn work(d: Int) -> Int = count(make(d))\n\neffect fn main() -> Unit = {\n  println(\"${fan.bounded(compute.us(300)) { work(18) } ?? -1}\")\n}\n";
+    let (rust, _) = almide_mir::pipeline::try_render_rust_source_certified(source).expect("the verified render");
+    let window = rust.split("\nfn ").find(|f| f.starts_with("almd___fuel____rgn_window")).expect("the region's window");
+    for part in ["almide_region_save()", "__AlmdOnLeave(", "almide_region_restore("] {
+        assert!(window.contains(part), "{part} is missing:\n{window}");
+    }
+}
