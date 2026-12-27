@@ -188,6 +188,8 @@ pub use mut_inline::{emit_keeping_mut_calls, mut_loop_sites};
 mod placed_bufs;
 mod placed_lower;
 pub use placed_bufs::BufMemoryGuard;
+mod record_locals;
+mod record_params;
 mod scalar_answer;
 mod scalar_ext;
 mod data;
