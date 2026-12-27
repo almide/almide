@@ -4,6 +4,12 @@ use crate::emitter::Emitter;
 use crate::*;
 use wasm_encoder::BlockType;
 
+#[derive(Clone, Copy)]
+pub(crate) enum RegionRepair {
+    Budget { saved: u32, depth: u32 },
+    Deadline { saved: u32 },
+}
+
 impl Emitter<'_> {
     pub(crate) fn lower_budget_prim(
         &mut self,
@@ -95,6 +101,16 @@ impl Emitter<'_> {
                 self.f.instructions().global_get(G_DET_SPEND);
                 Ok(Some(INT))
             }
+            (crate::cut_callbacks::CUT_TEST, []) => {
+                self.emit_was_cut();
+                self.f.instructions().i64_extend_i32_u();
+                Ok(Some(INT))
+            }
+            (crate::cut_points::CUT_CHECK, []) => {
+                self.emit_cut_check();
+                self.f.instructions().i64_const(0);
+                Ok(Some(INT))
+            }
             _ => Ok(None),
         }
     }
@@ -125,19 +141,6 @@ impl Emitter<'_> {
         i.global_get(G_DET_FUEL).i64_const(0).i64_lt_s();
         i.if_(BlockType::Empty);
         let _ = i;
-        if let Some((saved, depth_entry)) = self.region_repair {
-            let mut i = self.f.instructions();
-            i.global_get(G_DET_DEPTH).local_get(depth_entry).i32_gt_s();
-            i.if_(BlockType::Empty);
-            i.global_get(G_DET_FUEL).i64_const(0).i64_lt_s().i64_extend_i32_u();
-            i.global_set(G_DET_VERDICT);
-            i.global_get(G_DET_ENTRY).global_get(G_DET_FUEL).i64_sub();
-            i.global_set(G_DET_SPEND);
-            i.local_get(saved).global_get(G_DET_SPEND).i64_sub();
-            i.global_set(G_DET_FUEL);
-            i.global_get(G_DET_DEPTH).i32_const(1).i32_sub().global_set(G_DET_DEPTH);
-            i.end();
-        }
         self.emit_cut_return(pending);
         let mut i = self.f.instructions();
         i.end();
@@ -179,7 +182,50 @@ impl Emitter<'_> {
         i.end();
     }
 
+    fn emit_cut_check(&mut self) {
+        if !self.metered {
+            return;
+        }
+        self.emit_was_cut();
+        self.f.instructions().if_(BlockType::Empty);
+        self.emit_cut_return(None);
+        self.f.instructions().end();
+    }
+
+    fn emit_was_cut(&mut self) {
+        let mut i = self.f.instructions();
+        i.global_get(G_DET_DEPTH).i32_const(0).i32_gt_s();
+        i.global_get(G_DET_FUEL).i64_const(0).i64_lt_s().i32_and();
+        i.global_get(G_T_HIT).i32_or();
+    }
+
+    fn emit_region_repair(&mut self) {
+        match self.region_repair {
+            Some(RegionRepair::Budget { saved, depth }) => {
+                let mut i = self.f.instructions();
+                i.global_get(G_DET_DEPTH).local_get(depth).i32_gt_s();
+                i.if_(BlockType::Empty);
+                i.global_get(G_DET_FUEL).i64_const(0).i64_lt_s().i64_extend_i32_u();
+                i.global_set(G_DET_VERDICT);
+                i.global_get(G_DET_ENTRY).global_get(G_DET_FUEL).i64_sub();
+                i.global_set(G_DET_SPEND);
+                i.local_get(saved).global_get(G_DET_SPEND).i64_sub();
+                i.global_set(G_DET_FUEL);
+                i.global_get(G_DET_DEPTH).i32_const(1).i32_sub().global_set(G_DET_DEPTH);
+                i.end();
+            }
+            Some(RegionRepair::Deadline { saved }) => {
+                let mut i = self.f.instructions();
+                i.global_get(G_T_HIT).i64_extend_i32_u().global_set(G_T_VERDICT);
+                i.i32_const(0).global_set(G_T_HIT);
+                i.local_get(saved).global_set(G_T_DEADLINE);
+            }
+            None => {}
+        }
+    }
+
     fn emit_cut_return(&mut self, pending: Option<(u32, SliceTy)>) {
+        self.emit_region_repair();
         if let Some((local, ty)) = pending {
             let dec = self.dec_fn_of(ty);
             self.f.instructions().local_get(local).call(dec);

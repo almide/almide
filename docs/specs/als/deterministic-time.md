@@ -53,9 +53,14 @@ charge 0。
 4. メーターが課金するのは予算対象 body の計算のみ。観測を実体化するランタイム
    機構（文字列整形・`??` fallback 経路）は課金も cut もされず、Err 後の
    fallback と後続出力は常に健全。
+5. cut は region を**ただちに抜ける**。cut された呼び出しは値を返さないので、
+   そこから region の出口までの式は評価されない。呼び出し元が、計算されて
+   いない値を表示・添字・照合・計算に使うことはない。呼び出しの位置（束縛・
+   演算の途中・引数・コールバック・関数値経由）によらない。`fan.min` の arm と
+   `fan.timeout` の本体も同じ。
 
 Fixtures: `spec/wasm_cross/fuel_bounded_boundary.almd`, `fuel_block_body.almd`,
-`fuel_bare_result.almd`; cut 簿記は `spec/wasm_cross/fuel_cut_in_arm_loop.almd`
+`fuel_bare_result.almd`; cut 簿記は `spec/wasm_cross/fuel_cut_in_arm_loop.almd`、規則 5 は `fan_cut_leaves_at_once.almd`
 （0.58.0 は規則 1〜2 に両ターゲット同一に違反する — 直下ループの cut が stale Ok(0) になり、以後の全 region が汚染される。合意判定には映らない種で、
 参照レグが値を固定するまで agreement で運ぶ。almide/almide#1572）。
 

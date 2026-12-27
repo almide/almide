@@ -134,132 +134,18 @@ fn lower_expr_control(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option
                 lower_fan_record(ctx, ir_exprs, names, ty, span)
             }
         }
-        ast::ExprKind::FanBounded { .. } => {
-            let (call, verdict) = lower_fan_bounded_call(ctx, expr, span);
-            let body_ty = call.ty.clone();
-            let result_ty = ty.clone();
-            let val_var = ctx.var_table.alloc(sym("__b_v"), body_ty.clone(), almide_ir::Mutability::Let, span);
-            let ex_var = ctx.var_table.alloc(sym("__b_ex2"), Ty::Int, almide_ir::Mutability::Let, span);
-            let stmts = vec![
-                almide_ir::IrStmt { kind: almide_ir::IrStmtKind::Bind {
-                    var: val_var, mutability: almide_ir::Mutability::Let, ty: body_ty.clone(), value: call,
-                }, span },
-                almide_ir::IrStmt { kind: almide_ir::IrStmtKind::Bind {
-                    var: ex_var, mutability: almide_ir::Mutability::Let, ty: Ty::Int, value: verdict,
-                }, span },
-            ];
-            let cond = ctx.mk(IrExprKind::BinOp {
-                op: almide_ir::BinOp::Eq,
-                left: Box::new(ctx.mk(IrExprKind::Var { id: ex_var }, Ty::Int, span)),
-                right: Box::new(ctx.mk(IrExprKind::LitInt { value: 1 }, Ty::Int, span)),
-            }, Ty::Bool, span);
-            let err_arm = ctx.mk(IrExprKind::ResultErr {
-                expr: Box::new(ctx.mk(IrExprKind::LitStr {
-                    value: "fan.bounded: budget exhausted".to_string(),
-                }, Ty::String, span)),
-            }, result_ty.clone(), span);
-            let ok_arm = ctx.mk(IrExprKind::ResultOk {
-                expr: Box::new(ctx.mk(IrExprKind::Var { id: val_var }, body_ty, span)),
-            }, result_ty.clone(), span);
-            let tail = ctx.mk(IrExprKind::If {
-                cond: Box::new(cond),
-                then: Box::new(err_arm),
-                else_: Box::new(ok_arm),
-            }, result_ty.clone(), span);
-            let full = ctx.mk(IrExprKind::Block { stmts, expr: Some(Box::new(tail)) }, result_ty.clone(), span);
-            outline_ir_as_fn(ctx, full, "__almd_res", span)
+        ast::ExprKind::FanBounded { .. } | ast::ExprKind::FanTimeout { .. } => {
+            let (call, verdict, form) = lower_cut_region(ctx, expr, span);
+            region_result(ctx, call, verdict, form, ty, span)
         }
         ast::ExprKind::FanSettle { arms } => lower_fan_settle(ctx, arms, ty, span),
-        ast::ExprKind::FanTimeout { .. } => {
-            let (call, verdict) = lower_fan_timeout_call(ctx, expr, span);
-            let body_ty = call.ty.clone();
-            let result_ty = ty.clone();
-            let val_var = ctx.var_table.alloc(sym("__t_v"), body_ty.clone(), almide_ir::Mutability::Let, span);
-            let ex_var = ctx.var_table.alloc(sym("__t_hit2"), Ty::Int, almide_ir::Mutability::Let, span);
-            let stmts = vec![
-                almide_ir::IrStmt { kind: almide_ir::IrStmtKind::Bind {
-                    var: val_var, mutability: almide_ir::Mutability::Let, ty: body_ty.clone(), value: call,
-                }, span },
-                almide_ir::IrStmt { kind: almide_ir::IrStmtKind::Bind {
-                    var: ex_var, mutability: almide_ir::Mutability::Let, ty: Ty::Int, value: verdict,
-                }, span },
-            ];
-            let cond = ctx.mk(IrExprKind::BinOp {
-                op: almide_ir::BinOp::Eq,
-                left: Box::new(ctx.mk(IrExprKind::Var { id: ex_var }, Ty::Int, span)),
-                right: Box::new(ctx.mk(IrExprKind::LitInt { value: 1 }, Ty::Int, span)),
-            }, Ty::Bool, span);
-            let err_arm = ctx.mk(IrExprKind::ResultErr {
-                expr: Box::new(ctx.mk(IrExprKind::LitStr {
-                    value: "fan.timeout: deadline exceeded".to_string(),
-                }, Ty::String, span)),
-            }, result_ty.clone(), span);
-            let ok_arm = ctx.mk(IrExprKind::ResultOk {
-                expr: Box::new(ctx.mk(IrExprKind::Var { id: val_var }, body_ty, span)),
-            }, result_ty.clone(), span);
-            let tail = ctx.mk(IrExprKind::If {
-                cond: Box::new(cond),
-                then: Box::new(err_arm),
-                else_: Box::new(ok_arm),
-            }, result_ty.clone(), span);
-            let full = ctx.mk(IrExprKind::Block { stmts, expr: Some(Box::new(tail)) }, result_ty.clone(), span);
-            outline_ir_as_fn(ctx, full, "__almd_res", span)
-        }
         ast::ExprKind::FanRaceMap { .. } => {
-            let result_ty = ty.clone();
-            let (stmts, ok_var, val_var, arm_ty, slotted) = lower_fan_race_map_fold(ctx, expr, span);
-            let cond = ctx.mk(IrExprKind::BinOp {
-                op: almide_ir::BinOp::Eq,
-                left: Box::new(ctx.mk(IrExprKind::Var { id: ok_var }, Ty::Int, span)),
-                right: Box::new(ctx.mk(IrExprKind::LitInt { value: 1 }, Ty::Int, span)),
-            }, Ty::Bool, span);
-            let ok_arm = if slotted {
-                ctx.mk(IrExprKind::Var { id: val_var }, result_ty.clone(), span)
-            } else {
-                ctx.mk(IrExprKind::ResultOk {
-                    expr: Box::new(ctx.mk(IrExprKind::Var { id: val_var }, arm_ty, span)),
-                }, result_ty.clone(), span)
-            };
-            let err_arm = ctx.mk(IrExprKind::ResultErr {
-                expr: Box::new(ctx.mk(IrExprKind::LitStr {
-                    value: "fan.min: no branch succeeded within budget".to_string(),
-                }, Ty::String, span)),
-            }, result_ty.clone(), span);
-            let tail = ctx.mk(IrExprKind::If {
-                cond: Box::new(cond),
-                then: Box::new(ok_arm),
-                else_: Box::new(err_arm),
-            }, result_ty.clone(), span);
-            let full = ctx.mk(IrExprKind::Block { stmts, expr: Some(Box::new(tail)) }, result_ty.clone(), span);
-            outline_ir_as_fn(ctx, full, "__almd_res", span)
+            let fold = lower_fan_race_map_fold(ctx, expr, span);
+            min_result(ctx, fold, 2, ty, span)
         }
         ast::ExprKind::FanRace { .. } => {
-            let result_ty = ty.clone();
-            let (stmts, ok_var, val_var, arm_ty, slotted) = lower_fan_race_fold(ctx, expr, span);
-            let cond = ctx.mk(IrExprKind::BinOp {
-                op: almide_ir::BinOp::Eq,
-                left: Box::new(ctx.mk(IrExprKind::Var { id: ok_var }, Ty::Int, span)),
-                right: Box::new(ctx.mk(IrExprKind::LitInt { value: 1 }, Ty::Int, span)),
-            }, Ty::Bool, span);
-            let ok_arm = if slotted {
-                ctx.mk(IrExprKind::Var { id: val_var }, result_ty.clone(), span)
-            } else {
-                ctx.mk(IrExprKind::ResultOk {
-                    expr: Box::new(ctx.mk(IrExprKind::Var { id: val_var }, arm_ty, span)),
-                }, result_ty.clone(), span)
-            };
-            let err_arm = ctx.mk(IrExprKind::ResultErr {
-                expr: Box::new(ctx.mk(IrExprKind::LitStr {
-                    value: "fan.min: no branch succeeded within budget".to_string(),
-                }, Ty::String, span)),
-            }, result_ty.clone(), span);
-            let tail = ctx.mk(IrExprKind::If {
-                cond: Box::new(cond),
-                then: Box::new(ok_arm),
-                else_: Box::new(err_arm),
-            }, result_ty.clone(), span);
-            let full = ctx.mk(IrExprKind::Block { stmts, expr: Some(Box::new(tail)) }, result_ty.clone(), span);
-            outline_ir_as_fn(ctx, full, "__almd_res", span)
+            let fold = lower_fan_race_fold(ctx, expr, span);
+            min_result(ctx, fold, 1, ty, span)
         }
         ast::ExprKind::ForIn { var: _, var_tuple: _, iterable: _, body: _, .. } => lower_expr_for_in(ctx, expr, ty, span),
         ast::ExprKind::While { cond, body, .. } => {
@@ -498,60 +384,9 @@ fn lower_expr_variant(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option
             ctx.mk(IrExprKind::Block { stmts, expr: Some(Box::new(tail)) }, arm_ty, span)
         }
         ast::ExprKind::UnwrapOr { expr, fallback, .. }
-            if matches!(expr.kind, ast::ExprKind::FanTimeout { .. }) =>
+            if matches!(expr.kind, ast::ExprKind::FanTimeout { .. } | ast::ExprKind::FanBounded { .. }) =>
         {
-            let (call, verdict) = lower_fan_timeout_call(ctx, expr, span);
-            let body_ty = call.ty.clone();
-            let fb_ir = lower_expr(ctx, fallback);
-            let val_var = ctx.var_table.alloc(sym("__t_v"), body_ty.clone(), almide_ir::Mutability::Let, span);
-            let ex_var = ctx.var_table.alloc(sym("__t_hit2"), Ty::Int, almide_ir::Mutability::Let, span);
-            let stmts = vec![
-                almide_ir::IrStmt { kind: almide_ir::IrStmtKind::Bind {
-                    var: val_var, mutability: almide_ir::Mutability::Let, ty: body_ty.clone(), value: call,
-                }, span },
-                almide_ir::IrStmt { kind: almide_ir::IrStmtKind::Bind {
-                    var: ex_var, mutability: almide_ir::Mutability::Let, ty: Ty::Int, value: verdict,
-                }, span },
-            ];
-            let cond = ctx.mk(IrExprKind::BinOp {
-                op: almide_ir::BinOp::Eq,
-                left: Box::new(ctx.mk(IrExprKind::Var { id: ex_var }, Ty::Int, span)),
-                right: Box::new(ctx.mk(IrExprKind::LitInt { value: 1 }, Ty::Int, span)),
-            }, Ty::Bool, span);
-            let tail = ctx.mk(IrExprKind::If {
-                cond: Box::new(cond),
-                then: Box::new(fb_ir),
-                else_: Box::new(ctx.mk(IrExprKind::Var { id: val_var }, body_ty.clone(), span)),
-            }, body_ty.clone(), span);
-            ctx.mk(IrExprKind::Block { stmts, expr: Some(Box::new(tail)) }, body_ty, span)
-        }
-        ast::ExprKind::UnwrapOr { expr, fallback, .. }
-            if matches!(expr.kind, ast::ExprKind::FanBounded { .. }) =>
-        {
-            let (call, verdict) = lower_fan_bounded_call(ctx, expr, span);
-            let body_ty = call.ty.clone();
-            let fb_ir = lower_expr(ctx, fallback);
-            let val_var = ctx.var_table.alloc(sym("__b_v"), body_ty.clone(), almide_ir::Mutability::Let, span);
-            let ex_var = ctx.var_table.alloc(sym("__b_ex2"), Ty::Int, almide_ir::Mutability::Let, span);
-            let stmts = vec![
-                almide_ir::IrStmt { kind: almide_ir::IrStmtKind::Bind {
-                    var: val_var, mutability: almide_ir::Mutability::Let, ty: body_ty.clone(), value: call,
-                }, span },
-                almide_ir::IrStmt { kind: almide_ir::IrStmtKind::Bind {
-                    var: ex_var, mutability: almide_ir::Mutability::Let, ty: Ty::Int, value: verdict,
-                }, span },
-            ];
-            let cond = ctx.mk(IrExprKind::BinOp {
-                op: almide_ir::BinOp::Eq,
-                left: Box::new(ctx.mk(IrExprKind::Var { id: ex_var }, Ty::Int, span)),
-                right: Box::new(ctx.mk(IrExprKind::LitInt { value: 1 }, Ty::Int, span)),
-            }, Ty::Bool, span);
-            let tail = ctx.mk(IrExprKind::If {
-                cond: Box::new(cond),
-                then: Box::new(fb_ir),
-                else_: Box::new(ctx.mk(IrExprKind::Var { id: val_var }, body_ty.clone(), span)),
-            }, body_ty.clone(), span);
-            ctx.mk(IrExprKind::Block { stmts, expr: Some(Box::new(tail)) }, body_ty, span)
+            lower_region_or_else(ctx, expr, fallback, ty, span)
         }
         ast::ExprKind::UnwrapOr { expr, fallback, .. } => {
             let inner = lower_expr(ctx, expr);
@@ -603,6 +438,8 @@ include!("expressions_requirement_ops.rs");
 include!("expressions_fan.rs");
 
 include!("expressions_fan_arms.rs");
+
+include!("expressions_fan_region.rs");
 
 fn unwrapped_ok(e: IrExpr) -> Result<IrExpr, IrExpr> {
     match e.kind {

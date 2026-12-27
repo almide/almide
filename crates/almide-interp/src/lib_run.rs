@@ -211,6 +211,7 @@ impl<'a> Interpreter<'a> {
                     stderr,
                 }
             }
+            Flow::Cut => unreachable!("a cut lands in its region's own fn"),
             Flow::Unsupported(what) => RunOutcome {
                 bridge_fallbacks: self.bridge_fallbacks.borrow().clone(),
                 status: RunStatus::Unsupported(what),
@@ -297,6 +298,10 @@ impl<'a> Interpreter<'a> {
         let bundled_was = self.cur_bundled.get();
         let chan_was = self.chan_str.get();
 
+        let region = match &callee {
+            TailCallee::Fn(f) if almide_ir::runtime_use::is_metered_region(f.name.as_str()) => Some(*f),
+            _ => None,
+        };
         let mut first_frame: Option<env::Scope> = None;
         let mut pending: Vec<(crate::eval::TryMark, u32)> = Vec::new();
 
@@ -346,7 +351,10 @@ impl<'a> Interpreter<'a> {
 
         let result = self.sync_final_hop(&callee, result);
         let result = normalize_option_fn_return(&callee, result);
-        let result = self.fold_pending_try(result, &pending);
+        let result = match (self.fold_pending_try(result, &pending), region) {
+            (Flow::Cut, Some(f)) => self.land_cut(f),
+            (other, _) => other,
+        };
         self.det_in_user.set(det_was_user);
         self.cur_space.set(space_was);
         self.cur_pool.set(pool_was);
@@ -354,6 +362,14 @@ impl<'a> Interpreter<'a> {
         self.chan_str.set(chan_was);
         self.depth.set(self.depth.get() - 1);
         (result, first_frame.unwrap_or_else(|| base.child()))
+    }
+
+    fn land_cut(&mut self, region: &IrFunction) -> Flow {
+        if self.t_hit.get() {
+            self.close_deadline(self.t_saved.get());
+        }
+        let unread = Value::Int(0);
+        Flow::Value(if region.ret_ty.is_result() { Value::Result(Ok(Box::new(unread))) } else { unread })
     }
 
     fn hop_base_scope(&self, callee: &TailCallee<'a>, base: &env::Scope) -> env::Scope {
@@ -401,7 +417,7 @@ impl<'a> Interpreter<'a> {
             }
             TailCallee::Clo(_) => self.det_charge(),
         }
-        self.det_cut().then(|| Flow::Value(Value::Int(0)))
+        self.det_cut().then_some(Flow::Cut)
     }
 
     fn fold_pending_try(&mut self, result: Flow, pending: &[(crate::eval::TryMark, u32)]) -> Flow {

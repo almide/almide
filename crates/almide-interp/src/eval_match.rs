@@ -348,7 +348,7 @@ impl<'a> Interpreter<'a> {
                     self.det_fuel
                         .set(self.det_fuel.get().wrapping_sub(1 + (out.len() as i64 >> 4)));
                     if self.det_cut() {
-                        return Flow::Return(Value::Int(0));
+                        return Flow::Cut;
                     }
                 }
                 Flow::val(Value::str(out))

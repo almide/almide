@@ -85,7 +85,7 @@ impl<'a> Interpreter<'a> {
             }
             self.det_charge();
             if self.det_cut() {
-                return Flow::Return(Value::Int(0));
+                return Flow::Cut;
             }
             let frame = scope.child();
             if let Some(abort) = Self::bind_for_in_item(&frame, var, var_tuple, item) {
@@ -121,7 +121,7 @@ impl<'a> Interpreter<'a> {
             }
             self.det_charge();
             if self.det_cut() {
-                return Flow::Return(Value::Int(0));
+                return Flow::Cut;
             }
             let frame = scope.child();
             if var_tuple.is_some() {
@@ -151,7 +151,7 @@ impl<'a> Interpreter<'a> {
             }
             self.det_charge();
             if self.det_cut() {
-                return Flow::Return(Value::Int(0));
+                return Flow::Cut;
             }
             let c = val!(self.eval_expr(cond, scope));
             match c {

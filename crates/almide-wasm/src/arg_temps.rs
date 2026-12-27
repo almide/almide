@@ -108,7 +108,7 @@ fn is_produced_by_call(e: &IrExpr, extraction: bool) -> bool {
     }
 }
 
-fn leaves_this_frame(e: &IrExpr) -> bool {
+pub(crate) fn leaves_this_frame(e: &IrExpr) -> bool {
     struct Scan(bool);
     impl almide_ir::visit::IrVisitor for Scan {
         fn visit_expr(&mut self, e: &IrExpr) {
@@ -116,6 +116,7 @@ fn leaves_this_frame(e: &IrExpr) -> bool {
                 _ if self.0 => {}
                 IrExprKind::Lambda { .. } => {}
                 IrExprKind::Try { .. } | IrExprKind::Unwrap { .. } => self.0 = true,
+                IrExprKind::RuntimeCall { .. } if crate::cut_points::is_cut_check(e) => self.0 = true,
                 _ => almide_ir::visit::walk_expr(self, e),
             }
         }

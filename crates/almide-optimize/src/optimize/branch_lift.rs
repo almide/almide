@@ -239,7 +239,7 @@ impl<'a> BranchLifter<'a> {
 
         let id = *self.counter;
         *self.counter = id + 1;
-        let func_name = sym(&format!("__almd_lift_{}", id));
+        let func_name = sym(&format!("{}{}", almide_ir::runtime_use::LIFTED_BRANCH_PREFIX, id));
         let body = std::mem::replace(value, IrExpr::default());
         let body_span = body.span;
 

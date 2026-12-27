@@ -1218,7 +1218,7 @@ let r = fan.bounded(compute.ms(100)) { work(input) } ?? fallback
   more than the remainder). Source cannot nest regions today: a `fan.*` form
   inside a region body is E007, because the body is pure.
 - The body is checked in a PURE context; it is a block returning a plain
-  (non-`Result`) value.
+  (non-`Result`) value, and a `!` in it becomes the `Err` (§13.7).
 
 ### 13.5 fan.min(clock) — one arm, selected by the clock you pass
 
@@ -1269,9 +1269,13 @@ let n = fan.min(compute.us(50), xs, (x) => ok(solve(x))) ?? fallback  // mapper 
 let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
 ```
 
+- It reads the clock, so it is a use of `Time`: a project with a `[permissions]` table
+  lists `Time`, as it does for `env.sleep_ms`.
 - The deadline is a `Duration` (wall clock); it is checked COOPERATIVELY at
   charge sites — never mid-operation (the Go-context cancellation model) —
   and nested deadlines min-cap on the absolute deadline.
+- A body that returns a `Result` gives that `Result`, not one inside another:
+  `fan.timeout(d) { parse(s) }` is `Result[T, String]`.
 - The verdict is ω-RELATIVE: which check the deadline fires at is a host
   input (ADR-0001 S8). A recorded ω replays byte-identically
   (`ALMIDE_OMEGA_RECORD=1` to record on native, `ALMIDE_OMEGA=<n>` to
@@ -1286,6 +1290,10 @@ let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
 
 ### 13.7 Rules
 
+- A `!` in the body of a `fan` form ends that body, not the function around it:
+  `fan.timeout` and `fan.bounded` hand the err back as their value, an arm of
+  `fan.min` is out of the running, an arm of `fan.settle` keeps it in its slot
+  (C-500). The err is a `String`; a typed error arrives as its `"${e}"` text
 - All `fan` forms only inside `effect fn` — pure functions cannot fork
   (`fan.bounded` / `fan.timeout` bodies and `fan.min(compute…)` arms are themselves checked PURE)
 - No `var` capture — only `let` bindings from outer scope (prevents data races)

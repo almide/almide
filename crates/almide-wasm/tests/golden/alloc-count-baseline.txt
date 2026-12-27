@@ -242,6 +242,7 @@
 13	2	140	13	spec/wasm_cross/fan_arm_unwrap_or.almd
 19	8	279	8	spec/wasm_cross/fan_block_err_list_order.almd
 46	20	518	22	spec/wasm_cross/fan_block_rc_closure_capture.almd
+7	4	36	7	spec/wasm_cross/fan_cut_leaves_at_once.almd
 63	24	656	63	spec/wasm_cross/fan_deterministic.almd
 40	15	469	40	spec/wasm_cross/fan_effect_mapper.almd
 ~	spec/wasm_cross/fan_effect_mapper_capability.almd
@@ -258,10 +259,12 @@
 ~	spec/wasm_cross/fan_ordered_direct_call_arms.almd
 ~	spec/wasm_cross/fan_prefetch_fs.almd
 5	0	72	5	spec/wasm_cross/fan_pure_thunks.almd
-20	7	328	20	spec/wasm_cross/fan_race_mapper.almd
-18	4	217	18	spec/wasm_cross/fan_race_walled_program.almd
+18	6	296	18	spec/wasm_cross/fan_race_mapper.almd
+18	7	217	18	spec/wasm_cross/fan_race_walled_program.almd
 9	6	111	6	spec/wasm_cross/fan_record_err_source_order.almd
 80	29	792	80	spec/wasm_cross/fan_record_serial_elision.almd
+44	27	664	44	spec/wasm_cross/fan_region_own_bang.almd
+10	1	133	10	spec/wasm_cross/fan_settle_own_bang.almd
 ~	spec/wasm_cross/fan_settle_tuple.almd
 2	0	32	0	spec/wasm_cross/fan_sibling_trap.almd
 3	1	48	1	spec/wasm_cross/fan_trap_waits_for_elements_below.almd
