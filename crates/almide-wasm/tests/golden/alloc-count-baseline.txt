@@ -241,7 +241,7 @@
 13	2	140	13	spec/wasm_cross/fan_arm_unwrap_or.almd
 19	8	279	8	spec/wasm_cross/fan_block_err_list_order.almd
 46	20	518	22	spec/wasm_cross/fan_block_rc_closure_capture.almd
-10	5	100	10	spec/wasm_cross/fan_cut_leaves_at_once.almd
+7	4	36	7	spec/wasm_cross/fan_cut_leaves_at_once.almd
 63	24	656	63	spec/wasm_cross/fan_deterministic.almd
 40	15	469	40	spec/wasm_cross/fan_effect_mapper.almd
 ~	spec/wasm_cross/fan_effect_mapper_capability.almd
