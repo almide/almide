@@ -200,3 +200,26 @@ fn main() -> Unit = {
         assert_eq!((exit, out.as_str()), (1, ""), "{from}..<{to} reads outside the 32 bytes");
     }
 }
+
+const SPHERE: &str = "fn hit(c: V2, k: Float) -> Hit = {\n  let far = c.x > k\n  if far then { at: { x: c.x / k, y: c.y }, depth: c.x - k, found: true } else { at: c, depth: 0.0, found: false }\n}\n\n\
+fn best(c: V2, k: Float) -> Hit = if k > 4.0 then hit(c, k) else hit(c, k + 1.0)\n";
+
+#[test]
+fn a_call_read_for_one_field_builds_no_record() {
+    costs_nothing_per_turn(SPHERE, "    sum = sum + hit({ x: 5.0, y: 1.0 }, float.from(i)).depth", "15.0\n");
+    costs_nothing_per_turn(SPHERE, "    sum = sum + best({ x: 5.0, y: 1.0 }, float.from(i)).depth", "10.0\n");
+}
+
+#[test]
+fn a_field_that_can_stop_is_still_computed() {
+    let src = format!(
+        "{TYPES}type Two = {{ a: Int, b: Int }}\n\nfn two(n: Int) -> Two = {{ a: 7, b: 10 / n }}\n\nfn main() -> Unit = println(\"${{two(N).a}}\")\n"
+    );
+    let outcome = |n: &str| {
+        let ir = almide_spine::s5::lower_to_ir("probe.almd", &src.replace('N', n)).expect("front");
+        let r = run_wasm(&almide_wasm::emit_program(&ir).expect("emit")).expect("run");
+        (r.exit, r.stdout)
+    };
+    assert_eq!(outcome("5"), (0, "7\n".to_string()));
+    assert_eq!(outcome("0"), (1, String::new()));
+}

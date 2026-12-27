@@ -158,6 +158,19 @@ impl Emitter<'_> {
         };
         i.i64_lt_u();
     }
+    fn load_le(&mut self, width: u8, signed: bool, float: bool, k: u8) {
+        let mut i = self.f.instructions();
+        match (width, signed) {
+            _ if float => i.f64_load(byte_k(k)),
+            (1, true) => i.i64_load8_s(byte_k(k)),
+            (1, false) => i.i64_load8_u(byte_k(k)),
+            (2, true) => i.i64_load16_s(byte_k(k)),
+            (2, false) => i.i64_load16_u(byte_k(k)),
+            (4, true) => i.i64_load32_s(byte_k(k)),
+            (4, false) => i.i64_load32_u(byte_k(k)),
+            _ => i.i64_load(byte_k(k)),
+        };
+    }
     pub(crate) fn lower_bytes_read_bits(
         &mut self,
         b: &IrExpr,
@@ -165,6 +178,7 @@ impl Emitter<'_> {
         width: u8,
         signed: bool,
         be: bool,
+        float: bool,
     ) -> Result<(), EmitError> {
         let proven = match (self.room_proven.take(), &b.kind, &pos.kind) {
             (Some((pb, pp, w)), IrExprKind::Var { id: bid }, IrExprKind::Var { id: pid }) => {
@@ -172,6 +186,18 @@ impl Emitter<'_> {
             }
             _ => false,
         };
+        let whole_float = float && width == 8 && !be;
+        if !be && (proven || self.room_free(b, pos, width)) {
+            let (from, k) = self.cut_place(b, pos, width).unwrap_or((pos, 0));
+            self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
+            let bh = self.hold_i32()?;
+            self.f.instructions().local_set(bh);
+            self.lower_arg(from, Some(INT), ArgMode::Borrow)?;
+            self.f.instructions().i32_wrap_i64().local_get(bh).i32_add();
+            self.load_le(width, signed, whole_float, k);
+            self.release_i32();
+            return Ok(());
+        }
         self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
         let bh = self.hold_i32()?;
         self.f.instructions().local_set(bh);
@@ -185,7 +211,7 @@ impl Emitter<'_> {
             self.room_at(b, pos, bh, ih, width);
         }
         let mut i = self.f.instructions();
-        i.if_(BlockType::Result(ValType::I64));
+        i.if_(BlockType::Result(if whole_float { ValType::F64 } else { ValType::I64 }));
         i.local_get(bh).local_get(ih).i32_wrap_i64().i32_add();
         if be {
             i.local_set(ha);
@@ -206,19 +232,40 @@ impl Emitter<'_> {
                 }
             }
         } else {
-            match (width, signed) {
-                (1, true) => i.i64_load8_s(byte_k(0)),
-                (1, false) => i.i64_load8_u(byte_k(0)),
-                (2, true) => i.i64_load16_s(byte_k(0)),
-                (2, false) => i.i64_load16_u(byte_k(0)),
-                (4, true) => i.i64_load32_s(byte_k(0)),
-                (4, false) => i.i64_load32_u(byte_k(0)),
-                _ => i.i64_load(byte_k(0)),
-            };
+            let _ = i;
+            self.load_le(width, signed, whole_float, 0);
         }
-        i.else_().i64_const(0).end();
+        let mut i = self.f.instructions();
+        i.else_();
+        if whole_float {
+            i.f64_const(0.0.into());
+        } else {
+            i.i64_const(0);
+        }
+        i.end();
         let _ = i;
         self.release_i32();
+        self.release_i64();
+        self.release_i32();
+        Ok(())
+    }
+    fn store_float(&mut self, b: &IrExpr, pos: &IrExpr, bh: u32, ih: u32, proven: bool) -> Result<(), EmitError> {
+        let hv = self.hold_f64()?;
+        self.f.instructions().local_set(hv);
+        let checked = !proven && !self.room_free(b, pos, 8);
+        if checked {
+            self.room_at(b, pos, bh, ih, 8);
+            self.f.instructions().if_(BlockType::Empty);
+        }
+        let mut i = self.f.instructions();
+        i.local_get(bh).local_get(ih).i32_wrap_i64().i32_add();
+        i.local_get(hv).f64_const(wasm_encoder::Ieee64::new(0x7FF8_0000_0000_0000));
+        i.local_get(hv).local_get(hv).f64_eq().select();
+        i.f64_store(byte_k(0));
+        if checked {
+            i.end();
+        }
+        self.release_f64();
         self.release_i64();
         self.release_i32();
         Ok(())
@@ -263,6 +310,9 @@ impl Emitter<'_> {
         self.f.instructions().local_set(ih);
         if float {
             self.lower_arg(v, Some(FLOAT), ArgMode::Borrow)?;
+            if width == 8 && !be {
+                return self.store_float(b, pos, bh, ih, proven);
+            }
             self.emit_float_obs_bits(u32::from(width))?;
         } else {
             self.room_held = match (proven, &b.kind, &pos.kind) {
@@ -329,12 +379,12 @@ impl Emitter<'_> {
         };
         match (func, args) {
             ("read_bool", [b, i]) => {
-                self.lower_bytes_read_bits(b, i, 1, false, false)?;
+                self.lower_bytes_read_bits(b, i, 1, false, false, false)?;
                 self.f.instructions().i64_const(0).i64_ne();
                 Ok(Some(Some(Lowered::scalar(BOOL))))
             }
             ("read_u8", [b, i]) => {
-                self.lower_bytes_read_bits(b, i, 1, false, false)?;
+                self.lower_bytes_read_bits(b, i, 1, false, false, false)?;
                 Ok(Some(Some(Lowered::scalar(INT))))
             }
             ("read_u16_le" | "read_u16_be" | "read_i16_le" | "read_i16_be" | "read_u32_le"
@@ -345,6 +395,7 @@ impl Emitter<'_> {
                     width_of(func),
                     func.starts_with("read_i"),
                     func.ends_with("_be"),
+                    false,
                 )?;
                 Ok(Some(Some(Lowered::scalar(INT))))
             }
@@ -363,16 +414,17 @@ impl Emitter<'_> {
             }
             ("read_f32_le" | "read_f32_be" | "read_f64_le" | "read_f64_be", [b, i]) => {
                 let width = width_of(func);
-                self.lower_bytes_read_bits(b, i, width, false, func.ends_with("_be"))?;
+                let be = func.ends_with("_be");
+                self.lower_bytes_read_bits(b, i, width, false, be, true)?;
                 if width == 4 {
                     self.f.instructions().i32_wrap_i64().f32_reinterpret_i32().f64_promote_f32();
-                } else {
+                } else if be {
                     self.f.instructions().f64_reinterpret_i64();
                 }
                 Ok(Some(Some(Lowered::scalar(FLOAT))))
             }
             ("read_f16_le", [b, i]) => {
-                self.lower_bytes_read_bits(b, i, 2, false, false)?;
+                self.lower_bytes_read_bits(b, i, 2, false, false, false)?;
                 self.f.instructions().i32_wrap_i64().call(F_F16_TO_F64);
                 Ok(Some(Some(Lowered::scalar(FLOAT))))
             }

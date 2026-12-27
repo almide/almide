@@ -16,7 +16,7 @@ fn worker_name(name: &str) -> String {
     format!("__by_field_{name}")
 }
 
-fn eligible(f: &IrFunction) -> bool {
+pub(crate) fn eligible(f: &IrFunction) -> bool {
     !(f.is_test || f.name.as_str() == "main" || f.is_scoped_fn() || f.is_scoped_block_entry())
         && f.generics.as_ref().is_none_or(|g| g.is_empty())
         && f.extern_attrs.is_empty()
