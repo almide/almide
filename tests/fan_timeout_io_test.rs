@@ -41,17 +41,18 @@ effect fn main() -> Unit = {
 }
 "#;
 
-fn run(source: &str, env: &[(&str, &str)]) -> String {
+fn run(source: &str, args: &[&str], env: &[(&str, &str)]) -> String {
     let dir = tempfile::tempdir().expect("scratch");
     std::fs::write(dir.path().join("main.almd"), source).expect("source");
-    let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(["run", "main.almd"]).current_dir(dir.path())
+    let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg("run").args(args).arg("main.almd").current_dir(dir.path())
         .envs(env.iter().copied()).output().expect("almide");
-    assert!(out.status.success(), "{env:?}\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{args:?} {env:?}\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 #[test]
 fn a_deadline_ends_every_kind_of_body_that_waits() {
     let expected = "-1\n-2\n-3\n-4\nall are back\n4\n-6\n";
-    assert_eq!(run(WAITS, &[("ALMIDE_FORCE_METER_CODEGEN", "1")]), expected);
+    assert_eq!(run(WAITS, &[], &[("ALMIDE_FORCE_METER_CODEGEN", "1")]), expected, "native");
+    assert_eq!(run(WAITS, &["--target", "wasm"], &[]), expected, "wasm");
 }

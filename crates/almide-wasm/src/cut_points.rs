@@ -32,6 +32,10 @@ pub(crate) fn fns_inside_regions(ir: &IrProgram, plan: &MeterPlan) -> HashSet<St
     if plan.user.is_empty() { HashSet::new() } else { Reach::of(ir, plan).inside }
 }
 
+pub(crate) fn waits_in_a_region(module: &str, func: &str) -> bool {
+    (module, func) == ("env", "sleep_ms")
+}
+
 #[derive(Default)]
 struct Mentions {
     names: HashSet<String>,
@@ -55,7 +59,10 @@ impl IrVisitor for Mentions {
             IrExprKind::While { .. } | IrExprKind::ForIn { .. } | IrExprKind::BinOp { op: BinOp::ConcatStr, .. } => self.charges = true,
             IrExprKind::Call { target, .. } | IrExprKind::TailCall { target, .. } => match target {
                 CallTarget::Named { name } => self.name(name.as_str()),
-                CallTarget::Module { func, .. } => self.name(func.as_str()),
+                CallTarget::Module { module, func, .. } => {
+                    self.charges |= waits_in_a_region(module.as_str(), func.as_str());
+                    self.name(func.as_str())
+                }
                 CallTarget::Computed { .. } | CallTarget::Method { .. } => self.charges = true,
             },
             IrExprKind::FnRef { name } => {
@@ -99,7 +106,6 @@ impl Reach {
             }
             cut.extend(more);
         }
-        cut.retain(|n| !is_metered_region(n));
         let mut todo: Vec<&str> = mentions.iter()
             .flat_map(|(name, m)| is_metered_region(name).then_some(*name).into_iter().chain(m.from_values.iter().map(String::as_str)))
             .collect();
