@@ -57,12 +57,16 @@ pub(crate) struct Emitter<'a> {
     pub(crate) raw_map_read: bool,
     pub(crate) tomb_tail: std::collections::HashSet<usize>,
     pub(crate) moves: crate::writeback_move::BlockMoves,
+    pub(crate) shell_source: Option<crate::match_take::ShellSource>,
+    pub(crate) matched_params: HashMap<VarId, bool>,
+    pub(crate) spent_params: std::collections::BTreeSet<u32>,
     pub(crate) nulled_by_call: Vec<u32>,
     pub(crate) known_empty: std::collections::HashSet<u32>,
     pub(crate) once_bound: std::collections::HashSet<VarId>,
     pub(crate) bind_into_null: Option<VarId>,
     pub(crate) owed_empty: Vec<VarId>,
     pub(crate) null_temps: std::collections::HashSet<u32>,
+    pub(crate) half_built: usize,
     pub(crate) region_repair: Option<(u32, u32)>,
     pub(crate) loop_ctl: Option<(u32, u32)>,
     pub(crate) hoisted_counts: HashMap<VarId, u32>,
@@ -71,6 +75,7 @@ pub(crate) struct Emitter<'a> {
     pub(crate) cow_prejudged: HashSet<VarId>,
     pub(crate) judged_global: Option<VarId>,
     pub(crate) bounds_facts: Option<Vec<(VarId, VarId, i64)>>,
+    pub(crate) fixed_facts: Vec<crate::cow_hoist::FixedFact>,
     pub(crate) payload_ptrs: HashMap<VarId, u32>,
     pub(crate) int_ranges: HashMap<VarId, crate::int_range::Range>,
     pub(crate) len_floors: HashMap<VarId, i64>,
@@ -147,7 +152,8 @@ impl Emitter<'_> {
             _ => None,
         };
         let hoisted = list_var.and_then(|id| self.hoisted_count_of(id));
-        let known = list_var.is_some_and(|id| self.bounds_known(id, index));
+        let fixed = list_var.and_then(|id| self.fixed_known(id, index));
+        let known = fixed.is_some() || list_var.is_some_and(|id| self.bounds_known(id, index));
         let elem = match self.lower(object, None)? {
             SliceTy::List(h) => self.types.el(h),
             crate::bytes::BYTES => return self.lower_bytes_index(index, hoisted),
@@ -158,7 +164,7 @@ impl Emitter<'_> {
         self.f.instructions().local_set(hold);
         self.lower(index, Some(INT))?;
         let idx = self.hold_i64()?;
-        let site = self.bounds_site(list_var, index);
+        let site = fixed.unwrap_or_else(|| self.bounds_site(list_var, index));
         if known {
             self.f.instructions().local_set(idx);
         } else {
@@ -167,6 +173,9 @@ impl Emitter<'_> {
         }
         if let Some(id) = list_var {
             self.bounds_note(id, index, !known);
+            if !known {
+                self.fixed_note(id, index, site);
+            }
         }
         let off = self.emit_elem_addr(list_var, hold, idx, index, i64::from(stride))?;
         self.load_slot_off(elem, off);
@@ -455,7 +464,7 @@ impl Emitter<'_> {
                 let site = crate::witness::init::site(almide_layout::PAYLOAD, stride, elements.len(), h.index() as u32, self.f);
                 for (i, el) in elements.iter().enumerate() {
                     self.f.instructions().local_get(hold);
-                    self.lower(el, Some(elem))?;
+                    self.lower_part(el, elem)?;
                     self.rc_share_guard(el, elem);
                     self.witness_store(el, elem);
                     self.store_ty_slot(elem, i as u32 * stride);

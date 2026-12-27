@@ -121,8 +121,8 @@ impl OwnershipScan {
 
 fn init_borrowed_params(
     func: &MirFunction,
-    object_of: &mut BTreeMap<ValueId, ValueId>,
-    dead: &mut BTreeMap<ValueId, bool>,
+    object_of: &mut FlatMap<ValueId>,
+    dead: &mut FlatMap<bool>,
     borrowed: &mut BTreeSet<ValueId>,
 ) {
     for p in &func.params {
@@ -136,9 +136,9 @@ fn init_borrowed_params(
 
 fn check_return_release(
     func: &MirFunction,
-    object_of: &BTreeMap<ValueId, ValueId>,
-    rc: &mut BTreeMap<ValueId, i64>,
-    dead: &mut BTreeMap<ValueId, bool>,
+    object_of: &FlatMap<ValueId>,
+    rc: &mut FlatMap<i64>,
+    dead: &mut FlatMap<bool>,
     borrowed: &BTreeSet<ValueId>,
     violations: &mut Vec<Violation>,
 ) {
@@ -149,8 +149,8 @@ fn check_return_release(
     }
 }
 
-fn check_leaks(func: &MirFunction, rc: &BTreeMap<ValueId, i64>, violations: &mut Vec<Violation>) {
-    for (o, c) in rc {
+fn check_leaks(func: &MirFunction, rc: &FlatMap<i64>, violations: &mut Vec<Violation>) {
+    for (o, c) in rc.iter() {
         if *c > 0 {
             violations.push(violation(func.ops.len(), *o, ViolationKind::Leak));
         }
@@ -159,11 +159,11 @@ fn check_leaks(func: &MirFunction, rc: &BTreeMap<ValueId, i64>, violations: &mut
 
 include!("verify_ownership_scan.rs");
 
-type ArmExit = (BTreeMap<ValueId, i64>, BTreeMap<ValueId, bool>, BTreeMap<ValueId, ValueId>);
+type ArmExit = (FlatMap<i64>, FlatMap<bool>, FlatMap<ValueId>);
 
 fn rename_object(
-    object_of: &mut BTreeMap<ValueId, ValueId>,
-    rc: &mut BTreeMap<ValueId, i64>,
+    object_of: &mut FlatMap<ValueId>,
+    rc: &mut FlatMap<i64>,
     from: ValueId,
     to: ValueId,
 ) {
@@ -182,9 +182,9 @@ fn violation(op_index: usize, value: ValueId, kind: ViolationKind) -> Violation 
 }
 
 fn live_object(
-    object_of: &BTreeMap<ValueId, ValueId>,
-    rc: &BTreeMap<ValueId, i64>,
-    dead: &BTreeMap<ValueId, bool>,
+    object_of: &FlatMap<ValueId>,
+    rc: &FlatMap<i64>,
+    dead: &FlatMap<bool>,
     borrowed: &BTreeSet<ValueId>,
     v: ValueId,
 ) -> Option<ValueId> {
@@ -200,9 +200,9 @@ fn live_object(
 }
 
 fn release(
-    object_of: &BTreeMap<ValueId, ValueId>,
-    rc: &mut BTreeMap<ValueId, i64>,
-    dead: &mut BTreeMap<ValueId, bool>,
+    object_of: &FlatMap<ValueId>,
+    rc: &mut FlatMap<i64>,
+    dead: &mut FlatMap<bool>,
     borrowed: &BTreeSet<ValueId>,
     v: ValueId,
 ) -> Result<(), ()> {

@@ -292,13 +292,9 @@ fn print_outline_text(outline: &Outline) {
 
 fn build_interface(file: &str) -> Result<almide::interface::ModuleInterface, String> {
     let (mut program, source_text, _parse_errors) = parse_file(file);
-    let dep_paths: Vec<(project::PkgId, std::path::PathBuf)> = if std::path::Path::new("almide.toml").exists() {
+    let dep_paths: Vec<project::DepSource> = if std::path::Path::new("almide.toml").exists() {
         if let Ok(proj) = project::parse_toml(std::path::Path::new("almide.toml")) {
-            project_fetch::resolve_cached_deps(&proj)
-                .unwrap_or_else(|_| vec![])
-                .into_iter()
-                .map(|fd| (fd.pkg_id, fd.source_dir))
-                .collect()
+            project::dep_sources(project_fetch::resolve_cached_deps(&proj).unwrap_or_default())
         } else { vec![] }
     } else { vec![] };
 

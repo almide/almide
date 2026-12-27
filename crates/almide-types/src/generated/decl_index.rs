@@ -270,7 +270,7 @@ pub const DECL_INDEX: &[DeclRow] = &[
     ("string_first_last", &["__cp_len", "__copy_n", "__first_char", "string_first", "__last_start", "__last_char", "string_last", "__cp_at", "__slice_cp", "string_char_at", "__byteq_at", "__sub_from", "__pref_off", "string_strip_prefix", "__suf_len", "string_strip_suffix", "__ws_cp", "__is_ws", "__ws_all", "string_is_whitespace"], &[], false),
     ("string_from_codepoint", &["__cp_nbytes", "__cp_fill", "string_from_codepoint"], &[], false),
     ("string_is_digit", &["__isdig", "string_is_digit"], &[], false),
-    ("string_is_empty", &["string_is_empty"], &[], false),
+    ("string_is_empty", &["string_is_empty", "string_byte_len"], &[], false),
     ("string_join", &["__bcopy", "__join_totlen", "__join_sep", "__join_fill", "list_join"], &[], false),
     ("string_len", &["__strlen_count", "string_len", "string_length"], &[], false),
     ("string_lines", &["__count_nl", "__line_count", "__find_nl", "__strip_cr", "__lncopy", "__lntake", "__lines_fill", "string_lines"], &[], false),

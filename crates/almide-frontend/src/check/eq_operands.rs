@@ -121,7 +121,7 @@ pub(crate) fn operands_agree(env: &TypeEnv, a: &Ty, b: &Ty, sa: &LitShape, sb: &
         (Ty::Named(..), _) | (_, Ty::Named(..)) => {
             let (ra, rb) = (env.resolve_named(a), env.resolve_named(b));
             if let (Ty::Named(na, _), Ty::Named(nb, _)) = (a, b)
-                && super::solving::distinct_declared_records((*na, &ra), (*nb, &rb))
+                && super::solving::distinct_declared_records(env, (*na, &ra), (*nb, &rb))
             {
                 return false;
             }

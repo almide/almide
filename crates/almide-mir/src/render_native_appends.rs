@@ -1,4 +1,4 @@
-use crate::render_native_loops::{indent_of, is_note, is_var, mentions};
+use crate::render_native_loops::{indent_of, is_var, var_lines};
 use std::sync::OnceLock;
 
 pub(crate) fn hoisted_appenders(out: String) -> String {
@@ -10,7 +10,9 @@ pub(crate) fn hoisted_appenders(out: String) -> String {
         let e = close_of(&lines, s).unwrap_or(s);
         let body: &[String] = lines.get(s + 1..e).unwrap_or(&[]);
         let moving = body.iter().any(|l| l.contains("move ") || l.contains("spawn"));
-        let found = candidates(body, twins).into_iter().filter(|_| !moving).find_map(|v| only_appends(&lines[s..=e], &v, twins).map(|r| (v, r)));
+        let found = if moving { Vec::new() } else { candidates(body, twins) };
+        let named = if found.is_empty() { Default::default() } else { var_lines(&lines[s..=e]) };
+        let found = found.into_iter().find_map(|v| only_appends(&lines[s..=e], &v, twins, &named).map(|r| (v, r)));
         let Some((v, rebinds)) = found else { continue };
         let pad = " ".repeat(indent_of(&lines[s]));
         let p = format!("{v}_p");
@@ -68,7 +70,7 @@ fn twin_arg<'a>(t: &'a str, v: &str, twins: &[&str]) -> Option<&'a str> {
     twin_call(t, twins).filter(|(w, _)| *w == v).map(|(_, a)| a)
 }
 
-fn only_appends(region: &[String], v: &str, twins: &[&str]) -> Option<Vec<String>> {
+fn only_appends(region: &[String], v: &str, twins: &[&str], named: &std::collections::HashMap<String, Vec<usize>>) -> Option<Vec<String>> {
     let once = |t: &str| {
         let b = t.as_bytes();
         let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -79,7 +81,7 @@ fn only_appends(region: &[String], v: &str, twins: &[&str]) -> Option<Vec<String
     };
     let mut rebound: Vec<String> = Vec::new();
     let mut rebinds = 0;
-    for t in region.iter().filter(|l| !is_note(l) && mentions(l, v)).map(|l| l.trim()) {
+    for t in named.get(v).into_iter().flatten().map(|&i| region[i].trim()) {
         if t.starts_with(&format!("{v}.push(")) && t.ends_with(");") && once(t) {
             continue;
         }
@@ -95,7 +97,7 @@ fn only_appends(region: &[String], v: &str, twins: &[&str]) -> Option<Vec<String
         }
         return None;
     }
-    let named_twice = |d: &String| region.iter().filter(|l| !is_note(l) && mentions(l, d)).count() == 2;
+    let named_twice = |d: &String| named.get(d).is_some_and(|at| at.len() == 2);
     let rebinds_ok = rebinds == rebound.len()
         && rebound.iter().all(|d| named_twice(d) && region.iter().any(|l| l.trim() == format!("{v} = {d};")));
     rebinds_ok.then_some(rebound)

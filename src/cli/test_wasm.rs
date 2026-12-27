@@ -66,13 +66,9 @@ fn resolve_wasm_test_deps(test_file: &str, program: &almide_lang::ast::Program) 
     resolve::resolve_imports_with_deps(test_file, program, &wasm_test_dep_paths(test_file))
 }
 
-fn wasm_test_dep_paths(test_file: &str) -> Vec<(project::PkgId, std::path::PathBuf)> {
+fn wasm_test_dep_paths(test_file: &str) -> Vec<project::DepSource> {
     match project::permissions_project_for(test_file) {
-        Some(proj) => project_fetch::fetch_all_deps(&proj)
-            .unwrap_or_else(|_| vec![])
-            .into_iter()
-            .map(|fd| (fd.pkg_id, fd.source_dir))
-            .collect(),
+        Some(proj) => project::dep_sources(project_fetch::fetch_all_deps(&proj).unwrap_or_default()),
         None => vec![],
     }
 }
@@ -639,7 +635,7 @@ fn run_one_program_phase(test_files: &[String], cpus: usize, run_filter: Option<
     (outcomes, rest)
 }
 
-fn run_one_program(batch: &[String], dep_paths: &[(project::PkgId, std::path::PathBuf)], cpus: usize, run_filter: Option<&str>, t: &super::run::PhaseTimer) -> Result<Vec<WasmTestOutcome>, String> {
+fn run_one_program(batch: &[String], dep_paths: &[project::DepSource], cpus: usize, run_filter: Option<&str>, t: &super::run::PhaseTimer) -> Result<Vec<WasmTestOutcome>, String> {
     almide_wasm_run::set_fs_scope(one_fs_scope(batch)?);
     let sources: Vec<(String, String)> = batch
         .iter()

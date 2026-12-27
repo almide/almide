@@ -1,0 +1,783 @@
+// @contract: C-226
+// A call that writes one argument while a later one may leave the function with
+// `!`: the write reaches the caller's place, whatever branch the call stands in.
+type St = { log: List[Int], text: String }
+
+fn h(k: Int) -> Int! = if k > 90 then err("big ${k}") else ok(k * 10)
+
+fn pick(a: Int, b: Int) -> Int = a + b
+
+fn add(mut xs: List[Int], v: Int) -> Unit = list.push(xs, v)
+
+fn put(mut k: Int, mut xs: List[Int], v: Int) -> Unit = {
+  k = k + 1
+  list.push(xs, v)
+}
+
+fn note(mut st: St, v: Int) -> Unit = list.push(st.log, v)
+
+fn bang_var_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then list.push(xs, h(i)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_var_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => list.push(xs, h(i)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_field_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then list.push(st.log, h(i)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_field_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => list.push(st.log, h(i)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_elem_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then list.push(gs[1], h(i)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_elem_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => list.push(gs[1], h(i)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_user_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then add(xs, h(i)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_user_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => add(xs, h(i)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_userfield_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then add(st.log, h(i)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_userfield_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => add(st.log, h(i)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_usertwo_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then put(k, xs, h(i)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_usertwo_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => put(k, xs, h(i)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_rec_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then note(st, h(i)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_rec_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => note(st, h(i)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_text_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then string.push(t, "${h(i)!}")
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_text_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => string.push(t, "${h(i)!}"),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_recvtext_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then string.push(st.text, "${h(i)!}")
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn bang_recvtext_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => string.push(st.text, "${h(i)!}"),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_var_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then list.push(xs, h(i)! + h(i + 1)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_var_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => list.push(xs, h(i)! + h(i + 1)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_field_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then list.push(st.log, h(i)! + h(i + 1)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_field_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => list.push(st.log, h(i)! + h(i + 1)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_elem_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then list.push(gs[1], h(i)! + h(i + 1)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_elem_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => list.push(gs[1], h(i)! + h(i + 1)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_user_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then add(xs, h(i)! + h(i + 1)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_user_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => add(xs, h(i)! + h(i + 1)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_userfield_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then add(st.log, h(i)! + h(i + 1)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_userfield_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => add(st.log, h(i)! + h(i + 1)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_usertwo_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then put(k, xs, h(i)! + h(i + 1)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_usertwo_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => put(k, xs, h(i)! + h(i + 1)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_rec_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then note(st, h(i)! + h(i + 1)!)
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_rec_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => note(st, h(i)! + h(i + 1)!),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_text_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then string.push(t, "${h(i)! + h(i + 1)!}")
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_text_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => string.push(t, "${h(i)! + h(i + 1)!}"),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_recvtext_ifthen(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    if i != 1 then string.push(st.text, "${h(i)! + h(i + 1)!}")
+    else ()
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn nested_recvtext_match(from: Int, n: Int) -> String! = {
+  var xs: List[Int] = []
+  var ys: List[Int] = []
+  var gs: List[List[Int]] = [
+    [],
+    []
+  ]
+  var st = St { log: [], text: "" }
+  var t = ""
+  var k = 0
+  var i = from
+  while i < n {
+    match i {
+      1 => list.push(ys, i),
+      _ => string.push(st.text, "${h(i)! + h(i + 1)!}"),
+    }
+    i = i + 1
+  }
+  ok("${xs} ${ys} ${gs} ${st.log} ${st.text} ${t} ${k}")
+}
+
+fn told(r: Result[String, String]) -> String = match r {
+  ok(s) => s,
+  err(e) => "err " + e,
+}
+
+fn say(name: String, whole: Result[String, String], left: Result[String, String]) -> Unit = println("${name}: ${told(whole)} | ${told(left)}")
+
+fn main() -> Unit = {
+  say("bang_var_ifthen", bang_var_ifthen(0, 3), bang_var_ifthen(90, 92))
+  say("bang_var_match", bang_var_match(0, 3), bang_var_match(90, 92))
+  say("bang_field_ifthen", bang_field_ifthen(0, 3), bang_field_ifthen(90, 92))
+  say("bang_field_match", bang_field_match(0, 3), bang_field_match(90, 92))
+  say("bang_elem_ifthen", bang_elem_ifthen(0, 3), bang_elem_ifthen(90, 92))
+  say("bang_elem_match", bang_elem_match(0, 3), bang_elem_match(90, 92))
+  say("bang_user_ifthen", bang_user_ifthen(0, 3), bang_user_ifthen(90, 92))
+  say("bang_user_match", bang_user_match(0, 3), bang_user_match(90, 92))
+  say("bang_userfield_ifthen", bang_userfield_ifthen(0, 3), bang_userfield_ifthen(90, 92))
+  say("bang_userfield_match", bang_userfield_match(0, 3), bang_userfield_match(90, 92))
+  say("bang_usertwo_ifthen", bang_usertwo_ifthen(0, 3), bang_usertwo_ifthen(90, 92))
+  say("bang_usertwo_match", bang_usertwo_match(0, 3), bang_usertwo_match(90, 92))
+  say("bang_rec_ifthen", bang_rec_ifthen(0, 3), bang_rec_ifthen(90, 92))
+  say("bang_rec_match", bang_rec_match(0, 3), bang_rec_match(90, 92))
+  say("bang_text_ifthen", bang_text_ifthen(0, 3), bang_text_ifthen(90, 92))
+  say("bang_text_match", bang_text_match(0, 3), bang_text_match(90, 92))
+  say("bang_recvtext_ifthen", bang_recvtext_ifthen(0, 3), bang_recvtext_ifthen(90, 92))
+  say("bang_recvtext_match", bang_recvtext_match(0, 3), bang_recvtext_match(90, 92))
+  say("nested_var_ifthen", nested_var_ifthen(0, 3), nested_var_ifthen(90, 92))
+  say("nested_var_match", nested_var_match(0, 3), nested_var_match(90, 92))
+  say("nested_field_ifthen", nested_field_ifthen(0, 3), nested_field_ifthen(90, 92))
+  say("nested_field_match", nested_field_match(0, 3), nested_field_match(90, 92))
+  say("nested_elem_ifthen", nested_elem_ifthen(0, 3), nested_elem_ifthen(90, 92))
+  say("nested_elem_match", nested_elem_match(0, 3), nested_elem_match(90, 92))
+  say("nested_user_ifthen", nested_user_ifthen(0, 3), nested_user_ifthen(90, 92))
+  say("nested_user_match", nested_user_match(0, 3), nested_user_match(90, 92))
+  say("nested_userfield_ifthen", nested_userfield_ifthen(0, 3), nested_userfield_ifthen(90, 92))
+  say("nested_userfield_match", nested_userfield_match(0, 3), nested_userfield_match(90, 92))
+  say("nested_usertwo_ifthen", nested_usertwo_ifthen(0, 3), nested_usertwo_ifthen(90, 92))
+  say("nested_usertwo_match", nested_usertwo_match(0, 3), nested_usertwo_match(90, 92))
+  say("nested_rec_ifthen", nested_rec_ifthen(0, 3), nested_rec_ifthen(90, 92))
+  say("nested_rec_match", nested_rec_match(0, 3), nested_rec_match(90, 92))
+  say("nested_text_ifthen", nested_text_ifthen(0, 3), nested_text_ifthen(90, 92))
+  say("nested_text_match", nested_text_match(0, 3), nested_text_match(90, 92))
+  say("nested_recvtext_ifthen", nested_recvtext_ifthen(0, 3), nested_recvtext_ifthen(90, 92))
+  say("nested_recvtext_match", nested_recvtext_match(0, 3), nested_recvtext_match(90, 92))
+}

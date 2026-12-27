@@ -60,13 +60,22 @@ test "for (k, v) in map" {
   assert_eq(sum, 3)
 }
 
-test "for key in map iterates keys" {
+test "for entry in map binds the (key, value) pair" {
   let m = ["x": 10, "y": 20]
-  var count = 0
-  for k in m {
-    count = count + 1
+  var entries: List[(String, Int)] = []
+  for entry in m {
+    entries = entries + [entry]
   }
-  assert_eq(count, 2)
+  assert_eq(entries, [("x", 10), ("y", 20)])
+}
+
+test "for key in map.keys iterates keys" {
+  let m = ["x": 10, "y": 20]
+  var keys: List[String] = []
+  for k in map.keys(m) {
+    keys = keys + [k]
+  }
+  assert_eq(keys, ["x", "y"])
 }
 
 // --- Mutable index assignment: m[key] = val ---

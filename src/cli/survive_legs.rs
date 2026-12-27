@@ -134,7 +134,7 @@ fn display_path(p: &Path) -> String {
     s.strip_prefix("./").map(str::to_string).unwrap_or(s)
 }
 
-fn reaches(file: &Path, edited: &Path, deps: &[(almide::project::PkgId, PathBuf)]) -> bool {
+fn reaches(file: &Path, edited: &Path, deps: &[almide::project::DepSource]) -> bool {
     let Ok(src) = almide::source_overlay::read_to_string(file) else { return false };
     let tokens = almide::lexer::Lexer::tokenize(&src);
     let mut p = almide::parser::Parser::new(tokens);

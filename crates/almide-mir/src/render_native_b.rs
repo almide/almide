@@ -37,6 +37,10 @@ fn render_list_get_scalar(
     Ok(())
 }
 
+fn mut_place(v: ValueId) -> String {
+    if crate::native_inout::is_rendering_inout(v) { format!("&mut *{}", var(v)) } else { format!("&mut {}", var(v)) }
+}
+
 fn render_list_set_scalar(
     list: &ValueId,
     idx: &ValueId,
@@ -59,7 +63,7 @@ fn render_list_set_scalar(
     let slot = crate::render_native_bounds::Slot { base: *list, idx: Some(*idx), k: 0 };
     crate::render_native_bounds::check(slot);
     crate::render_native_bounds::store(slot);
-    line!("almide_idx_set(&mut {}, {}, {});", var(*list), var(*idx), scalar_bits(*val, tys)?);
+    line!("almide_idx_set({}, {}, {});", mut_place(*list), var(*idx), scalar_bits(*val, tys)?);
     Ok(())
 }
 
@@ -189,7 +193,7 @@ fn inout_arg(name: &str, a: &CallArg, want: NTy, got: NTy) -> Result<String, Low
     if got != crate::render_native::owned_nty(want) || crate::render_native_move::is_stack_lit(*v) {
         return Err(wall(format!("native: in-out argument of `{name}` is not an owned buffer ({got:?})")));
     }
-    Ok(if crate::native_inout::is_rendering_inout(*v) { format!("&mut *{}", var(*v)) } else { format!("&mut {}", var(*v)) })
+    Ok(mut_place(*v))
 }
 
 fn render_user_fn_call(

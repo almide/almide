@@ -180,7 +180,6 @@ impl LowerCtx {
         crate::lower::owned_tco_slots()
             && a.len() == 2
             && (matches!(a[0], Ty::String) || (!is_heap_ty(&a[0]) && !matches!(a[0], Ty::Float)))
-            && !is_heap_ty(&a[1])
     }
 
     fn ctor_list_field_drop_freeable(&self, ty: &Ty) -> bool {

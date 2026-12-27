@@ -362,39 +362,42 @@ portable_agrees ownership $GATE_TMP/structural.tamper 1 || { echo "FAIL structur
 echo "ok   structural-tamper: a leaked structural witness is rejected by the binary AND the kernel"
 
 # ── #1696 phase B1: the CALL BOUNDARY through the same checker. A droppable
-# Var argument shares (`a`, the site's real rc_inc) and moves into the callee
-# (`m`); a `return_call` releases the owned param / local before the jump
-# (`d`); the callee's own param is released at its epilogue (`id`). The drill
-# strips the tail-site release — exactly the leak class the witness found in
-# 63 module-space wrappers (fan_map, http_set_header, __gby_add) before
-# module space joined the tail-release set.
+# Var argument at its last read moves the frame's own credit into the callee
+# (`m`, ADR-0034 D14); one read again later shares first (`a`, the site's real
+# rc_inc) and is released by the frame (`d`). The callee's own param is
+# released at its epilogue (`id`). The drill strips the move — the param then
+# stays with a frame that never releases it, the leak class the witness found
+# in 63 module-space wrappers (fan_map, http_set_header, __gby_add) before
+# module space joined the tail-release set. It refuses to run on any other
+# witness: a no-op sed would hand the checkers a valid one.
 echo
 echo "== structural leg, call boundary  ⊳  proven checker (#1696 phase B1) =="
 run_structural spec/wasm_cross/witness_straightline.almd take 0
 run_structural spec/wasm_cross/witness_straightline.almd pass 0
 run_structural spec/wasm_cross/witness_straightline.almd bind_then_pass 0
-emit_structural spec/wasm_cross/witness_straightline.almd pass | sed 's/^ibamd$/ibam/' > $GATE_TMP/structural.tamper
+emit_structural spec/wasm_cross/witness_straightline.almd pass | sed 's/^ibm$/ib/' > $GATE_TMP/structural.tamper
+grep -qx 'ib' $GATE_TMP/structural.tamper || { echo "FAIL structural-tamper(B1): pass's witness is no longer 'ibm' — re-aim the drill"; exit 1; }
 set +e; "$ROOT/proofs/checker" ownership $GATE_TMP/structural.tamper >/dev/null 2>&1; src_rc=$?; set -e
-if [ "$src_rc" -ne 1 ]; then echo "FAIL structural-tamper(B1): a return_call that skips its param release was accepted"; exit 1; fi
+if [ "$src_rc" -ne 1 ]; then echo "FAIL structural-tamper(B1): a tail call that neither moves nor releases its param was accepted"; exit 1; fi
 kernel_verify ownership $GATE_TMP/structural.tamper 1   || { echo "FAIL structural-tamper(B1): the kernel accepted the unreleased param"; exit 1; }
 portable_agrees ownership $GATE_TMP/structural.tamper 1 || { echo "FAIL structural-tamper(B1): almide-verify accepted the unreleased param"; exit 1; }
 echo "ok   structural-tamper(B1): an unreleased tail-site param is rejected by the binary AND the kernel"
 # #3259: every read of a droppable local is the `b` probe (`pass` reads its
-# param as the argument: `ibamd`). A read after the release — the same
+# param as the argument: `ibm`). A read after the credit moved out — the same
 # witness with one more read at its end — must be rejected.
-emit_structural spec/wasm_cross/witness_straightline.almd pass | sed 's/^ibamd$/ibamdb/' > $GATE_TMP/structural.tamper
-grep -qx 'ibamdb' $GATE_TMP/structural.tamper || { echo "FAIL structural-tamper(read): pass's witness is no longer 'ibamd' — re-aim the drill"; exit 1; }
+emit_structural spec/wasm_cross/witness_straightline.almd pass | sed 's/^ibm$/ibmb/' > $GATE_TMP/structural.tamper
+grep -qx 'ibmb' $GATE_TMP/structural.tamper || { echo "FAIL structural-tamper(read): pass's witness is no longer 'ibm' — re-aim the drill"; exit 1; }
 set +e; "$ROOT/proofs/checker" ownership $GATE_TMP/structural.tamper >/dev/null 2>&1; src_rc=$?; set -e
-if [ "$src_rc" -ne 1 ]; then echo "FAIL structural-tamper(read): a read after the release was accepted"; exit 1; fi
-kernel_verify ownership $GATE_TMP/structural.tamper 1   || { echo "FAIL structural-tamper(read): the kernel accepted the read after the release"; exit 1; }
-portable_agrees ownership $GATE_TMP/structural.tamper 1 || { echo "FAIL structural-tamper(read): almide-verify accepted the read after the release"; exit 1; }
-echo "ok   structural-tamper(read): a read after the release is rejected by the binary AND the kernel"
+if [ "$src_rc" -ne 1 ]; then echo "FAIL structural-tamper(read): a read after the move was accepted"; exit 1; fi
+kernel_verify ownership $GATE_TMP/structural.tamper 1   || { echo "FAIL structural-tamper(read): the kernel accepted the read after the move"; exit 1; }
+portable_agrees ownership $GATE_TMP/structural.tamper 1 || { echo "FAIL structural-tamper(read): almide-verify accepted the read after the move"; exit 1; }
+echo "ok   structural-tamper(read): a read after the move is rejected by the binary AND the kernel"
 
 # ── #1696 step 4: STATEMENT CALLS and MODULE CALLS through the same checker.
 # `discard` drops an owned call result in statement position — the route
 # releases the credit it arrived with (`id`); `stamp` binds a native arm's
 # declared-Owned result (`i` … `d`); `shout` tails a registry-route module
-# call under the callee's param_owned convention (`iamd` + the result `im`);
+# call under the callee's param_owned convention (`ibm`: its last read moves the param in);
 # `say` lends a param to the println arm (Borrow: no RC site, `id` is the
 # param's own pair). The drill strips the discard release — the leak class
 # the structural leg had before the discard route (a bare `f(x)` statement
@@ -448,25 +451,26 @@ tamper_structural greet '3s/^ibd$/ib/' "#2755 concat operand"
 # a match: the `some` arm shares it into an in-place append and releases its
 # own credit (`ibamd`, #4261), the `none` arm moves the dying param out
 # (`im`) — one line `{ibamd|im}`. Drills: drop the move-in on `pick`'s
-# arm, and the move-out on the arm of `label` that returned the string —
-# each arm then keeps a credit it never releases, and each arm is checked
-# on its own, so each leak is seen.
+# arm, the move-out on the arm of `label` that returned the string, and the
+# release after the share on its other arm — each arm then keeps a credit it
+# never releases, and each arm is checked on its own, so each leak is seen.
 echo
 echo "== structural leg, branch frames  ⊳  proven checker (#2756) =="
 run_structural spec/wasm_cross/witness_straightline.almd pick 0
 run_structural spec/wasm_cross/witness_straightline.almd label 0
 tamper_structural pick 's/^{ibm|id}$/{ib|id}/' "#2756 if arm"
 tamper_structural label 's/^{ibamd|im}$/{ibamd|i}/' "#2756 match arm"
+tamper_structural label 's/^{ibamd|im}$/{ibam|im}/' "#2756 shared credit"
 
 # ── #2757: a SELF TAIL CALL (loop-converted by tco.rs) certified as the next
-# activation of the frame: `count_down` shares its list into the next
-# activation's param and releases its own credit before the loop-back
-# (`{ibamd|ibd}` — recursive path, base path; `b` = a read, #3259). Drill: drop the loop-back
-# release, which is the leak a loop-form frame that forgets its params has.
+# activation of the frame: `count_down` moves its list into the next
+# activation's param (`{ibd|ibm}` — base path, recursive path; `b` = a read,
+# #3259). Drill: drop the move, which is the leak a loop-form frame that
+# forgets its params has.
 echo
 echo "== structural leg, self tail calls  ⊳  proven checker (#2757) =="
 run_structural spec/wasm_cross/witness_straightline.almd count_down 0
-tamper_structural count_down 's/^{ibamd|ibd}$/{ibam|ibd}/' "#2757 loop-back"
+tamper_structural count_down 's/^{ibd|ibm}$/{ibd|ib}/' "#2757 loop-back"
 
 # ── #2757: LOOP BODIES as activations, each iteration on its own line from
 # rc 0 (the loop is a holder that must hand back every credit it takes).

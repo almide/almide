@@ -9,5 +9,5 @@ index d7bd210..ee128c4 100644
 -                for (i, el) in elements.iter().enumerate() {
 +                for (i, el) in elements.iter().enumerate().skip(1) {
                      self.f.instructions().local_get(hold);
-                     self.lower(el, Some(elem))?;
+                     self.lower_part(el, elem)?;
                      self.rc_share_guard(el, elem);

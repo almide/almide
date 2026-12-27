@@ -70,6 +70,10 @@ fn certificate_scan(func: &MirFunction) -> (String, bool, usize) {
         out.push_str(line);
         out.push('\n');
     }
+    crate::trace::trace_for("ALMIDE_DBG_CERT", &func.name, || {
+        let numbered: Vec<String> = lines.iter().map(|(v, l)| format!("  v{} {l}", v.0)).collect();
+        format!("[cert] {} poisoned={poisoned}\n{}", func.name, numbered.join("\n"))
+    });
     (out, poisoned, cow_opened)
 }
 

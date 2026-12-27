@@ -22,6 +22,8 @@ struct State {
     done_judges: Vec<(usize, String)>,
     holds: String,
     done_holds: Vec<(usize, String)>,
+    runs: [String; 3],
+    done_runs: [Vec<(usize, String)>; 3],
     prims: String,
     done_prims: Vec<(usize, String)>,
     prim_count: usize,
@@ -89,6 +91,12 @@ impl State {
         let holds = std::mem::take(&mut self.holds);
         if !holds.is_empty() {
             self.done_holds.push((self.pass, holds.trim_end().to_string()));
+        }
+        for (runs, done) in self.runs.iter_mut().zip(&mut self.done_runs) {
+            let runs = std::mem::take(runs);
+            if !runs.is_empty() {
+                done.push((self.pass, runs.trim_end().to_string()));
+            }
         }
         let prims = std::mem::take(&mut self.prims);
         if !prims.is_empty() {
@@ -245,6 +253,21 @@ pub(crate) fn hold(at: &wasm_encoder::Function) {
     });
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Run {
+    Swap,
+    Copy,
+    Shift,
+}
+
+pub(crate) fn run(kind: Run, at: &wasm_encoder::Function) {
+    let a = crate::witness::anchor::at(at);
+    with(|s| {
+        s.runs[kind as usize].push_str(&a);
+        s.runs[kind as usize].push(' ');
+    });
+}
+
 pub(crate) fn prim(at: &wasm_encoder::Function) {
     let a = crate::witness::anchor::at(at);
     with(|s| {
@@ -289,6 +312,7 @@ pub fn take() -> Vec<(usize, String)> {
     *taken_anchors().lock().expect("bounds anchors") = std::mem::take(&mut s.done_anchors);
     *taken_judges().lock().expect("bounds judges") = std::mem::take(&mut s.done_judges);
     *taken_holds().lock().expect("bounds holds") = std::mem::take(&mut s.done_holds);
+    *taken_runs().lock().expect("bounds runs") = std::mem::take(&mut s.done_runs);
     *taken_prims().lock().expect("bounds prims") = std::mem::take(&mut s.done_prims);
     *taken_heaps().lock().expect("bounds heaps") = std::mem::take(&mut s.done_heaps);
     s.done
@@ -314,6 +338,18 @@ fn taken_holds() -> &'static Mutex<Vec<(usize, String)>> {
 /// The loop-hold anchors of the passes the last [`take`] flushed.
 pub fn take_holds() -> Vec<(usize, String)> {
     std::mem::take(&mut *taken_holds().lock().expect("bounds holds"))
+}
+
+type Runs = [Vec<(usize, String)>; 3];
+
+fn taken_runs() -> &'static Mutex<Runs> {
+    use std::sync::OnceLock;
+    static R: OnceLock<Mutex<Runs>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(Runs::default()))
+}
+
+pub(crate) fn take_runs() -> [Vec<(usize, String)>; 3] {
+    std::mem::take(&mut *taken_runs().lock().expect("bounds runs"))
 }
 
 fn taken_prims() -> &'static Mutex<Vec<(usize, String)>> {

@@ -26,7 +26,11 @@ impl Emitter<'_> {
         self.modes_arg(want, moved);
         if moved {
             self.rc_arg_guard(a, want);
-            self.witness_arg(a, want);
+            if self.settle_taken(a, 'm') {
+                self.witness_convention('m');
+            } else {
+                self.witness_arg(a, want);
+            }
         } else {
             if fresh {
                 if self.borrowed_temps.len() as u32 >= self.borrow_pool {
@@ -36,7 +40,11 @@ impl Emitter<'_> {
                 self.f.instructions().local_tee(h);
                 self.borrowed_temps.push((h, want));
             }
-            self.witness_arg_borrowed(a, want, fresh);
+            if fresh && self.settle_taken(a, 'd') {
+                self.witness_convention('b');
+            } else {
+                self.witness_arg_borrowed(a, want, fresh);
+            }
         }
         Ok(no_transfer)
     }

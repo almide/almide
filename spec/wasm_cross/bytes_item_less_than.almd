@@ -1,0 +1,32 @@
+// @contract: C-067
+// A byte read out of a buffer on the left of `<`, against a name, a sum and a
+// literal.
+fn lowered(s: String, from: Int, shift: Int) -> String = {
+  var b = bytes.thaw(bytes.from_string(s))
+  for i in 0..<bytes.len(b) {
+    if b[i] >= from and b[i] < from + 26 then {
+      b[i] = b[i] + shift
+    } else ()
+  }
+  bytes.to_string_lossy(bytes.freeze(b))
+}
+
+fn below(b: Bytes, limit: Int) -> Int = {
+  var n = 0
+  for i in 0..<bytes.len(b) {
+    if b[i] < limit then {
+      n = n + 1
+    } else ()
+    if b[i] < 64 then {
+      n = n + 100
+    } else ()
+  }
+  n
+}
+
+fn main() -> Unit = {
+  println(lowered("Hello, WORLD [Z]", 65, 32))
+  println(lowered("hello, world {z}", 97, -32))
+  println("${below(bytes.from_string("a0B9~"), 66)}")
+  println("${below(bytes.from_string("é"), 200)}")
+}

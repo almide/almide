@@ -43,8 +43,9 @@ pub(crate) fn resolve_module_to_file(module: &str) -> (String, Option<String>) {
         }
     }
 
-    for (pkg_id, dep_dir) in &dep_paths {
-        if pkg_id.name == module {
+    for dep in &dep_paths {
+        if dep.module == module {
+            let dep_dir = &dep.source_dir;
             let dep_candidates = [
                 dep_dir.join(format!("{}.almd", module)),
                 dep_dir.join("lib.almd"),

@@ -4,7 +4,7 @@
 233	233	str
 334	334	list
 392	390	strs
-350	350	map
+327	327	map
 486	486	set
 433	433	bytes
 233	233	rec

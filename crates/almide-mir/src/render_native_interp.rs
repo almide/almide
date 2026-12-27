@@ -180,15 +180,13 @@ pub(crate) fn printed_by(func: &MirFunction, at: usize, dst: ValueId) -> Option<
     let j = (at + 1..ops.len()).find(|&j| !crate::render_native_move::bookkeeping(&ops[j]))?;
     let sink = prints_line(&ops[j], dst);
     let prints = sink.is_some();
-    let mut vals = Vec::new();
-    let other_use = ops.iter().enumerate().any(|(k, op)| {
-        if k == at || k == j || crate::render_native_move::bookkeeping(op) {
-            return false;
-        }
-        vals.clear();
-        crate::mir_ops::op_values(op, &mut vals);
-        vals.contains(&dst)
-    });
+    if !prints {
+        return None;
+    }
+    let index = crate::mir_liveness::uses(func);
+    let other_use = crate::mir_liveness::ops_of(&index.names, dst)
+        .iter()
+        .any(|&k| k != at && k != j && !crate::render_native_move::bookkeeping(&ops[k]));
     (prints && !other_use && func.ret != Some(dst)).then(|| (j, sink == Some(true)))
 }
 

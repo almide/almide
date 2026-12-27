@@ -17,6 +17,7 @@ impl Emitter<'_> {
         i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32).i32_add().call(F_HOST_READ);
         i.local_get(hb).i64_load(slot_memarg(0));
         i.local_get(hb).call(dec);
+        self.arm_temp_released();
         self.release_i32();
         Ok(())
     }
@@ -68,9 +69,7 @@ impl Emitter<'_> {
             i.i32_const(stride).i32_mul().i32_add();
         }
         self.load_ty_slot(el, 0);
-        if self.elem_is_handle(el) {
-            self.rc_inc_top();
-        }
+        self.arm_share_handle_top(el);
         self.store_ty_slot(el, almide_layout::OPTION_FIELD);
         self.f.instructions().local_get(hc).end();
         self.release_i32();

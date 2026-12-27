@@ -113,3 +113,11 @@ test "dedup, intersperse, unique, unique_by" {
   assert_eq(string.unique("abacb"), "abc")
   assert_eq(string.unique_by("aAbB", (c) => string.to_lower(c)), "ab")
 }
+
+test "string.byte_len counts UTF-8 bytes, also of an empty, a wide and a long text" {
+  assert_eq(string.byte_len(""), 0)
+  assert_eq(string.byte_len("日本"), 6)
+  assert_eq(string.byte_len("a😀b"), 6)
+  assert_eq(string.byte_len("e\u{301}"), 3)
+  assert_eq(string.byte_len(string.repeat("é", 1000) + "x"), 2001)
+}

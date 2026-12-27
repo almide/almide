@@ -1,5 +1,5 @@
 use crate::{MirFunction, Op, ValueId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 pub(crate) fn successors(func: &MirFunction) -> Option<Succ> {
     let cached = FLOW.with(|f| f.borrow().as_ref().filter(|c| c.key == flow_key(func)).map(|c| c.succ.clone()));
@@ -55,32 +55,79 @@ fn compute_successors(func: &MirFunction) -> Option<Vec<Vec<usize>>> {
     Some(succ)
 }
 
-fn referring(func: &MirFunction, src: ValueId) -> BTreeSet<ValueId> {
-    let mut set: BTreeSet<ValueId> = std::iter::once(src).collect();
-    loop {
-        let before = set.len();
-        for op in &func.ops {
-            let mut reads = Vec::new();
-            crate::mir_ops::op_reads(op, &mut reads);
-            if !reads.iter().any(|r| set.contains(r)) {
-                continue;
-            }
-            match op {
-                Op::Dup { .. } | Op::CallFn { .. } | Op::Call { .. } => {}
-                Op::SetLocal { local, .. } => {
-                    set.insert(*local);
-                }
-                _ => {
-                    if let Some(d) = crate::mir_ops::defined_value(op) {
-                        set.insert(d);
-                    }
-                }
-            }
+pub(crate) struct UseIndex {
+    pub(crate) readers: HashMap<ValueId, Vec<usize>>,
+    pub(crate) names: HashMap<ValueId, Vec<usize>>,
+    pub(crate) binds: HashMap<ValueId, Vec<usize>>,
+    pub(crate) preds: Vec<Vec<usize>>,
+}
+
+fn note(index: &mut HashMap<ValueId, Vec<usize>>, v: ValueId, at: usize) {
+    let ops = index.entry(v).or_default();
+    if ops.last() != Some(&at) {
+        ops.push(at);
+    }
+}
+
+fn index_uses(func: &MirFunction) -> UseIndex {
+    let (mut readers, mut names, mut binds) = (HashMap::new(), HashMap::new(), HashMap::new());
+    let mut vs = Vec::new();
+    for (i, op) in func.ops.iter().enumerate() {
+        vs.clear();
+        crate::mir_ops::op_reads(op, &mut vs);
+        vs.iter().for_each(|v| note(&mut readers, *v, i));
+        vs.clear();
+        crate::mir_ops::op_values(op, &mut vs);
+        vs.iter().for_each(|v| note(&mut names, *v, i));
+        if let Op::SetLocal { local, .. } = op {
+            note(&mut binds, *local, i);
         }
-        if set.len() == before {
-            return set;
+        if let Some(d) = crate::mir_ops::defined_value(op) {
+            note(&mut binds, d, i);
         }
     }
+    let mut preds = vec![Vec::new(); func.ops.len()];
+    if let Some(succ) = successors(func) {
+        for (i, to) in succ.iter().enumerate() {
+            to.iter().for_each(|&s| preds[s].push(i));
+        }
+    }
+    UseIndex { readers, names, binds, preds }
+}
+
+pub(crate) fn uses(func: &MirFunction) -> std::rc::Rc<UseIndex> {
+    per_function(func, "uses", || index_uses(func))
+}
+
+pub(crate) fn scoped_uses(func: &MirFunction) -> Option<std::rc::Rc<UseIndex>> {
+    let scoped = FLOW.with(|f| f.borrow().as_ref().is_some_and(|c| c.key == flow_key(func)));
+    scoped.then(|| uses(func))
+}
+
+pub(crate) fn ops_of(index: &HashMap<ValueId, Vec<usize>>, v: ValueId) -> &[usize] {
+    index.get(&v).map_or(&[], |ops| ops.as_slice())
+}
+
+pub(crate) fn ops_after(index: &HashMap<ValueId, Vec<usize>>, v: ValueId, at: usize) -> &[usize] {
+    let ops = ops_of(index, v);
+    &ops[ops.partition_point(|&k| k <= at)..]
+}
+
+fn referring(func: &MirFunction, src: ValueId) -> BTreeSet<ValueId> {
+    let index = uses(func);
+    let mut set: BTreeSet<ValueId> = std::iter::once(src).collect();
+    let mut work = vec![src];
+    while let Some(v) = work.pop() {
+        for &k in ops_of(&index.readers, v) {
+            let named = match &func.ops[k] {
+                Op::Dup { .. } | Op::CallFn { .. } | Op::Call { .. } => None,
+                Op::SetLocal { local, .. } => Some(*local),
+                op => crate::mir_ops::defined_value(op),
+            };
+            work.extend(named.filter(|d| set.insert(*d)));
+        }
+    }
+    set
 }
 
 pub(crate) fn live_after(func: &MirFunction, at: usize, src: ValueId) -> bool {
@@ -90,7 +137,7 @@ pub(crate) fn live_after(func: &MirFunction, at: usize, src: ValueId) -> bool {
 struct FlowCache {
     key: (usize, usize),
     succ: Option<Succ>,
-    live: std::collections::HashMap<(ValueId, bool), Vec<bool>>,
+    live: std::collections::HashMap<(ValueId, bool), std::rc::Rc<Live>>,
     facts: std::collections::HashMap<&'static str, std::rc::Rc<dyn std::any::Any>>,
 }
 
@@ -136,23 +183,32 @@ pub(crate) fn per_function<T: 'static>(func: &MirFunction, name: &'static str, m
 }
 
 fn cached_after(func: &MirFunction, at: usize, src: ValueId, def_ends: bool) -> Option<bool> {
-    FLOW.with(|f| {
-        let mut f = f.borrow_mut();
-        let cache = f.as_mut().filter(|c| c.key == flow_key(func))?;
-        let Some(succ) = cache.succ.as_ref() else { return Some(true) };
-        let live = cache.live.entry((src, def_ends)).or_insert_with(|| live_in(func, succ, src, def_ends));
-        Some(succ[at].iter().any(|&s| live[s]))
-    })
+    let (succ, known) = FLOW.with(|f| {
+        let f = f.borrow();
+        let cache = f.as_ref().filter(|c| c.key == flow_key(func))?;
+        Some((cache.succ.clone(), cache.live.get(&(src, def_ends)).cloned()))
+    })?;
+    let Some(succ) = succ else { return Some(true) };
+    let live = known.unwrap_or_else(|| {
+        let live = std::rc::Rc::new(live_in(func, src, def_ends));
+        FLOW.with(|f| {
+            if let Some(cache) = f.borrow_mut().as_mut() {
+                cache.live.insert((src, def_ends), live.clone());
+            }
+        });
+        live
+    });
+    Some(succ[at].iter().any(|s| live.contains(s)))
 }
 
 pub(crate) fn live_after_sites(func: &MirFunction, src: ValueId) -> impl Fn(usize) -> bool {
     let flow = successors(func).map(|succ| {
-        let live = live_in(func, &succ, src, false);
+        let live = live_in(func, src, false);
         (succ, live)
     });
     move |at| match &flow {
         None => true,
-        Some((succ, live)) => succ[at].iter().any(|&s| live[s]),
+        Some((succ, live)) => succ[at].iter().any(|s| live.contains(s)),
     }
 }
 
@@ -161,74 +217,71 @@ pub(crate) fn bound_read_after(func: &MirFunction, at: usize, src: ValueId) -> b
         return answer;
     }
     let Some(succ) = successors(func) else { return true };
-    let live_in = live_in(func, &succ, src, true);
-    succ[at].iter().any(|&s| live_in[s])
+    let live = live_in(func, src, true);
+    succ[at].iter().any(|s| live.contains(s))
 }
 
-fn rebinding_def(func: &MirFunction, src: ValueId, refs: &BTreeSet<ValueId>) -> Option<usize> {
-    let mut defs = func.ops.iter().enumerate().filter(|(_, op)| crate::mir_ops::defined_value(op) == Some(src));
-    let (at, def) = defs.next()?;
-    let bound_to_local = func.ops.iter().any(|op| matches!(op, Op::SetLocal { local, .. } if refs.contains(local)));
+fn rebinding_def(func: &MirFunction, src: ValueId, refs: &BTreeSet<ValueId>, index: &UseIndex) -> Option<usize> {
+    let mut defs = ops_of(&index.binds, src).iter().copied().filter(|&i| crate::mir_ops::defined_value(&func.ops[i]) == Some(src));
+    let at = defs.next()?;
+    let bound_to_local =
+        refs.iter().any(|r| ops_of(&index.binds, *r).iter().any(|&i| matches!(&func.ops[i], Op::SetLocal { local, .. } if local == r)));
     let mut reads = Vec::new();
-    crate::mir_ops::op_reads(def, &mut reads);
+    crate::mir_ops::op_reads(&func.ops[at], &mut reads);
     (defs.next().is_none() && !bound_to_local && !reads.iter().any(|r| refs.contains(r))).then_some(at)
 }
 
-fn live_in(func: &MirFunction, succ: &[Vec<usize>], src: ValueId, def_ends: bool) -> Vec<bool> {
+type Live = std::collections::HashSet<usize>;
+
+fn live_in(func: &MirFunction, src: ValueId, def_ends: bool) -> Live {
+    let index = uses(func);
     let refs = referring(func, src);
-    let n = func.ops.len();
-    let mut uses = vec![false; n];
-    let mut kills = vec![false; n];
-    let def = if def_ends { rebinding_def(func, src, &refs) } else { None };
-    for (i, op) in func.ops.iter().enumerate() {
+    let def = if def_ends { rebinding_def(func, src, &refs, &index) } else { None };
+    let kills = |i: usize| {
+        let op = &func.ops[i];
+        if def == Some(i) || matches!(op, Op::SetLocal { local, src: s } if *local == src && *s != src) {
+            return true;
+        }
         let mut vs = Vec::new();
-        crate::mir_ops::op_values(op, &mut vs);
-        let names_src = vs.contains(&src);
-        let releases = crate::render_native_move::bookkeeping(op)
+        crate::render_native_move::bookkeeping(op)
             && !matches!(op, Op::Consume { .. } | Op::Borrow { .. } | Op::MakeUnique { .. })
-            && vs == [src];
-        if def == Some(i) || releases || matches!(op, Op::SetLocal { local, src: s } if *local == src && *s != src) {
-            kills[i] = true;
-            continue;
-        }
-        let mut reads = Vec::new();
-        crate::mir_ops::op_reads(op, &mut reads);
-        uses[i] = reads.iter().any(|r| refs.contains(r)) || (names_src && crate::mir_ops::defined_value(op) != Some(src));
-    }
-    let mut live_in = uses.clone();
-    loop {
-        let mut changed = false;
-        for i in (0..n).rev() {
-            if live_in[i] || kills[i] {
-                continue;
+            && {
+                crate::mir_ops::op_values(op, &mut vs);
+                vs == [src]
             }
-            if succ[i].iter().any(|&s| live_in[s]) {
-                live_in[i] = true;
-                changed = true;
+    };
+    let killed: Live = ops_of(&index.names, src).iter().chain(ops_of(&index.binds, src)).copied().filter(|&i| kills(i)).collect();
+    let named = ops_of(&index.names, src).iter().copied().filter(|&i| crate::mir_ops::defined_value(&func.ops[i]) != Some(src));
+    let read = refs.iter().flat_map(|r| ops_of(&index.readers, *r).iter().copied());
+    let mut live = Live::new();
+    let mut work: Vec<usize> = named.chain(read).filter(|i| !killed.contains(i)).filter(|&i| live.insert(i)).collect();
+    while let Some(i) = work.pop() {
+        for &p in &index.preds[i] {
+            if !killed.contains(&p) && live.insert(p) {
+                work.push(p);
             }
         }
-        if !changed {
-            break;
-        }
     }
-    live_in
+    live
 }
 
 pub(crate) fn dead_arm_starts(func: &MirFunction, src: ValueId) -> Vec<usize> {
-    let Some(succ) = successors(func) else { return Vec::new() };
-    let live = live_in(func, &succ, src, false);
+    if successors(func).is_none() {
+        return Vec::new();
+    }
+    let live = live_in(func, src, false);
     let mut ifs: Vec<usize> = Vec::new();
     let mut out = Vec::new();
     for (i, op) in func.ops.iter().enumerate() {
         match op {
             Op::IfThen { .. } => {
                 ifs.push(i);
-                if live[i] && !live[i + 1] {
+                if live.contains(&i) && !live.contains(&(i + 1)) {
                     out.push(i + 1);
                 }
             }
             Op::Else { .. } => {
-                if ifs.last().is_some_and(|&b| live[b]) && !live[i + 1] {
+                if ifs.last().is_some_and(|b| live.contains(b)) && !live.contains(&(i + 1)) {
                     out.push(i + 1);
                 }
             }
@@ -251,8 +304,15 @@ pub(crate) fn dead_after(
         return force_moves();
     }
     let borrowed_param = func.params.iter().any(|p| p.value == src) && !func.owned_params.contains(&src);
-    let joined = func.ops.iter().any(|op| matches!(op, Op::Dup { dst, src: s } if *s == src && borrow_arms.contains(dst)));
+    let joined = joined_copy(func, src, borrow_arms);
     !borrowed_param && !joined && func.ret != Some(src) && !live_after(func, at, src)
+}
+
+pub(crate) fn joined_copy(func: &MirFunction, src: ValueId, borrow_arms: &BTreeSet<ValueId>) -> bool {
+    !borrow_arms.is_empty()
+        && ops_of(&uses(func).readers, src)
+            .iter()
+            .any(|&k| matches!(&func.ops[k], Op::Dup { dst, src: s } if *s == src && borrow_arms.contains(dst)))
 }
 
 fn force_moves() -> bool {
@@ -334,8 +394,8 @@ pub(crate) fn last_use_on_every_path(func: &MirFunction, p: ValueId, at: &[usize
     if func.ops.is_empty() {
         return false;
     }
-    let live = live_in(func, &succ, p, false);
-    if at.iter().any(|&i| succ[i].iter().any(|&s| live[s])) {
+    let live = live_in(func, p, false);
+    if at.iter().any(|&i| succ[i].iter().any(|s| live.contains(s))) {
         return false;
     }
     let mut seen = vec![false; func.ops.len()];

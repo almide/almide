@@ -1,0 +1,24 @@
+// @contract: C-067
+// A swap from both ends of 100 elements whose upper index starts AT the length: one past is out.
+fn zeros(n: Int) -> List[Int] = {
+  var xs: List[Int] = []
+  for _ in 0..<n {
+    list.push(xs, 0)
+  }
+  xs
+}
+
+effect fn main() -> Unit = {
+  var xs = zeros(100)
+  var lo = 0
+  var hi = list.len(xs)
+  println("before")
+  while lo < hi {
+    let tmp = xs[lo]
+    xs[lo] = xs[hi]
+    xs[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+  println(int.to_string(xs[0]))
+}

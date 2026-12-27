@@ -247,6 +247,7 @@ src/cli/compile.rs	resolve_module_to_file	distribution	in_bundled_module = bundl
 src/cli/wasm_compile.rs	lower_one_wasm_module	distribution	skip source-less stdlib modules
 src/compile_driver.rs	lower_one_user_module	distribution	skip source-less stdlib modules
 src/resolve.rs	load_bundled_module	distribution	a bundled module's deps loaded from embedded source, else from disk
+src/resolve.rs	pin_imports	distribution	a library import keeps its name; only a package held at several majors is bound to a module name
 src/resolve.rs	refresh_module_toplets	distribution	skips source-less (runtime-only) stdlib modules
 src/resolve.rs	refuse_library_name	distribution	a project module may not take a library name; this is what makes the name-based predicates mean origin
 src/resolve.rs	resolve_imports_with_deps	distribution	bundled module (no PkgId + embedded source) pruned to live fns; user sources stay whole

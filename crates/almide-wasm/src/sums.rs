@@ -275,9 +275,10 @@ impl Emitter<'_> {
                     .instructions()
                     .i32_const(16)
                     .call(F_ALLOC)
-                    .local_tee(hb)
-                    .i32_const(if on_ok { 0 } else { 1 })
-                    .i32_store(slot_memarg(almide_layout::SUM_TAG));
+                    .local_tee(hb);
+                let site = if crate::fs_meta::expr_leaves_frame(body) { None } else { self.fw_res_site(b) };
+                self.f.instructions().i32_const(if on_ok { 0 } else { 1 }).i32_store(slot_memarg(almide_layout::SUM_TAG));
+                self.fw_store(site, 0);
                 self.f.instructions().local_get(hb);
                 self.lower(body, Some(b))?;
                 self.rc_share_guard(body, b);
@@ -285,6 +286,7 @@ impl Emitter<'_> {
                 self.witness_once_arm();
                 self.witness_once_close();
                 self.store_ty_slot(b, almide_layout::SUM_FIELD);
+                self.fw_store(site, 1);
                 let dec_in = self.dec_fn_of(SliceTy::Result(o, er));
                 self.f.instructions().local_get(hs).call(dec_in);
                 self.arm_retained_released(r);
@@ -342,9 +344,10 @@ impl Emitter<'_> {
                         .i32_const(b.slot_size() as i32)
                         .call(F_ALLOC)
                         .local_tee(hb);
+                    let site = if crate::fs_meta::expr_leaves_frame(body) { None } else { self.fw_opt_site(b) };
                     self.lower(body, Some(b))?;
                     self.rc_share_guard(body, b);
-                    self.store_ty_slot(b, almide_layout::OPTION_FIELD);
+                    self.store_built_opt(site, b);
                     self.f.instructions().local_get(hb);
                     SliceTy::Option(self.types.intern(b))
                 };
@@ -494,22 +497,26 @@ impl Emitter<'_> {
                     i.i32_const(size as i32).call(F_ALLOC).local_tee(hp);
                     let _ = i;
                 }
+                let pair = self.fw_site(SliceTy::Tuple(ti), None);
                 self.f.instructions().local_get(hla);
                 self.load_ty_slot(a, almide_layout::OPTION_FIELD);
                 self.arm_share_handle_top(a);
                 self.store_ty_slot(a, aoff);
+                self.fw_store(pair, 0);
                 self.f.instructions().local_get(hp).local_get(hlb);
                 self.load_ty_slot(b, almide_layout::OPTION_FIELD);
                 self.arm_share_handle_top(b);
                 self.store_ty_slot(b, boff);
+                self.fw_store(pair, 1);
                 let hs = self.hold_i32()?;
                 self.f
                     .instructions()
                     .i32_const(4)
                     .call(F_ALLOC)
-                    .local_tee(hs)
-                    .local_get(hp)
-                    .i32_store(slot_memarg(almide_layout::OPTION_FIELD));
+                    .local_tee(hs);
+                let boxed = self.fw_opt_site(SliceTy::Tuple(ti));
+                self.f.instructions().local_get(hp);
+                self.store_built_opt(boxed, SliceTy::Tuple(ti));
                 self.f.instructions().local_get(hs).end();
                 self.release_i32();
                 self.release_i32();
@@ -534,10 +541,12 @@ impl Emitter<'_> {
                     i.i32_const(a.slot_size() as i32).call(F_ALLOC).local_tee(hb);
                     let _ = i;
                 }
+                let site = self.fw_shape_site(a.slot_size(), &[(0, Self::fw_slot_width(a))]);
                 self.f.instructions().local_get(hs);
                 self.load_ty_slot(a, almide_layout::OPTION_FIELD);
                 self.arm_share_handle_top(a);
                 self.store_ty_slot(a, 0);
+                self.fw_store(site, 0);
                 self.f.instructions().local_get(hb).end();
                 self.release_i32();
                 self.release_i32();

@@ -14,7 +14,7 @@ pub fn lower_to_ir(path: &str, source_text: &str) -> Result<crate::ir::IrProgram
 pub fn lower_to_ir_with_deps(
     path: &str,
     source_text: &str,
-    dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
+    dep_paths: &[crate::project::DepSource],
 ) -> Result<crate::ir::IrProgram, String> {
     lower_to_ir_impl(path, source_text, dep_paths, Tests::None)
 }
@@ -29,7 +29,7 @@ pub fn lower_to_ir_with_deps(
 pub fn lower_to_ir_tests_with_deps(
     path: &str,
     source_text: &str,
-    dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
+    dep_paths: &[crate::project::DepSource],
     run_filter: Option<&str>,
     mark: Option<&ProgressMark>,
     judge: Judge<'_>,
@@ -54,7 +54,7 @@ pub fn left_out() -> Vec<String> {
 fn lower_to_ir_impl(
     path: &str,
     source_text: &str,
-    dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
+    dep_paths: &[crate::project::DepSource],
     tests: Tests<'_>,
 ) -> Result<crate::ir::IrProgram, String> {
     let program = parse_entry(path, source_text)?;
@@ -90,7 +90,7 @@ fn drop_registered_intrinsic_stubs(name: &str, module: &mut crate::ir::IrModule)
 pub enum ModuleSource<'a> {
     /// Resolve `import` declarations relative to the entry file; external
     /// packages through `dep_paths` (`resolve_imports_with_deps`).
-    Disk { dep_paths: &'a [(crate::project::PkgId, std::path::PathBuf)] },
+    Disk { dep_paths: &'a [crate::project::DepSource] },
     /// Pre-parsed modules; nothing is read from disk.
     Provided(&'a [(String, crate::ast::Program, bool)]),
     /// The resolution the caller already made for this entry from disk —
@@ -184,7 +184,7 @@ pub(crate) enum Tests<'a> {
 /// Returns the linked IR and, per file, its lowered and selected test counts.
 pub fn lower_test_run_to_ir(
     files: &[(String, String)],
-    dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
+    dep_paths: &[crate::project::DepSource],
     run_filter: Option<&str>,
     mark: Option<&ProgressMark>,
     judge: Judge<'_>,
@@ -246,8 +246,8 @@ fn lower_resolved_as(
             continue;
         }
         let saved_self = checker.env.self_module_name;
-        if let Some(pid) = pkg_id.as_ref() {
-            checker.env.self_module_name = Some(crate::intern::sym(&pid.name));
+        if pkg_id.is_some() {
+            checker.env.self_module_name = Some(crate::intern::sym(crate::project::package_module(name)));
         }
         infer_module_capturing(&mut checker, name, mod_prog, &sources, &mut module_diags);
         let versioned = versioned_module_name(name, pkg_id.as_ref());
@@ -816,11 +816,8 @@ fn link_self_host(
 /// submodule), `None` for a project-local module, which keeps its bare name.
 pub fn versioned_module_name(name: &str, pkg_id: Option<&crate::project::PkgId>) -> Option<String> {
     pkg_id.map(|pid| {
-        let base = pid.mod_name();
-        match name.strip_prefix(&pid.name) {
-            Some(suffix) => format!("{base}{suffix}"),
-            None => base,
-        }
+        let suffix = &name[crate::project::package_module(name).len()..];
+        format!("{}{suffix}", pid.mod_name())
     })
 }
 

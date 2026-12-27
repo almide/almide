@@ -355,17 +355,14 @@ enum FrontendOutcome {
     Panicked,
 }
 
-fn dep_paths_for(path: &Path) -> Vec<(almide::project::PkgId, std::path::PathBuf)> {
+fn dep_paths_for(path: &Path) -> Vec<almide::project::DepSource> {
     let mut dir = path.parent();
     while let Some(d) = dir {
         let toml = d.join("almide.toml");
         if toml.exists() {
             if let Ok(proj) = almide::project::parse_toml(&toml) {
                 if let Ok(deps) = almide::project_fetch::fetch_all_deps(&proj) {
-                    return deps
-                        .into_iter()
-                        .map(|fd| (fd.pkg_id, fd.source_dir))
-                        .collect();
+                    return almide::project::dep_sources(deps);
                 }
             }
             return Vec::new();

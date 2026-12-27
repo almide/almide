@@ -1,0 +1,59 @@
+// @contract: C-067
+// The copy and the swap from both ends on lists long enough that the native
+// target moves them in one piece, and on the lengths either side of where it
+// starts to: 31 to 34 elements for the swap, 511 to 513 for the copy, and 100. The elements past
+// the copied or swapped part, a list another name still holds, and the `lo` and
+// `hi` the loop leaves must all be what one round at a time gives.
+fn upto(n: Int) -> List[Int] = {
+  var xs: List[Int] = []
+  for i in 0..<n {
+    list.push(xs, i * 7 + 1)
+  }
+  xs
+}
+
+fn show(xs: List[Int]) -> String = xs |> list.map((x) => int.to_string(x)) |> list.join(",")
+
+fn flip(n: Int, from: Int, end: Int) -> String = {
+  var xs = upto(n)
+  let kept = xs
+  var lo = from
+  var hi = end
+  while lo < hi {
+    let tmp = xs[lo]
+    xs[lo] = xs[hi]
+    xs[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+  "${show(xs)} | ${if kept == upto(n) then "kept" else "changed"} | ${int.to_string(lo)} ${int.to_string(hi)}"
+}
+
+fn copied(have: Int, n: Int) -> String = {
+  let src = upto(have)
+  var dst = list.map(src, (x) => 0 - x)
+  let kept = dst
+  for i in 0..<n {
+    dst[i] = src[i]
+  }
+  "${show(dst)} | ${if kept == list.map(src, (x) => 0 - x) then "kept" else "changed"} | ${if src == upto(have) then "kept" else "changed"}"
+}
+
+effect fn main() -> Unit = {
+  for n in [
+    31,
+    32,
+    33,
+    34,
+    100,
+    511,
+    512,
+    513
+  ] {
+    println(flip(n, 0, n - 1))
+    println(copied(n, n))
+    println(copied(n + 3, n))
+  }
+  println(flip(80, 5, 70))
+  println(flip(80, 40, 79))
+}

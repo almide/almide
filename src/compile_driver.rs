@@ -157,8 +157,8 @@ fn lower_one_user_module(
     let (name, mod_prog, pkg_id, _) = module;
     if almide::stdlib::is_stdlib_module(name) && !almide::stdlib::is_bundled_module(name) { return; }
     let saved_self = checker.env.self_module_name;
-    if let Some(pid) = pkg_id.as_ref() {
-        checker.env.self_module_name = Some(almide::intern::sym(&pid.name));
+    if pkg_id.is_some() {
+        checker.env.self_module_name = Some(almide::intern::sym(almide::project::package_module(name)));
     }
     infer_module_capturing(checker, name, mod_prog, sources, module_diags);
     let mod_ir_program = lower_user_module_ir(checker, name, mod_prog, pkg_id.as_ref(), ir_program, is_test_file, true);
@@ -177,14 +177,7 @@ pub(crate) fn lower_user_module_ir(
     is_test_file: bool,
     want_program: bool,
 ) -> Option<almide::ir::IrProgram> {
-    let versioned = pkg_id.map(|pid| {
-        let base = pid.mod_name();
-        if let Some(suffix) = name.strip_prefix(&pid.name) {
-            format!("{}{}", base, suffix)
-        } else {
-            base
-        }
-    }).or_else(|| {
+    let versioned = almide::wasm_leg::versioned_module_name(name, pkg_id).or_else(|| {
         checker.env.module_versioned_names.get(&almide::intern::sym(name)).map(|v| v.to_string())
     });
     if let Some(ref v) = versioned {
@@ -270,12 +263,8 @@ fn parse_and_resolve_for_compile(file: &str) -> Result<(ast::Program, String, Ve
             .map_err(|e| { err(&format!("{}", e)); e })?;
     }
 
-    let dep_paths: Vec<(project::PkgId, std::path::PathBuf)> = if let Some(ref proj) = parsed_project {
-        project_fetch::fetch_all_deps(proj)
-            .map_err(|e| { err(&format!("{}", e)); e.to_string() })?
-            .into_iter()
-            .map(|fd| (fd.pkg_id, fd.source_dir))
-            .collect()
+    let dep_paths: Vec<project::DepSource> = if let Some(ref proj) = parsed_project {
+        project::dep_sources(project_fetch::fetch_all_deps(proj).map_err(|e| { err(&format!("{}", e)); e.to_string() })?)
     } else {
         vec![]
     };
@@ -440,12 +429,12 @@ impl PlannedTestFile {
 }
 
 pub(crate) struct TestRunContext {
-    dep_paths: Vec<(project::PkgId, std::path::PathBuf)>,
+    dep_paths: Vec<project::DepSource>,
     project: Option<project::Project>,
 }
 
 impl TestRunContext {
-    pub(crate) fn dep_paths(&self) -> &[(project::PkgId, std::path::PathBuf)] {
+    pub(crate) fn dep_paths(&self) -> &[project::DepSource] {
         &self.dep_paths
     }
 }
@@ -455,7 +444,7 @@ pub(crate) fn test_run_context(manifest: Option<&std::path::Path>) -> Result<Tes
     let dep_paths = match project {
         Some(ref proj) => {
             project::check_compiler_version(proj)?;
-            project_fetch::fetch_all_deps(proj).map_err(|e| e.to_string())?.into_iter().map(|fd| (fd.pkg_id, fd.source_dir)).collect()
+            project::dep_sources(project_fetch::fetch_all_deps(proj).map_err(|e| e.to_string())?)
         }
         None => vec![],
     };
@@ -537,7 +526,7 @@ pub(crate) fn plan_test_run(ctx: &TestRunContext, files: &[String], module_less_
 
 fn resolve_test_file(
     file: &str,
-    dep_paths: &[(project::PkgId, std::path::PathBuf)],
+    dep_paths: &[project::DepSource],
 ) -> Result<(ast::Program, resolve::ResolvedModules, resolve::SelfVersionedNames), String> {
     let source = almide::source_overlay::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let tokens = lexer::Lexer::tokenize(&source);

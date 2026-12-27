@@ -544,7 +544,7 @@ impl Checker {
         }
         let ra = self.env.resolve_named(a);
         let rb = self.env.resolve_named(b);
-        let out = if distinct_declared_records((na, &ra), (nb, &rb)) {
+        let out = if distinct_declared_records(&self.env, (na, &ra), (nb, &rb)) {
             false
         } else if ra != *a || rb != *b {
             self.unify_infer(&ra, &rb)
@@ -572,9 +572,21 @@ pub(crate) fn declared_beside_anonymous(declared: &Ty, other: &Ty) -> bool {
     matches!((declared, other), (Ty::Record { .. }, Ty::Record { .. }))
 }
 
-pub(crate) fn distinct_declared_records(a: (almide_base::intern::Sym, &Ty), b: (almide_base::intern::Sym, &Ty)) -> bool {
+pub(crate) fn distinct_declared_records(env: &crate::types::TypeEnv, a: (almide_base::intern::Sym, &Ty), b: (almide_base::intern::Sym, &Ty)) -> bool {
     let bare = |n: almide_base::intern::Sym| n.as_str().rsplit('.').next().unwrap_or_default().to_string();
-    matches!((a.1, b.1), (Ty::Record { .. }, Ty::Record { .. })) && bare(a.0) != bare(b.0)
+    matches!((a.1, b.1), (Ty::Record { .. }, Ty::Record { .. }))
+        && (bare(a.0) != bare(b.0) || two_majors_of_one_package(env, a.0, b.0))
+}
+
+fn two_majors_of_one_package(env: &crate::types::TypeEnv, a: almide_base::intern::Sym, b: almide_base::intern::Sym) -> bool {
+    let loaded_as = |n: almide_base::intern::Sym| {
+        let module = match n.as_str().split_once('.') {
+            Some((module, _)) => almide_base::intern::sym(module),
+            None => almide_base::intern::sym(env.body_module?.as_str().split('.').next()?),
+        };
+        env.package_of_split_module.get(&module).map(|package| (module, *package))
+    };
+    matches!((loaded_as(a), loaded_as(b)), (Some((ma, pa)), Some((mb, pb))) if pa == pb && ma != mb)
 }
 
 pub(crate) fn collect_inference_vars(t: &Ty, out: &mut Vec<Ty>) {

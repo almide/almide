@@ -90,7 +90,7 @@ pub(crate) fn ref_dups(func: &MirFunction) -> BTreeMap<ValueId, BTreeSet<ValueId
         let (last, dups) = borrow_span(func, i, *d);
         let fixed = |v: &ValueId| func.ret != Some(*v) && !moved.contains(v);
         let borrowing = |(j, v): &(usize, ValueId)| fixed(v) && last_borrowing_use_at(func, *j, *v, &root, &readers).is_some();
-        if dups.iter().all(borrowing) && block_untouched(func, i, last, base, &root) {
+        if dups.iter().all(borrowing) && sources_untouched(func, i, last, base, (&root, &reads)) {
             for (_, v) in dups {
                 out.entry(v).or_default().insert(*d);
             }
@@ -102,6 +102,31 @@ pub(crate) fn ref_dups(func: &MirFunction) -> BTreeMap<ValueId, BTreeSet<ValueId
         }
     }
     out
+}
+
+fn sources_untouched(
+    func: &MirFunction,
+    from: usize,
+    to: usize,
+    base: ValueId,
+    (root, views): (&BTreeMap<ValueId, ValueId>, &BTreeSet<ValueId>),
+) -> bool {
+    let mut held = base;
+    let mut seen = BTreeSet::new();
+    while seen.insert(held) {
+        if !block_untouched(func, from, to, held, root) {
+            return false;
+        }
+        let read_from = func.ops[..from].iter().rev().find_map(|op| match op {
+            Op::Prim { kind: PrimKind::LoadHandle, dst: Some(d), args } if *d == held => args.first().and_then(|a| root.get(a)),
+            _ => None,
+        });
+        match read_from.filter(|_| views.contains(&held)) {
+            Some(&up) => held = up,
+            None => break,
+        }
+    }
+    true
 }
 
 pub(crate) fn lent_param_copy(func: &MirFunction, at: usize, root: &BTreeMap<ValueId, ValueId>) -> Option<ValueId> {
@@ -125,14 +150,14 @@ pub(crate) fn lent_param_copy(func: &MirFunction, at: usize, root: &BTreeMap<Val
 }
 
 pub(crate) fn borrow_span(func: &MirFunction, at: usize, d: ValueId) -> (usize, Vec<(usize, ValueId)>) {
-    let mut taint = BTreeSet::from([d]);
+    use crate::mir_liveness::ops_after;
+    let index = crate::mir_liveness::uses(func);
     let mut dups = Vec::new();
     let mut last = at;
-    let mut reads = Vec::new();
-    for (j, op) in func.ops.iter().enumerate().skip(at + 1) {
-        reads.clear();
-        crate::mir_ops::op_reads(op, &mut reads);
-        if crate::render_native_move::bookkeeping(op) || !reads.iter().any(|v| taint.contains(v)) {
+    let mut next: BTreeSet<usize> = ops_after(&index.readers, d, at).iter().copied().collect();
+    while let Some(j) = next.pop_first() {
+        let op = &func.ops[j];
+        if crate::render_native_move::bookkeeping(op) {
             continue;
         }
         last = j;
@@ -145,7 +170,9 @@ pub(crate) fn borrow_span(func: &MirFunction, at: usize, d: ValueId) -> (usize, 
             Op::IntBinOp { dst, op: IntOp::Add, .. } => Some(*dst),
             _ => None,
         };
-        taint.extend(borrowed);
+        if let Some(b) = borrowed {
+            next.extend(ops_after(&index.readers, b, j));
+        }
     }
     (last, dups)
 }
@@ -281,28 +308,13 @@ fn handed_over(func: &MirFunction, at: usize, d: ValueId) -> bool {
 }
 
 fn through_enclosing_loops(func: &MirFunction, from: usize, last: usize) -> usize {
-    let mut stack: Vec<usize> = Vec::new();
-    let mut from_loops: Vec<usize> = Vec::new();
-    let mut outer: Option<usize> = None;
-    for (i, op) in func.ops.iter().enumerate() {
-        if i == from {
-            from_loops = stack.clone();
-        }
-        if i == last {
-            outer = stack.iter().copied().find(|s| !from_loops.contains(s));
-        }
-        match op {
-            Op::LoopStart => stack.push(i),
-            Op::LoopEnd => {
-                let start = stack.pop();
-                if outer.is_some() && start == outer {
-                    return i;
-                }
-            }
-            _ => {}
-        }
-    }
-    last
+    let loops = crate::mir_liveness::per_function(func, "loops", || crate::render_native_move::loop_of(func));
+    let ends = crate::mir_liveness::per_function(func, "loop_ends", || -> BTreeMap<usize, usize> {
+        func.ops.iter().enumerate().filter(|(_, op)| matches!(op, Op::LoopEnd)).filter_map(|(i, _)| loops[i].map(|s| (s, i))).collect()
+    });
+    let around = |at: usize| std::iter::successors(loops[at], |s| loops[*s]);
+    let shared: BTreeSet<usize> = around(from).collect();
+    around(last).filter(|s| !shared.contains(s)).last().and_then(|s| ends.get(&s).copied()).unwrap_or(last)
 }
 
 fn block_untouched(func: &MirFunction, from: usize, to: usize, base: ValueId, root: &BTreeMap<ValueId, ValueId>) -> bool {

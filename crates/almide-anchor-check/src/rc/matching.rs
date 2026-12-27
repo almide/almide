@@ -90,6 +90,31 @@ impl Frame<'_, '_> {
                 }
             }
         }
+        while self.regroup_moves(owner) {
+            self.absorb_moves(owner, by_pref);
+        }
+    }
+
+    fn regroup_moves(&self, owner: &mut Vec<Option<usize>>) -> bool {
+        let moves: Vec<usize> = (0..self.ev.evs.len()).filter(|&e| is_move(self.ev.evs[e].0)).collect();
+        for c in (0..self.nc).filter(|&c| owner[c].is_none() && !self.fallback(c)) {
+            for &e in moves.iter().filter(|&&e| self.fits(e, c)) {
+                let mut plan = owner.clone();
+                plan[c] = Some(e);
+                let freed = (0..owner.len()).filter(|&i| owner[i] == Some(e)).all(|i| {
+                    let joins = |&o: &usize| {
+                        o != e && self.fits(o, i) && (0..self.nc).filter(|&h| plan[h] == Some(o)).all(|h| self.fl.exclusive(self.calls[h].0, self.calls[i].0))
+                    };
+                    plan[i] = moves.iter().copied().find(joins);
+                    plan[i].is_some()
+                });
+                if freed {
+                    *owner = plan;
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn loop_backs(&self, owner: &mut [Option<usize>]) -> Vec<usize> {
@@ -275,7 +300,7 @@ impl Frame<'_, '_> {
             }
             match (kind, local) {
                 ('o', _) => rep.rebind_unmatched += 1,
-                (c, _) if is_move(c) => {}
+                (c, _) if is_move(c) || matches!(c, 'k' | 'u') => {}
                 ('w', None) if self.reclaim_holds(e) => {}
                 (k @ ('a' | 'd'), Some(l)) if (0..self.takers.len()).any(|t| self.holds(l, t)) => {
                     unmatched.push(format!("{k}{l} (no callee in its window declares that it consumes it)"))
