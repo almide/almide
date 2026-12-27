@@ -1,7 +1,7 @@
 # spec/wasm_cross fixtures the verified native renderer (v1 trust spine,
 # almide_mir::pipeline::try_render_rust_source) renders, #4006. GROW-ONLY; re-anchor with
 # ALMIDE_UPDATE_NATIVE_VERIFIED_FLOOR=1 cargo test --test native_verified_floor_test
-# rendered: 1121 of 1122
+# rendered: 1122 of 1123
 spec/wasm_cross/abort_past_joined_branches.almd
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
@@ -820,6 +820,7 @@ spec/wasm_cross/record_default_field_omitted.almd
 spec/wasm_cross/record_field_rust_keyword.almd
 spec/wasm_cross/record_field_writes.almd
 spec/wasm_cross/record_forms.almd
+spec/wasm_cross/record_kept_in_locals.almd
 spec/wasm_cross/record_map_field_update.almd
 spec/wasm_cross/record_option_none_cells.almd
 spec/wasm_cross/record_pair_result_return.almd
