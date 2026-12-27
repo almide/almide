@@ -106,11 +106,8 @@ fn wrap_metered_splice(items: &str, roots: &[String]) -> String {
     out
 }
 
-const METER_ENTRY_POINTS: &str = "thread_local! {
-    static __ALMD_UNCUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-fn __almd_meter_judge() {
-    if (__almd_fuel_lt0() || __almd_wall_hit()) && !__ALMD_UNCUT.with(|u| u.get()) {
+const METER_ENTRY_POINTS: &str = "fn __almd_meter_judge() {
+    if __almd_fuel_lt0() || __almd_wall_hit() {
         __almd_cut_leave();
     }
 }
@@ -122,21 +119,14 @@ pub(super) fn __almd_meter_tick_len(len: usize) {
     __almd_charge_dyn(0, len as i64, false);
     __almd_meter_judge();
 }
-pub(super) fn __almd_meter_region<T>(body: impl FnOnce() -> T, unread: impl FnOnce() -> T) -> T {
+pub(super) fn __almd_meter_region<T>(body: impl FnOnce() -> T) -> Option<T> {
     let deadline = __ALMD_T_DEADLINE.with(|d| d.get());
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
-    __almd_cut_landed(ran).unwrap_or_else(|| {
-        if __ALMD_T_DEADLINE.with(|d| d.get()) != deadline {
-            __almd_timeout_cut();
-        }
-        unread()
-    })
-}
-pub(super) fn __almd_meter_uncut<T>(body: impl FnOnce() -> T) -> T {
-    let outer = __ALMD_UNCUT.with(|u| u.replace(true));
-    let v = body();
-    __ALMD_UNCUT.with(|u| u.set(outer));
-    v
+    let landed = __almd_cut_landed(ran);
+    if landed.is_none() && __ALMD_T_DEADLINE.with(|d| d.get()) != deadline {
+        __almd_timeout_cut();
+    }
+    landed
 }
 pub(super) struct __AlmdMeterIter<I>(I);
 impl<I: Iterator> Iterator for __AlmdMeterIter<I> {
@@ -173,7 +163,6 @@ pub fn native_meter_runtime() -> String {
         "__almd_meter_tick_len",
         "__almd_meter_iter",
         "__almd_meter_region",
-        "__almd_meter_uncut",
     ];
     let names: Vec<&str> = prims.iter().map(|(p, _)| p.as_str()).chain(entry_points).collect();
     out.push_str(&format!("use self::{module}::{{{}}};\n", names.join(", ")));

@@ -1269,6 +1269,8 @@ let n = fan.min(compute.us(50), xs, (x) => ok(solve(x))) ?? fallback  // mapper 
 let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
 ```
 
+- It reads the clock, so it is a use of `Time`: a project with a `[permissions]` table
+  lists `Time`, as it does for `env.sleep_ms`.
 - The deadline is a `Duration` (wall clock); it is checked COOPERATIVELY at
   charge sites — never mid-operation (the Go-context cancellation model) —
   and nested deadlines min-cap on the absolute deadline.

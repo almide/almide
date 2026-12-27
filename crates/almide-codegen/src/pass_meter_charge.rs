@@ -2,10 +2,10 @@ use almide_base::intern::sym;
 use almide_ir::meter_plan::{meter_plan, program_has_regions, MeterPlan, INLINED_CALLBACK_MODULES};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::*;
-use almide_lang::types::constructor::TypeConstructorId as C;
 use almide_lang::types::Ty;
 use std::collections::HashSet;
 use super::pass::{NanoPass, PassResult, Target};
+use super::meter_landing::land_cuts;
 
 #[derive(Debug)]
 pub struct MeterChargePass;
@@ -27,16 +27,17 @@ impl NanoPass for MeterChargePass {
         }
         let registry = registry_impl_names();
         let plan = meter_plan(&program, &registry);
-        let decls = program.type_decls.clone();
         let mut loops = HashSet::new();
-        let IrProgram { functions, modules, .. } = &mut program;
+        let IrProgram { functions, modules, var_table, .. } = &mut program;
         for f in functions.iter_mut().filter(|f| !f.is_test) {
-            meter_fn(f, &plan, &decls, &mut loops);
+            meter_fn(f, &plan, &mut loops);
         }
-        for f in modules.iter_mut().flat_map(|m| m.functions.iter_mut()) {
-            if plan.user.contains(f.name.as_str()) {
-                meter_fn(f, &plan, &decls, &mut loops);
+        land_cuts(functions, var_table);
+        for m in modules.iter_mut() {
+            for f in m.functions.iter_mut().filter(|f| plan.user.contains(f.name.as_str())) {
+                meter_fn(f, &plan, &mut loops);
             }
+            land_cuts(&mut m.functions, var_table);
         }
         program.codegen_annotations.metered_loop_vars = loops;
         PassResult { program, changed: true }
@@ -50,7 +51,7 @@ fn registry_impl_names() -> HashSet<&'static str> {
         .collect()
 }
 
-fn meter_fn(f: &mut IrFunction, plan: &MeterPlan, decls: &[IrTypeDecl], loops: &mut HashSet<VarId>) {
+fn meter_fn(f: &mut IrFunction, plan: &MeterPlan, loops: &mut HashSet<VarId>) {
     if !f.extern_attrs.is_empty() || matches!(f.body.kind, IrExprKind::Hole) {
         return;
     }
@@ -60,22 +61,6 @@ fn meter_fn(f: &mut IrFunction, plan: &MeterPlan, decls: &[IrTypeDecl], loops: &
     if active && plan.user.contains(name) && !plan.exempt.contains(name) {
         prepend(&mut f.body, tick());
     }
-    if almide_ir::runtime_use::is_metered_region(name) {
-        land_cuts(&mut f.body, zero_of(&f.ret_ty, decls, 0));
-    }
-}
-
-fn land_cuts(body: &mut IrExpr, unread: Option<IrExpr>) {
-    let (ty, span) = (body.ty.clone(), body.span);
-    let mut args = vec![(sym("b"), std::mem::take(body))];
-    let template = match unread {
-        Some(z) => {
-            args.push((sym("z"), z));
-            "__almd_meter_region(|| {b}, || {z})"
-        }
-        None => "__almd_meter_uncut(|| {b})",
-    };
-    *body = IrExpr { kind: IrExprKind::InlineRust { template: template.to_string(), args }, ty, span, def_id: None };
 }
 
 fn tick() -> IrStmt {
@@ -156,49 +141,4 @@ fn prepend(e: &mut IrExpr, stmt: IrStmt) {
     let inner = std::mem::take(e);
     let (ty, span) = (inner.ty.clone(), inner.span);
     *e = IrExpr { kind: IrExprKind::Block { stmts: vec![stmt], expr: Some(Box::new(inner)) }, ty, span, def_id: None };
-}
-
-fn zero_of(ty: &Ty, decls: &[IrTypeDecl], depth: u32) -> Option<IrExpr> {
-    if depth > 8 {
-        return None;
-    }
-    let kind = match ty {
-        Ty::Int => IrExprKind::LitInt { value: 0 },
-        Ty::Float => IrExprKind::LitFloat { value: 0.0 },
-        Ty::Bool => IrExprKind::LitBool { value: false },
-        Ty::String => IrExprKind::LitStr { value: String::new() },
-        Ty::Unit => IrExprKind::Unit,
-        Ty::Applied(C::List, _) => IrExprKind::List { elements: Vec::new() },
-        Ty::Applied(C::Option, _) => IrExprKind::OptionNone,
-        Ty::Applied(C::Map, _) => IrExprKind::EmptyMap,
-        Ty::Applied(C::Result, a) => IrExprKind::ResultOk { expr: Box::new(zero_of(a.first()?, decls, depth + 1)?) },
-        Ty::Tuple(ts) => IrExprKind::Tuple { elements: zeros_of(ts, decls, depth)? },
-        Ty::Named(name, args) if args.is_empty() => return named_zero(ty, *name, decls, depth),
-        _ => return None,
-    };
-    Some(IrExpr { kind, ty: ty.clone(), span: None, def_id: None })
-}
-
-fn zeros_of(ts: &[Ty], decls: &[IrTypeDecl], depth: u32) -> Option<Vec<IrExpr>> {
-    ts.iter().map(|t| zero_of(t, decls, depth + 1)).collect()
-}
-
-fn named_zero(ty: &Ty, name: almide_base::intern::Sym, decls: &[IrTypeDecl], depth: u32) -> Option<IrExpr> {
-    let decl = decls.iter().find(|d| d.name == name && d.generics.as_ref().is_none_or(|g| g.is_empty()))?;
-    let kind = match &decl.kind {
-        IrTypeDeclKind::Alias { target } => return zero_of(target, decls, depth + 1),
-        IrTypeDeclKind::Record { fields } => {
-            let fields = fields.iter().map(|f| Some((f.name, zero_of(&f.ty, decls, depth + 1)?))).collect::<Option<Vec<_>>>()?;
-            IrExprKind::Record { name: None, fields }
-        }
-        IrTypeDeclKind::Variant { cases, .. } => {
-            let (ctor, args) = cases.iter().find_map(|c| match &c.kind {
-                IrVariantKind::Unit => Some((c.name, Vec::new())),
-                IrVariantKind::Tuple { fields } => Some((c.name, zeros_of(fields, decls, depth)?)),
-                IrVariantKind::Record { .. } => None,
-            })?;
-            IrExprKind::Call { target: CallTarget::Named { name: ctor }, args, type_args: Vec::new() }
-        }
-    };
-    Some(IrExpr { kind, ty: ty.clone(), span: None, def_id: None })
 }
