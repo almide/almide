@@ -167,6 +167,29 @@ fn a_read_the_deadline_ended_loses_no_input() {
     on_every_route(TYPED_SLOWLY, &[(100, "hel"), (2000, "lo\na\nb"), (1500, "c\n")], "no line\nhello\nno text\na\nbc\n\n");
 }
 
+const THREE_FILES: &str = r#"import fs
+effect fn main() -> Unit = {
+  println(fan.timeout(duration.s(20)) {
+    fs.write_text("a.txt", "1")!
+    println("one")
+    fs.write_text("b.txt", "2")!
+    println("two")
+    fs.write_text("c.txt", "3")!
+    "all"
+  } ?? "cut")
+}
+"#;
+
+#[test]
+fn a_replayed_cut_falls_before_the_same_operation_on_every_route() {
+    for (at, expected) in [("1", "cut\n"), ("2", "one\ncut\n"), ("3", "one\ntwo\ncut\n"), ("4", "one\ntwo\nall\n")] {
+        let cut = ("ALMIDE_OMEGA", at);
+        assert_eq!(run(THREE_FILES, &[], &[cut]), expected, "native, {at}");
+        assert_eq!(run(THREE_FILES, &[], &[cut, ("ALMIDE_FORCE_METER_CODEGEN", "1")]), expected, "native, the standard codegen, {at}");
+        assert_eq!(run(THREE_FILES, &["--target", "wasm"], &[cut]), expected, "wasm, {at}");
+    }
+}
+
 const FILES: &str = r#"import fs
 effect fn main() -> Unit = {
   println(fan.timeout(duration.s(20)) {

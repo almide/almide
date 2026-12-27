@@ -87,9 +87,9 @@ impl IrMutVisitor for Metering<'_> {
                     _ => self.visit_expr_mut(a),
                 }
             }
-            return;
+        } else {
+            walk_expr_mut(self, e);
         }
-        walk_expr_mut(self, e);
         if self.active {
             self.charge_site(e);
         }
