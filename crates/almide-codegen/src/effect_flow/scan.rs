@@ -136,7 +136,7 @@ impl Scan<'_, '_> {
             IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args } => self.call(target, args, e),
             IrExprKind::RuntimeCall { symbol, args } => {
                 self.g.site = e.span;
-                let label = format!("{} ({})", symbol, loc(e.span));
+                let label = format!("{} ({})", almide_ir::effect::runtime_symbol_shown(symbol), loc(e.span));
                 if almide_ir::effect::runtime_symbol_classified(symbol) {
                     self.perform(runtime_name_to_effect(symbol), label.clone());
                 } else {

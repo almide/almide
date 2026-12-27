@@ -65,3 +65,22 @@ fn an_allowed_effect_builds_on_both_targets() {
     assert!(wasm.status.success(), "wasm build refused an allowed program:\n{}", stderr(&wasm));
     assert!(td.path().join("app.wasm").exists(), "the wasm build wrote no module");
 }
+
+#[test]
+fn a_timeout_is_a_use_of_time_on_both_targets() {
+    let td = tempfile::TempDir::new().unwrap();
+    std::fs::write(td.path().join("main.almd"), "effect fn main() -> Unit = println(\"${fan.timeout(duration.s(60)) { 40 + 2 } ?? -1}\")\n").unwrap();
+    let manifest = |allow: &str| {
+        let text = format!("[package]\nname = \"timed\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\n");
+        std::fs::write(td.path().join("almide.toml"), text).unwrap();
+    };
+    for route in [&["run", "main.almd"][..], &["run", "main.almd", "--target", "wasm"]] {
+        manifest("\"IO.stdout\"");
+        let refused = almide(td.path(), route);
+        assert!(!refused.status.success(), "{route:?}");
+        assert!(stderr(&refused).contains("Time is not in [permissions].allow") && stderr(&refused).contains("path: main → fan.timeout"), "{route:?}\n{}", stderr(&refused));
+        manifest("\"IO.stdout\", \"Time\"");
+        let ran = almide(td.path(), route);
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n", "{route:?}\n{}", stderr(&ran));
+    }
+}
