@@ -3,10 +3,10 @@
 # title) and `verdict` (its `## Fix-it verdict`) are read from
 # docs/diagnostics/<CODE>.md; this file carries the rest.
 #
-# severity — what the diagnostic is emitted as: "error", "warning", or
-#            "error|warning" when one code has both forms (E053). Checked
-#            against the binary: tests/explain_list_test.rs runs every
-#            fixture and refuses a level this row does not name.
+# severity — what the diagnostic is emitted as: "error", "warning", "note"
+#            (never counted by `--deny-warnings`), or "error|warning"
+#            when one code has both forms (E053). Checked against the
+#            binary: tests/explain_list_test.rs runs every fixture and refuses a level this row does not name.
 # since    — the first release whose compiler source names the code
 #            (derived once, 2026-09-26, from `git log -S'"EXXX"' -- '*.rs'`
 #            and the earliest final tag containing that commit). A new code
@@ -650,6 +650,11 @@ decision = "no"
 
 [E142]
 severity = "warning"
+since = "0.73.0"
+decision = "no"
+
+[E143]
+severity = "note"
 since = "0.73.0"
 decision = "no"
 

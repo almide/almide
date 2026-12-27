@@ -1,0 +1,4 @@
+expects_code = "E143"
+expects_error = "`save` writes to the file system"
+hint_substring = "return the value from each element"
+expects_line_col = "8:11"

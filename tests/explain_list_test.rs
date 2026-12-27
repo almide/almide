@@ -79,7 +79,7 @@ fn every_explain_list_row_is_complete() {
             parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
         };
         if f("mnemonic").is_empty()
-            || !matches!(f("severity").as_str(), "error" | "warning" | "error|warning")
+            || !matches!(f("severity").as_str(), "error" | "warning" | "note" | "error|warning")
             || !since_ok
             || !matches!(f("verdict").as_str(), "mechanical" | "conditional" | "not-fixable")
         {

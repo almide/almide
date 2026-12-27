@@ -294,7 +294,11 @@ fn diag_from_almide(d: &crate::diagnostic::Diagnostic, lines: &[&str]) -> Diagno
     });
     Diagnostic {
         range: Range { start: Position { line, character: col }, end: Position { line, character: end_col } },
-        severity: Some(if d.level == crate::diagnostic::Level::Error { DiagnosticSeverity::ERROR } else { DiagnosticSeverity::WARNING }),
+        severity: Some(match d.level {
+            crate::diagnostic::Level::Error => DiagnosticSeverity::ERROR,
+            crate::diagnostic::Level::Warning => DiagnosticSeverity::WARNING,
+            crate::diagnostic::Level::Note => DiagnosticSeverity::INFORMATION,
+        }),
         code: d.code.as_ref().map(|c| NumberOrString::String(c.to_string())),
         source: Some("almide".to_string()),
         message: almide_base::err_text::escape_hidden(

@@ -3,7 +3,7 @@ use almide_base::intern::{sym, Sym};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStmtKind, IrStringPart, Mutability, VarId, VarTable};
 use almide_types::types::Ty;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Key = (Option<Sym>, Sym);
 
@@ -43,6 +43,8 @@ pub(crate) struct Known {
     ordered: BTreeSet<Key>,
     total: BTreeSet<Key>,
     ctors: BTreeSet<Sym>,
+    declared: BTreeSet<Key>,
+    methods: BTreeMap<String, Vec<Key>>,
 }
 
 pub fn rewrite(ir: &mut IrProgram, orders: fn(&str, &str) -> bool) {
@@ -97,6 +99,11 @@ fn step_ty(over: Over, t: &Ty) -> Ty {
     Ty::Named(sym(over.step()), vec![t.clone()].into())
 }
 
+fn last_name(name: Sym) -> &'static str {
+    let name: &'static str = name.as_str();
+    name.rsplit_once('.').map_or(name, |(_, last)| last)
+}
+
 fn callee_key(module: Option<Sym>, target: &CallTarget) -> Option<Key> {
     match target {
         CallTarget::Named { name } => Some((module, *name)),
@@ -114,7 +121,7 @@ impl Known {
             })
             .flatten()
             .collect();
-        let mut known = Known { orders_a_fan, waiting: BTreeSet::new(), asking: BTreeSet::new(), ordered: BTreeSet::new(), total: BTreeSet::new(), ctors };
+        let mut known = Known { orders_a_fan, waiting: BTreeSet::new(), asking: BTreeSet::new(), ordered: BTreeSet::new(), total: BTreeSet::new(), ctors, declared: BTreeSet::new(), methods: BTreeMap::new() };
         let all: Vec<(Option<Sym>, &IrFunction)> = ir.functions.iter().map(|f| (None, f))
             .chain(ir.modules.iter().flat_map(|m| m.functions.iter().map(|f| (Some(m.name), f))))
             .filter(|(_, f)| !f.is_test && f.generics.is_none() && f.extern_attrs.is_empty() && f.export_attrs.is_empty()
@@ -123,6 +130,12 @@ impl Known {
         let every: Vec<(Option<Sym>, &IrFunction)> = ir.functions.iter().map(|f| (None, f))
             .chain(ir.modules.iter().flat_map(|m| m.functions.iter().map(|f| (Some(m.name), f))))
             .collect();
+        for (module, f) in &every {
+            known.declared.insert((*module, f.name));
+            if module.is_some() || f.name.as_str().contains('.') {
+                known.methods.entry(last_name(f.name).to_string()).or_default().push((*module, f.name));
+            }
+        }
         loop {
             let before = known.sizes();
             for (module, f) in &every {
@@ -183,12 +196,21 @@ impl Known {
     fn orders(&self, module: Option<Sym>, e: &IrExpr) -> bool {
         let unseen = match &e.kind {
             IrExprKind::Call { target: CallTarget::Computed { callee }, .. } => !matches!(callee.kind, IrExprKind::Lambda { .. }),
-            IrExprKind::Call { target: CallTarget::Method { .. }, .. } => true,
+            IrExprKind::Call { target: CallTarget::Method { method, .. }, .. } => self.method_orders(*method),
+            IrExprKind::Call { target: CallTarget::Named { name }, .. } if name.as_str().contains('.') && !self.declared.contains(&(module, *name)) && !self.ctors.contains(name) => self.method_orders(*name),
             IrExprKind::RuntimeCall { .. } => true,
             IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => (self.orders_a_fan)(module.as_str(), func.as_str()),
             _ => false,
         };
         unseen || self.named(module, e).is_some_and(|key| self.ordered.contains(&key))
+    }
+
+    fn method_orders(&self, method: Sym) -> bool {
+        self.methods.get(last_name(method)).is_none_or(|any| any.iter().any(|key| self.ordered_key(key)))
+    }
+
+    fn ordered_key(&self, key: &Key) -> bool {
+        self.ordered.contains(key) || key.0.is_some_and(|m| (self.orders_a_fan)(m.as_str(), key.1.as_str()))
     }
 
     fn named(&self, module: Option<Sym>, e: &IrExpr) -> Option<Key> {
