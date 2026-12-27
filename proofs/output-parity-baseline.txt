@@ -362,6 +362,7 @@ spec/wasm_cross/fan_arm_stderr_timeline.almd
 spec/wasm_cross/fan_arm_unwrap_or.almd
 spec/wasm_cross/fan_block_err_list_order.almd
 spec/wasm_cross/fan_block_rc_closure_capture.almd
+spec/wasm_cross/fan_cut_leaves_at_once.almd
 spec/wasm_cross/fan_deterministic.almd
 spec/wasm_cross/fan_effect_mapper.almd
 spec/wasm_cross/fan_list_map_trap_order.almd
