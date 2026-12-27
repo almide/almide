@@ -34,7 +34,7 @@
 //! while C { body }  ≡  var go = true; while go { let c = C; if c then { body } else { go = false } }
 //! ```
 
-use almide_ir::exit_anf::{flatten_bind, hoist_in, spine_exits, stmt_value};
+use almide_ir::exit_anf::{flatten_bind, hoist_in, spine_exits, stmt_value, Written};
 use almide_ir::{IrExpr, IrExprKind, IrStmt, IrStmtKind, Mutability, VarTable};
 use almide_lang::types::Ty;
 
@@ -129,7 +129,7 @@ pub(super) use almide_ir::exit_anf::holds_value_exit;
 
 /// Rewrite the first statement (or the tail) of a tail-chain block whose
 /// value holds an exit nested in an operand. `None` when there is none.
-pub(super) fn hoist_nested_exit(stmts: &[IrStmt], tail: Option<&IrExpr>, vt: &mut VarTable) -> Option<(Vec<IrStmt>, Option<IrExpr>)> {
+pub(super) fn hoist_nested_exit(stmts: &[IrStmt], tail: Option<&IrExpr>, vt: &mut VarTable, written: Written) -> Option<(Vec<IrStmt>, Option<IrExpr>)> {
     if !stmts.iter().any(|s| stmt_has_guard(s)) && !tail.is_some_and(has_guard) {
         return None;
     }
@@ -145,7 +145,7 @@ pub(super) fn hoist_nested_exit(stmts: &[IrStmt], tail: Option<&IrExpr>, vt: &mu
         }
         let mut s = s.clone();
         let mut out = Vec::new();
-        if stmt_value(&mut s).is_some_and(|v| hoist_in(v, &mut out, vt, spine_exits)) {
+        if stmt_value(&mut s).is_some_and(|v| hoist_in(v, &mut out, vt, written, spine_exits)) {
             let mut all = stmts[..i].to_vec();
             all.extend(out);
             all.push(s);
@@ -155,7 +155,7 @@ pub(super) fn hoist_nested_exit(stmts: &[IrStmt], tail: Option<&IrExpr>, vt: &mu
     }
     let mut t = tail?.clone();
     let mut out = Vec::new();
-    if !hoist_in(&mut t, &mut out, vt, spine_exits) {
+    if !hoist_in(&mut t, &mut out, vt, written, spine_exits) {
         return None;
     }
     let mut all = stmts.to_vec();

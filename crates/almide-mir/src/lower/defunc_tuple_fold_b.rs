@@ -286,7 +286,7 @@ impl LowerCtx {
         }
         // Locals: s0 = seed.0; tag = 0; val = 0.
         let s0 = match self.lower_scalar_value(&init_elems[0]) {
-            Some(v) => v,
+            Some(v) => self.own_scalar_slot(v),
             None => bail!(),
         };
         let tloc = self.fresh_value();

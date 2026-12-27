@@ -12,18 +12,33 @@ fn take_unwrap_or_recurse(child: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<Ca
     extract_first_callarg_unwrap(child, tmp, nv)
 }
 
+pub(crate) fn lent_positions(target: &almide_ir::CallTarget) -> Vec<usize> {
+    match target {
+        almide_ir::CallTarget::Module { module, func, .. } => almide_ir::mut_args::stdlib_mut_positions(module.as_str(), func.as_str())
+            .or_else(|| crate::native_inout::positions(func.as_str())),
+        almide_ir::CallTarget::Named { name } => crate::native_inout::positions(name.as_str()),
+        _ => None,
+    }
+    .unwrap_or_default()
+}
+
 /// Children are unconditional, evaluated left to right. Capture each earlier
 /// value, then append the nested prefix and let the caller bind the unwrap.
-fn ordered_unwrap_children(children: &mut [IrExpr], tmp: VarId, nv: &mut u32) -> Option<(Vec<IrStmt>, IrExpr)> {
+fn ordered_unwrap_children(children: &mut [IrExpr], lent: &[usize], tmp: VarId, nv: &mut u32) -> Option<(Vec<IrStmt>, IrExpr)> {
     for i in 0..children.len() {
         let Some((nested, value, rest)) = take_unwrap_or_recurse(&children[i], tmp, nv) else { continue };
         let mut prefix = Vec::new();
-        for prior in &mut children[..i] {
-            let var = VarId(*nv); *nv += 1;
-            prefix.push(IrStmt { kind: IrStmtKind::Bind {
-                var, mutability: almide_ir::Mutability::Let, ty: prior.ty.clone(), value: prior.clone(),
-            }, span: prior.span });
-            *prior = IrExpr { kind: IrExprKind::Var { id: var }, ty: prior.ty.clone(), span: prior.span, def_id: None };
+        for (k, prior) in children[..i].iter_mut().enumerate() {
+            let mut bind = |prior: &mut IrExpr| {
+                let var = VarId(*nv); *nv += 1;
+                prefix.push(IrStmt { kind: IrStmtKind::Bind {
+                    var, mutability: almide_ir::Mutability::Let, ty: prior.ty.clone(), value: prior.clone(),
+                }, span: prior.span });
+                *prior = IrExpr { kind: IrExprKind::Var { id: var }, ty: prior.ty.clone(), span: prior.span, def_id: None };
+            };
+            if !(lent.contains(&k) && almide_ir::exit_anf::settle_place(prior, &mut bind)) {
+                bind(prior);
+            }
         }
         prefix.extend(nested);
         children[i] = rest;
@@ -38,6 +53,7 @@ fn extract_first_callarg_unwrap(e: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<
     let mut out = e.clone();
     let (prefix, value) = match &mut out.kind {
         IrExprKind::Call { target, args, .. } => {
+            let lent = lent_positions(target);
             let callee = match target {
                 almide_ir::CallTarget::Computed { callee } => Some(callee),
                 almide_ir::CallTarget::Method { object, .. } => Some(object),
@@ -45,16 +61,17 @@ fn extract_first_callarg_unwrap(e: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<
             };
             let mut children: Vec<_> = callee.as_ref().map(|c| vec![(***c).clone()]).unwrap_or_default();
             children.extend(args.iter().cloned());
-            let lifted = ordered_unwrap_children(&mut children, tmp, nv)?;
+            let lent: Vec<usize> = lent.iter().map(|k| k + usize::from(callee.is_some())).collect();
+            let lifted = ordered_unwrap_children(&mut children, &lent, tmp, nv)?;
             if let Some(callee) = callee { **callee = children.remove(0); }
             *args = children;
             lifted
         }
-        IrExprKind::Tuple { elements } | IrExprKind::List { elements } => ordered_unwrap_children(elements, tmp, nv)?,
+        IrExprKind::Tuple { elements } | IrExprKind::List { elements } => ordered_unwrap_children(elements, &[], tmp, nv)?,
         IrExprKind::Record { fields, .. } => {
             // Fields are evaluated in the order they are written, like arguments.
             let mut children: Vec<_> = fields.iter().map(|(_, e)| e.clone()).collect();
-            let lifted = ordered_unwrap_children(&mut children, tmp, nv)?;
+            let lifted = ordered_unwrap_children(&mut children, &[], tmp, nv)?;
             for ((_, slot), child) in fields.iter_mut().zip(children) { *slot = child; }
             lifted
         }
@@ -62,7 +79,7 @@ fn extract_first_callarg_unwrap(e: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<
             let mut children: Vec<_> = parts.iter().filter_map(|p| match p {
                 almide_ir::IrStringPart::Expr { expr } => Some(expr.clone()), _ => None,
             }).collect();
-            let lifted = ordered_unwrap_children(&mut children, tmp, nv)?;
+            let lifted = ordered_unwrap_children(&mut children, &[], tmp, nv)?;
             let mut changed = children.into_iter();
             for p in parts { if let almide_ir::IrStringPart::Expr { expr } = p { *expr = changed.next().expect("one rewritten child per Expr part, in order"); } }
             lifted
@@ -74,14 +91,14 @@ fn extract_first_callarg_unwrap(e: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<
                 (prefix, value)
             } else {
                 let mut children = [(**left).clone(), (**right).clone()];
-                let lifted = ordered_unwrap_children(&mut children, tmp, nv)?;
+                let lifted = ordered_unwrap_children(&mut children, &[], tmp, nv)?;
                 let [a,b] = children; **left = a; **right = b;
                 lifted
             }
         }
         IrExprKind::IndexAccess { object, index } | IrExprKind::MapAccess { object, key: index } => {
             let mut children = [(**object).clone(), (**index).clone()];
-            let lifted = ordered_unwrap_children(&mut children, tmp, nv)?;
+            let lifted = ordered_unwrap_children(&mut children, &[], tmp, nv)?;
             let [a,b] = children; **object = a; **index = b;
             lifted
         }

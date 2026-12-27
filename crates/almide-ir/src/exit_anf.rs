@@ -25,8 +25,13 @@
 //! lambda body.
 
 use crate::visit_mut::{walk_expr_mut, IrMutVisitor};
-use crate::{BinOp, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, IrStringPart, Mutability, VarId, VarTable};
+use crate::call_writes::{call_mut_positions, mut_positions, MutPositions};
+use crate::{BinOp, CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, IrStringPart, Mutability, VarId, VarTable};
+use almide_base::intern::Sym;
 use almide_lang::types::Ty;
+
+/// The argument positions a call to a target writes through.
+pub type Written<'a> = &'a dyn Fn(&CallTarget) -> Vec<usize>;
 
 /// Does an exit from the fn stand on `e`'s value spine: a `Guard` statement
 /// of a block, a block's tail, or an arm of an `if` / `match`?
@@ -137,15 +142,47 @@ pub fn flatten_bind(var: VarId, ty: Ty, value: IrExpr, out: &mut Vec<IrStmt>) {
     }
 }
 
+fn written_operands(e: &IrExpr, written: Written) -> Vec<usize> {
+    match &e.kind {
+        IrExprKind::Call { target, .. } | IrExprKind::TailCall { target, .. } => written(target),
+        _ => Vec::new(),
+    }
+}
+
+/// Every index on the way to the place `e` that is no literal, `let` or name
+/// goes through `bind`; the place itself stays, so a call still writes to it.
+/// `false` when `e` is not a place.
+pub fn settle_place(e: &mut IrExpr, bind: &mut dyn FnMut(&mut IrExpr)) -> bool {
+    match &mut e.kind {
+        IrExprKind::Var { .. } => true,
+        IrExprKind::Member { object, .. } | IrExprKind::TupleIndex { object, .. } => settle_place(object, bind),
+        IrExprKind::IndexAccess { object, index } | IrExprKind::MapAccess { object, key: index } => {
+            let place = settle_place(object, bind);
+            if place {
+                bind(index);
+            }
+            place
+        }
+        _ => false,
+    }
+}
+
 /// Hoist into `out` the first value among `e`'s unconditional operands (or
-/// deeper in them) that `exits` names, the operands before it bound first.
+/// deeper in them) that `exits` names, the operands before it bound first,
+/// but for a place the call writes: a binding of it would take the write.
 /// `true` when one was hoisted.
-pub fn hoist_in(e: &mut IrExpr, out: &mut Vec<IrStmt>, vt: &mut VarTable, exits: fn(&IrExpr) -> bool) -> bool {
+pub fn hoist_in(e: &mut IrExpr, out: &mut Vec<IrStmt>, vt: &mut VarTable, written: Written, exits: fn(&IrExpr) -> bool) -> bool {
+    let lent = written_operands(e, written);
     let mut ops = strict_operands(e);
     let Some(at) = ops.iter().position(|o| exits(o) || contains_nested(o, exits)) else { return false };
-    for o in ops.iter_mut().take(at) {
-        if !is_stable(o, vt) {
-            bind_out(o, out, vt);
+    for (k, o) in ops.iter_mut().enumerate().take(at) {
+        let mut bind = |o: &mut IrExpr| {
+            if !is_stable(o, vt) {
+                bind_out(o, out, vt);
+            }
+        };
+        if !(lent.contains(&k) && settle_place(o, &mut bind)) {
+            bind(o);
         }
     }
     let target = &mut *ops[at];
@@ -153,7 +190,7 @@ pub fn hoist_in(e: &mut IrExpr, out: &mut Vec<IrStmt>, vt: &mut VarTable, exits:
         bind_out(target, out, vt);
         return true;
     }
-    hoist_in(target, out, vt, exits)
+    hoist_in(target, out, vt, written, exits)
 }
 
 /// Does a value `exits` names stand among `e`'s unconditional operands, at
@@ -192,11 +229,11 @@ pub fn holds_value_exit(body: &IrExpr) -> bool {
 
 /// Hoist every return channel out of the operands of a block's statements and
 /// tail, until none is left.
-fn hoist_block(stmts: &mut Vec<IrStmt>, tail: &mut Option<Box<IrExpr>>, vt: &mut VarTable) {
+fn hoist_block(stmts: &mut Vec<IrStmt>, tail: &mut Option<Box<IrExpr>>, vt: &mut VarTable, written: Written) {
     let mut i = 0;
     while i < stmts.len() {
         let mut out = Vec::new();
-        if stmt_value(&mut stmts[i]).is_some_and(|v| hoist_in(v, &mut out, vt, spine_value_exit)) {
+        if stmt_value(&mut stmts[i]).is_some_and(|v| hoist_in(v, &mut out, vt, written, spine_value_exit)) {
             let n = out.len();
             stmts.splice(i..i, out);
             i += n;
@@ -206,18 +243,21 @@ fn hoist_block(stmts: &mut Vec<IrStmt>, tail: &mut Option<Box<IrExpr>>, vt: &mut
     }
     if let Some(t) = tail.as_deref_mut() {
         let mut out = Vec::new();
-        while hoist_in(t, &mut out, vt, spine_value_exit) {}
+        while hoist_in(t, &mut out, vt, written, spine_value_exit) {}
         stmts.extend(out);
     }
 }
 
-struct Hoist<'a>(&'a mut VarTable);
+struct Hoist<'a> {
+    vt: &'a mut VarTable,
+    written: Written<'a>,
+}
 
 impl IrMutVisitor for Hoist<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         walk_expr_mut(self, e);
         if let IrExprKind::Block { stmts, expr } = &mut e.kind {
-            hoist_block(stmts, expr, self.0);
+            hoist_block(stmts, expr, self.vt, self.written);
         }
     }
 }
@@ -226,9 +266,11 @@ impl IrMutVisitor for Hoist<'_> {
 /// body that is not a block becomes the tail of one). Returns the number of
 /// fns rewritten.
 pub fn hoist_value_exits(program: &mut IrProgram) -> usize {
+    let user: MutPositions = mut_positions(program);
     let IrProgram { functions, modules, var_table, .. } = program;
     let mut n = 0;
-    for f in functions.iter_mut().chain(modules.iter_mut().flat_map(|m| m.functions.iter_mut())) {
+    let entry = functions.iter_mut().map(|f| (None::<Sym>, f));
+    for (module, f) in entry.chain(modules.iter_mut().flat_map(|m| { let name = m.name; m.functions.iter_mut().map(move |f| (Some(name), f)) })) {
         if !holds_value_exit(&f.body) {
             continue;
         }
@@ -237,7 +279,8 @@ pub fn hoist_value_exits(program: &mut IrProgram) -> usize {
             let body = std::mem::replace(&mut f.body, IrExpr { kind: IrExprKind::Unit, ty: ty.clone(), span, def_id: None });
             f.body = IrExpr { kind: IrExprKind::Block { stmts: Vec::new(), expr: Some(Box::new(body)) }, ty, span, def_id: None };
         }
-        Hoist(var_table).visit_expr_mut(&mut f.body);
+        let written = |t: &CallTarget| call_mut_positions(t, module, &user).unwrap_or_default();
+        Hoist { vt: var_table, written: &written }.visit_expr_mut(&mut f.body);
         n += 1;
     }
     n

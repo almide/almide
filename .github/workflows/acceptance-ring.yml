@@ -23,9 +23,9 @@ name: Acceptance Ring
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, release-0.71]
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, release-0.71]
   # Required contexts (Build the compiler under test, Ring (dfa/parsegen/svg))
   # must also report on the develop merge queue's group branches.
   merge_group:

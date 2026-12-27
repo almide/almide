@@ -636,15 +636,7 @@ impl LowerCtx {
         if let IrExprKind::Var { id } = &value.kind {
             if let Ok(src) = self.value_for(*id) {
                 if !is_heap_ty(&value.ty) {
-                    let zero = self.fresh_value();
-                    self.ops.push(Op::ConstInt { dst: zero, value: 0 });
-                    let dst = self.fresh_value();
-                    self.ops.push(Op::IntBinOp {
-                        dst,
-                        op: crate::IntOp::Add,
-                        a: src,
-                        b: zero,
-                    });
+                    let dst = self.copy_scalar(src);
                     self.value_of.insert(var, dst);
                 } else {
                     self.value_of.insert(var, src);
@@ -653,6 +645,28 @@ impl LowerCtx {
             }
         }
         false
+    }
+
+    /// A new value with the bits of `src`: `src + 0`, the identity on the
+    /// i64-uniform bits of Int, Float and Bool.
+    fn copy_scalar(&mut self, src: ValueId) -> ValueId {
+        let zero = self.fresh_value();
+        self.ops.push(Op::ConstInt { dst: zero, value: 0 });
+        let dst = self.fresh_value();
+        self.ops.push(Op::IntBinOp { dst, op: crate::IntOp::Add, a: src, b: zero });
+        dst
+    }
+
+    /// `v` as the start value of a slot that may be overwritten later (a `var`,
+    /// a fold accumulator). When a variable or a memoized module-level constant
+    /// already names `v`, a later `SetLocal` would change that one too, so the
+    /// slot gets a copy (#5646).
+    pub(crate) fn own_scalar_slot(&mut self, v: ValueId) -> ValueId {
+        if self.value_of.values().any(|named| *named == v) {
+            self.copy_scalar(v)
+        } else {
+            v
+        }
     }
 
     /// Extracted verbatim from [`Self::lower_bind_scalar`] (codopsy round-3 sweep, #852):
@@ -667,15 +681,16 @@ impl LowerCtx {
         // A `Var` RHS reaches here only when the alias arm above MISSED (`value_for`
         // resolves locals, not globals): `let id = region_count` — a GLOBAL read. The
         // scalar-value path routes it through `value_or_global` (a mutable global's
-        // slot Load / an immutable one's const materialization), a fresh dst either
-        // way — no alias to protect, so the mutable-binding `+0` copy is not needed.
+        // slot Load / an immutable one's const materialization). The materialized
+        // const is memoized for the whole function, so `var s = ZERO` takes a copy.
         if let IrExprKind::Member { .. }
         | IrExprKind::TupleIndex { .. }
         | IrExprKind::IndexAccess { .. }
         | IrExprKind::Var { .. } = &value.kind
         {
             let mark = self.ops.len();
-            if let Some(dst) = self.lower_scalar_value(value) {
+            if let Some(value) = self.lower_scalar_value(value) {
+                let dst = self.own_scalar_slot(value);
                 self.value_of.insert(var, dst);
                 return true;
             }
