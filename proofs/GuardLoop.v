@@ -33,7 +33,7 @@
      `pre` stands in or does not close what it opened. So on every turn of
      every loop in between, `b` and `n` hold what they held after the capture:
      the theorem's premise about `n`, for the memory the capture read.
-   - one of three things about the block's length word, which the access must
+   - one of four things about the block's length word, which the access must
      find as the capture read it: `scan_pure` finds no store, no call, no
      bulk-memory instruction and no `memory.grow` in `mid ++ ht ++ rest`
      (nothing writes memory at all); or the capture is preceded by
@@ -42,7 +42,10 @@
      and `rest`, that `ht` assigns no local and ends in a load, and that
      nothing `ht` leaves on the stack is computed from `b` (what `b` holds
      goes nowhere but into the access: the condition of the byte-level
-     check's own Count rule, computed here).
+     check's own Count rule, computed here); or `loop_read` follows what `b`
+     holds through every instruction and finds that it reaches only loads,
+     the source of a copy, comparisons, and a constant's store to the slot
+     the access has just read.
 
    Not here, and so trusted: that the strings are consecutive instruction
    runs of one function (the cutter is almide-anchor-check), that `step1`
@@ -51,7 +54,8 @@
    `local.set` / `local.tee` of its own function; control enters a block only
    through its first instruction); for a held block, that no routine writes
    the length word of a block with a second holder and that the share is not
-   given up inside the loop (the ownership witness); for a kept block, that
+   given up inside the loop (the ownership witness); for a kept or a read
+   block, that
    code which was not handed what `b` holds reaches the block only through
    another reference (another local may hold the same address), that such a
    reference makes the block shared, and that no other store lands on its
@@ -313,6 +317,251 @@ Definition loop_kept (b : Z) (mid ht rest : list Z) : bool :=
      | _ => false
      end.
 
+(* ── what `b` holds stays in this function's own accesses ──
+
+   `loop_kept` refuses a loop that reads local `b` a second time, whatever it
+   does with it. `loop_read` follows the value instead. The scan keeps, for
+   the operand stack above the lowest value computed from `b`, one flag per
+   value: whether it is computed from `b`. Such a value may be the address of
+   a load, the source of a `memory.copy`, or an operand of a comparison
+   (whose answer is no address), and may be dropped. The scan refuses when it
+   is assigned to a local, passed to a call, stored, used as the address of a
+   store or as the target or the length of a copy, or on the stack at a
+   branch, at a block's edge or at the end of a string. A value under the
+   flagged part of the stack is not computed from `b`, so an operand taken
+   from there reads as clean.
+
+   One store through `b` is let past: a constant written to the very slot the
+   guarded read has just read (`slot_store`), as a loop does that moves the
+   elements out of a list nothing else holds. It lands in the payload, off
+   the length word, because it addresses what the read addressed:
+   `same_slot` below, from the scan's word that no local of the address run
+   was assigned since the read and that no loop was opened and the read's
+   block not left (`live`), so the store is reached only past the read of
+   the same turn. *)
+
+(* Operators whose answer is a truth value. *)
+Definition is_cmp (op : Z) : bool :=
+  ((70 <=? op) && (op <=? 79)) || ((81 <=? op) && (op <=? 102)).
+
+Definition pop (t : list bool) : bool * list bool :=
+  match t with [] => (false, []) | a :: r => (a, r) end.
+
+(* No flag up: the scan is back to a stack with nothing computed from `b`. *)
+Definition settle (t : list bool) : list bool :=
+  if existsb (fun x => x) t then t else [].
+
+(* The bytes after a load's or a store's alignment and offset. *)
+Definition skip_memarg (r : list Z) : option (list Z) :=
+  match memarg WOther r with Some (_, r') => Some r' | None => None end.
+
+(* One instruction while a value computed from `b` is on the stack. *)
+Definition flow1 (b : Z) (t : list bool) (bs : list Z) : option (list bool * list Z) :=
+  match bs with
+  | [] => None
+  | op :: r =>
+      if op =? 32 then
+        match uleb 5 r with Some (x, r') => Some ((x =? b) :: t, r') | None => None end
+      else if op =? 35 then
+        match uleb 5 r with Some (_, r') => Some (false :: t, r') | None => None end
+      else if op =? 65 then
+        match sleb 5 r with Some (_, r') => Some (false :: t, r') | None => None end
+      else if op =? 66 then
+        match sleb 10 r with Some (_, r') => Some (false :: t, r') | None => None end
+      else if op =? 26 then Some (snd (pop t), r)
+      else if is_un op then
+        let (a, t1) := pop t in
+        Some ((if (op =? 69) || (op =? 80) then false else a) :: t1, r)
+      else if is_bin op then
+        let (y, t1) := pop t in
+        let (x, t2) := pop t1 in
+        Some ((if is_cmp op then false else x || y) :: t2, r)
+      else if (40 <=? op) && (op <=? 53) then
+        match skip_memarg r with Some r' => Some (false :: snd (pop t), r') | None => None end
+      else if (54 <=? op) && (op <=? 62) then
+        let (v, t1) := pop t in
+        let (a, t2) := pop t1 in
+        if v || a then None
+        else match skip_memarg r with Some r' => Some (t2, r') | None => None end
+      else if op =? 252 then
+        match r with
+        | c :: m1 :: m2 :: r' =>
+            if (c =? 10) && (m1 =? 0) && (m2 =? 0) then
+              let (n, t1) := pop t in
+              let (_, t2) := pop t1 in
+              let (d, t3) := pop t2 in
+              if n || d then None else Some (t3, r')
+            else None
+        | _ => None
+        end
+      else None
+  end.
+
+(* An instruction whose answer depends on nothing but the locals it names. *)
+Definition plain (i : ins) : bool :=
+  match i with
+  | ILocalGet _ => true
+  | IConst _ => true
+  | IBin _ => true
+  | _ => false
+  end.
+
+(* The instructions after the last exit test: the access's address run. *)
+Fixpoint after_exit (ws acc : list ins) : list ins :=
+  match ws with
+  | [] => rev acc
+  | IAbortIf :: r => after_exit r []
+  | i :: r => after_exit r (i :: acc)
+  end.
+
+(* The address run when it depends on locals and constants alone. *)
+Definition slot_run (ws : list ins) : list ins :=
+  let a := after_exit ws [] in if forallb plain a then a else [].
+
+Definition reads_local (x : Z) (ws : list ins) : bool :=
+  existsb (fun i => match i with ILocalGet y => y =? x | _ => false end) ws.
+
+(* The bytes after `slot`, when `bs` starts with exactly those instructions. *)
+Fixpoint match_run (slot : list ins) (bs : list Z) : option (list Z) :=
+  match slot with
+  | [] => Some bs
+  | i :: s =>
+      match bs with
+      | [] => None
+      | op :: r =>
+          match i with
+          | ILocalGet x =>
+              if op =? 32 then
+                match uleb 5 r with
+                | Some (y, r') => if y =? x then match_run s r' else None
+                | None => None
+                end
+              else None
+          | IConst z =>
+              if op =? 65 then
+                match sleb 5 r with
+                | Some (y, r') => if (y mod M32) =? z then match_run s r' else None
+                | None => None
+                end
+              else None
+          | IBin o => if (op =? o) && is_bin op then match_run s r else None
+          | _ => None
+          end
+      end
+  end.
+
+(* `slot ; i32.const k ; store`, at the read's offset and of its width. *)
+Definition slot_store (b : Z) (slot : list ins) (off w : Z) (bs : list Z) : option (list Z) :=
+  match slot with
+  | ILocalGet x :: _ =>
+      if x =? b then
+        match match_run slot bs with
+        | Some (c :: r1) =>
+            if c =? 65 then
+              match sleb 5 r1 with
+              | Some (_, st :: r2) =>
+                  if (54 <=? st) && (st <=? 62) then
+                    match width st, uleb 5 r2 with
+                    | Some w', Some (al, r3) =>
+                        if (al <? 64) && (w' =? w) then
+                          match uleb 5 r3 with
+                          | Some (off', r4) => if off' =? off then Some r4 else None
+                          | None => None
+                          end
+                        else None
+                    | _, _ => None
+                    end
+                  else None
+              | _ => None
+              end
+            else None
+        | _ => None
+        end
+      else None
+  | _ => None
+  end.
+
+(* The whole scan. `t` is the flagged part of the stack, `live` whether the
+   guarded read of this turn has run with the locals the address run names
+   as they are now, `d` the nesting since that read. *)
+Fixpoint flow (fuel : nat) (b : Z) (slot : list ins) (off w : Z)
+  (live : bool) (d : Z) (t : list bool) (bs : list Z) : bool :=
+  match fuel with
+  | O => false
+  | S f =>
+      match bs with
+      | [] => match t with [] => true | _ :: _ => false end
+      | op :: r =>
+          match t with
+          | _ :: _ =>
+              match flow1 b t bs with
+              | Some (t', r') => flow f b slot off w live d (settle t') r'
+              | None => false
+              end
+          | [] =>
+              if op =? 32 then
+                match uleb 5 r with
+                | Some (x, r') =>
+                    if x =? b then
+                      match (if live then slot_store b slot off w bs else None) with
+                      | Some r2 => flow f b slot off w live d [] r2
+                      | None => flow f b slot off w live d [true] r'
+                      end
+                    else flow f b slot off w live d [] r'
+                | None => false
+                end
+              else
+                match step1 bs with
+                | None => false
+                | Some (wh, r') =>
+                    match wh with
+                    | WSet y => flow f b slot off w (live && negb (reads_local y slot)) d [] r'
+                    | WOpen => flow f b slot off w (live && negb (op =? 3)) (d + 1) [] r'
+                    | WEnd => flow f b slot off w (live && (0 <? d)) (d - 1) [] r'
+                    | WElse => flow f b slot off w (live && (0 <? d)) d [] r'
+                    | _ => flow f b slot off w live d [] r'
+                    end
+                end
+          end
+      end
+  end.
+
+Definition loop_read (b : Z) (mid ht rest : list Z) : bool :=
+  match dec (S (length ht)) ht [] with
+  | Some (ws, ALoad, off, w) =>
+      let slot := slot_run ws in
+      flow (S (length mid)) b slot off w false 0 [] mid
+      && flow (S (length ht)) b slot off w false 0 [] ht
+      && flow (S (length rest)) b slot off w true 0 [] rest
+  | _ => false
+  end.
+
+(* Two runs of one plain instruction sequence, from locals that agree on
+   every local it names, leave the same stack: the store `slot_store` lets
+   past addresses what the guarded read addressed. *)
+Lemma same_slot : forall G memf uo bo ws L L' stk,
+  forallb plain ws = true ->
+  (forall x, reads_local x ws = true -> L x = L' x) ->
+  match crun G memf uo bo ws (L, stk), crun G memf uo bo ws (L', stk) with
+  | Some (_, s1), Some (_, s2) => s1 = s2
+  | None, None => True
+  | _, _ => False
+  end.
+Proof.
+  intros G memf uo bo ws L L'.
+  induction ws as [|i r IH]; intros stk Hp Hl.
+  - cbn [crun]. reflexivity.
+  - cbn [forallb] in Hp. apply andb_prop in Hp. destruct Hp as [Hi Hr].
+    assert (Hl' : forall x, reads_local x r = true -> L x = L' x).
+    { intros x Hx. apply Hl. unfold reads_local in *. cbn [existsb]. rewrite Hx.
+      apply orb_true_r. }
+    destruct i; try discriminate Hi; cbn [crun cstep].
+    + rewrite <- (Hl x); [apply IH; assumption |].
+      unfold reads_local. cbn [existsb]. rewrite Z.eqb_refl. reflexivity.
+    + apply IH; assumption.
+    + destruct stk as [|v [|u s]]; [exact I | exact I | apply IH; assumption].
+Qed.
+
 (* ══ THE RULE ═════════════════════════════════════════════════════════ *)
 
 (* The capture reads as one, the test and the access decode, the capture's
@@ -339,13 +588,16 @@ Definition loop_core (pre mid ht rest : list Z) : bool :=
 (* What stands behind "the access finds the length word as the capture read
    it": 0 the core refuses; otherwise 4, plus 1 when no instruction in
    between writes memory or calls, plus 2 when the loop holds the block,
-   plus 8 when what `b` holds goes nowhere but into the access. *)
+   plus 8 when local `b` is read nowhere but for the access, or else 16 when
+   it is read elsewhere and what it holds goes nowhere but into this
+   function's own reads and the slot the access read. *)
 Definition loop_class (inc : Z) (hold pre mid ht rest : list Z) : Z :=
   if loop_core pre mid ht rest then
     4 + (if scan_pure (S (length (mid ++ ht ++ rest))) (mid ++ ht ++ rest) then 1 else 0)
       + match loop_pre pre with
         | Some (b, _, _) =>
-            (if loop_hold inc b hold then 2 else 0) + (if loop_kept b mid ht rest then 8 else 0)
+            (if loop_hold inc b hold then 2 else 0)
+             + (if loop_kept b mid ht rest then 8 else if loop_read b mid ht rest then 16 else 0)
         | None => 0
         end
   else 0.
@@ -467,6 +719,125 @@ Example address_left_on_the_stack_is_not_kept :
     [65;0;33;10;2;64;3;64]
     [32;10;32;9;79;13;1;32;8;32;8;32;10;65;4;108;106;40;2;12]
     [33;2;16;18;32;10;65;1;106;33;10;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+(* ── a loop that moves the elements out of a list nothing else holds
+   (spec/wasm_cross/string_codepoint.almd as shipped): it asks for the
+   block's count before the loop, and empties the slot it has just read ── *)
+Example shipped_take_loop :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;18;4;64;32;15;32;17;65;4;108;106;65;0;54;2;12;5;32;1;16;16;11;2;64;32;1;16;20;11;32;17;65;1;106;33;17;12;0;11;11] = 20.
+Proof. vm_compute. reflexivity. Qed.
+
+(* ── a string walked character by character (spec/wasm_cross/
+   assert_abort_eq.almd as shipped): the loop copies out of it ── *)
+Example shipped_copy_out_loop :
+  loop_class 16 []
+    [32;4;40;2;4;33;5]
+    [65;0;16;7;33;9;65;0;33;6;2;64;3;64]
+    [32;6;32;5;79;13;1;32;4;32;6;106;45;0;12]
+    [33;7;65;1;32;7;65;192;1;79;106;32;7;65;224;1;79;106;32;7;65;240;1;79;106;33;7;32;7;16;7;33;8;32;8;65;12;106;32;4;65;12;106;32;6;106;32;7;252;10;0;0;32;9;32;8;16;9;33;9;32;6;32;7;106;33;6;12;0;11;11] = 20.
+Proof. vm_compute. reflexivity. Qed.
+
+(* What the rule refuses, on the same loop. The slot emptied after the
+   counter has moved on: *)
+Example store_after_the_step_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;17;65;1;106;33;17;32;15;32;17;65;4;108;106;65;0;54;2;12;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+(* the store one slot further than the read: *)
+Example store_to_the_next_slot_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;15;32;17;65;4;108;106;65;0;54;2;16;32;17;65;1;106;33;17;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+(* a wider store than the read: *)
+Example wider_store_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;15;32;17;65;4;108;106;65;0;55;2;12;32;17;65;1;106;33;17;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+(* the store inside a loop of its own, where a second turn could run it: *)
+Example store_in_an_inner_loop_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;3;64;32;15;32;17;65;4;108;106;65;0;54;2;12;11;32;17;65;1;106;33;17;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+(* the store after the loop, reached from the exit test and not the read: *)
+Example store_past_the_loop_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;17;65;1;106;33;19;12;0;11;32;15;32;17;65;4;108;106;65;0;54;2;12;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+(* a store to the length word itself: *)
+Example store_to_the_length_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;15;65;0;54;2;4;32;17;65;1;106;33;17;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+(* the list copied into rather than out of: *)
+Example copy_into_the_block_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;15;65;12;106;32;1;65;4;252;10;0;0;32;17;65;1;106;33;17;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+(* the list's address kept in another local, stored, and passed on: *)
+Example address_kept_in_a_local_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;1;16;16;32;15;65;12;106;33;19;32;17;65;1;106;33;17;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+Example address_stored_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;1;32;15;54;2;12;32;17;65;1;106;33;17;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+Example address_passed_on_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;15;32;1;16;16;32;17;65;1;106;33;17;12;0;11;11] = 4.
+Proof. vm_compute. reflexivity. Qed.
+
+(* and the address on the stack across a branch: *)
+Example address_across_a_branch_is_not_read :
+  loop_class 16 []
+    [32;15;40;2;4;65;4;110;33;16]
+    [65;0;33;17;32;15;35;3;79;32;15;40;2;0;65;1;70;113;33;18;2;64;3;64]
+    [32;17;32;16;79;13;1;32;15;32;17;65;4;108;106;40;2;12]
+    [33;1;32;1;16;16;32;15;32;1;13;0;26;32;17;65;1;106;33;17;12;0;11;11] = 4.
 Proof. vm_compute. reflexivity. Qed.
 
 (* The read scales by 8 while the count is in slots of 4. *)
@@ -613,3 +984,4 @@ Example lens_refuses_a_shifted_boundary :
 Proof. vm_compute. reflexivity. Qed.
 
 Print Assumptions loop_sound.
+Print Assumptions same_slot.
