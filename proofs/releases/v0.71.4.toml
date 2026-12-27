@@ -1,0 +1,27 @@
+# Release evidence seal — v0.71.4. IMMUTABLE: every [derived] field is
+# re-measured from the tag's tree by `scripts/release-seal.sh check`;
+# an edit that disagrees with the tag fails CI. [recorded] fields are
+# facts the tag cannot re-derive (fill them in before committing).
+
+[release]
+version = "0.71.4"
+tag = "v0.71.4"
+tag_commit = "b61999d9e20ae05d4e6834d2a15d39480ce7148e"
+date = "2026-12-27"
+url = "https://github.com/almide/almide/releases/tag/v0.71.4"
+
+[derived]
+cargo_version = "0.71.4"
+contracts_sha256 = "eb01d115487080aea28624b20c933f834925aba59ca18a9ae9cb5f2a97cf4873"
+contracts_total = "485"
+contracts_flagged = "0"
+abstain_ledger_sha256 = "7a7f93ea3d0406a836e27d0aed571d172566060f10a50c1b91a60482985060a6"
+abstain_ledger_entries = "11"
+wasm_cross_fixtures = "1080"
+rust_toolchain = "1.97.0"
+wasmtime = "v50.0.1"
+
+[recorded]
+release_gate = "Tag on the merge of #5672 (b61999d9e2) into release-0.71: v0.71.3 plus the fixes of #5671 (a written argument stays the argument when a later one may leave the function) and #5646 (a slot started from a named value gets its own copy), the bundled wasmtime family 50.0.4 -> 50.0.5 (Cargo.lock), CI treating release-0.71 like main, a refreshed benchmark table and the release commit; nothing else from develop. #5672: 66 checks passed, 2 skipped, at b4ac450408, whose tree equals the tagged one; Build test archive was cancelled once at its 30-minute limit and passed on a rerun with unchanged settings. CI on the tagged commit (run 52060054296): red at the first attempt, green at the second with unchanged settings (48 jobs passed, 6 skipped). At the first attempt Build test archive was cancelled at its 30-minute limit, so the tests behind it did not run, and the compile-time ratio jsonround read 2.667 on a Xeon 6975P-C against a ceiling of 2.64; the rerun read 2.584 (EPYC 9V45), the PR run 2.572 and the v0.71.3 run 2.542 (both EPYC 9V74). That second attempt finished after the release was published. Acceptance Ring green (run 52060054612); Trust Spine on the tag green (run 52060103347). Release workflow on the tag green (run 52060103235). Interface diff v0.71.3 -> b4ac450408: identical. Blocker gate at the tag: 0 (#5646 closed on develop by #5678 before the tag; #5648 no longer carries I-divergence, by the owner's decision, see known_problems). Downstream canary on b4ac450408 against v0.71.3 (run 52040482247): 48 jobs passed; of 44 projects 41 ok, 3 pre-existing failures, 0 regressions, no infra row. Release-gate fuzz: not run for this release."
+assets = "7: almide-linux-x86_64.tar.gz, almide-linux-aarch64.tar.gz, almide-macos-x86_64.tar.gz, almide-macos-aarch64.tar.gz, almide-windows-x86_64.zip, almide-checksums.sha256, almide-dossier-v0.71.4.md (release run 52060103235, published 2026-12-27, not a prerelease; all five archives match almide-checksums.sha256, and the macOS aarch64 almide reports `almide 0.71.4 (release, b61999d9e)`)"
+known_problems = "No issue labeled I-unsound, I-miscompile, I-divergence or regression was open at the tag. #5648 (fan.bounded with list.range inside: native and wasm can switch between a result and a timeout at different budgets) is open; its I-divergence label was removed before the tag with the reasoning on the issue, and it is listed under Known problems in docs/releases/v0.71.4.md. The six faults named under Known problems in v0.71.2 (#5210, #5300, #5305, #5307, #5308, #5309) are closed on develop and are still present in this patch."
