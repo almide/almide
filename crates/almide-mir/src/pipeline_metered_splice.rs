@@ -106,37 +106,43 @@ fn wrap_metered_splice(items: &str, roots: &[String]) -> String {
     out
 }
 
-const METER_ENTRY_POINTS: &str = "pub(super) fn __almd_meter_tick(cost: i64) -> bool {
+const METER_ENTRY_POINTS: &str = "thread_local! {
+    static __ALMD_UNCUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn __almd_meter_judge() {
+    if (__almd_fuel_lt0() || __almd_wall_hit()) && !__ALMD_UNCUT.with(|u| u.get()) {
+        __almd_cut_leave();
+    }
+}
+pub(super) fn __almd_meter_tick(cost: i64) {
     __almd_charge(0, cost, false);
-    __almd_fuel_lt0() || __almd_wall_hit()
+    __almd_meter_judge();
 }
-pub(super) fn __almd_meter_tick_len(len: usize) -> bool {
+pub(super) fn __almd_meter_tick_len(len: usize) {
     __almd_charge_dyn(0, len as i64, false);
-    __almd_fuel_lt0() || __almd_wall_hit()
+    __almd_meter_judge();
 }
-pub(super) fn __almd_meter_pending() -> bool {
-    __almd_fuel_lt0() || __ALMD_T_HIT.with(|h| h.get())
+pub(super) fn __almd_meter_region<T>(body: impl FnOnce() -> T, unread: impl FnOnce() -> T) -> T {
+    let deadline = __ALMD_T_DEADLINE.with(|d| d.get());
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
+    __almd_cut_landed(ran).unwrap_or_else(|| {
+        if __ALMD_T_DEADLINE.with(|d| d.get()) != deadline {
+            __almd_timeout_cut();
+        }
+        unread()
+    })
 }
-thread_local! {
-    static __ALMD_UNWIND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-pub(super) fn __almd_meter_unwind() {
-    __ALMD_UNWIND.with(|u| u.set(true));
-}
-pub(super) fn __almd_meter_unwinding() -> bool {
-    __ALMD_UNWIND.with(|u| u.get())
-}
-pub(super) fn __almd_meter_unwind_take() -> bool {
-    __ALMD_UNWIND.with(|u| u.replace(false))
+pub(super) fn __almd_meter_uncut<T>(body: impl FnOnce() -> T) -> T {
+    let outer = __ALMD_UNCUT.with(|u| u.replace(true));
+    let v = body();
+    __ALMD_UNCUT.with(|u| u.set(outer));
+    v
 }
 pub(super) struct __AlmdMeterIter<I>(I);
 impl<I: Iterator> Iterator for __AlmdMeterIter<I> {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> {
-        __almd_charge(0, 1, false);
-        if !__almd_fuel_lt0() {
-            __almd_wall_hit();
-        }
+        __almd_meter_tick(1);
         self.0.next()
     }
 }
@@ -151,8 +157,8 @@ pub(super) fn __almd_meter_iter<I: IntoIterator>(it: I) -> __AlmdMeterIter<I::In
 /// the CLI appends to the codegen's output. The meter prims the region
 /// desugars call are exported under their runtime names.
 pub fn native_meter_runtime() -> String {
-    use crate::render_native_shims::{BUDGET_SHIM, CHARGE_DYN_SHIM, CHARGE_SHIM, COUNTER_SHIM, FUEL_LT0_SHIM, TIMEOUT_SHIM};
-    let shims = [COUNTER_SHIM, CHARGE_SHIM, CHARGE_DYN_SHIM, FUEL_LT0_SHIM, BUDGET_SHIM.as_str(), TIMEOUT_SHIM.as_str()].join("\n\n");
+    use crate::render_native_shims::{BUDGET_SHIM, CHARGE_DYN_SHIM, CHARGE_SHIM, COUNTER_SHIM, CUT_SHIM, FUEL_LT0_SHIM, TIMEOUT_SHIM};
+    let shims = [COUNTER_SHIM, CHARGE_SHIM, CHARGE_DYN_SHIM, CUT_SHIM, FUEL_LT0_SHIM, BUDGET_SHIM.as_str(), TIMEOUT_SHIM.as_str()].join("\n\n");
     let module = "__almd_meter";
     let mut out = format!(
         "\n// The deterministic meter of the standard codegen's own charges (#3673).\nmod {module} {{\n#![allow(unused_variables, unused_mut, dead_code, non_snake_case, non_upper_case_globals)]\n{shims}\n{METER_ENTRY_POINTS}"
@@ -165,11 +171,9 @@ pub fn native_meter_runtime() -> String {
     let entry_points = [
         "__almd_meter_tick",
         "__almd_meter_tick_len",
-        "__almd_meter_pending",
         "__almd_meter_iter",
-        "__almd_meter_unwind",
-        "__almd_meter_unwinding",
-        "__almd_meter_unwind_take",
+        "__almd_meter_region",
+        "__almd_meter_uncut",
     ];
     let names: Vec<&str> = prims.iter().map(|(p, _)| p.as_str()).chain(entry_points).collect();
     out.push_str(&format!("use self::{module}::{{{}}};\n", names.join(", ")));

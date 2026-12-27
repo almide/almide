@@ -236,6 +236,7 @@ impl<'a> Interpreter<'a> {
             "almide_rt_prim_budget_spend" => Flow::val(Value::Int(self.det_spend.get())),
             "almide_rt_prim_timeout_enter" => {
                 let saved = self.t_deadline.get();
+                self.t_saved.set(saved);
                 let now = if Self::omega_replay() >= 0 { 0 } else { self.wall_now_ns() };
                 let dl = now.saturating_add(int0());
                 if dl < saved {
@@ -245,19 +246,23 @@ impl<'a> Interpreter<'a> {
                 Flow::val(Value::Int(saved))
             }
             "almide_rt_prim_timeout_exit" => {
-                let hit = self.t_hit.get();
-                self.t_verdict.set(hit as i64);
-                if hit && almide_base::env::flag("ALMIDE_OMEGA_RECORD") {
-                    self.stderr.push_str(&format!("__ALMD_OMEGA {}\n", self.t_ord.get()));
-                }
-                self.t_hit.set(false);
-                self.t_deadline.set(int0());
-                self.det_region_depth.set(self.det_region_depth.get().saturating_sub(1));
+                self.close_deadline(int0());
                 Flow::val(Value::Int(0))
             }
             "almide_rt_prim_timeout_hit" => Flow::val(Value::Int(self.t_verdict.get())),
             other => Flow::Unsupported(format!("budget prim `{other}`")),
         }
+    }
+
+    pub(crate) fn close_deadline(&mut self, saved: i64) {
+        let hit = self.t_hit.get();
+        self.t_verdict.set(hit as i64);
+        if hit && almide_base::env::flag("ALMIDE_OMEGA_RECORD") {
+            self.stderr.push_str(&format!("__ALMD_OMEGA {}\n", self.t_ord.get()));
+        }
+        self.t_hit.set(false);
+        self.t_deadline.set(saved);
+        self.det_region_depth.set(self.det_region_depth.get().saturating_sub(1));
     }
 
     pub(crate) fn dispatch_module_resolved(

@@ -67,7 +67,7 @@ pub(crate) struct Emitter<'a> {
     pub(crate) owed_empty: Vec<VarId>,
     pub(crate) null_temps: std::collections::HashSet<u32>,
     pub(crate) half_built: usize,
-    pub(crate) region_repair: Option<(u32, u32)>,
+    pub(crate) region_repair: Option<crate::fuel::RegionRepair>,
     pub(crate) loop_ctl: Option<(u32, u32)>,
     pub(crate) hoisted_counts: HashMap<VarId, u32>,
     pub(crate) room_limits: HashMap<(VarId, u8), u32>,

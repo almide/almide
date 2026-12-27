@@ -55,56 +55,37 @@ fn meter_fn(f: &mut IrFunction, plan: &MeterPlan, decls: &[IrTypeDecl], loops: &
         return;
     }
     let active = !f.is_effect;
-    let zero = if active { zero_of(&f.ret_ty, decls, 0) } else { None };
-    let mut m = Metering { decls, cut: Cut { zero, inline: false }, active, loops };
-    m.visit_expr_mut(&mut f.body);
+    Metering { active, loops }.visit_expr_mut(&mut f.body);
     let name = f.name.as_str();
     if active && plan.user.contains(name) && !plan.exempt.contains(name) {
-        prepend(&mut f.body, m.cut.stmt("__almd_meter_tick(1)"));
+        prepend(&mut f.body, tick());
+    }
+    if almide_ir::runtime_use::is_metered_region(name) {
+        land_cuts(&mut f.body, zero_of(&f.ret_ty, decls, 0));
     }
 }
 
-#[derive(Clone)]
-struct Cut {
-    zero: Option<IrExpr>,
-    inline: bool,
+/// The region's own fn is where a cut lands. With no value to hand back for a
+/// cut, the region runs to its end and only its verdict says it was cut.
+fn land_cuts(body: &mut IrExpr, unread: Option<IrExpr>) {
+    let (ty, span) = (body.ty.clone(), body.span);
+    let mut args = vec![(sym("b"), std::mem::take(body))];
+    let template = match unread {
+        Some(z) => {
+            args.push((sym("z"), z));
+            "__almd_meter_region(|| {b}, || {z})"
+        }
+        None => "__almd_meter_uncut(|| {b})",
+    };
+    *body = IrExpr { kind: IrExprKind::InlineRust { template: template.to_string(), args }, ty, span, def_id: None };
 }
 
-impl Cut {
-    fn guarded(&self, check: &str) -> IrExpr {
-        let leave = if self.inline { "__almd_meter_unwind(); return {z};" } else { "return {z};" };
-        let (template, args) = match &self.zero {
-            Some(z) => (format!("(if {check} {{ {leave} }})"), vec![(sym("z"), z.clone())]),
-            None => (format!("({check})"), Vec::new()),
-        };
-        IrExpr { kind: IrExprKind::InlineRust { template, args }, ty: Ty::Unit, span: None, def_id: None }
-    }
-
-    fn stmt(&self, check: &str) -> IrStmt {
-        stmt_of(self.guarded(check))
-    }
-
-    fn concat(&self, concat: IrExpr) -> IrExpr {
-        let (ty, span) = (concat.ty.clone(), concat.span);
-        let site = self.guarded("__almd_meter_tick_len(__almd_s.len())");
-        let template = "{ let __almd_s = {e}; {site}; __almd_s }".to_string();
-        let args = vec![(sym("e"), concat), (sym("site"), site)];
-        IrExpr { kind: IrExprKind::InlineRust { template, args }, ty, span, def_id: None }
-    }
-
-    fn after_inline_call(&self, call: IrExpr) -> IrExpr {
-        let (ty, span) = (call.ty.clone(), call.span);
-        let check = if self.inline { "__almd_meter_unwinding()" } else { "__almd_meter_unwind_take()" };
-        let site = self.guarded(check);
-        let template = "{ let __almd_r = {c}; {site}; __almd_r }".to_string();
-        let args = vec![(sym("c"), call), (sym("site"), site)];
-        IrExpr { kind: IrExprKind::InlineRust { template, args }, ty, span, def_id: None }
-    }
+fn tick() -> IrStmt {
+    let kind = IrExprKind::InlineRust { template: "__almd_meter_tick(1)".to_string(), args: Vec::new() };
+    stmt_of(IrExpr { kind, ty: Ty::Unit, span: None, def_id: None })
 }
 
 struct Metering<'a> {
-    decls: &'a [IrTypeDecl],
-    cut: Cut,
     active: bool,
     loops: &'a mut HashSet<VarId>,
 }
@@ -115,17 +96,11 @@ impl IrMutVisitor for Metering<'_> {
             return self.visit_lambda(e, false);
         }
         if let Some(args) = inline_callback_args(e) {
-            let mut inline = false;
             for a in args.iter_mut() {
-                inline |= matches!(a.kind, IrExprKind::Lambda { .. });
                 match a.kind {
                     IrExprKind::Lambda { .. } => self.visit_lambda(a, true),
                     _ => self.visit_expr_mut(a),
                 }
-            }
-            if inline && self.active {
-                let call = std::mem::take(e);
-                *e = self.cut.after_inline_call(call);
             }
             return;
         }
@@ -146,34 +121,28 @@ fn inline_callback_args(e: &mut IrExpr) -> Option<&mut Vec<IrExpr>> {
 
 impl Metering<'_> {
     fn visit_lambda(&mut self, e: &mut IrExpr, inline: bool) {
-        let Ty::Fn { ret, is_effect, .. } = &e.ty else {
+        let Ty::Fn { is_effect, .. } = &e.ty else {
             return walk_expr_mut(self, e);
         };
-        let active = !*is_effect;
-        let zero = if active { zero_of(ret, self.decls, 0) } else { None };
-        let saved = (std::mem::replace(&mut self.cut, Cut { zero, inline }), std::mem::replace(&mut self.active, active));
+        let outer = std::mem::replace(&mut self.active, !*is_effect);
         walk_expr_mut(self, e);
-        let entry = if inline { "__almd_meter_unwinding()" } else { "__almd_meter_tick(1)" };
-        if let (true, IrExprKind::Lambda { body, .. }) = (self.active, &mut e.kind) {
-            prepend(&mut **body, self.cut.stmt(entry));
+        if let (true, false, IrExprKind::Lambda { body, .. }) = (self.active, inline, &mut e.kind) {
+            prepend(&mut **body, tick());
         }
-        (self.cut, self.active) = saved;
+        self.active = outer;
     }
 
     fn charge_site(&mut self, e: &mut IrExpr) {
         match &mut e.kind {
-            IrExprKind::While { cond, .. } => prepend(&mut **cond, self.cut.stmt("__almd_meter_tick(1)")),
-            IrExprKind::ForIn { var, body, .. } => {
+            IrExprKind::While { cond, .. } => prepend(&mut **cond, tick()),
+            IrExprKind::ForIn { var, .. } => {
                 self.loops.insert(*var);
-                body.insert(0, self.cut.stmt("__almd_meter_pending()"));
-                let for_in = std::mem::take(e);
-                let span = for_in.span;
-                let stmts = vec![stmt_of(for_in), self.cut.stmt("__almd_meter_pending()")];
-                *e = IrExpr { kind: IrExprKind::Block { stmts, expr: None }, ty: Ty::Unit, span, def_id: None };
             }
             IrExprKind::BinOp { op: BinOp::ConcatStr, .. } => {
                 let concat = std::mem::take(e);
-                *e = self.cut.concat(concat);
+                let (ty, span) = (concat.ty.clone(), concat.span);
+                let template = "{ let __almd_s = {e}; __almd_meter_tick_len(__almd_s.len()); __almd_s }".to_string();
+                *e = IrExpr { kind: IrExprKind::InlineRust { template, args: vec![(sym("e"), concat)] }, ty, span, def_id: None };
             }
             _ => {}
         }

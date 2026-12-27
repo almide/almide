@@ -63,7 +63,21 @@ pub(crate) fn shim_rust_name(name: &str) -> String {
     format!("rt_{}", name.trim_start_matches("__").replace('.', "_"))
 }
 
-pub(crate) const CUT_RET_MARKER: &str = "/*__CUT_RET__*/";
+/// How a cut leaves its region: it unwinds to the region's own fn, so no
+/// caller on the way reads a value the cut fn never computed (#5683).
+pub(crate) const CUT_SHIM: &str = "struct __AlmdCut;
+#[cold]
+#[inline(never)]
+fn __almd_cut_leave() -> ! {
+    std::panic::resume_unwind(std::boxed::Box::new(__AlmdCut))
+}
+fn __almd_cut_landed<T>(ran: std::thread::Result<T>) -> Option<T> {
+    match ran {
+        Ok(v) => Some(v),
+        Err(p) if p.is::<__AlmdCut>() => None,
+        Err(p) => std::panic::resume_unwind(p),
+    }
+}";
 pub(crate) static REGION_ARENA_SHIM: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     almide_codegen::region_arena_prelude_source(almide_base::env::flag("ALMIDE_REGION_TRAP_STALE"))
 });
@@ -105,9 +119,11 @@ thread_local! {
     static __ALMD_T_HIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static __ALMD_T_VERDICT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
     static __ALMD_T_ORD: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    static __ALMD_T_SAVED: std::cell::Cell<i64> = const { std::cell::Cell::new(i64::MAX) };
 }
 fn __almd_timeout_enter(d_ns: i64) -> i64 {
     let saved = __ALMD_T_DEADLINE.with(|d| d.get());
+    __ALMD_T_SAVED.with(|s| s.set(saved));
     let now = if __ALMD_OMEGA >= 0 { 0 } else { __almd_now_ns() };
     let dl = now.saturating_add(d_ns);
     if dl < saved {
@@ -124,6 +140,9 @@ fn __almd_timeout_exit(saved: i64) -> i64 {
     __ALMD_T_HIT.with(|h| h.set(false));
     __ALMD_T_DEADLINE.with(|d| d.set(saved));
     0
+}
+fn __almd_timeout_cut() {
+    __almd_timeout_exit(__ALMD_T_SAVED.with(|s| s.get()));
 }
 fn __almd_timeout_hit() -> i64 {
     __ALMD_T_VERDICT.with(|v| v.get())
