@@ -137,7 +137,7 @@ use crate::render_native_op_families::{
     render_native_scalar_op, render_native_termination_op,
 };
 use crate::render_native_shims::{
-    shim, shim_rust_name, CHARGE_SHIM, COUNTER_SHIM, CUT_RET_MARKER,
+    shim, shim_rust_name, CHARGE_SHIM, COUNTER_SHIM,
 };
 
 fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {

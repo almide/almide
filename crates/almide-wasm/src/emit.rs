@@ -80,6 +80,7 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     advance(&mut cur, crate::inline_calls::inline_record_helpers);
     advance(&mut cur, crate::record_params::pass_records_by_field);
     advance(&mut cur, crate::record_locals::keep_records_in_locals);
+    advance(&mut cur, crate::cut_points::check_after_calls);
     cur = std::borrow::Cow::Owned(crate::arg_temps::bind_native_temporaries(cur.into_owned()));
     advance(&mut cur, accumulate_binary_recursion);
     advance(&mut cur, crate::inline_calls::inline_small_scalar_calls);
@@ -181,6 +182,7 @@ fn emit_program_pass(
     };
     let types = TypeTable::build(ir);
     let meter = fuel::meter_plan(ir, registry_impl_names());
+    let charging = crate::cut_points::fns_inside_regions(ir, &meter);
 
     let mut table =
         FnTable { by_name: HashMap::new(), impl_index: HashMap::new(), infos: Vec::new() };
@@ -330,9 +332,10 @@ fn emit_program_pass(
                 effect_raw,
                 in_main: false,
                 env_captures: None,
-                metered: meter.user.contains(f.name.as_str()),
-                charge_entry: meter.user.contains(f.name.as_str())
-                    && !meter.exempt.contains(f.name.as_str()),
+                metered: charging.contains(f.name.as_str()),
+                charge_entry: charging.contains(f.name.as_str())
+                    && !meter.exempt.contains(f.name.as_str())
+                    && !crate::cut_callbacks::is_outlined_callback(f.name.as_str()),
                 var_space: *space,
                 name: qual.clone().unwrap_or_else(|| f.name.as_str().to_string()),
                 witness_name: Some(
@@ -400,7 +403,7 @@ fn emit_program_pass(
         effect_raw: None,
         in_main: true,
         env_captures: None,
-        metered: !meter.user.is_empty(),
+        metered: charging.contains("main"),
         charge_entry: false,
         self_index: None,
         param_owned: None,
