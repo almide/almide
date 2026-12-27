@@ -57,7 +57,10 @@ impl<'a> Interpreter<'a> {
                     self.var_name(*id)
                 )),
             },
-            IrExprKind::FnRef { name } => self.fn_ref_value(*name, scope),
+            IrExprKind::FnRef { name } => {
+                let hop = !self.take_library_callback(expr) || !self.det_entry_exempt(*name);
+                self.fn_ref_value(*name, hop)
+            }
             _ => return None,
         })
     }
@@ -254,6 +257,8 @@ impl<'a> Interpreter<'a> {
                         Ty::Fn { ret, .. } => Some((**ret).clone()),
                         _ => None,
                     },
+                    hop: !self.take_library_callback(expr),
+                    in_user: self.det_in_user.get(),
                 };
                 Flow::val(Value::Closure(Rc::new(clo)))
             }

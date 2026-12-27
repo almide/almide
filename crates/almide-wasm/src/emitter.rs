@@ -52,6 +52,7 @@ pub(crate) struct Emitter<'a> {
     pub(crate) var_space: u32,
     pub(crate) deferred_ranges: &'a HashMap<VarId, (u32, u32, bool)>,
     pub(crate) metered: bool,
+    pub(crate) charges: bool,
     pub(crate) cells: &'a std::collections::HashSet<VarId>,
     pub(crate) tomb_vars: &'a std::collections::HashSet<VarId>,
     pub(crate) raw_map_read: bool,

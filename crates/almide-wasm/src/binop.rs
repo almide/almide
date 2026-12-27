@@ -105,7 +105,7 @@ impl Emitter<'_> {
                 self.lower(left, Some(STR))?;
                 self.lower(right, Some(STR))?;
                 self.f.instructions().call(F_CONCAT);
-                if self.metered {
+                if self.metered && self.charges {
                     let t = self.tmp_i32_local;
                     let mut i = self.f.instructions();
                     i.local_set(t);

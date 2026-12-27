@@ -118,7 +118,7 @@ impl Emitter<'_> {
 
 impl Emitter<'_> {
     pub(crate) fn emit_det_charge_const(&mut self, n: i64) {
-        if !self.metered {
+        if !self.metered || !self.charges {
             return;
         }
         let mut i = self.f.instructions();

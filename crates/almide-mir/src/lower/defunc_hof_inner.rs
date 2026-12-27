@@ -147,7 +147,7 @@ impl LowerCtx {
         let one_v = self.fresh_value();
         self.ops.push(Op::ConstInt { dst: one_v, value: 1 });
 
-        self.ops.push(Op::LoopStart);
+        self.open_library_loop();
         let cond_v = self.fresh_value();
         let cmp = if range_unsigned { IntOp::LtU } else { IntOp::Lt };
         self.ops.push(Op::IntBinOp { dst: cond_v, op: cmp, a: i_v, b: len_v });
