@@ -67,6 +67,11 @@ pub fn is_metered_region(name: &str) -> bool {
         })
 }
 
+/// The name prefix of a region's body that can fail: its own `!` ends the
+/// region, so the body answers a `Result` from a fn of its own. Calling it is
+/// not a hop of the program's, and charges nothing.
+pub const REGION_BODY_PREFIX: &str = "__almd_body";
+
 /// The name prefix of a heap-valued `if` the optimizer moved into its own fn:
 /// its operands arrive as arguments, evaluated on either branch.
 pub const LIFTED_BRANCH_PREFIX: &str = "__almd_lift_";

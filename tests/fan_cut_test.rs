@@ -273,3 +273,74 @@ fn a_region_inside_an_imported_module_is_cut() {
         assert_eq!(String::from_utf8_lossy(&out.stdout), "-1 -2 7\n", "{args:?} {env:?}");
     }
 }
+
+#[test]
+fn a_bang_in_the_body_ends_the_body_only() {
+    let source = r#"type Oops = | Bad(Int) | Lost
+
+fn pick(n: Int) -> Result[Int, String] = if n > 1 then err("big ${n}") else ok(n)
+fn typed(n: Int) -> Result[Int, Oops] = if n > 1 then err(Bad(n)) else ok(n)
+fn pair(n: Int) -> Result[(Int, String), String] = if n > 1 then err("p") else ok((n, "x"))
+fn spin(n: Int) -> Result[Int, String] = {
+  var i = n
+  while i >= 0 { i = (i + 1) % 1000003 }
+  ok(i)
+}
+effect fn deadline() -> Result[Int, String] = err("no deadline")
+
+effect fn run() -> Result[Int, String] = {
+  match fan.timeout(duration.ms(deadline()!)) { pick(1)! } {
+    ok(v) => println("ran ${v}"),
+    err(e) => println("the body got ${e}"),
+  }
+  ok(1)
+}
+effect fn limits(n: Int) -> Result[Int, String] = if n > 1 then err("no limit") else ok(500)
+effect fn least(n: Int) -> Result[Int, String] = {
+  match fan.min(compute.us(limits(n)!)) { n, n + 1 } {
+    ok(v) => println("least ${v}"),
+    err(e) => println("the arms got ${e}"),
+  }
+  match fan.min(compute.us(limits(n)!), [n], (x) => ok(x + 5)) {
+    ok(v) => ok(v),
+    err(e) => err("the elements got ${e}"),
+  }
+}
+
+effect fn main() -> Unit = {
+  match fan.timeout(duration.s(60)) { pair(1)! } {
+    ok((a, b)) => println("${a} ${b}"),
+    err(e) => println(e),
+  }
+  match fan.timeout(duration.s(60)) { typed(2) } {
+    ok(v) => println("${v}"),
+    err(e) => println(e),
+  }
+  println("${fan.timeout(duration.ms(50)) { spin(1)! + 1 } ?? 3}")
+  println("${fan.bounded(compute.us(50)) { spin(1)! + 1 } ?? 4}")
+  println("${fan.timeout(duration.ms(50)) { spin(1) } ?? 5}")
+  println("${fan.min(compute.ms(5), [3, 1, 2], (x) => ok(pick(x)! * 10)) ?? 7}")
+  let sum = fan.bounded(compute.ms(5)) {
+    var t = 0
+    for n in [1, 2, 3] { t = t + pick(1)! + n }
+    t
+  } ?? 0
+  println("${sum}")
+  match fan.timeout(duration.s(60)) { let _ = pick(2)! } {
+    ok(_) => println("done"),
+    err(e) => println(e),
+  }
+  for n in [1, 2] {
+    match least(n) {
+      ok(v) => println("least ${v}"),
+      err(e) => println("left with ${e}"),
+    }
+  }
+  match run() {
+    ok(v) => println("went on ${v}"),
+    err(e) => println("left with ${e}"),
+  }
+}
+"#;
+    answers_everywhere(source, "1 x\nBad(2)\n3\n4\n5\n10\n9\nbig 2\nleast 1\nleast 6\nleft with no limit\nleft with no deadline\n");
+}
