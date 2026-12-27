@@ -535,4 +535,5 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-497 | wasmhost.prepare and wasmhost.invoke are not standard-library functions — a prepared guest lives in a package | 0.72.0 | active | fixture | 0 |
 | C-498 | wasmhost.listen and wasmhost.serve are not standard-library functions — a served guest component lives in a package | 0.72.0 | active | fixture | 0 |
 | C-499 | fs.append_text_private appends to a file made for its owner alone and never through a symbolic link at its name, on the native target only | 0.72.0 | active | fixture | 0 |
+| C-500 | a `!` in the body of a fan form ends that body, not the function around it | 0.72.0 | active | fixture | 2 |
 

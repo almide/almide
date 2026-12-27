@@ -6719,3 +6719,14 @@ status    = "active"
 evidence  = [
   { path = "spec/stdlib/fs_append_private_test.almd", class = "fixture" },
 ]
+[[contract]]
+id        = "C-500"
+spec      = "ALS-R3"
+title     = "a `!` in the body of a fan form ends that body, not the function around it"
+statement = "A `!` written directly in the body of `fan.timeout`, `fan.bounded`, an arm of `fan.min(clock) { … }` or an arm of `fan.settle { … }` ends that body with its err and never leaves the function around the form, the rule `fan { … }` and a `fan.map` mapper already follow (C-199, C-005): `fan.timeout` and `fan.bounded` return the err as their value, an arm of `fan.min` is out of the running, an arm of `fan.settle` keeps the err in its slot, and evaluation goes on after the form. The err is a String: a typed error arrives as its interpolation text (C-369), a `none` as `none`. stdout, stderr and the exit code are byte-identical on native and wasm."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/wasm_cross/fan_region_own_bang.almd", class = "fixture" },
+  { path = "spec/wasm_cross/fan_settle_own_bang.almd", class = "fixture" },
+]

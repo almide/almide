@@ -1,0 +1,18 @@
+// @contract: C-500
+// A `!` written in an arm of `fan.settle` ends that arm: its err stays in the
+// arm's slot, the other arms run, and the function around the form goes on.
+fn pick(n: Int) -> Result[Int, String] = if n > 1 then err("big ${n}") else ok(n)
+
+fn shown(r: Result[Int, String]) -> String = match r {
+  ok(v) => "ok ${v}",
+  err(e) => "err ${e}",
+}
+
+effect fn main() -> Unit = {
+  let (x, y) = fan.settle {
+    pick(2)! + 1
+    pick(1)! + 1
+  }
+  println("settle: " + shown(x) + ", " + shown(y))
+  println("the function went on")
+}
