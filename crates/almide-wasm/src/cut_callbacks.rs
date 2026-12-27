@@ -79,7 +79,8 @@ impl Checks<'_> {
         self.made.push(IrFunction {
             name, params: fn_params, ret_ty: ty.clone(), body: moved, is_effect: false, is_test: false, generics: None,
             extern_attrs: Vec::new(), export_attrs: Vec::new(), attrs: Vec::new(), visibility: IrVisibility::Private, doc: None,
-            blank_lines_before: 0, def_id: None, module_origin: None, mutated_params: Vec::new(),
+            blank_lines_before: 0, def_id: None, module_origin: None,
+            mutated_params: Vec::new(), // fresh-fn: a callback that writes a captured `var` is not outlined
         });
         let mut call = node(IrExprKind::Call { target: CallTarget::Named { name }, args: call_args, type_args: Vec::new() }, &ty, span);
         let first = self.held(&mut call);
