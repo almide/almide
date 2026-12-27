@@ -97,16 +97,30 @@ fn almide_fan_wait_each<A: Send + Sync + Clone, R: Send>(items: AlmideList<A>, f
     let queue = AlmideFanBlocks::new(items.iter().zip(slots.iter_mut()).collect());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let more = || next.load(std::sync::atomic::Ordering::Relaxed) < n;
+    let left: std::sync::Mutex<Option<std::boxed::Box<dyn std::any::Any + Send>>> = std::sync::Mutex::new(None);
     let work = || loop {
         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some((item, slot)) = queue.take(i) else { return };
-        let _elem = almide_fan_enter(&group, i);
-        *slot = Some(f(item.clone()));
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _elem = almide_fan_enter(&group, i);
+            f(item.clone())
+        }));
+        match ran {
+            Ok(v) => *slot = Some(v),
+            Err(p) => {
+                next.store(n, std::sync::atomic::Ordering::Relaxed);
+                left.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(p);
+                return;
+            }
+        }
     };
     std::thread::scope(|s| {
         let (more, work): (&(dyn Fn() -> bool + Sync), &(dyn Fn() + Sync)) = (&more, &work);
         almide_fan_wait_workers(s, more, work);
     });
+    if let Some(p) = left.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        std::panic::resume_unwind(p);
+    }
     drop(queue);
     slots
 }

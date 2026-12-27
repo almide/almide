@@ -108,7 +108,7 @@ impl Steps {
     }
 }
 
-fn names_an_outlined_fn(label: &str) -> bool {
+pub(super) fn names_an_outlined_fn(label: &str) -> bool {
     label.rsplit('.').next().is_some_and(|n| n.starts_with("__almd_"))
 }
 

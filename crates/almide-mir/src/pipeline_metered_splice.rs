@@ -107,9 +107,10 @@ fn wrap_metered_splice(items: &str, roots: &[String]) -> String {
 }
 
 const METER_ENTRY_POINTS: &str = "fn __almd_meter_judge() {
-    if __almd_fuel_lt0() || __almd_wall_hit() {
+    if __almd_fuel_lt0() {
         __almd_cut_leave();
     }
+    __almd_wait_check();
 }
 pub(super) fn __almd_meter_tick(cost: i64) {
     __almd_charge(0, cost, false);
@@ -119,14 +120,10 @@ pub(super) fn __almd_meter_tick_len(len: usize) {
     __almd_charge_dyn(0, len as i64, false);
     __almd_meter_judge();
 }
-pub(super) fn __almd_meter_region<T>(body: impl FnOnce() -> T) -> Option<T> {
-    let deadline = __ALMD_T_DEADLINE.with(|d| d.get());
+pub(super) fn __almd_meter_region<T>(timed: bool, body: impl FnOnce() -> T) -> Option<T> {
+    let saved = __ALMD_T_DEADLINE.with(|d| d.get());
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
-    let landed = __almd_cut_landed(ran);
-    if landed.is_none() && __ALMD_T_DEADLINE.with(|d| d.get()) != deadline {
-        __almd_timeout_cut();
-    }
-    landed
+    if timed { __almd_wall_landed(saved, ran) } else { __almd_wall_passed(ran, __almd_budget_exhausted) }
 }
 pub(super) struct __AlmdMeterIter<I>(I);
 impl<I: Iterator> Iterator for __AlmdMeterIter<I> {
@@ -151,7 +148,7 @@ pub fn native_meter_runtime() -> String {
     let shims = [COUNTER_SHIM, CHARGE_SHIM, CHARGE_DYN_SHIM, CUT_SHIM, FUEL_LT0_SHIM, BUDGET_SHIM.as_str(), TIMEOUT_SHIM.as_str()].join("\n\n");
     let module = "__almd_meter";
     let mut out = format!(
-        "\n// The deterministic meter of the standard codegen's own charges (#3673).\nmod {module} {{\n#![allow(unused_variables, unused_mut, dead_code, non_snake_case, non_upper_case_globals)]\n{shims}\n{METER_ENTRY_POINTS}"
+        "\n// The deterministic meter of the standard codegen's own charges (#3673).\nmod {module} {{\n#![allow(unused_variables, unused_mut, dead_code, non_snake_case, non_upper_case_globals)]\nuse super::{{almide_wait_set, AlmideWait}};\n{shims}\n{METER_ENTRY_POINTS}"
     );
     let prims = meter_prim_exports(&shims);
     for (prim, sig_and_body) in &prims {
@@ -181,6 +178,12 @@ pub fn try_render_metered_splice(source: &str) -> Result<String, LowerError> {
     let record_layouts = crate::lower::build_record_layouts(&ir.type_decls);
     let variant_layouts = crate::lower::build_variant_layouts(&ir.type_decls);
     let roots = metered_region_roots(&ir)?;
+    if let Some(f) = ir.functions.iter().find(|f| f.is_effect && f.name.as_str().starts_with(almide_ir::runtime_use::REGION_BODY_PREFIX)) {
+        return Err(LowerError::at(f.body.span, format!(
+            "native: the region body `{}` does I/O, whose state the splice module does not share",
+            f.name
+        )));
+    }
     if let Some(f) = crate::charge_probe::region_reaching_callback(&ir) {
         let span = ir.functions.iter().find(|g| g.name.as_str() == f).and_then(|g| g.body.span);
         return Err(LowerError::at(span, format!(

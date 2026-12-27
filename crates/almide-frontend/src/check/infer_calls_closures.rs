@@ -434,12 +434,9 @@ impl Checker {
         let deadline_ty = self.infer_expr(deadline);
         let deadline_concrete = resolve_ty(&deadline_ty, &self.uf);
         self.check_budget_clock("fan.timeout", &deadline_concrete);
-        let saved_effect = self.env.can_call_effect;
         let saved_region = self.env.metered_region;
-        self.env.can_call_effect = false;
         self.env.metered_region = Some("fan.timeout");
         let body_ty = self.infer_region_body(body, "fan.timeout body");
-        self.env.can_call_effect = saved_effect;
         self.env.metered_region = saved_region;
         let written = super::types::resolve_ty_keeping_records(&body_ty, &self.uf);
         Ty::result(written.result_ok_ty().unwrap_or(written), Ty::String)

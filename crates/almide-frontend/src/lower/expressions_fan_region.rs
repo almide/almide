@@ -121,6 +121,30 @@ fn open_region(ctx: &mut LowerCtx, call: IrExpr, verdict: IrExpr, form: &RegionF
     (stmts, was_cut, val)
 }
 
+fn runs_effects(ctx: &LowerCtx, body: &IrExpr) -> bool {
+    use almide_ir::visit::{walk_expr, IrVisitor};
+    struct Scan<'a>(&'a crate::types::TypeEnv, bool);
+    impl IrVisitor for Scan<'_> {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            let declared = |name: almide_base::intern::Sym| self.0.functions.get(&name).is_some_and(|sig| sig.is_effect);
+            self.1 |= match &e.kind {
+                IrExprKind::Fan { .. } => true,
+                IrExprKind::Call { target: CallTarget::Named { name }, .. } => {
+                    let own = || self.0.self_module_name.is_some_and(|m| declared(sym(&format!("{m}.{name}"))));
+                    declared(*name) || own() || name.as_str().starts_with("__almd_")
+                }
+                IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => declared(sym(&format!("{module}.{func}"))),
+                IrExprKind::Call { target: CallTarget::Computed { callee }, .. } => matches!(callee.ty, Ty::Fn { is_effect: true, .. }),
+                _ => false,
+            };
+            walk_expr(self, e);
+        }
+    }
+    let mut s = Scan(ctx.env, false);
+    s.visit_expr(body);
+    s.1
+}
+
 fn with_unit_tail(ctx: &mut LowerCtx, body: IrExpr, span: Option<ast::Span>) -> IrExpr {
     match body.kind {
         IrExprKind::Block { stmts, expr: None } if body.ty == Ty::Unit => {
@@ -132,8 +156,9 @@ fn with_unit_tail(ctx: &mut LowerCtx, body: IrExpr, span: Option<ast::Span>) -> 
 }
 
 fn region_body(ctx: &mut LowerCtx, body: IrExpr, span: Option<ast::Span>) -> IrExpr {
+    let effects = runs_effects(ctx, &body);
     let typed_err = body.ty.result_err_ty().is_some_and(|e| e != Ty::String);
-    if bang_channel_in_scope(&body).is_none() && !typed_err {
+    if !effects && bang_channel_in_scope(&body).is_none() && !typed_err {
         return body;
     }
     let mut body = with_unit_tail(ctx, body, span);
@@ -145,5 +170,9 @@ fn region_body(ctx: &mut LowerCtx, body: IrExpr, span: Option<ast::Span>) -> IrE
     if !body.ty.is_result() {
         body = crate::lower::wrap_fallible_value_tail(body, &Ty::String);
     }
-    outline_ir_as_fn(ctx, body, almide_ir::runtime_use::REGION_BODY_PREFIX, span)
+    let call = outline_ir_as_fn(ctx, body, almide_ir::runtime_use::REGION_BODY_PREFIX, span);
+    if let Some(f) = ctx.synthesized_fns.last_mut() {
+        f.is_effect = effects;
+    }
+    call
 }

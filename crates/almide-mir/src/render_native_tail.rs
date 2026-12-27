@@ -63,9 +63,16 @@ fn cut_landing(func: &MirFunction, sig: &str, body: &str, ret: Option<NTy>) -> R
     let m = mangle(&func.name);
     let inner = sig.replacen(&format!("fn {m}("), &format!("fn {m}__body("), 1);
     let args = func.params.iter().map(|p| var(p.value)).collect::<Vec<_>>().join(", ");
-    let closes = if body.contains("__almd_timeout_enter(") { "__almd_timeout_cut(); " } else { "" };
+    let ran = format!("std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {m}__body({args})))");
+    let landed = if body.contains("__almd_timeout_enter(") {
+        format!("let __almd_before = __ALMD_T_DEADLINE.with(|d| d.get());\n    __almd_wall_landed(__almd_before, {ran})")
+    } else if crate::charge_probe::timeout_used() {
+        format!("__almd_wall_passed({ran}, __almd_budget_exhausted)")
+    } else {
+        format!("__almd_cut_landed({ran})")
+    };
     Ok(format!(
-        "{inner}{body}{sig}    __almd_cut_landed(std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {m}__body({args}))))\n        .unwrap_or_else(|| {{ {closes}{unread} }})\n}}\n"
+        "{inner}{body}{sig}    {landed}\n        .unwrap_or_else(|| {{ {unread} }})\n}}\n"
     ))
 }
 

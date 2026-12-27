@@ -35,7 +35,7 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             line!("if __almd_fuel_lt0() {{ __almd_cut_leave(); }}");
             if crate::charge_probe::timeout_used() {
                 used_shims.push(TIMEOUT_SHIM.as_str());
-                line!("if __almd_wall_hit() {{ __almd_cut_leave(); }}");
+                line!("if __almd_wall_hit() {{ __almd_wall_leave(); }}");
             }
         }
         Op::ChargeDyn { site, src } => {
@@ -57,7 +57,7 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             line!("if __almd_fuel_lt0() {{ __almd_cut_leave(); }}");
             if crate::charge_probe::timeout_used() {
                 used_shims.push(TIMEOUT_SHIM.as_str());
-                line!("if __almd_wall_hit() {{ __almd_cut_leave(); }}");
+                line!("if __almd_wall_hit() {{ __almd_wall_leave(); }}");
             }
         }
 

@@ -63,11 +63,11 @@ pub(crate) fn shim_rust_name(name: &str) -> String {
     format!("rt_{}", name.trim_start_matches("__").replace('.', "_"))
 }
 
-pub(crate) const CUT_SHIM: &str = "struct __AlmdCut;
+pub(crate) const CUT_SHIM: &str = "struct __AlmdCut { wall: bool }
 #[cold]
 #[inline(never)]
 fn __almd_cut_leave() -> ! {
-    std::panic::resume_unwind(std::boxed::Box::new(__AlmdCut))
+    std::panic::resume_unwind(std::boxed::Box::new(__AlmdCut { wall: false }))
 }
 fn __almd_cut_landed<T>(ran: std::thread::Result<T>) -> Option<T> {
     match ran {
@@ -124,15 +124,13 @@ thread_local! {
     static __ALMD_T_HIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static __ALMD_T_VERDICT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
     static __ALMD_T_ORD: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
-    static __ALMD_T_SAVED: std::cell::Cell<i64> = const { std::cell::Cell::new(i64::MAX) };
 }
 fn __almd_timeout_enter(d_ns: i64) -> i64 {
     let saved = __ALMD_T_DEADLINE.with(|d| d.get());
-    __ALMD_T_SAVED.with(|s| s.set(saved));
     let now = if __ALMD_OMEGA >= 0 { 0 } else { __almd_now_ns() };
     let dl = now.saturating_add(d_ns);
     if dl < saved {
-        __ALMD_T_DEADLINE.with(|d| d.set(dl));
+        __almd_deadline_set(dl);
     }
     saved
 }
@@ -143,11 +141,56 @@ fn __almd_timeout_exit(saved: i64) -> i64 {
         eprintln!(\"__ALMD_OMEGA {}\", __ALMD_T_ORD.with(|o| o.get()));
     }
     __ALMD_T_HIT.with(|h| h.set(false));
-    __ALMD_T_DEADLINE.with(|d| d.set(saved));
+    __almd_deadline_set(saved);
     0
 }
-fn __almd_timeout_cut() {
-    __almd_timeout_exit(__ALMD_T_SAVED.with(|s| s.get()));
+fn __almd_deadline_set(dl: i64) {
+    __ALMD_T_DEADLINE.with(|d| d.set(dl));
+    let until = if __ALMD_OMEGA >= 0 { None } else {
+        __ALMD_T0.get().and_then(|t| t.checked_add(std::time::Duration::from_nanos(dl.max(0) as u64)))
+    };
+    let wait = AlmideWait { until, deadline: dl, begin: __almd_wait_check, cut: __almd_wall_leave, adopt: __almd_deadline_adopt };
+    almide_wait_set(if dl == i64::MAX { None } else { Some(wait) });
+}
+fn __almd_deadline_adopt(dl: i64) {
+    __ALMD_T_DEADLINE.with(|d| d.set(dl));
+    __ALMD_T_HIT.with(|h| h.set(false));
+}
+fn __almd_wait_check() {
+    if __almd_wall_hit() {
+        __almd_wall_leave();
+    }
+}
+#[cold]
+#[inline(never)]
+fn __almd_wall_leave() -> ! {
+    __ALMD_T_HIT.with(|h| h.set(true));
+    std::panic::resume_unwind(std::boxed::Box::new(__AlmdCut { wall: true }))
+}
+fn __almd_wall_landed<T>(saved: i64, ran: std::thread::Result<T>) -> Option<T> {
+    let p = match ran {
+        Ok(v) => return Some(v),
+        Err(p) => p,
+    };
+    if !p.downcast_ref::<__AlmdCut>().is_some_and(|c| c.wall) {
+        std::panic::resume_unwind(p);
+    }
+    let dl = __ALMD_T_DEADLINE.with(|d| d.get());
+    __ALMD_T_HIT.with(|h| h.set(true));
+    __almd_timeout_exit(saved);
+    if saved != i64::MAX && (dl == saved || (__ALMD_OMEGA < 0 && __almd_now_ns() >= saved)) {
+        __almd_wall_leave();
+    }
+    None
+}
+fn __almd_wall_passed<T>(ran: std::thread::Result<T>, close: fn() -> i64) -> Option<T> {
+    match ran {
+        Err(p) if p.downcast_ref::<__AlmdCut>().is_some_and(|c| c.wall) => {
+            close();
+            std::panic::resume_unwind(p)
+        }
+        ran => __almd_cut_landed(ran),
+    }
 }
 fn __almd_timeout_hit() -> i64 {
     __ALMD_T_VERDICT.with(|v| v.get())

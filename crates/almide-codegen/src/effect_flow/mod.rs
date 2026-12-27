@@ -165,7 +165,7 @@ pub fn effect_value_violations(program: &IrProgram) -> Vec<EffectValueViolation>
     let Solved { g, ix, paths, .. } = solve_program(program);
     let mut out = Vec::new();
     for info in &ix.fns {
-        let pure = info.func.is_none_or(|f| !f.is_effect);
+        let pure = info.func.is_none_or(|f| !f.is_effect) && !paths::names_an_outlined_fn(&info.name);
         if !pure || g.nodes[info.own].value.cats & graph::EFFECT_FN == 0 {
             continue;
         }

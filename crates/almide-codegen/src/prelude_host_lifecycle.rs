@@ -16,3 +16,15 @@ pub(crate) static ALMIDE_TEST_SCOPES: std::sync::atomic::AtomicU64 = std::sync::
 thread_local! { pub(crate) static ALMIDE_TEST_SCOPE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 pub(crate) fn almide_test_scope_enter() { ALMIDE_TEST_SCOPE.with(|c| c.set(ALMIDE_TEST_SCOPES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)); } // sanctioned: the emitted program's, never the compiler's
 pub(crate) fn almide_test_scope() -> u64 { ALMIDE_TEST_SCOPE.with(|c| c.get()) }
+#[derive(Clone, Copy)] pub(crate) struct AlmideWait { pub until: Option<std::time::Instant>, pub deadline: i64, pub begin: fn(), pub cut: fn() -> !, pub adopt: fn(i64) }
+thread_local! { pub(crate) static ALMIDE_WAIT: std::cell::Cell<Option<AlmideWait>> = const { std::cell::Cell::new(None) }; }
+pub(crate) fn almide_wait_set(w: Option<AlmideWait>) { ALMIDE_WAIT.with(|c| c.set(w)); }
+pub(crate) fn almide_wait_begin() -> Option<std::time::Instant> { ALMIDE_WAIT.with(|c| c.get()).and_then(|w| { (w.begin)(); w.until }) }
+pub(crate) fn almide_wait_cut() -> ! { match ALMIDE_WAIT.with(|c| c.get()) { Some(w) => (w.cut)(), None => unreachable!("a wait outside a time limit is never cut") } }
+pub(crate) fn almide_wait_sleep(full: std::time::Duration) {
+    let left = almide_wait_begin().map(|t| t.saturating_duration_since(std::time::Instant::now()));
+    match left {
+        Some(left) if left < full => { std::thread::sleep(left); almide_wait_cut() }
+        _ => std::thread::sleep(full),
+    }
+}
