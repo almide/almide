@@ -59,6 +59,7 @@ pub mod pass_thread_share;
 mod pass_instance_factory;
 pub mod owned_source;
 pub mod pass_owned_source_hoist;
+pub mod fan_note;
 pub mod pass_fan_lowering;
 pub mod pass_list_pattern;
 pub(crate) mod pass_as_binder_split;

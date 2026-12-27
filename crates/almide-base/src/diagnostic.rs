@@ -46,6 +46,9 @@ fn contained(name: &str, candidate: &str) -> bool {
 pub enum Level {
     Error,
     Warning,
+    /// A fact about a correct program (ADR-0024 D4): nothing to fix, never
+    /// counted by `--deny-warnings`, never a failed check.
+    Note,
 }
 
 /// How safe a fix-it is to apply **without a human or a model in the loop**.
@@ -270,6 +273,10 @@ impl Diagnostic {
         }
     }
 
+    pub fn note(message: impl Into<String>, hint: impl Into<String>, context: impl Into<String>) -> Self {
+        Diagnostic { level: Level::Note, ..Self::warning(message, hint, context) }
+    }
+
     pub fn with_code(mut self, code: &'static str) -> Self {
         self.code = Some(code);
         self
@@ -449,6 +456,7 @@ impl Diagnostic {
         let prefix = match self.level {
             Level::Error => "error",
             Level::Warning => "warning",
+            Level::Note => "note",
         };
         let code_str = self.code.map(|c| format!("[{}]", c)).unwrap_or_default();
         format!("{}{}: {}", prefix, code_str, self.message)

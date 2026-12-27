@@ -219,6 +219,10 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
 
     report_check_errors_or_exit(&parse_errors, &diagnostics, &warnings, &source_text, deny_warnings);
 
+    for d in whole_ir.iter().flat_map(|ir| almide::codegen::fan_note::sequential_fan_notes(ir, file)) {
+        err(&crate::diagnostic_render::display_with_source(&d, &source_text).to_string());
+    }
+
     if target == CheckTarget::NativeRoute
         && let Some(ir) = whole_ir.as_ref()
         && super::native_extern_gate::check(ir, file).is_err()
@@ -349,7 +353,7 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
         }
         clean = effect_value_errors.is_empty();
         let unused = almide::ir::collect_unused_var_warnings(&ir, file);
-        for d in &unused {
+        for d in unused.iter().chain(&almide::codegen::fan_note::sequential_fan_notes(whole.as_ref().unwrap_or(&ir), file)) {
             out(&format!("{}", crate::diagnostic_render::to_json(d)));
         }
         if target == CheckTarget::NativeRoute {

@@ -107,6 +107,7 @@ fn build_diagnostic_header(d: &Diagnostic, color: bool) -> String {
     let (prefix_color, prefix) = match d.level {
         Level::Error => (RED, "error"),
         Level::Warning => (YELLOW, "warning"),
+        Level::Note => (CYAN, "note"),
     };
     let code_str = d.code.map(|c| format!("[{}]", c)).unwrap_or_default();
     if color {
@@ -193,7 +194,7 @@ pub fn display(d: &Diagnostic) -> String {
 }
 
 pub fn to_json(d: &Diagnostic) -> String {
-    let level = match d.level { Level::Error => "error", Level::Warning => "warning" };
+    let level = match d.level { Level::Error => "error", Level::Warning => "warning", Level::Note => "note" };
     let code = d.code.unwrap_or("");
     let file = d.file.as_deref().unwrap_or("");
     let line = d.line.unwrap_or(0);
@@ -399,6 +400,7 @@ fn render_span_carets(out: &mut String, d: &Diagnostic, col: usize, end_col: Opt
         match d.level {
             Level::Error => (RED, RESET),
             Level::Warning => (YELLOW, RESET),
+            Level::Note => (CYAN, RESET),
         }
     } else {
         ("", "")
