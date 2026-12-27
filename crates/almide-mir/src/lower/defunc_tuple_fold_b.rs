@@ -246,7 +246,7 @@ impl LowerCtx {
             }};
         }
         let s0 = match self.lower_scalar_value(&init_elems[0]) {
-            Some(v) => v,
+            Some(v) => self.own_scalar_slot(v),
             None => bail!(),
         };
         let tloc = self.fresh_value();
