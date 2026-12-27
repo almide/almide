@@ -92,6 +92,23 @@ impl AlmideHttpCallShared {
         self.cv.notify_all();
     }
 
+    fn cancel_at(&self, until: std::time::Instant) {
+        let mut st = self.lock();
+        while st.outcome.is_none() {
+            let now = std::time::Instant::now();
+            if now >= until || self.past_deadline() {
+                break;
+            }
+            let next = self.deadline.map_or(until, |d| d.min(until));
+            st = self.cv.wait_timeout(st, next - now).unwrap_or_else(|p| p.into_inner()).0;
+        }
+        let over = st.outcome.is_none() && !self.past_deadline();
+        drop(st);
+        if over {
+            self.cancel();
+        }
+    }
+
     fn past_deadline(&self) -> bool {
         self.deadline.is_some_and(|d| std::time::Instant::now() >= d)
     }
@@ -514,6 +531,9 @@ pub fn http_call_poll(sh: &AlmideHttpCallShared) -> Option<Result<HttpCallRespon
 /// `wait`: block until the call ends (bounded by its limits) and answer it —
 /// ANY complete response is `Ok`, as with `request_response`.
 pub fn http_call_wait(sh: &AlmideHttpCallShared) -> Result<HttpCallResponse, String> {
+    if let Some(until) = almide_rt_wait_until() {
+        sh.cancel_at(until);
+    }
     let st = sh.wait_until(|_| false);
     let o = st.outcome.as_ref().expect("wait_until returns an ended call");
     http_call_result(&st, o)

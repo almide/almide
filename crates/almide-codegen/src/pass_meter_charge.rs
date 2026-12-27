@@ -123,6 +123,14 @@ impl Metering<'_> {
             IrExprKind::ForIn { var, .. } => {
                 self.loops.insert(*var);
             }
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
+                if self.io && runtime_use::starts_within_a_deadline(module.as_str(), func.as_str()) =>
+            {
+                let call = std::mem::take(e);
+                let (ty, span) = (call.ty.clone(), call.span);
+                let template = "{ __almd_wait_before(); let __almd_r = {e}; __almd_wait_after(); __almd_r }".to_string();
+                *e = IrExpr { kind: IrExprKind::InlineRust { template, args: vec![(sym("e"), call)] }, ty, span, def_id: None };
+            }
             IrExprKind::BinOp { op: BinOp::ConcatStr, .. } => {
                 let concat = std::mem::take(e);
                 let (ty, span) = (concat.ty.clone(), concat.span);

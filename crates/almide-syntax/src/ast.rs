@@ -949,21 +949,21 @@ pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         }
 
         ExprKind::FanBounded { budget, body } => {
-            f(budget);
-            f(body);
+            visit_expr_mut(budget, f);
+            visit_expr_mut(body, f);
         }
         ExprKind::FanRace { budget, arms } => {
-            visit_opt_shallow_mut(budget, f);
+            budget.iter_mut().for_each(|b| visit_expr_mut(b, f));
             visit_exprs_slice_mut(arms, f);
         }
         ExprKind::FanRaceMap { budget, list, mapper } => {
-            visit_opt_shallow_mut(budget, f);
-            f(list);
-            f(mapper);
+            budget.iter_mut().for_each(|b| visit_expr_mut(b, f));
+            visit_expr_mut(list, f);
+            visit_expr_mut(mapper, f);
         }
         ExprKind::FanTimeout { deadline, body } => {
-            f(deadline);
-            f(body);
+            visit_expr_mut(deadline, f);
+            visit_expr_mut(body, f);
         }
 
         ExprKind::Call { callee, args, named_args, .. } => {
@@ -988,12 +988,6 @@ pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         ExprKind::EmptyMap | ExprKind::Hole | ExprKind::Todo { .. } |
         ExprKind::Break | ExprKind::Continue | ExprKind::Placeholder |
         ExprKind::Unit | ExprKind::None | ExprKind::Error => {}
-    }
-}
-
-fn visit_opt_shallow_mut(e: &mut Option<Box<Expr>>, f: &mut impl FnMut(&mut Expr)) {
-    if let Some(b) = e {
-        f(b);
     }
 }
 
@@ -1118,21 +1112,21 @@ pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
         }
 
         ExprKind::FanBounded { budget, body } => {
-            f(budget);
-            f(body);
+            visit_expr(budget, f);
+            visit_expr(body, f);
         }
         ExprKind::FanRace { budget, arms } => {
-            visit_opt_shallow(budget, f);
+            budget.iter().for_each(|b| visit_expr(b, f));
             visit_exprs_slice(arms, f);
         }
         ExprKind::FanRaceMap { budget, list, mapper } => {
-            visit_opt_shallow(budget, f);
-            f(list);
-            f(mapper);
+            budget.iter().for_each(|b| visit_expr(b, f));
+            visit_expr(list, f);
+            visit_expr(mapper, f);
         }
         ExprKind::FanTimeout { deadline, body } => {
-            f(deadline);
-            f(body);
+            visit_expr(deadline, f);
+            visit_expr(body, f);
         }
 
         ExprKind::Call { callee, args, named_args, .. } => {
@@ -1157,12 +1151,6 @@ pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
         ExprKind::EmptyMap | ExprKind::Hole | ExprKind::Todo { .. } |
         ExprKind::Break | ExprKind::Continue | ExprKind::Placeholder |
         ExprKind::Unit | ExprKind::None | ExprKind::Error => {}
-    }
-}
-
-fn visit_opt_shallow(e: &Option<Box<Expr>>, f: &mut impl FnMut(&Expr)) {
-    if let Some(b) = e {
-        f(b);
     }
 }
 

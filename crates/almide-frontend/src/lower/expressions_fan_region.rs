@@ -133,7 +133,10 @@ fn runs_effects(ctx: &LowerCtx, body: &IrExpr) -> bool {
                     let own = || self.0.self_module_name.is_some_and(|m| declared(sym(&format!("{m}.{name}"))));
                     declared(*name) || own() || name.as_str().starts_with("__almd_")
                 }
-                IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => declared(sym(&format!("{module}.{func}"))),
+                IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => match self.0.functions.get(&sym(&format!("{module}.{func}"))) {
+                    Some(sig) => sig.is_effect,
+                    None => !almide_ir::effect::stdlib_call_effect(module.as_str(), func.as_str()).is_empty(),
+                },
                 IrExprKind::Call { target: CallTarget::Computed { callee }, .. } => matches!(callee.ty, Ty::Fn { is_effect: true, .. }),
                 _ => false,
             };

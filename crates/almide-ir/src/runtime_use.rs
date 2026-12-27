@@ -72,6 +72,17 @@ pub fn is_metered_region(name: &str) -> bool {
 /// not a hop of the program's, and charges nothing.
 pub const REGION_BODY_PREFIX: &str = "__almd_body";
 
+/// Does calling `module.func` reach outside the program, so a passed deadline
+/// of `fan.timeout` keeps it from starting? A sleep checks for itself, and what
+/// a program prints is not held back.
+pub fn starts_within_a_deadline(module: &str, func: &str) -> bool {
+    const OUTSIDE: &[&str] = &["fs", "http", "io", "kv", "net", "process", "unix"];
+    const PRINTS: &[&str] = &["print", "eprint", "stdin", "stdout", "stderr"];
+    OUTSIDE.contains(&module)
+        && !(module == "io" && PRINTS.contains(&func))
+        && !crate::effect::stdlib_call_effect(module, func).is_empty()
+}
+
 /// The name prefix of a heap-valued `if` the optimizer moved into its own fn:
 /// its operands arrive as arguments, evaluated on either branch.
 pub const LIFTED_BRANCH_PREFIX: &str = "__almd_lift_";
