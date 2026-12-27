@@ -1,6 +1,6 @@
 use std::process::{Command, Output};
 
-const MARK: &str = "note[E142]: this fan runs its elements one at a time";
+const MARK: &str = "note[E143]: this fan runs its elements one at a time";
 
 fn check(source: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("scratch");
@@ -26,7 +26,7 @@ fn notes(source: &str, reason: &str) {
 
 fn is_silent(source: &str) {
     let err = said(source);
-    assert!(!err.contains("E142"), "{source}\n{err}");
+    assert!(!err.contains("E143"), "{source}\n{err}");
 }
 
 const SAVES: &str = "import env\nimport fs\n\neffect fn save(n: Int) -> Result[Int, String] = {\n  fs.write_text(\"out-${n}\", \"x\")!\n  ok(n)\n}\n\neffect fn sync(n: Int) -> Result[Int, String] = save(n)\n\n";
@@ -75,5 +75,5 @@ fn a_note_fails_nothing() {
     assert!(json.status.success());
     let rows: serde_json::Value = serde_json::from_slice(&json.stdout).expect("json");
     let row = &rows["diagnostics"][0];
-    assert_eq!((row["level"].as_str(), row["code"].as_str()), (Some("note"), Some("E142")), "{rows}");
+    assert_eq!((row["level"].as_str(), row["code"].as_str()), (Some("note"), Some("E143")), "{rows}");
 }

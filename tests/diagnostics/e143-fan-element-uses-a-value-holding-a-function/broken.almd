@@ -1,4 +1,4 @@
-// E142 (#5652): `bump` is a function value from outside the fan. It is handed
+// E143 (#5652): `bump` is a function value from outside the fan. It is handed
 // on and not called, and a native build still runs the elements in order.
 effect fn main() -> Unit = {
   let k = 2
