@@ -81,7 +81,7 @@ pub fn check_file_json(db: &dyn salsa::Database, file: SourceFile) -> CheckOutpu
     let has_type_errors = diagnostics.iter().any(|d| d.level == almide::diagnostic::Level::Error);
     if parse_errors.is_empty() && !has_type_errors {
         let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
-        for d in &almide::ir::collect_unused_var_warnings(&ir, &path) {
+        for d in almide::ir::collect_unused_var_warnings(&ir, &path).iter().chain(&almide::codegen::fan_note::sequential_fan_notes(&ir, &path)) {
             diags.push(almide::diagnostic_render::to_json(d));
         }
     }
@@ -162,7 +162,7 @@ pub fn check_file_json_v2(db: &dyn salsa::Database, file: SourceFile) -> CheckOu
     let has_type_errors = diagnostics.iter().any(|d| d.level == almide::diagnostic::Level::Error);
     if parse_errors.is_empty() && !has_type_errors {
         let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
-        for d in &almide::ir::collect_unused_var_warnings(&ir, &path) {
+        for d in almide::ir::collect_unused_var_warnings(&ir, &path).iter().chain(&almide::codegen::fan_note::sequential_fan_notes(&ir, &path)) {
             diags.push(almide::diagnostic_render::to_json(d));
         }
     }
@@ -242,7 +242,7 @@ pub fn check_file_json_v3(db: &dyn salsa::Database, file: SourceFile) -> CheckOu
     let has_type_errors = diagnostics.iter().any(|d| d.level == almide::diagnostic::Level::Error);
     if parse_errors.is_empty() && !has_type_errors {
         let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
-        for d in &almide::ir::collect_unused_var_warnings(&ir, &path) {
+        for d in almide::ir::collect_unused_var_warnings(&ir, &path).iter().chain(&almide::codegen::fan_note::sequential_fan_notes(&ir, &path)) {
             diags.push(almide::diagnostic_render::to_json(d));
         }
     }
