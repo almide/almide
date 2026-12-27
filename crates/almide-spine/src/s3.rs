@@ -60,6 +60,7 @@ pub fn check_file_json(db: &dyn salsa::Database, file: SourceFile) -> CheckOutpu
     almide::resolve::refresh_module_toplets(&mut checker, &resolved.modules);
     let diagnostics = checker.infer_program(&mut program);
 
+    let entry_types = checker.type_map.clone();
     let sources = std::mem::take(&mut resolved.sources);
     let mut module_diags = Vec::new();
     for (name, mod_prog, pkg_id, _) in &mut resolved.modules {
@@ -80,7 +81,7 @@ pub fn check_file_json(db: &dyn salsa::Database, file: SourceFile) -> CheckOutpu
     }
     let has_type_errors = diagnostics.iter().any(|d| d.level == almide::diagnostic::Level::Error);
     if parse_errors.is_empty() && !has_type_errors {
-        let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
+        let ir = almide::lower::lower_program(&program, &checker.env, &entry_types);
         for d in almide::ir::collect_unused_var_warnings(&ir, &path).iter().chain(&almide::codegen::fan_note::sequential_fan_notes(&ir, &path)) {
             diags.push(almide::diagnostic_render::to_json(d));
         }
