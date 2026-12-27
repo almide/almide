@@ -22,5 +22,5 @@
 # raise a ceiling only in its own commit, with the reason in the message.
 #
 # leg       accepted   nothing-behind   refused
-fixtures    1293       332              26
-tests       792        458              65
+fixtures    1686       51               8
+tests       1315       40               35
