@@ -144,7 +144,7 @@ fn strip_dyn_charges(f: &mut MirFunction) {
     f.ops.retain(|op| !matches!(op, Op::ChargeDyn { .. }));
 }
 
-fn base_name(name: &str) -> &str {
+pub(crate) fn base_name(name: &str) -> &str {
     name.strip_prefix("__fuel__").unwrap_or(name)
 }
 

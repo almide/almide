@@ -76,6 +76,13 @@ fn __almd_cut_landed<T>(ran: std::thread::Result<T>) -> Option<T> {
         Err(p) => std::panic::resume_unwind(p),
     }
 }";
+pub(crate) const ON_LEAVE_SHIM: &str = "struct __AlmdOnLeave<F: FnMut()>(F);
+impl<F: FnMut()> Drop for __AlmdOnLeave<F> {
+    fn drop(&mut self) {
+        (self.0)()
+    }
+}";
+
 pub(crate) static REGION_ARENA_SHIM: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     almide_codegen::region_arena_prelude_source(almide_base::env::flag("ALMIDE_REGION_TRAP_STALE"))
 });

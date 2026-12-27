@@ -5,7 +5,7 @@ use crate::render_native::{
 };
 use crate::render_native::{var, wall, NTy};
 use crate::render_native_shims::{
-    BUDGET_SHIM, CHARGE_DYN_SHIM, CHARGE_SHIM, COUNTER_SHIM, CUT_SHIM, FUEL_LT0_SHIM,
+    BUDGET_SHIM, CHARGE_DYN_SHIM, CHARGE_SHIM, COUNTER_SHIM, CUT_SHIM, FUEL_LT0_SHIM, ON_LEAVE_SHIM,
     REGION_ARENA_SHIM, TIMEOUT_SHIM,
 };
 use crate::{Init, Op};
@@ -137,6 +137,10 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
         } => {
             used_shims.push(REGION_ARENA_SHIM.as_str());
             line!("let {} = almide_region_save();", var(*d));
+            if crate::charge_probe::budget_used() || crate::charge_probe::timeout_used() {
+                used_shims.push(ON_LEAVE_SHIM);
+                line!("let __leave_{0} = __AlmdOnLeave(move || almide_region_restore({0}));", var(*d));
+            }
         }
         Op::Prim {
             kind: crate::PrimKind::RegionRestore,

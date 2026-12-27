@@ -12,7 +12,7 @@ pub(crate) fn bracket_windows(
     windows: &BTreeMap<String, Option<almide_ir::Span>>,
 ) -> Result<(), LowerError> {
     for f in functions.iter_mut() {
-        let Some(span) = windows.get(&f.name) else { continue };
+        let Some(span) = windows.get(crate::charge_probe::base_name(&f.name)) else { continue };
         if f.ops.iter().any(|op| matches!(op, Op::Return { .. } | Op::LoopStart | Op::IfThen { .. })) {
             return Err(LowerError::at(*span, format!("native: region window `{}` is not straight-line MIR", f.name)));
         }
