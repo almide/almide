@@ -910,7 +910,7 @@ let r = fan.bounded(compute.ms(100)) { work(input) } ?? -1   // Err if work exce
 let n = fan.min(compute.us(50), xs, (x) => ok(solve(x))) ?? fallback  // mapper returns Result: err(...) disqualifies; per-element budget
 
 // Wall-clock deadline (oracle tier): checked cooperatively at charge sites
-let t = fan.timeout(duration.ms(5000)) { work(input) } ?? -1 // Err if the wall deadline fires first (body pure today; an I/O body lands with #3788)
+let t = fan.timeout(duration.ms(5000)) { work(input) } ?? -1 // Err if the wall deadline fires first (the body may do I/O: a request, a sleep or a child process ends at the deadline)
 ```
 
 ### fan record form — parallel fields, read by name

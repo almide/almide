@@ -1274,6 +1274,20 @@ let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
 - The deadline is a `Duration` (wall clock); it is checked COOPERATIVELY at
   charge sites — never mid-operation (the Go-context cancellation model) —
   and nested deadlines min-cap on the absolute deadline.
+- The body may do I/O (C-208). Past the deadline no operation on the outside
+  starts, and a wait in progress ends: a sleep wakes, a connection being read or
+  written is closed (a listener stays open), a child process is killed and
+  awaited, a read of stdin returns without losing what it read. A file
+  operation finishes.
+- The cut leaves the region at once: no `??`, `match` or `!` inside catches it.
+  What the body did and printed before the cut stays, and nothing of it runs
+  after the form returns.
+- A body that reaches `http.serve`, `http.serve_with_limits` or
+  `http.serve_keep_alive` is E144.
+- Native, `almide run --target wasm` and the interpreter end every wait above.
+  An artifact of `almide build --target wasm` ends sleeps and does file
+  operations inside a region; one whose region reaches a request, a socket, a
+  child process or stdin is refused at build time (E082).
 - A body that returns a `Result` gives that `Result`, not one inside another:
   `fan.timeout(d) { parse(s) }` is `Result[T, String]`.
 - The verdict is ω-RELATIVE: which check the deadline fires at is a host
@@ -1295,7 +1309,7 @@ let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
   `fan.min` is out of the running, an arm of `fan.settle` keeps it in its slot
   (C-500). The err is a `String`; a typed error arrives as its `"${e}"` text
 - All `fan` forms only inside `effect fn` — pure functions cannot fork
-  (`fan.bounded` / `fan.timeout` bodies and `fan.min(compute…)` arms are themselves checked PURE)
+  (`fan.bounded` bodies and `fan.min(compute…)` arms are themselves checked PURE; a `fan.timeout` body may do I/O)
 - No `var` capture — only `let` bindings from outer scope (prevents data races)
 - No unstructured `spawn` — all concurrency is scoped
 - A `fan { }` whose arm reaches an `@ordered` stdlib fn (`env.set`, an `fs`
@@ -1304,10 +1318,10 @@ let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
   observation is the sequential one either way
 - No cancellation of siblings, by design — a cancelled sibling's side effects would depend on
   when the cancellation landed, which is exactly the scheduling dependence the model excludes.
-  The block joins every sibling and reports the first `Err` in list order. (The only cut is of a
-  PURE body at a charge site: `fan.bounded`, `fan.timeout` and `fan.min(compute…)` arms. The
+  The block joins every sibling and reports the first `Err` in list order. (A budget cuts a
+  PURE body at a charge site: `fan.bounded` and `fan.min(compute…)` arms. The
   planned `Duration` clock of `fan.min` (#3788) has a separate loser-cancellation
-  contract; it is not implemented today. `fan.timeout` has one pure body, not
+  contract; it is not implemented today. `fan.timeout` has one body, not
   competing loser arms.)
 - Budgets are `Compute`, never `Duration` and never a bare `Int` — wall-clock
   limits belong to the oracle tier (`fan.timeout`), not the

@@ -397,8 +397,8 @@ test "the tuple carries the unwrapped values" {
   旧 `fan.any { }` / `fan.any(xs, f)` は方言 epoch 14 で撤去(E027 が置換先を示す)。
 - `fan.settle { }` / `fan.settle(xs, f)` — 全要素の Result。どちらもターゲットを問わず
   逐次に展開される(ブロックはタプル、マッパーは `list.map`)。
-- `fan.timeout(duration.X(n)) { }` — 純粋な本体に壁時計の期限を課す oracle 層の形
-  (本体に I/O を許すのは決定済み、#3788)。
+- `fan.timeout(duration.X(n)) { }` — 本体に壁時計の期限を課す oracle 層の形。
+  本体は I/O をしてよく、待っている操作は期限で終わる(C-208)。
   旧呼び出し形 `fan.timeout(ms, f)` は E027(C-006)。
 
 テスト: `tests/fan_acceptance_test.rs`(4 レッグで stdout 一致を固定)。
