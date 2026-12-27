@@ -87,5 +87,32 @@ Fixtures: `spec/wasm_cross/fan_settle_tuple.almd`。
 入力であり、**ω を固定した replay は観測を byte 一致で再現する**（native で採録
 した ω を wasm で replay しても定義から成立）。決定的に主張できるのは両端のみ —
 十分大きい期限は常に完走し、発散 body + 微小期限は常に charge site で切れる。
-Fixtures: `spec/wasm_cross/fuel_timeout_ends.almd`（両端）+ record/replay gate
+
+**本体の外部操作（almide/almide#3788）**: 本体は effect fn を呼べる。外部操作は
+1 回が 1 つのチェックである。
+
+1. 期限を過ぎた後に外部操作は**始まらない**。通信は送られず、ファイルは
+   書かれない。
+2. 待っている操作は期限で終わる。`env.sleep_ms` は起き、`http.*`・`net.*`・
+   `unix.*` は読み書きの途中の接続を閉じ（listener は開いたまま）、`process.*` は子プロセスを終了させてその終了を待ち、
+   標準入力の読み取りは読んだバイトを失わずに戻る。ファイル操作は途中で
+   止めず、その 1 回を終える。
+3. cut は region を**ただちに抜ける**（ALS-DT2 の規則 5）。操作の `Err` として
+   本体に渡らないので、本体は `??`・`match`・`!` で cut を受け止められない。
+4. 期限前に行われた効果と出力は残る。`fan.timeout` が戻った後に本体の計算は
+   続かない。
+5. チェックに当たらず最後まで終わった本体は、期限を過ぎていても成功である。
+6. 値は 1 重の `Result[T, String]`。本体が `Result[T, E]` を返すとき、`Ok(v)` は
+   `Ok(v)`、`Err(e)` は `Err(e)` になり、`E` が `String` でなければ `e` は補間
+   テキストになる（ALS-M11）。期限切れは台帳定数
+   `fan.timeout: deadline exceeded`。
+7. 入れ子の期限は早いほうが有効である。外側の期限による cut は内側の region も
+   抜け、内側の region の `??` は評価されない。
+8. `http.serve`・`http.serve_with_limits`・`http.serve_keep_alive` に到達する本体は
+   検査時に **E144** で拒否される。
+9. 待ちを終わらせる手段を持たない実行環境向けの成果物は、build 時に拒否される。
+   効かない期限を持った成果物は作られない。
+
+Fixtures: `spec/wasm_cross/fan_timeout_waits.almd`、
+`tests/diagnostics/e144-serve-in-timeout/`、 `spec/wasm_cross/fuel_timeout_ends.almd`（両端）+ record/replay gate
 （`tests/charge_probe_test.rs::timeout_deterministic_ends_and_replay`）。
