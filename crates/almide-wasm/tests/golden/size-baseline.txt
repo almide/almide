@@ -262,6 +262,8 @@
 14052	spec/wasm_cross/fan_race_walled_program.almd
 2502	spec/wasm_cross/fan_record_err_source_order.almd
 5360	spec/wasm_cross/fan_record_serial_elision.almd
+7177	spec/wasm_cross/fan_region_own_bang.almd
+3080	spec/wasm_cross/fan_settle_own_bang.almd
 3452	spec/wasm_cross/fan_settle_tuple.almd
 3654	spec/wasm_cross/fan_sibling_trap.almd
 3852	spec/wasm_cross/fan_trap_waits_for_elements_below.almd

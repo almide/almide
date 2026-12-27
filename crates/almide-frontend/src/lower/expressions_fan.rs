@@ -107,6 +107,7 @@ fn outline_metered_arm_with(
             kind => IrExpr { kind, ty: b.ty, span: b.span, def_id: b.def_id },
         }
     };
+    let body_ir = region_body(ctx, body_ir, span);
     outline_metered_arm_ir(ctx, budget_arg, body_ir, span, enter_sym, exit_sym)
 }
 
@@ -133,13 +134,7 @@ fn outline_metered_arm_ir(
     use almide_ir::{CallTarget, IrFunction, IrParam, IrStmt, IrStmtKind, IrVisibility, Mutability, ParamBorrow};
     let body_ty = body_ir.ty.clone();
     let budget_ir = budget_arg;
-    let body_ir = match body_ir.kind {
-        IrExprKind::Block { stmts, expr: None } if body_ty == Ty::Unit => {
-            let unit = ctx.mk(IrExprKind::Unit, Ty::Unit, span);
-            IrExpr { kind: IrExprKind::Block { stmts, expr: Some(Box::new(unit)) }, ..body_ir }
-        }
-        _ => body_ir,
-    };
+    let body_ir = with_unit_tail(ctx, body_ir, span);
 
     let mk_rt = |ctx: &LowerCtx, name: &str, args: Vec<IrExpr>| -> IrExpr {
         ctx.mk(IrExprKind::RuntimeCall { symbol: sym(name), args }, Ty::Int, span)
@@ -279,9 +274,7 @@ fn lower_fan_race_fold(
     let (bv, st) = bind(ctx, "__r_budget", Ty::Int, budget_ir);
     stmts.push(st);
 
-    let any_result_arm = arms.iter().any(|a| {
-        matches!(ctx.expr_ty(a), Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Result, _))
-    });
+    let any_result_arm = arms.iter().any(|a| ctx.expr_ty(a).is_result() || crate::check::propagates_itself(a));
     let winner_ty = match ctx.expr_ty(expr) {
         Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Result, a) if a.len() == 2 => a[0].clone(),
         _ => Ty::Unknown,
@@ -530,11 +523,12 @@ fn lower_fan_race_map_fold(
     };
     ctx.push_scope();
     let px = ctx.define_var(&params[0].name, elem_ty.clone(), Mutability::Let, span);
-    let region_body = lower_body(ctx, body);
+    let arm = lower_body(ctx, body);
+    let arm = region_body(ctx, arm, span);
     ctx.pop_scope();
-    let mapper_ret_ty = region_body.ty.clone();
+    let mapper_ret_ty = arm.ty.clone();
     let region_call = outline_metered_arm_ir(
-        ctx, mk_var(ctx, bv, Ty::Int), region_body, span,
+        ctx, mk_var(ctx, bv, Ty::Int), arm, span,
         "almide_rt_prim_budget_enter", "almide_rt_prim_budget_exit",
     );
 

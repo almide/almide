@@ -115,7 +115,7 @@ pub fn meter_plan(ir: &IrProgram, registry_names: &HashSet<&str>) -> MeterPlan {
     }
     let exempt = bodies
         .iter()
-        .filter(|(name, _)| !loopy.contains(*name) && !reaches_self(&edges, name))
+        .filter(|(name, _)| name.starts_with(crate::runtime_use::REGION_BODY_PREFIX) || !loopy.contains(*name) && !reaches_self(&edges, name))
         .map(|(name, _)| (*name).to_string())
         .collect();
     MeterPlan { user, exempt }
