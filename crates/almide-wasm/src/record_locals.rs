@@ -32,7 +32,7 @@ impl Records {
     }
 
     pub(crate) fn none(&self) -> bool {
-        self.fields.values().all(Option::is_none)
+        !self.fields.values().flatten().any(|fs| fs.iter().all(|(_, t)| crate::inline_calls::is_scalar(t)))
     }
 
     pub(crate) fn declared(&self, ty: &Ty) -> Option<&[(Sym, Ty)]> {
@@ -360,9 +360,32 @@ fn split_body(body: &mut IrExpr, vars: &mut VarTable, records: &Records) -> bool
     changed
 }
 
+struct Builds<'a> {
+    records: &'a Records,
+    found: bool,
+}
+
+impl IrVisitor for Builds<'_> {
+    fn visit_expr(&mut self, e: &IrExpr) {
+        self.found = self.found || self.records.splits(e);
+        if !self.found {
+            walk_expr(self, e);
+        }
+    }
+}
+
+fn builds_a_splittable_record(ir: &IrProgram, records: &Records) -> bool {
+    let mut seen = Builds { records, found: false };
+    let bodies = ir.functions.iter().chain(ir.modules.iter().flat_map(|m| m.functions.iter())).map(|f| &f.body);
+    for body in bodies {
+        seen.visit_expr(body);
+    }
+    seen.found
+}
+
 pub(crate) fn keep_records_in_locals(ir: &IrProgram) -> Option<IrProgram> {
     let records = Records::of(ir);
-    if records.none() || crate::fuel::program_has_regions(ir) {
+    if records.none() || !builds_a_splittable_record(ir, &records) || crate::fuel::program_has_regions(ir) {
         return None;
     }
     let mut out = ir.clone();

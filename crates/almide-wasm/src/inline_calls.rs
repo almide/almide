@@ -535,6 +535,14 @@ pub(crate) fn inline_record_helpers(ir: &IrProgram) -> Option<IrProgram> {
         return None;
     }
     let entry_names: HashSet<String> = ir.functions.iter().map(|f| f.name.as_str().to_string()).collect();
+    let helps = |fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, module: Option<&str>| {
+        !record_callees(fns, shadowed, vt, module, &records).is_empty()
+    };
+    if !helps(&ir.functions, &HashSet::new(), &ir.var_table, None)
+        && !ir.modules.iter().any(|m| helps(&m.functions, &entry_names, &m.var_table, Some(m.name.as_str())))
+    {
+        return None;
+    }
     let mut out = ir.clone();
     let mut any = false;
     for _ in 0..RECORD_ROUNDS {
