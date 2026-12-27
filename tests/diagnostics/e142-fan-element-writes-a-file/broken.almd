@@ -1,0 +1,9 @@
+// E142 (#5652): the write is one another element could see, so the elements
+// run in list order. It is a note, and the program is correct.
+import fs
+
+effect fn save(n: Int) -> Result[Unit, String] = fs.write_text("out-${n}.txt", "x")
+
+effect fn main() -> Unit = {
+  let _ = fan.map([1, 2], (n) => save(n))!
+}

@@ -1,0 +1,11 @@
+// The elements return the text, and the writes follow the fan.
+import fs
+
+effect fn text(n: Int) -> Result[String, String] = ok("x${n}")
+
+effect fn main() -> Unit = {
+  let texts = fan.map([1, 2], (n) => text(n))!
+  for (n, t) in list.enumerate(texts) {
+    fs.write_text("out-${n}.txt", t)!
+  }
+}
