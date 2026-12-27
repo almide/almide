@@ -184,7 +184,7 @@ the row lists where it does not hold yet.
 
 ## Axiom ledger (the "Print Assumptions ⊆ standard" gate)
 
-The spine has 184 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
+The spine has 185 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
 
 Every theorem rests on **nothing but the kernel** — `Print Assumptions` reports
 *Closed under the global context* for all of them (no `Admitted`, no extra
@@ -649,11 +649,19 @@ stack beneath, with 32-bit wrap-around), every run of the test and the
 access that reaches the access touches only the payload that memory's
 length word gives the block at `b`, as long as it lies in the 32-bit address
 space. `loop_class` then computes, with no theorem of its own, which of
-three things stands behind the length word at the access being the one the
+four things stands behind the length word at the access being the one the
 capture read: no instruction in between writes memory or calls (pure), the
-capture is preceded by `local.get b ; call $inc` (held), or local `b` is read
+capture is preceded by `local.get b ; call $inc` (held), local `b` is read
 nowhere in between but for the access, whose run assigns no local and leaves
-nothing computed from `b` on the stack (kept). No witness is read, and the
+nothing computed from `b` on the stack (kept), or what `b` holds is followed
+through every instruction and reaches only loads, the source of a
+`memory.copy`, comparisons, and a constant's store to the slot the access has
+just read (read: `loop_read`, which refuses a value computed from `b` that is
+assigned to a local, passed to a call, stored, written through anywhere else,
+or on the stack at a branch or a block's edge). The store let past repeats the
+access's address run instruction for instruction, at its offset and width, with no local of
+that run assigned and no loop opened since the access; `same_slot` proves such
+a run gives the same address. No witness is read, and the
 anchor file gives one number, the increment routine's function index.
 `proofs/structural-wall.sh` has the cutter (`almide-anchor-check --loops`,
 loops.rs) propose every access addressed by the captured block's local and
@@ -678,7 +686,7 @@ re-derives them); for a held loop, that no
 routine writes the length word of a block with a second holder and that the
 share is not given up inside the loop (the ownership witness's subject), and
 that the function at the increment's index is the proven routine
-(`proofs/check-shipped-routines.sh`); for a kept loop, that code which was
+(`proofs/check-shipped-routines.sh`); for a kept or a read loop, that code which was
 not handed what `b` holds reaches the block only through another reference
 (another local may hold the same address), that such a reference makes the
 block shared, and that no other store lands on its length word — what the
