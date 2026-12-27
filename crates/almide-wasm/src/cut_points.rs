@@ -1,22 +1,19 @@
+use crate::arg_temps::{bindable_ty, leaves_this_frame};
 use almide_base::intern::sym;
 use almide_ir::meter_plan::{program_has_regions, MeterPlan};
 use almide_ir::runtime_use::is_metered_region;
 use almide_ir::visit::{walk_expr, IrVisitor};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
-use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, IrStmt, IrStmtKind, Mutability, VarTable};
+use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrMatchArm, IrProgram, IrStmt, IrStmtKind, Mutability, VarTable};
 use almide_types::types::Ty;
 use std::collections::{HashMap, HashSet};
 
-/// Leaves the frame when the region it runs in was cut (#5683).
 pub(crate) const CUT_CHECK: &str = "almide_rt_prim_budget_cut_check";
 
 pub(crate) fn is_cut_check(e: &IrExpr) -> bool {
     matches!(&e.kind, IrExprKind::RuntimeCall { symbol, .. } if symbol.as_str() == CUT_CHECK)
 }
 
-/// Checks for a cut after every call that can be cut, in each function a
-/// metered region or a function value can reach: the value such a call hands
-/// back is made up, and nothing may read it.
 pub(crate) fn check_after_calls(ir: &IrProgram) -> Option<IrProgram> {
     if !program_has_regions(ir) {
         return None;
@@ -31,7 +28,6 @@ pub(crate) fn check_after_calls(ir: &IrProgram) -> Option<IrProgram> {
     Some(out)
 }
 
-/// The fns that can run inside a region: the only ones that charge.
 pub(crate) fn fns_inside_regions(ir: &IrProgram, plan: &MeterPlan) -> HashSet<String> {
     if plan.user.is_empty() { HashSet::new() } else { Reach::of(ir, plan).inside }
 }
@@ -197,64 +193,72 @@ impl Checks<'_> {
     }
 }
 
+impl Checks<'_> {
+    fn block_parts(&mut self, stmts: &mut [IrStmt], value: Option<&mut IrExpr>) {
+        let tail = std::mem::replace(&mut self.tail, false);
+        stmts.iter_mut().for_each(|s| self.visit_stmt_mut(s));
+        self.tail = tail;
+        if let Some(value) = value {
+            self.visit_expr_mut(value);
+        }
+    }
+
+    fn match_parts(&mut self, subject: &mut IrExpr, arms: &mut [IrMatchArm]) {
+        self.under(subject, true, false);
+        for arm in arms {
+            if let Some(guard) = &mut arm.guard {
+                self.under(guard, true, false);
+            }
+            self.visit_expr_mut(&mut arm.body);
+        }
+    }
+
+    fn operands(&mut self, e: &mut IrExpr) {
+        let operand = self.operand || !matches!(e.kind, IrExprKind::While { .. } | IrExprKind::ForIn { .. });
+        let outer = (std::mem::replace(&mut self.operand, operand), std::mem::replace(&mut self.tail, false));
+        walk_expr_mut(self, e);
+        (self.operand, self.tail) = outer;
+    }
+
+    fn hold_left(&mut self, e: &mut IrExpr) {
+        let IrExprKind::BinOp { op, left, right } = &mut e.kind else { return };
+        let built = bindable_ty(&left.ty) && !matches!(left.kind, IrExprKind::Var { .. } | IrExprKind::LitStr { .. });
+        if built && !matches!(op, BinOp::And | BinOp::Or) && leaves_this_frame(right) {
+            let first = self.held(left);
+            *e = block(vec![first], std::mem::take(e));
+        }
+    }
+
+    fn leaves_unread(&self, e: &IrExpr) -> bool {
+        match &e.kind {
+            IrExprKind::Call { target, args, .. } => !self.tail && self.reach.may_be_cut(target, args),
+            IrExprKind::While { .. } | IrExprKind::ForIn { .. } | IrExprKind::BinOp { op: BinOp::ConcatStr, .. } => self.operand,
+            _ => false,
+        }
+    }
+}
+
 impl IrMutVisitor for Checks<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
-        let (operand, tail) = (self.operand, self.tail);
         match &mut e.kind {
-            IrExprKind::Lambda { .. } => return self.lambda(e),
-            IrExprKind::Block { stmts, expr } => {
-                self.tail = false;
-                stmts.iter_mut().for_each(|s| self.visit_stmt_mut(s));
-                self.tail = tail;
-                if let Some(value) = expr {
-                    self.visit_expr_mut(value);
-                }
-                return;
-            }
+            IrExprKind::Lambda { .. } => self.lambda(e),
+            IrExprKind::Block { stmts, expr } => self.block_parts(stmts, expr.as_deref_mut()),
             IrExprKind::If { cond, then, else_ } => {
-                self.under(cond, operand, false);
+                self.under(cond, self.operand, false);
                 self.visit_expr_mut(then);
-                return self.visit_expr_mut(else_);
+                self.visit_expr_mut(else_);
             }
-            IrExprKind::Match { subject, arms } => {
-                self.under(subject, true, false);
-                for arm in arms {
-                    if let Some(guard) = &mut arm.guard {
-                        self.under(guard, true, false);
-                    }
-                    self.visit_expr_mut(&mut arm.body);
-                }
-                return;
-            }
-            IrExprKind::While { .. } | IrExprKind::ForIn { .. } => {
-                self.tail = false;
-                walk_expr_mut(self, e);
-            }
+            IrExprKind::Match { subject, arms } => self.match_parts(subject, arms),
             _ => {
-                (self.operand, self.tail) = (true, false);
-                walk_expr_mut(self, e);
-            }
-        }
-        (self.operand, self.tail) = (operand, tail);
-        if !self.on {
-            return;
-        }
-        let checked = match &mut e.kind {
-            IrExprKind::Call { target, args, .. } => !tail && self.reach.may_be_cut(target, args),
-            IrExprKind::While { .. } | IrExprKind::ForIn { .. } => operand,
-            IrExprKind::BinOp { op, left, right } => {
-                let held = !matches!(op, BinOp::And | BinOp::Or) && crate::arg_temps::leaves_this_frame(right)
-                    && crate::arg_temps::bindable_ty(&left.ty) && !matches!(left.kind, IrExprKind::Var { .. } | IrExprKind::LitStr { .. });
-                let (concat, first) = (*op == BinOp::ConcatStr, held.then(|| self.held(left)));
-                if let Some(first) = first {
-                    *e = block(vec![first], std::mem::take(e));
+                self.operands(e);
+                if self.on {
+                    let checked = self.leaves_unread(e);
+                    self.hold_left(e);
+                    if checked {
+                        self.then_check(e);
+                    }
                 }
-                concat && operand
             }
-            _ => false,
-        };
-        if checked {
-            self.then_check(e);
         }
     }
 }

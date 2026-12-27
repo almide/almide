@@ -65,8 +65,6 @@ fn meter_fn(f: &mut IrFunction, plan: &MeterPlan, decls: &[IrTypeDecl], loops: &
     }
 }
 
-/// The region's own fn is where a cut lands. With no value to hand back for a
-/// cut, the region runs to its end and only its verdict says it was cut.
 fn land_cuts(body: &mut IrExpr, unread: Option<IrExpr>) {
     let (ty, span) = (body.ty.clone(), body.span);
     let mut args = vec![(sym("b"), std::mem::take(body))];

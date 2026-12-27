@@ -50,9 +50,6 @@ fn finish_native_fn(
     Ok((format!("{sig}{out}"), ret_nty))
 }
 
-/// A region's own fn, where a cut in its body lands: the exit bookkeeping the
-/// cut skipped is done, and the value is one the verdict tells the caller not
-/// to read.
 fn cut_landing(func: &MirFunction, sig: &str, body: &str, ret: Option<NTy>) -> Result<String, LowerError> {
     let unread = match ret {
         None => "()",

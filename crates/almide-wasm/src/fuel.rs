@@ -4,8 +4,6 @@ use crate::emitter::Emitter;
 use crate::*;
 use wasm_encoder::BlockType;
 
-/// The bookkeeping a cut that leaves the region's own function owes, which the
-/// region's exit would have done.
 #[derive(Clone, Copy)]
 pub(crate) enum RegionRepair {
     Budget { saved: u32, depth: u32 },

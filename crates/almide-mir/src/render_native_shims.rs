@@ -63,8 +63,6 @@ pub(crate) fn shim_rust_name(name: &str) -> String {
     format!("rt_{}", name.trim_start_matches("__").replace('.', "_"))
 }
 
-/// How a cut leaves its region: it unwinds to the region's own fn, so no
-/// caller on the way reads a value the cut fn never computed (#5683).
 pub(crate) const CUT_SHIM: &str = "struct __AlmdCut;
 #[cold]
 #[inline(never)]

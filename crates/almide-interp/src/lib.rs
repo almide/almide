@@ -387,8 +387,6 @@ pub(crate) enum Flow {
     Break,
     Continue,
     Return(Value),
-    /// The metered region around this ran out: every frame up to the region's
-    /// own fn is left, and no value of the cut call is read (#5683).
     Cut,
     Abort(String),
     Exit(i64),
