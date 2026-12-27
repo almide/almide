@@ -423,6 +423,7 @@ pub(crate) fn expr_leaves_frame(e: &IrExpr) -> bool {
             }
             let exits = match &e.kind {
                 IrExprKind::Try { .. } | IrExprKind::Unwrap { .. } => true,
+                IrExprKind::RuntimeCall { .. } => crate::cut_points::is_cut_check(e),
                 IrExprKind::Fan { exprs } => exprs.iter().any(|arm| arm.ty.is_result()),
                 _ => false,
             };

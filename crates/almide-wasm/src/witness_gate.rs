@@ -270,6 +270,8 @@ const METER_PRIMS: &[&str] = &[
     "almide_rt_prim_budget_exit",
     "almide_rt_prim_budget_exhausted",
     "almide_rt_prim_budget_spend",
+    crate::cut_points::CUT_CHECK,
+    crate::cut_callbacks::CUT_TEST,
     "almide_rt_prim_timeout_enter",
     "almide_rt_prim_timeout_exit",
     "almide_rt_prim_timeout_hit",

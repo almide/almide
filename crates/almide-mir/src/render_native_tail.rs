@@ -44,20 +44,29 @@ fn finish_native_fn(
     let mut out = crate::render_native_appends::hoisted_appenders(crate::render_native_swap_runs::long_copies(crate::render_native_swap_runs::checked_once_swaps(sliced)));
     out = crate::render_native_field_writes::in_place_fields(out);
     let ret_nty = if is_main { None } else { ret_override.or_else(|| func.ret.map(|v| tys[&v])) };
-    if out.contains(CUT_RET_MARKER) {
-        let cut_ret = match ret_nty {
-            Some(NTy::Never) => return Err(wall("native: a strict budget cut cannot fabricate a Never return")),
-            None => "return;",
-            Some(t @ (NTy::Rec(_) | NTy::RecRef(_))) if !crate::render_native_rec::has_default(t) => "unreachable!(\"strict cut\");",
-            Some(NTy::Res | NTy::ResStr) => "return Ok(Default::default());",
-            Some(
-                NTy::I64 | NTy::F64 | NTy::F32 | NTy::Bool | NTy::Str | NTy::StrRef | NTy::Vec | NTy::VecRef
-                | NTy::VecStr | NTy::VecStrRef | NTy::Rec(_) | NTy::RecRef(_) | NTy::Opt,
-            ) => "return Default::default();",
-        };
-        out = out.replace(CUT_RET_MARKER, cut_ret);
+    if almide_ir::runtime_use::is_metered_region(&func.name) && out.contains("__almd_") {
+        return Ok((cut_landing(func, &sig, &out, ret_nty)?, ret_nty));
     }
     Ok((format!("{sig}{out}"), ret_nty))
+}
+
+fn cut_landing(func: &MirFunction, sig: &str, body: &str, ret: Option<NTy>) -> Result<String, LowerError> {
+    let unread = match ret {
+        None => "()",
+        Some(NTy::Never) => return Err(wall("native: a region that never returns has no value for a cut")),
+        Some(t @ (NTy::Rec(_) | NTy::RecRef(_))) if !crate::render_native_rec::has_default(t) => {
+            return Err(wall("native: a region value with no default has no value for a cut"));
+        }
+        Some(NTy::Res | NTy::ResStr) => "Ok(Default::default())",
+        Some(_) => "Default::default()",
+    };
+    let m = mangle(&func.name);
+    let inner = sig.replacen(&format!("fn {m}("), &format!("fn {m}__body("), 1);
+    let args = func.params.iter().map(|p| var(p.value)).collect::<Vec<_>>().join(", ");
+    let closes = if body.contains("__almd_timeout_enter(") { "__almd_timeout_cut(); " } else { "" };
+    Ok(format!(
+        "{inner}{body}{sig}    __almd_cut_landed(std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {m}__body({args}))))\n        .unwrap_or_else(|| {{ {closes}{unread} }})\n}}\n"
+    ))
 }
 
 fn narrow_abi_wrapper(func: &MirFunction, sigs: &NativeSigs, rendered: String) -> Result<String, LowerError> {

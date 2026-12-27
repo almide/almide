@@ -331,6 +331,7 @@ pub struct Interpreter<'a> {
     /// wall-check ordinal (the ω of T5-2). Replay/record ride the same env
     /// contract as the backends (`ALMIDE_OMEGA` / `ALMIDE_OMEGA_RECORD`).
     pub(crate) t_deadline: Cell<i64>,
+    pub(crate) t_saved: Cell<i64>,
     pub(crate) t_hit: Cell<bool>,
     pub(crate) t_verdict: Cell<i64>,
     pub(crate) t_ord: Cell<i64>,
@@ -386,6 +387,7 @@ pub(crate) enum Flow {
     Break,
     Continue,
     Return(Value),
+    Cut,
     Abort(String),
     Exit(i64),
     Fuel,
@@ -570,6 +572,7 @@ impl<'a> Interpreter<'a> {
             bridge_fallbacks: std::cell::RefCell::new(Vec::new()),
             panicked: Cell::new(false),
             t_deadline: Cell::new(i64::MAX),
+            t_saved: Cell::new(i64::MAX),
             t_hit: Cell::new(false),
             t_verdict: Cell::new(0),
             t_ord: Cell::new(0),

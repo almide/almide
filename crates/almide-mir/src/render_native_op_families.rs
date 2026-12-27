@@ -5,7 +5,7 @@ use crate::render_native::{
 };
 use crate::render_native::{var, wall, NTy};
 use crate::render_native_shims::{
-    BUDGET_SHIM, CHARGE_DYN_SHIM, CHARGE_SHIM, COUNTER_SHIM, CUT_RET_MARKER, FUEL_LT0_SHIM,
+    BUDGET_SHIM, CHARGE_DYN_SHIM, CHARGE_SHIM, COUNTER_SHIM, CUT_SHIM, FUEL_LT0_SHIM, ON_LEAVE_SHIM,
     REGION_ARENA_SHIM, TIMEOUT_SHIM,
 };
 use crate::{Init, Op};
@@ -30,11 +30,12 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             used_shims.push(CHARGE_SHIM);
             let tr = crate::charge_probe::probe_enabled();
             used_shims.push(FUEL_LT0_SHIM);
+            used_shims.push(CUT_SHIM);
             line!("__almd_charge({site}, {cost}, {tr});");
-            line!("if __almd_fuel_lt0() {{ {CUT_RET_MARKER} }}");
+            line!("if __almd_fuel_lt0() {{ __almd_cut_leave(); }}");
             if crate::charge_probe::timeout_used() {
                 used_shims.push(TIMEOUT_SHIM.as_str());
-                line!("if __almd_wall_hit() {{ {CUT_RET_MARKER} }}");
+                line!("if __almd_wall_hit() {{ __almd_cut_leave(); }}");
             }
         }
         Op::ChargeDyn { site, src } => {
@@ -42,6 +43,7 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             used_shims.push(CHARGE_SHIM);
             used_shims.push(CHARGE_DYN_SHIM);
             used_shims.push(FUEL_LT0_SHIM);
+            used_shims.push(CUT_SHIM);
             let tr = crate::charge_probe::probe_enabled();
             let sref = match tys.get(src) {
                 Some(NTy::Str | NTy::StrRef) => format!("{}.len() as i64", var(*src)),
@@ -52,10 +54,10 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
                 }
             };
             line!("__almd_charge_dyn({site}, {sref}, {tr});");
-            line!("if __almd_fuel_lt0() {{ {CUT_RET_MARKER} }}");
+            line!("if __almd_fuel_lt0() {{ __almd_cut_leave(); }}");
             if crate::charge_probe::timeout_used() {
                 used_shims.push(TIMEOUT_SHIM.as_str());
-                line!("if __almd_wall_hit() {{ {CUT_RET_MARKER} }}");
+                line!("if __almd_wall_hit() {{ __almd_cut_leave(); }}");
             }
         }
 
@@ -65,6 +67,7 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             args,
         } => {
             used_shims.push(TIMEOUT_SHIM.as_str());
+            used_shims.push(CUT_SHIM);
             tys.insert(*d, NTy::I64);
             line!("let {} = __almd_timeout_enter({});", var(*d), var(args[0]));
         }
@@ -92,6 +95,7 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             args,
         } => {
             used_shims.push(COUNTER_SHIM);
+            used_shims.push(CUT_SHIM);
             used_shims.push(BUDGET_SHIM.as_str());
             tys.insert(*d, NTy::I64);
             line!("let {} = __almd_budget_enter({});", var(*d), var(args[0]));
@@ -133,6 +137,10 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
         } => {
             used_shims.push(REGION_ARENA_SHIM.as_str());
             line!("let {} = almide_region_save();", var(*d));
+            if crate::charge_probe::budget_used() || crate::charge_probe::timeout_used() {
+                used_shims.push(ON_LEAVE_SHIM);
+                line!("let __leave_{0} = __AlmdOnLeave(move || almide_region_restore({0}));", var(*d));
+            }
         }
         Op::Prim {
             kind: crate::PrimKind::RegionRestore,
