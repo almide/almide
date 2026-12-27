@@ -280,7 +280,6 @@ fn a_bang_in_the_body_ends_the_body_only() {
 
 fn pick(n: Int) -> Result[Int, String] = if n > 1 then err("big ${n}") else ok(n)
 fn typed(n: Int) -> Result[Int, Oops] = if n > 1 then err(Bad(n)) else ok(n)
-fn pair(n: Int) -> Result[(Int, String), String] = if n > 1 then err("p") else ok((n, "x"))
 fn spin(n: Int) -> Result[Int, String] = {
   var i = n
   while i >= 0 { i = (i + 1) % 1000003 }
@@ -308,10 +307,6 @@ effect fn least(n: Int) -> Result[Int, String] = {
 }
 
 effect fn main() -> Unit = {
-  match fan.timeout(duration.s(60)) { pair(1)! } {
-    ok((a, b)) => println("${a} ${b}"),
-    err(e) => println(e),
-  }
   match fan.timeout(duration.s(60)) { typed(2) } {
     ok(v) => println("${v}"),
     err(e) => println(e),
@@ -342,5 +337,19 @@ effect fn main() -> Unit = {
   }
 }
 "#;
-    answers_everywhere(source, "1 x\nBad(2)\n3\n4\n5\n10\n9\nbig 2\nleast 1\nleast 6\nleft with no limit\nleft with no deadline\n");
+    answers_everywhere(source, "Bad(2)\n3\n4\n5\n10\n9\nbig 2\nleast 1\nleast 6\nleft with no limit\nleft with no deadline\n");
+}
+
+#[test]
+fn a_failing_body_may_answer_a_tuple() {
+    let source = r#"fn pair(n: Int) -> Result[(Int, String), String] = if n > 1 then err("p") else ok((n, "x"))
+
+effect fn main() -> Unit = for n in [1, 2] {
+  match fan.timeout(duration.s(60)) { pair(n)! } {
+    ok((a, b)) => println("${a} ${b}"),
+    err(e) => println(e),
+  }
+}
+"#;
+    answers_on_the_other_routes(source, "1 x\np\n");
 }
