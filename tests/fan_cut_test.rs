@@ -1,0 +1,146 @@
+use std::process::Command;
+
+const HELPERS: &str = r#"type Pair = { n: Int, s: String }
+type Tree = | Leaf(Int) | Node(List[Tree])
+
+fn dig(n: Int) -> Int = {
+  var i = 0
+  while i >= 0 { i = (i + n) % 1000003 }
+  i
+}
+fn words(n: Int) -> String = "w${dig(n)}"
+fn all(n: Int) -> List[Int] = [dig(n)]
+fn pair(n: Int) -> Pair = Pair { n: dig(n), s: "x" }
+fn tree(n: Int) -> Tree = Node([Leaf(dig(n))])
+fn result(n: Int) -> Result[Int, String] = ok(dig(n))
+fn option(n: Int) -> Int? = some(dig(n))
+
+fn pick(xs: List[Int]) -> Int = {
+  let at = dig(1)
+  println("picked ${at}")
+  xs[at]
+}
+fn from_words(n: Int) -> Int = {
+  let w = words(n)
+  println("words ${w}")
+  string.len(w)
+}
+fn from_list(n: Int) -> Int = {
+  let xs = all(n)
+  println("list")
+  xs[3]
+}
+fn from_pair(n: Int) -> Int = {
+  let p = pair(n)
+  println("pair")
+  p.n
+}
+fn from_tree(n: Int) -> Int = {
+  let t = tree(n)
+  println("tree")
+  match t { Leaf(k) => k, Node(ts) => list.len(ts) }
+}
+fn from_result(n: Int) -> Int = match result(n) {
+  ok(k) => k + pick([]),
+  err(_) => pick([]),
+}
+fn from_option(n: Int) -> Int = {
+  let k = option(n) ?? pick([])
+  println("option")
+  k
+}
+fn join(a: String, n: Int, b: List[String]) -> Int = {
+  println("joined")
+  string.len(a) + n + list.len(b)
+}
+fn mid_call(s: String) -> Int = join(s + "tmp", dig(1), [s, s + "b"])
+fn mid_text(s: String) -> Int = {
+  let t = s + "x" + words(1) + "y"
+  println("text ${t}")
+  string.len(t)
+}
+fn mapped(xs: List[Int]) -> Int = {
+  let ys = list.map(xs, (x) => {
+    let v = if x == 1 then dig(x) else x
+    println("in ${v}")
+    v
+  })
+  println("mapped")
+  ys[9]
+}
+fn apply(f: (Int) -> Int, n: Int) -> Int = {
+  let v = f(n)
+  println("applied ${v}")
+  v
+}
+fn through(n: Int) -> Int = apply((x) => dig(x) + n, n)
+fn down(n: Int) -> Int = {
+  let v = if n == 0 then dig(1) else down(n - 1)
+  println("back ${n}")
+  v + 1
+}
+"#;
+
+const BODIES: [&str; 14] = [
+    "pick([])",
+    "from_words(1)",
+    "from_list(1)",
+    "from_pair(1)",
+    "from_tree(1)",
+    "from_result(1)",
+    "from_option(1)",
+    "mid_call(\"q\")",
+    "mid_text(\"q\")",
+    "mapped([1, 2, 3])",
+    "through(1)",
+    "down(3)",
+    "{\n    var i = 0\n    while i >= 0 { i = (i + 1) % 7 }\n    println(\"past\")\n    i\n  }",
+    "{\n    let xs: List[Int] = []\n    let at = dig(1)\n    println(\"picked ${at}\")\n    xs[at]\n  }",
+];
+
+fn program(region: &str) -> String {
+    let cuts: String = BODIES.iter().map(|b| {
+        let body = if b.starts_with('{') { b.to_string() } else { format!("{{ {b} }}") };
+        format!("  println(\"${{{region} {} ?? -2}}\")\n", body.replace('\n', "\n  "))
+    }).collect();
+    format!("{HELPERS}\neffect fn main() -> Unit = {{\n{cuts}  println(\"${{fan.bounded(compute.ms(20)) {{ 40 + 2 }} ?? -3}}\")\n  println(\"${{fan.timeout(duration.s(60)) {{ 40 + 2 }} ?? -3}}\")\n}}\n")
+}
+
+fn expected() -> String {
+    "-2\n".repeat(BODIES.len()) + "42\n42\n"
+}
+
+fn run(source: &str, args: &[&str], env: &[(&str, &str)]) -> String {
+    let dir = tempfile::tempdir().expect("scratch");
+    std::fs::write(dir.path().join("main.almd"), source).expect("source");
+    let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg("run").args(args).arg("main.almd").current_dir(dir.path())
+        .envs(env.iter().copied()).output().expect("almide");
+    assert!(out.status.success(), "{args:?} {env:?}\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn answers_everywhere(source: &str, expected: &str) {
+    assert_eq!(run(source, &[], &[]), expected, "native");
+    assert_eq!(run(source, &[], &[("ALMIDE_FORCE_METER_CODEGEN", "1")]), expected, "the standard codegen's own meter");
+    assert_eq!(run(source, &["--target", "wasm"], &[]), expected, "wasm");
+    let ir = almide::wasm_leg::lower_to_ir("main.almd", source).expect("front");
+    let out = almide_interp::Interpreter::new(&ir).run_main();
+    assert!(matches!(out.status, almide_interp::RunStatus::Ok), "{:?}\n{}", out.status, out.stdout);
+    assert_eq!(out.stdout, expected, "the interpreter");
+}
+
+#[test]
+fn a_spent_budget_leaves_at_once() {
+    answers_everywhere(&program("fan.bounded(compute.ms(2))"), &expected());
+}
+
+#[test]
+fn a_passed_deadline_leaves_at_once() {
+    answers_everywhere(&program("fan.timeout(duration.ms(20))"), &expected());
+}
+
+#[test]
+fn a_cut_arm_loses_and_the_program_goes_on() {
+    let source = format!("{HELPERS}\neffect fn main() -> Unit = {{\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), 7 }} ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2), [1, 2], (x) => if x == 1 then ok(pick([])) else ok(x)) ?? -2}}\")\n  println(\"${{fan.min(compute.ms(2)) {{ pick([]), mapped([1]) }} ?? -2}}\")\n}}\n");
+    answers_everywhere(&source, "7\n2\n-2\n");
+}
