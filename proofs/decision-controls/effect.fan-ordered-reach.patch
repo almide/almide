@@ -3,17 +3,21 @@
 diff --git a/crates/almide-codegen/src/pass_fan_lowering.rs b/crates/almide-codegen/src/pass_fan_lowering.rs
 --- a/crates/almide-codegen/src/pass_fan_lowering.rs
 +++ b/crates/almide-codegen/src/pass_fan_lowering.rs
-@@ -233,11 +233,11 @@
-                         }
-                     }
-                     (Some(CallTarget::Computed { callee }), _)
--                        if !matches!(callee.kind, IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }) =>
-+                        if !matches!(callee.kind, IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }) && self.hit =>
-                     {
-                         self.hit = self.reach.asks == Reach::Ordered;
-                     }
--                    (Some(CallTarget::Method { .. }), _) => self.hit = self.reach.asks == Reach::Ordered,
-+                    (Some(CallTarget::Method { .. }), _) => {}
-                     _ => {}
+@@ -360,7 +360,7 @@
                  }
-                 if !self.hit {
+                 self.modules.contains(of).then(|| self.fn_ordered(Some(*of), *func)).flatten()
+             }
+-            CallTarget::Computed { callee } if self.asks == Reach::Ordered => match &callee.kind {
++            CallTarget::Computed { callee } if self.asks == Reach::Ordered && !self.settled => match &callee.kind {
+                 IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. } => None,
+                 IrExprKind::Var { id } => Ordered::end(OrderedEnd::Value(Some(*id)), e.span),
+                 _ if self.settled => Ordered::end(OrderedEnd::Value(None), e.span),
+@@ -373,7 +373,7 @@
+ 
+     fn method_ordered(&self, method: Sym, at: Option<almide_ir::Span>) -> Option<Ordered> {
+         let Some(any) = self.methods.get(last_name(method)) else {
+-            return (self.settled && self.asks == Reach::Ordered).then(|| Ordered::end(OrderedEnd::Value(None), at)).flatten();
++            return (self.settled && self.asks == Reach::Waiting).then(|| Ordered::end(OrderedEnd::Value(None), at)).flatten();
+         };
+         any.iter().find_map(|&(of, name)| {
+             let stdlib = of.filter(|m| self.asks.stdlib_fn(m.as_str(), name.as_str()));
