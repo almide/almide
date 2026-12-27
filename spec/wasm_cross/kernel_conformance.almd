@@ -5,10 +5,10 @@
 // observables are pinned at Lean compile time (#guard + eval_sound + ev_det:
 // they are theorems about the kernel semantics, not just evaluator outputs).
 // tests/kernel_conformance_test.rs pins this file's native stdout to the same
-// nine lines; the wasm_cross harness extends the claim to wasm. Covered:
+// twelve lines; the wasm_cross harness extends the claim to wasm. Covered:
 // print order, pure ok/err through match, `!` on err reified at the call
 // boundary, `!` on ok under the effect-fn tail lift, callee effects ordered
-// before the caller continues.
+// before the caller continues, a unit tail beside a bare err tail.
 fn g(x: Int) -> Result[Int, String] = ok(x)
 
 fn h(x: Int) -> Result[Int, String] = err("nope")
@@ -23,6 +23,11 @@ effect fn five(x: Int) -> Int = {
 effect fn shout(x: Int) -> Int = {
   println("inside")
   1
+}
+
+effect fn late(r: Result[Int, String]) -> Unit = match r {
+  ok(_v) => println("late-ok"),
+  err(e) => err(e),
 }
 
 effect fn main() -> Unit = {
@@ -48,5 +53,13 @@ effect fn main() -> Unit = {
   match shout(0) {
     ok(_v) => println("outside"),
     err(_e) => println("boom"),
+  }
+  match late(g(7)) {
+    ok(_v) => println("kept"),
+    err(_e) => println("raised"),
+  }
+  match late(h(0)) {
+    ok(_v) => println("kept"),
+    err(_e) => println("raised"),
   }
 }

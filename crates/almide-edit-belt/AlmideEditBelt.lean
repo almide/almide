@@ -5,6 +5,7 @@ import AlmideEditBelt.Purity
 import AlmideEditBelt.Contract
 import AlmideEditBelt.Examples
 import AlmideEditBelt.Evaluator
+import AlmideEditBelt.EffectTail
 import AlmideEditBelt.Conformance
 import AlmideEditBelt.Corpus
 import AlmideEditBelt.Operators

@@ -1,0 +1,156 @@
+// @contract: C-281
+// In an effect fn that returns Unit, an err(..) branch beside a () branch is the answer, whichever branch holds it.
+effect fn if_else(n: Int) -> Unit = if n == 0 then () else err("x${n}")
+
+effect fn if_then(n: Int) -> Unit = if n != 0 then err("x${n}") else ()
+
+effect fn if_block(n: Int) -> Unit = {
+  if n == 0 then () else err("x${n}")
+}
+
+effect fn if_stmt_before(n: Int) -> Unit = {
+  println("pre")
+  if n == 0 then ()
+  else {
+    println("in")
+    err("x${n}")
+  }
+}
+
+effect fn if_chain(n: Int) -> Unit = if n == 0 then ()
+else if n == 1 then err("x${n}")
+else if n == 2 then () else err("x${n}")
+
+effect fn match_wild(n: Int) -> Unit = match n {
+  0 => (),
+  _ => err("x${n}"),
+}
+
+effect fn match_first(n: Int) -> Unit = match n {
+  5 => err("x${n}"),
+  _ => (),
+}
+
+effect fn match_block(n: Int) -> Unit = {
+  match n {
+    0 => (),
+    _ => err("x${n}"),
+  }
+}
+
+effect fn match_print(n: Int) -> Unit = match n {
+  0 => println("zero"),
+  _ => err("x${n}"),
+}
+
+effect fn if_print(n: Int) -> Unit = if n == 0 then println("zero") else err("x${n}")
+
+effect fn if_in_match(n: Int) -> Unit = match n {
+  0 => (),
+  _ => if n > 3 then err("x${n}") else (),
+}
+
+effect fn match_in_if(n: Int) -> Unit = if n == 0 then ()
+else match n {
+  1 => (),
+  _ => err("x${n}"),
+}
+
+effect fn match_guard(n: Int) -> Unit = match n {
+  k if k < 3 => (),
+  _ => err("x${n}"),
+}
+
+effect fn match_opt(o: Int?) -> Unit = match o {
+  none => (),
+  some(k) => err("x${k}"),
+}
+
+effect fn bare_loop_arm(n: Int) -> Unit = if n == 0 then {
+  for i in 0..<2 {
+    println("l${i}")
+  }
+} else err("x${n}")
+
+effect fn ok_unit(n: Int) -> Unit = if n == 0 then ok(())!
+else err("x${n}")
+
+effect fn ok_mixed(n: Int) -> Unit = match n {
+  0 => (),
+  1 => ok(())!,
+  _ => err("x${n}"),
+}
+
+effect fn guard_ref(n: Int) -> Unit = {
+  guard n == 0 else err("x${n}")
+}
+
+effect fn show(name: String, r: Result[Unit, String]) -> Unit = println(name + " " + (match r {
+  ok(_) => "ok",
+  err(e) => "err: ${e}",
+}))
+
+effect fn stops(n: Int) -> Unit = {
+  if_else(n)!
+  match_wild(n)!
+  println("NOT STOPPED")
+}
+
+effect fn inner(n: Int) -> Unit = if n < 9 then () else err("inner ${n}")
+
+effect fn calls(n: Int) -> Unit = match n {
+  0 => (),
+  1 => inner(1)!,
+  2 => inner(9)!,
+  _ => err("calls ${n}"),
+}
+
+effect fn held(xs: List[String], n: Int) -> Unit = {
+  let joined = list.join(xs, "-")
+  if n == 0 then println(joined) else err("held ${joined} ${n}")
+}
+
+effect fn main() -> Unit = {
+  for k in 0..<4 {
+    show("calls${k}", calls(k))!
+  }
+  show("held0", held(["a", "b"], 0))!
+  show("held7", held(["a", "b"], 7))!
+  show("if_else0", if_else(0))!
+  show("if_else5", if_else(5))!
+  show("if_then0", if_then(0))!
+  show("if_then5", if_then(5))!
+  show("if_block0", if_block(0))!
+  show("if_block5", if_block(5))!
+  show("if_stmt_before0", if_stmt_before(0))!
+  show("if_stmt_before5", if_stmt_before(5))!
+  show("if_chain0", if_chain(0))!
+  show("if_chain5", if_chain(5))!
+  show("match_wild0", match_wild(0))!
+  show("match_wild5", match_wild(5))!
+  show("match_first0", match_first(0))!
+  show("match_first5", match_first(5))!
+  show("match_block0", match_block(0))!
+  show("match_block5", match_block(5))!
+  show("match_print0", match_print(0))!
+  show("match_print5", match_print(5))!
+  show("if_print0", if_print(0))!
+  show("if_print5", if_print(5))!
+  show("if_in_match0", if_in_match(0))!
+  show("if_in_match5", if_in_match(5))!
+  show("match_in_if0", match_in_if(0))!
+  show("match_in_if5", match_in_if(5))!
+  show("match_guard0", match_guard(0))!
+  show("match_guard5", match_guard(5))!
+  show("match_opt0", match_opt(none))!
+  show("match_opt5", match_opt(some(5)))!
+  show("bare_loop_arm0", bare_loop_arm(0))!
+  show("bare_loop_arm5", bare_loop_arm(5))!
+  show("ok_unit0", ok_unit(0))!
+  show("ok_unit5", ok_unit(5))!
+  show("ok_mixed0", ok_mixed(0))!
+  show("ok_mixed5", ok_mixed(5))!
+  show("guard_ref0", guard_ref(0))!
+  show("guard_ref5", guard_ref(5))!
+  show("stops5", stops(5))!
+}

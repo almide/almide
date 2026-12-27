@@ -3817,6 +3817,7 @@ statement = "ALS-E18 (match) x the effect-fn tail lift, pinning the two shapes t
 since     = "0.57.1"
 status    = "active"
 evidence  = [
+  { path = "spec/wasm_cross/effect_unit_err_branch.almd", class = "fixture" },
   { path = "spec/wasm_cross/result_default_and_passthrough.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_tail_carrier_family.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_unit_yields_result.almd", class = "fixture" },
