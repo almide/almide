@@ -203,6 +203,7 @@
 19	7	248	19	spec/wasm_cross/effect_tuple_result_tco.almd
 187	157	2116	187	spec/wasm_cross/effect_unit_branch_bang.almd
 18	10	255	13	spec/wasm_cross/effect_unit_branch_bang_exit.almd
+226	181	2828	226	spec/wasm_cross/effect_unit_err_branch.almd
 35	24	528	35	spec/wasm_cross/effect_unit_yields_result.almd
 113	90	1321	113	spec/wasm_cross/effect_unwrap_in_loop.almd
 10	0	72	10	spec/wasm_cross/empty_collection_annotated.almd
@@ -481,7 +482,7 @@
 89	53	909	89	spec/wasm_cross/json_stringify_pretty.almd
 207	178	2397	207	spec/wasm_cross/json_to_map_duplicate_keys.almd
 128	78	1816	128	spec/wasm_cross/json_value.almd
-6	1	96	6	spec/wasm_cross/kernel_conformance.almd
+10	2	160	10	spec/wasm_cross/kernel_conformance.almd
 4217	4130	56492	4217	spec/wasm_cross/koka_hqueens.almd
 21	13	149	21	spec/wasm_cross/lambda_captures_mut_param.almd
 120	107	1740	120	spec/wasm_cross/lambda_failure_channel.almd

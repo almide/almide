@@ -203,6 +203,7 @@
 4226	spec/wasm_cross/effect_tuple_result_tco.almd
 8283	spec/wasm_cross/effect_unit_branch_bang.almd
 3777	spec/wasm_cross/effect_unit_branch_bang_exit.almd
+10488	spec/wasm_cross/effect_unit_err_branch.almd
 4810	spec/wasm_cross/effect_unit_yields_result.almd
 18234	spec/wasm_cross/effect_unwrap_in_loop.almd
 5594	spec/wasm_cross/empty_collection_annotated.almd
@@ -372,7 +373,7 @@
 3507	spec/wasm_cross/guard_err_in_call_arg_block.almd
 7437	spec/wasm_cross/guard_jump_in_value_fn.almd
 11380	spec/wasm_cross/guard_leaves_the_callback.almd
-3810	spec/wasm_cross/guard_let_early_exit_from_branch_arm.almd
+3833	spec/wasm_cross/guard_let_early_exit_from_branch_arm.almd
 14115	spec/wasm_cross/guard_let_forms.almd
 10035	spec/wasm_cross/guard_let_forms_typed_err.almd
 3505	spec/wasm_cross/guard_let_in_bound_block.almd
@@ -481,7 +482,7 @@
 13837	spec/wasm_cross/json_stringify_pretty.almd
 33052	spec/wasm_cross/json_to_map_duplicate_keys.almd
 33203	spec/wasm_cross/json_value.almd
-2377	spec/wasm_cross/kernel_conformance.almd
+2758	spec/wasm_cross/kernel_conformance.almd
 3465	spec/wasm_cross/koka_hqueens.almd
 3274	spec/wasm_cross/lambda_captures_mut_param.almd
 17815	spec/wasm_cross/lambda_failure_channel.almd
