@@ -2,6 +2,7 @@
 mod spliced_net {
     use almide_str::{almide_list, AlmideList};
     include!("../src/generated/err_text.rs");
+    use almide_rt_core::wait_core::*;
     include!("../src/net_core.rs");
 }
 
@@ -10,6 +11,7 @@ mod spliced_net {
 mod spliced_unix {
     use almide_str::{almide_list, AlmideList};
     include!("../src/generated/err_text.rs");
+    use almide_rt_core::wait_core::*;
     include!("../src/net_unix_core.rs");
 }
 

@@ -55,6 +55,10 @@ fn a_deadline_ends_every_kind_of_body_that_waits() {
     let expected = "-1\n-2\n-3\n-4\nall are back\n4\n-6\n";
     assert_eq!(run(WAITS, &[], &[("ALMIDE_FORCE_METER_CODEGEN", "1")]), expected, "native");
     assert_eq!(run(WAITS, &["--target", "wasm"], &[]), expected, "wasm");
+    let ir = almide::wasm_leg::lower_to_ir("main.almd", WAITS).expect("front");
+    let out = almide_interp::Interpreter::new(&ir).run_main();
+    assert!(matches!(out.status, almide_interp::RunStatus::Ok), "{:?}\n{}", out.status, out.stdout);
+    assert_eq!(out.stdout, expected, "the interpreter");
 }
 
 const OUTSIDE: &str = r#"import http
@@ -112,23 +116,114 @@ effect fn main() -> Unit = {
 }
 "#;
 
-#[test]
-fn a_deadline_ends_a_wait_on_the_outside() {
+const TYPED_SLOWLY: &str = r#"import io
+effect fn main() -> Unit = {
+  println(fan.timeout(duration.ms(300)) { io.read_line() ?? "end" } ?? "no line")
+  println(io.read_line() ?? "end")
+  println(fan.timeout(duration.ms(300)) { io.read_all() } ?? "no text")
+  println(io.read_all())
+}
+"#;
+
+fn types(dir: &std::path::Path, program: &std::path::Path, args: &[&str], keys: &'static [(u64, &'static str)]) -> String {
     use std::io::Write as _;
-    let dir = tempfile::tempdir().expect("scratch");
-    std::fs::write(dir.path().join("main.almd"), OUTSIDE).expect("source");
-    let built = Command::new(env!("CARGO_BIN_EXE_almide")).args(["build", "main.almd", "-o", "app"]).current_dir(dir.path()).output().expect("almide");
-    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let mut app = Command::new(dir.path().join("app")).current_dir(dir.path())
+    let mut app = Command::new(program).args(args).current_dir(dir)
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("app");
     let mut keyboard = app.stdin.take().expect("stdin");
     let typed = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(2500));
-        let _ = keyboard.write_all(b"hello\n");
+        for (after, text) in keys {
+            std::thread::sleep(std::time::Duration::from_millis(*after));
+            let _ = keyboard.write_all(text.as_bytes());
+        }
     });
     let out = app.wait_with_output().expect("app");
     typed.join().expect("the typist");
-    assert!(out.status.success());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn on_every_route(source: &str, keys: &'static [(u64, &'static str)], expected: &str) {
+    let almide = std::path::Path::new(env!("CARGO_BIN_EXE_almide"));
+    for (name, value) in [("ALMIDE_FORCE_METER_CODEGEN", "0"), ("ALMIDE_FORCE_METER_CODEGEN", "1")] {
+        let dir = tempfile::tempdir().expect("scratch");
+        std::fs::write(dir.path().join("main.almd"), source).expect("source");
+        let built = Command::new(almide).args(["build", "main.almd", "-o", "app"]).env(name, value).current_dir(dir.path()).output().expect("almide");
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        assert_eq!(types(dir.path(), &dir.path().join("app"), &[], keys), expected, "native, {name}={value}");
+    }
+    let dir = tempfile::tempdir().expect("scratch");
+    std::fs::write(dir.path().join("main.almd"), source).expect("source");
+    assert_eq!(types(dir.path(), almide, &["run", "--target", "wasm", "main.almd"], keys), expected, "wasm");
+}
+
+#[test]
+fn a_deadline_ends_a_wait_on_the_outside() {
     let expected = "no page\nno page\nno child\nno exec\nhi\n\nno bytes\nnobody came\nno line\nhello\ncut between\ntrue false\nin time\n";
-    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    on_every_route(OUTSIDE, &[(4000, "hello\n")], expected);
+}
+
+#[test]
+fn a_read_the_deadline_ended_loses_no_input() {
+    on_every_route(TYPED_SLOWLY, &[(100, "hel"), (2000, "lo\na\nb"), (1500, "c\n")], "no line\nhello\nno text\na\nbc\n\n");
+}
+
+const FILES: &str = r#"import fs
+effect fn main() -> Unit = {
+  println(fan.timeout(duration.s(20)) {
+    fs.write_text("note.txt", "kept")!
+    fs.read_text("note.txt")!
+  } ?? "no file")
+}
+"#;
+
+#[test]
+fn a_stock_module_refuses_only_the_waits_it_cannot_end() {
+    let dir = tempfile::tempdir().expect("scratch");
+    for (name, source, ships) in [("files", FILES, true), ("typed", TYPED_SLOWLY, false), ("outside", OUTSIDE, false)] {
+        std::fs::write(dir.path().join(format!("{name}.almd")), source).expect("source");
+        let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(["build", &format!("{name}.almd"), "--target", "wasm"]).current_dir(dir.path()).output().expect("almide");
+        assert_eq!(out.status.success(), ships, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[test]
+fn a_server_inside_a_deadline_is_refused_and_a_deadline_inside_a_server_is_not() {
+    let handler = r#"(req) => http.response(200, "hi")"#;
+    let slow = r#"(req) => http.response(200, fan.timeout(duration.s(1)) { http.get("http://127.0.0.1:9/")! } ?? "slow")"#;
+    let inside = |call: String| format!("import http\neffect fn main() -> Unit = fan.timeout(duration.s(5)) {{ {call} }} ?? ()\n");
+    let cases = [
+        (inside(format!("http.serve(8080, {handler})")), Some("http.serve ")),
+        (inside(format!("http.serve_with_limits(8080, {handler}, http.serve_limits())")), Some("http.serve_with_limits ")),
+        (inside(format!("http.serve_keep_alive(8080, {handler}, http.serve_limits(), 1000)")), Some("http.serve_keep_alive ")),
+        (format!("import http\neffect fn main() -> Unit = http.serve(8080, {slow})\n"), None),
+    ];
+    let dir = tempfile::tempdir().expect("scratch");
+    for (source, refused) in cases {
+        std::fs::write(dir.path().join("main.almd"), &source).expect("source");
+        let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(["check", "main.almd"]).current_dir(dir.path()).output().expect("almide");
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.success(), refused.is_none(), "{source}\n{said}");
+        if let Some(name) = refused {
+            assert!(said.contains(&format!("error[E144]: {name}")), "{said}");
+        }
+    }
+}
+
+const HANGS_UP: &str = r#"import net
+import io
+effect fn main() -> Unit = {
+  let l = net.tcp_listen("127.0.0.1", 0)!
+  let mine = net.tcp_connect("127.0.0.1", net.tcp_local_port(l)!)!
+  let theirs = net.tcp_accept(l)!
+  println(fan.timeout(duration.ms(100)) { "got ${bytes.len(io.read(mine, 5)!)}" } ?? "cut")
+  println("their side reads ${bytes.len(io.read(theirs, 5)!)}")
+  let again = net.tcp_connect("127.0.0.1", net.tcp_local_port(l)!)!
+  let _ = net.tcp_accept(l)!
+  println("the listener goes on")
+}
+"#;
+
+#[test]
+fn a_cut_read_hangs_up_and_a_cut_accept_does_not_stop_the_listener() {
+    on_every_route(HANGS_UP, &[], "cut\ntheir side reads 0\nthe listener goes on\n");
 }

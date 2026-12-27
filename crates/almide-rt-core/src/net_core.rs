@@ -353,7 +353,7 @@ impl AlmideNetTables {
     pub fn udp_recv_from(&mut self, h: i64, max: i64) -> Result<(AlmideList<u8>, String, i64), String> {
         let n = almide_net_len("udp_recv_from", max)?;
         let u = self.udp(h)?;
-        let _limit = AlmideNetLimit::on(u.try_clone().ok(), |u| u.read_timeout(), |u, d| u.set_read_timeout(d));
+        let _limit = AlmideNetLimit::on(u.try_clone().ok(), |u| u.read_timeout(), |u, d| u.set_read_timeout(d), |_| {});
         let mut buf = almide_list![0u8; n.min(65535)];
         loop {
             match u.recv_from(&mut buf) {
@@ -407,6 +407,11 @@ const ALMIDE_NET_READ_CHUNK: usize = 64 * 1024;
 struct AlmideNetLimit<S> {
     held: Option<(S, Option<std::time::Duration>)>,
     set: fn(&S, Option<std::time::Duration>) -> std::io::Result<()>,
+    end: fn(&S),
+}
+
+fn almide_net_hang_up(s: &std::net::TcpStream) {
+    let _ = s.shutdown(std::net::Shutdown::Both);
 }
 
 impl<S> AlmideNetLimit<S> {
@@ -414,6 +419,7 @@ impl<S> AlmideNetLimit<S> {
         s: Option<S>,
         get: fn(&S) -> std::io::Result<Option<std::time::Duration>>,
         set: fn(&S, Option<std::time::Duration>) -> std::io::Result<()>,
+        end: fn(&S),
     ) -> Self {
         let held = almide_rt_wait_left().and_then(|left| {
             let s = s?;
@@ -421,7 +427,7 @@ impl<S> AlmideNetLimit<S> {
             set(&s, Some(before.map_or(left, |b| b.min(left)))).ok()?;
             Some((s, before))
         });
-        AlmideNetLimit { held, set }
+        AlmideNetLimit { held, set, end }
     }
 }
 
@@ -429,6 +435,9 @@ impl<S> Drop for AlmideNetLimit<S> {
     fn drop(&mut self) {
         if let Some((s, before)) = self.held.take() {
             let _ = (self.set)(&s, before);
+            if almide_rt_wait_over() {
+                (self.end)(&s);
+            }
         }
     }
 }
@@ -460,7 +469,7 @@ pub fn almide_net_accept(l: &std::net::TcpListener) -> std::io::Result<std::net:
 }
 
 fn almide_net_write_all(s: &mut std::net::TcpStream, data: &[u8]) -> std::io::Result<()> {
-    let _limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.write_timeout(), |s, d| s.set_write_timeout(d));
+    let _limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.write_timeout(), |s, d| s.set_write_timeout(d), almide_net_hang_up);
     std::io::Write::write_all(s, data)
 }
 
@@ -468,7 +477,7 @@ fn almide_net_read_once(s: &mut std::net::TcpStream, n: usize, f: &'static str) 
     if n == 0 {
         return Ok(AlmideList::new());
     }
-    let _limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.read_timeout(), |s, d| s.set_read_timeout(d));
+    let _limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.read_timeout(), |s, d| s.set_read_timeout(d), almide_net_hang_up);
     let mut buf = almide_list![0u8; n.min(ALMIDE_NET_READ_CHUNK)];
     loop {
         match std::io::Read::read(s, &mut buf) {

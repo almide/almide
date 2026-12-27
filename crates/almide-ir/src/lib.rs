@@ -41,6 +41,7 @@ pub mod self_inline;
 pub mod self_peel;
 pub mod mono_name;
 pub mod runtime_use;
+pub mod timeout_serves;
 pub mod meter_plan;
 pub mod declared_repr;
 
