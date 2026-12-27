@@ -170,3 +170,33 @@ if near(c, 1.0, a, b) then { sum = sum + a.x + b.y } else ()\n  }\n  sum\n}\n\n"
     let (_, many) = run(&program(1000));
     assert_eq!(few, many, "the allocation count must not follow the turn count");
 }
+
+#[test]
+fn an_inlined_read_past_the_end_still_stops_in_a_loop() {
+    let src = r#"fn at(s: Span, i: Int) -> Float = bytes.get_float(s, i * 8, F64Le)
+
+fn point(s: Span, i: Int) -> V2 = { x: at(s, i), y: at(s, i + 1) }
+
+fn scan(t: Span, from: Int, to: Int) -> Float = {
+  var sum = 0.0
+  for i in from..<to { sum = sum + point(t, i).y }
+  sum
+}
+
+fn main() -> Unit = {
+  let t: Buf = bytes.buf(32)
+  println(float.to_string(scan(t, FROM, TO)))
+}
+"#;
+    let outcome = |from: &str, to: &str| {
+        let src = format!("{TYPES}{}", src.replace("FROM", from).replace("TO", to));
+        let ir = almide_spine::s5::lower_to_ir("probe.almd", &src).expect("front");
+        let r = run_wasm(&almide_wasm::emit_program(&ir).expect("emit")).expect("run");
+        (r.exit, r.stdout)
+    };
+    assert_eq!(outcome("0", "3"), (0, "0.0\n".to_string()));
+    for (from, to) in [("0", "4"), ("-1", "2"), ("1152921504606846975", "1152921504606846976")] {
+        let (exit, out) = outcome(from, to);
+        assert_eq!((exit, out.as_str()), (1, ""), "{from}..<{to} reads outside the 32 bytes");
+    }
+}
