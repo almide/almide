@@ -26,6 +26,7 @@ mod mut_fn_value;
 mod pure_attr;
 mod bang_error_channel;
 mod lambda_channel;
+pub(crate) use lambda_channel::propagates_itself;
 mod intrinsic_authority;
 pub use intrinsic_authority::{grant_stdlib_authority, STDLIB_ONLY_ATTRS};
 pub use intrinsic_authority::NATIVE_DECLARATION_ATTRS;

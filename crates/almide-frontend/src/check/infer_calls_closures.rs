@@ -317,10 +317,14 @@ impl Checker {
         let saved_region = self.env.metered_region;
         self.env.can_call_effect = false;
         self.env.metered_region = Some("fan.bounded");
-        let body_ty = self.infer_expr(body);
+        let fails = super::propagates_itself(body);
+        let body_ty = self.infer_region_body(body, "fan.bounded body");
         self.env.can_call_effect = saved_effect;
         self.env.metered_region = saved_region;
         let body_concrete = resolve_ty(&body_ty, &self.uf);
+        if fails && body_concrete.is_result() {
+            return super::types::resolve_ty_keeping_records(&body_ty, &self.uf);
+        }
         if body_concrete.is_result() {
             self.emit(super::err(
                 "fan.bounded body must return a plain value in v1".to_string(),
@@ -349,7 +353,7 @@ impl Checker {
         self.env.metered_region = Some("fan.min");
         let mut arm_ty: Option<Ty> = None;
         for arm in arms.iter_mut() {
-            let t = self.infer_expr(arm);
+            let t = self.infer_region_body(arm, "fan.min arm");
             let concrete = self.opened(&t);
             let candidate = match &concrete {
                 Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 => {
@@ -434,17 +438,11 @@ impl Checker {
         let saved_region = self.env.metered_region;
         self.env.can_call_effect = false;
         self.env.metered_region = Some("fan.timeout");
-        let body_ty = self.infer_expr(body);
+        let body_ty = self.infer_region_body(body, "fan.timeout body");
         self.env.can_call_effect = saved_effect;
         self.env.metered_region = saved_region;
-        let body_concrete = resolve_ty(&body_ty, &self.uf);
-        if body_concrete.is_result() {
-            self.emit(super::err(
-                "fan.timeout body must return a plain value in v1".to_string(),
-                "Return the value directly; the deadline adds its own Err channel".to_string(),
-                "fan.timeout body".to_string()));
-        }
-        Ty::result(super::types::resolve_ty_keeping_records(&body_ty, &self.uf), Ty::String)
+        let written = super::types::resolve_ty_keeping_records(&body_ty, &self.uf);
+        Ty::result(written.result_ok_ty().unwrap_or(written), Ty::String)
     }
 
     fn infer_expr_g3_fan_settle(&mut self, expr: &mut ast::Expr) -> Ty {

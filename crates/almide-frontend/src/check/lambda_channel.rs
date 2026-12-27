@@ -354,11 +354,22 @@ pub(super) fn classify_lambda_operand(op: &Ty, plain_is_effect_call: bool) -> Op
 
 impl Checker {
     pub(super) fn infer_settle_arm_scope(&mut self, arm: &mut crate::ast::Expr) -> Option<Ty> {
-        if !settle_arm_propagates(arm) {
+        if !propagates_itself(arm) {
             return None;
         }
-        let ok = self.fresh_var();
         let eps = self.fresh_var();
+        Some(self.infer_failing_arm(arm, eps, "fan.settle arm"))
+    }
+
+    pub(super) fn infer_region_body(&mut self, body: &mut crate::ast::Expr, form: &'static str) -> Ty {
+        if !propagates_itself(body) {
+            return self.infer_expr(body);
+        }
+        self.infer_failing_arm(body, Ty::String, form)
+    }
+
+    fn infer_failing_arm(&mut self, arm: &mut crate::ast::Expr, eps: Ty, form: &'static str) -> Ty {
+        let ok = self.fresh_var();
         let chan = Ty::result(ok.clone(), eps.clone());
         let saved_ret = self.env.lambda_ret.replace(chan.clone());
         let saved_used = std::mem::replace(&mut self.env.lambda_prop_used, false);
@@ -371,27 +382,33 @@ impl Checker {
         self.close_lambda_channel(used);
         let body = resolve_ty(&t, &self.uf);
         if body.is_result() {
-            self.constrain(chan.clone(), t, "fan.settle arm");
+            self.constrain(chan.clone(), t, form);
         } else if body != Ty::Never {
-            self.constrain(ok, t, "fan.settle arm");
+            self.constrain(ok, t, form);
         }
-        Some(chan)
+        chan
     }
 }
 
-fn settle_arm_propagates(arm: &crate::ast::Expr) -> bool {
+fn bangs_under(e: &crate::ast::Expr, out: &mut std::collections::HashSet<*const crate::ast::Expr>) {
+    crate::ast::visit_expr(e, &mut |d| {
+        if matches!(d.kind, crate::ast::ExprKind::Unwrap { .. }) {
+            out.insert(d);
+        }
+    });
+}
+
+pub(crate) fn propagates_itself(arm: &crate::ast::Expr) -> bool {
     use crate::ast::{visit_expr, Expr, ExprKind};
     let mut bangs: Vec<*const Expr> = Vec::new();
     let mut nested: std::collections::HashSet<*const Expr> = std::collections::HashSet::new();
-    visit_expr(arm, &mut |c| match c.kind {
+    visit_expr(arm, &mut |c| match &c.kind {
         ExprKind::Unwrap { .. } => bangs.push(c),
         ExprKind::Lambda { .. } | ExprKind::Fan { .. } | ExprKind::FanSettle { .. } if !std::ptr::eq(c, arm) => {
-            visit_expr(c, &mut |d| {
-                if matches!(d.kind, ExprKind::Unwrap { .. }) {
-                    nested.insert(d);
-                }
-            });
+            bangs_under(c, &mut nested);
         }
+        ExprKind::FanTimeout { body, .. } | ExprKind::FanBounded { body, .. } => bangs_under(body, &mut nested),
+        ExprKind::FanRace { arms, .. } => arms.iter().for_each(|a| bangs_under(a, &mut nested)),
         _ => {}
     });
     bangs.iter().any(|b| !nested.contains(b))

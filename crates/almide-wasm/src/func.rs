@@ -148,7 +148,7 @@ pub(crate) fn lower_fn(
     }
     collect_binds(body, &mut binds, &mut seen, ctx.types)?;
 
-    let region_saved_var: Option<VarId> = body_region_enter_var(body);
+    let region_saved_var = body_region_enter_var(body);
 
     let deferred = crate::ranges::deferred_ranges_of(body);
     binds.retain(|(v, _)| !deferred.contains_key(v));
@@ -179,7 +179,7 @@ pub(crate) fn lower_fn(
     local_decls.push((borrow_pool, ValType::I32));
     let mut deferred_ranges: HashMap<VarId, (u32, u32, bool)> = HashMap::new();
     let mut next_extra = borrow_base + borrow_pool;
-    let region_depth_entry = if region_saved_var.is_some() {
+    let region_depth_entry = if matches!(region_saved_var, Some((_, true))) {
         local_decls.push((1, ValType::I32));
         let l = next_extra;
         next_extra += 1;
@@ -281,9 +281,12 @@ pub(crate) fn lower_fn(
             owed_empty: Vec::new(),
             null_temps: std::collections::HashSet::new(),
             half_built: 0,
-            region_repair: region_saved_var.and_then(|v| {
+            region_repair: region_saved_var.and_then(|(v, _)| {
                 let saved = locals.get(&v)?.0;
-                Some((saved, region_depth_entry.expect("allocated with the var")))
+                Some(match region_depth_entry {
+                    Some(depth) => crate::fuel::RegionRepair::Budget { saved, depth },
+                    None => crate::fuel::RegionRepair::Deadline { saved },
+                })
             }),
             f: &mut f,
         };
@@ -316,8 +319,8 @@ pub(crate) fn lower_fn(
         populate_tail_release_set(&mut em, cur_module, env_shift, params, body, &param_owned);
         em.populate_loop_carried(body);
         if em.tail_release_allowed && effect_raw.is_none() { em.note_dying_frame_tail(body) }
-        if let Some((_, dl)) = em.region_repair {
-            em.f.instructions().global_get(G_DET_DEPTH).local_set(dl);
+        if let Some(crate::fuel::RegionRepair::Budget { depth, .. }) = em.region_repair {
+            em.f.instructions().global_get(G_DET_DEPTH).local_set(depth);
         }
         if let Some(caps) = &env_captures {
             for (var, ty, off, is_cell) in caps {
@@ -487,16 +490,17 @@ pub(crate) fn fn_signature(f: &IrFunction, types: &TypeTable) -> Result<(Vec<Sli
     Ok((params, ret))
 }
 
-fn body_region_enter_var(body: &IrExpr) -> Option<VarId> {
+fn body_region_enter_var(body: &IrExpr) -> Option<(VarId, bool)> {
     let IrExprKind::Block { stmts, .. } = &body.kind else {
         return None;
     };
     for st in stmts {
         if let almide_ir::IrStmtKind::Bind { var, value, .. } = &st.kind
             && let IrExprKind::RuntimeCall { symbol, .. } = &value.kind
-            && symbol.as_str() == "almide_rt_prim_budget_enter"
+            && let budget = symbol.as_str() == "almide_rt_prim_budget_enter"
+            && (budget || symbol.as_str() == "almide_rt_prim_timeout_enter")
         {
-            return Some(*var);
+            return Some((*var, budget));
         }
     }
     None
