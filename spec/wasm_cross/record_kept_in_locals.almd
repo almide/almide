@@ -1,0 +1,61 @@
+// @contract: C-033
+// A record of scalars read by field, handed to a function, changed in a copy or kept on one branch holds the same values wherever it lives.
+type V2 = { x: Float, y: Float }
+
+type Hit = { at: V2, depth: Float, found: Bool }
+
+type Bag = { items: List[Float], n: Int }
+
+fn sub(a: V2, b: V2) -> V2 = { x: a.x - b.x, y: a.y - b.y }
+
+fn dot(a: V2, b: V2) -> Float = a.x * b.x + a.y * b.y
+
+fn sweep(a: V2, b: V2, k: Int) -> Float = {
+  var t = 0.0
+  for i in 0..<k {
+    t = t + a.x * b.y - a.y * b.x + float.from(i)
+  }
+  t
+}
+
+fn nearer(best: V2, q: V2, k: Int) -> V2 = {
+  var t = 0.0
+  for i in 0..<k {
+    t = t + q.x * q.y + float.from(i)
+  }
+  if t < best.x then q else best
+}
+
+fn put(mut xs: List[Float], p: V2, k: Int) -> Unit = {
+  for i in 0..<k {
+    list.push(xs, p.x + p.y + float.from(i))
+  }
+}
+
+fn main() -> Unit = {
+  let c: V2 = { x: 0.5, y: 0.25 }
+  var sum = 0.0
+  var kept: V2 = c
+  for i in 0..<10 {
+    let p: V2 = { x: float.from(i), y: 1.0 }
+    let d = sub(p, c)
+    let h: Hit = { at: { x: p.x, y: 2.0 }, depth: 0.5, found: i > 3 }
+    sum = sum + dot(d, d) + sweep(p, c, 2) + sweep({ x: p.y, y: p.x }, c, 3)
+    sum = sum + (if h.found then h.at.x * h.at.y
+    else h.depth)
+    if i == 3 then {
+      kept = { ...p, y: p.y + p.x }
+    } else ()
+  }
+  println(float.to_string(sum))
+  println("${kept}")
+  println("${nearer({ x: 9.0, y: 9.0 }, { x: 1.0, y: 2.0 }, 2)} ${nearer(c, { x: 1.0, y: 2.0 }, 2)}")
+  let shared: V2 = { x: 1.0, y: 2.0 }
+  let shift = (k: Float) => shared.x + k
+  var moved = shared
+  moved.x = 9.0
+  println("${shift(5.0)} ${moved.x} ${shared.x} ${[shared, c]}")
+  var bag: Bag = { items: [], n: 0 }
+  put(bag.items, { x: 1.0, y: 2.0 }, 2)
+  println("${bag.items}")
+}

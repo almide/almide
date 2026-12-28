@@ -5,17 +5,20 @@ use almide_ir::visit_mut::IrMutVisitor as _;
 use almide_types::types::Ty;
 
 mod readers;
+mod records;
 mod shapes;
 mod writers;
 use shapes::{first_read, has_scalar_module_call, is_call_tree, is_forwarder, is_ordered_forwarder, is_portable};
 pub use readers::reader_sites;
 pub use writers::writer_sites;
 use readers::{reader_body, strict_reader_body};
+use crate::record_locals::Records;
 use writers::writer_body;
 
 const MAX_SIZE: usize = 12;
 const TRAP_WEIGHT: usize = 16;
 const ROUNDS: usize = 2;
+const RECORD_ROUNDS: usize = 3;
 
 const PURE_PRIMS: &[&str] = &[
     "ffrombits", "fbits", "band", "bor", "bxor", "bshl", "bshr", "bshr_u", "f2i", "i2f", "feq", "fne",
@@ -23,7 +26,7 @@ const PURE_PRIMS: &[&str] = &[
     "fcopysign", "fnearest", "fmin", "fmax",
 ];
 
-fn is_scalar(ty: &Ty) -> bool {
+pub(crate) fn is_scalar(ty: &Ty) -> bool {
     matches!(
         ty,
         Ty::Int
@@ -130,7 +133,12 @@ fn visit(e: &IrExpr, f: &mut dyn FnMut(&IrExpr)) {
             visit(left, f);
             visit(right, f);
         }
-        IrExprKind::UnOp { operand, .. } => visit(operand, f),
+        IrExprKind::UnOp { operand, .. } | IrExprKind::Member { object: operand, .. } => visit(operand, f),
+        IrExprKind::Record { fields, .. } => {
+            for (_, v) in fields {
+                visit(v, f);
+            }
+        }
         IrExprKind::If { cond, then, else_ } => {
             visit(cond, f);
             visit(then, f);
@@ -214,6 +222,13 @@ fn instantiate(e: &IrExpr, env: &mut HashMap<VarId, IrExpr>, vt: &mut VarTable) 
             target: target.clone(),
             args: args.iter().map(|a| instantiate(a, env, vt)).collect(),
             type_args: Vec::new(),
+        },
+        IrExprKind::Member { object, field } => {
+            IrExprKind::Member { object: Box::new(instantiate(object, env, vt)), field: *field }
+        }
+        IrExprKind::Record { name, fields } => IrExprKind::Record {
+            name: *name,
+            fields: fields.iter().map(|(n, v)| (*n, instantiate(v, env, vt))).collect(),
         },
         other => other.clone(),
     };
@@ -329,7 +344,11 @@ impl Rewriter<'_> {
             }) && c.params.iter().zip(args).all(|((_, ty), a)| *ty == a.ty);
         }
         c.params.iter().zip(args).all(|((_, pty), a)| {
-            if is_byte_view(pty) { is_byte_view_var(a) } else { is_scalar(&a.ty) }
+            if is_byte_view(pty) {
+                is_byte_view_var(a)
+            } else {
+                is_scalar(&a.ty) || (records::is_record(pty) && a.ty == *pty)
+            }
         })
     }
 
@@ -397,7 +416,12 @@ fn never_inlined(f: &IrFunction, copies: usize, shadowed: &HashSet<String>) -> b
         || shadowed.contains(name)
 }
 
-fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, module: Option<&str>) -> HashMap<String, Callee> {
+fn callees_of(
+    fns: &[IrFunction],
+    shadowed: &HashSet<String>,
+    vt: &VarTable,
+    module: Option<&str>,
+) -> HashMap<String, Callee> {
     let mut count: HashMap<&str, usize> = HashMap::new();
     for f in fns {
         *count.entry(f.name.as_str()).or_default() += 1;
@@ -475,6 +499,71 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
         out.insert(name.to_string(), Callee { params, infos, body: f.body.clone(), portable, ordered_forwarder, writer: None, reader: false });
     }
     out
+}
+
+fn record_callees(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, module: Option<&str>, records: &Records) -> HashMap<String, Callee> {
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for f in fns {
+        *count.entry(f.name.as_str()).or_default() += 1;
+    }
+    let names: HashSet<String> = count.iter().filter(|(_, n)| **n == 1).map(|(f, _)| f.to_string()).collect();
+    fns.iter()
+        .filter(|f| {
+            let name = f.name.as_str();
+            !never_inlined(f, count[name], shadowed) && !calls_itself(&f.body, name) && records::is_record_helper(f, &names, records)
+        })
+        .map(|f| {
+            let name = f.name.as_str();
+            let vars: Vec<VarId> = f.params.iter().map(|p| p.var).collect();
+            let callee = Callee {
+                params: f.params.iter().map(|p| (p.var, p.ty.clone())).collect(),
+                infos: f.params.iter().map(|p| vt.get(p.var).clone()).collect(),
+                body: f.body.clone(),
+                portable: module.is_some_and(|m| is_portable(&f.body, &format!("{m}.{name}"), &vars)),
+                ordered_forwarder: false,
+                writer: None,
+                reader: false,
+            };
+            (name.to_string(), callee)
+        })
+        .collect()
+}
+
+pub(crate) fn inline_record_helpers(ir: &IrProgram) -> Option<IrProgram> {
+    let records = Records::of(ir);
+    if records.none() || crate::fuel::program_has_regions(ir) || almide_base::env::flag("ALMIDE_INLINE_OFF") {
+        return None;
+    }
+    let entry_names: HashSet<String> = ir.functions.iter().map(|f| f.name.as_str().to_string()).collect();
+    let helps = |fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, module: Option<&str>| {
+        !record_callees(fns, shadowed, vt, module, &records).is_empty()
+    };
+    if !helps(&ir.functions, &HashSet::new(), &ir.var_table, None)
+        && !ir.modules.iter().any(|m| helps(&m.functions, &entry_names, &m.var_table, Some(m.name.as_str())))
+    {
+        return None;
+    }
+    let mut out = ir.clone();
+    let mut any = false;
+    for _ in 0..RECORD_ROUNDS {
+        let mut cross: HashMap<String, Callee> = HashMap::new();
+        for m in &out.modules {
+            let mname = m.name.as_str();
+            let callees = record_callees(&m.functions, &entry_names, &m.var_table, Some(mname), &records);
+            cross.extend(callees.into_iter().filter(|(_, c)| c.portable).map(|(f, c)| (format!("{mname}.{f}"), c)));
+        }
+        let callees = record_callees(&out.functions, &HashSet::new(), &out.var_table, None, &records);
+        let mut changed = rewrite_space(&mut out.functions, &callees, &cross, &mut out.var_table, false);
+        for m in out.modules.iter_mut() {
+            let callees = record_callees(&m.functions, &entry_names, &m.var_table, Some(m.name.as_str()), &records);
+            changed |= rewrite_space(&mut m.functions, &callees, &cross, &mut m.var_table, false);
+        }
+        any |= changed;
+        if !changed {
+            break;
+        }
+    }
+    any.then_some(out)
 }
 
 fn linked_surfaces(impl_fn: &str) -> Vec<&'static str> {

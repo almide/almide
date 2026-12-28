@@ -77,6 +77,9 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     advance(&mut cur, crate::mut_inline::inline_mut_loop_sites);
     advance(&mut cur, crate::scalar_answer::answer_scalars_by_register);
     advance(&mut cur, crate::equal_run::prefix_equal_runs);
+    advance(&mut cur, crate::inline_calls::inline_record_helpers);
+    advance(&mut cur, crate::record_params::pass_records_by_field);
+    advance(&mut cur, crate::record_locals::keep_records_in_locals);
     advance(&mut cur, crate::cut_points::check_after_calls);
     cur = std::borrow::Cow::Owned(crate::arg_temps::bind_native_temporaries(cur.into_owned()));
     advance(&mut cur, accumulate_binary_recursion);

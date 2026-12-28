@@ -339,7 +339,7 @@
 65952	spec/wasm_cross/fusion_two_aborting_stages_staged.almd
 65984	spec/wasm_cross/fuzz_found_nested_interp_capture.almd
 65872	spec/wasm_cross/general_recursion_tail.almd
-66848	spec/wasm_cross/generated_binder_hygiene.almd
+66816	spec/wasm_cross/generated_binder_hygiene.almd
 65968	spec/wasm_cross/generic_chain_unwrap_or.almd
 65904	spec/wasm_cross/generic_concat.almd
 66080	spec/wasm_cross/generic_fn_in_inferred_lambda.almd
@@ -368,7 +368,7 @@
 98496	spec/wasm_cross/grain_gc_shapes.almd
 66000	spec/wasm_cross/grain_pattern_destructure.almd
 65920	spec/wasm_cross/grain_pattern_guards.almd
-66160	spec/wasm_cross/grain_records_enums.almd
+66048	spec/wasm_cross/grain_records_enums.almd
 66288	spec/wasm_cross/grain_string_escapes.almd
 66352	spec/wasm_cross/grouping_unary.almd
 65776	spec/wasm_cross/guard_chain_cons_list.almd
@@ -815,12 +815,13 @@
 72272	spec/wasm_cross/record_field_rust_keyword.almd
 67648	spec/wasm_cross/record_field_writes.almd
 65760	spec/wasm_cross/record_forms.almd
+66816	spec/wasm_cross/record_kept_in_locals.almd
 105232	spec/wasm_cross/record_map_field_update.almd
 68048	spec/wasm_cross/record_option_none_cells.almd
 67264	spec/wasm_cross/record_pair_result_return.almd
 66048	spec/wasm_cross/record_scalar_field_assign_alias.almd
 66224	spec/wasm_cross/record_variant_field_literal.almd
-66112	spec/wasm_cross/records_variants.almd
+66048	spec/wasm_cross/records_variants.almd
 65648	spec/wasm_cross/recursion_depth_within_limits.almd
 67744	spec/wasm_cross/recursive_generic_repr_interp.almd
 66528	spec/wasm_cross/recursive_payload_closure_capture.almd
@@ -892,8 +893,8 @@
 74816	spec/wasm_cross/sized_display_matrix.almd
 67504	spec/wasm_cross/sized_field_default_matrix.almd
 65776	spec/wasm_cross/sized_int_overflow_wrap.almd
-66368	spec/wasm_cross/sized_int_record_fields.almd
-66080	spec/wasm_cross/sized_numeric_literals.almd
+66336	spec/wasm_cross/sized_int_record_fields.almd
+66048	spec/wasm_cross/sized_numeric_literals.almd
 67520	spec/wasm_cross/sized_tail_literal_matrix.almd
 66016	spec/wasm_cross/snapshot_mismatch_abort.almd
 66928	spec/wasm_cross/sort_by_call_count.almd
@@ -909,7 +910,7 @@
 68256	spec/wasm_cross/stdlib_manufactured_nan_sign.almd
 69008	spec/wasm_cross/stdlib_opaque_shadow.almd
 81120	spec/wasm_cross/stdlib_type_eq.almd
-81744	spec/wasm_cross/stdlib_type_shadow.almd
+81712	spec/wasm_cross/stdlib_type_shadow.almd
 66176	spec/wasm_cross/str_result_heap_bind.almd
 67136	spec/wasm_cross/string_bidi_controls_literal.almd
 65840	spec/wasm_cross/string_bool_ordering.almd
@@ -1082,7 +1083,7 @@
 66720	spec/wasm_cross/uoe_heap_ok_share.almd
 80608	spec/wasm_cross/url_authority_edges.almd
 83792	spec/wasm_cross/url_whatwg_probes.almd
-66208	spec/wasm_cross/user_box_recursive_enum.almd
+66176	spec/wasm_cross/user_box_recursive_enum.almd
 261824	spec/wasm_cross/uuid_v7_monotonic.almd
 66032	spec/wasm_cross/value_array_leak_loop.almd
 66304	spec/wasm_cross/value_array_tuple_tco.almd
@@ -1102,7 +1103,7 @@
 69344	spec/wasm_cross/value_object_ops_share.almd
 75952	spec/wasm_cross/value_object_unique_keys.almd
 68384	spec/wasm_cross/value_repr.almd
-66352	spec/wasm_cross/var_destructure.almd
+66320	spec/wasm_cross/var_destructure.almd
 66224	spec/wasm_cross/variant_case_named_like_its_type.almd
 66736	spec/wasm_cross/variant_pair_result_return.almd
 65856	spec/wasm_cross/variant_record_literal_equality.almd
