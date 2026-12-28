@@ -821,7 +821,7 @@
 7416	spec/wasm_cross/record_pair_result_return.almd
 3493	spec/wasm_cross/record_scalar_field_assign_alias.almd
 4646	spec/wasm_cross/record_variant_field_literal.almd
-2654	spec/wasm_cross/records_variants.almd
+2657	spec/wasm_cross/records_variants.almd
 719	spec/wasm_cross/recursion_depth_within_limits.almd
 24912	spec/wasm_cross/recursive_generic_repr_interp.almd
 5425	spec/wasm_cross/recursive_payload_closure_capture.almd

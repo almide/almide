@@ -6,7 +6,7 @@ use almide_types::types::constructor::TypeConstructorId;
 use almide_types::types::Ty;
 
 use super::writers::{Respell, WRITER_MAX};
-use super::{admissible_size, inline_parts, is_byte_view, is_scalar, Callee, Respan, Rewriter};
+use super::{admissible_size, inline_parts, is_byte_view, is_byte_view_var, is_scalar, Callee, Respan, Rewriter};
 
 fn option_payload(ty: &Ty) -> Option<&Ty> {
     match ty {
@@ -55,8 +55,24 @@ pub(super) fn room_guard(cond: &IrExpr, decls: &[IrFunction]) -> IrExpr {
             args,
             type_args: Vec::new(),
         };
+    } else if let Some(args) = spelled_room(&cond) {
+        let span = cond.span;
+        cond = bytes_op(crate::emit::front_desugar::BYTES_ROOM, args, Ty::Bool, span);
     }
     cond
+}
+
+fn spelled_room(cond: &IrExpr) -> Option<Vec<IrExpr>> {
+    use almide_ir::BinOp;
+    let IrExprKind::BinOp { op: BinOp::And, left, right } = &cond.kind else { return None };
+    let IrExprKind::BinOp { op: BinOp::Gte, left: p0, right: zero } = &left.kind else { return None };
+    let IrExprKind::BinOp { op: BinOp::Lte, left: p1, right: room } = &right.kind else { return None };
+    let IrExprKind::BinOp { op: BinOp::SubInt, left: len, right: w } = &room.kind else { return None };
+    let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &len.kind else { return None };
+    let ([b], IrExprKind::Var { id: a }, IrExprKind::Var { id: c }) = (args.as_slice(), &p0.kind, &p1.kind) else { return None };
+    let fixed = matches!(zero.kind, IrExprKind::LitInt { value: 0 }) && matches!(w.kind, IrExprKind::LitInt { value } if value > 0);
+    let measured = module.as_str() == "bytes" && func.as_str() == "len" && is_byte_view_var(b);
+    (fixed && measured && a == c).then(|| vec![b.clone(), (**p0).clone(), (**w).clone()])
 }
 
 fn bytes_op(func: &str, args: Vec<IrExpr>, ty: Ty, span: Option<almide_ir::Span>) -> IrExpr {

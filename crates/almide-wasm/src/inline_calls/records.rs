@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 
-use almide_ir::{IrExpr, IrExprKind, IrFunction};
+use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction};
 use almide_types::types::Ty;
 
-use super::{admissible_size, is_byte_view, is_scalar, MAX_SIZE};
+use super::{admissible_size, is_byte_view, is_byte_view_var, is_scalar};
 use crate::record_locals::Records;
+
+const MAX_SIZE: usize = 48;
 
 pub(super) fn is_record(ty: &Ty) -> bool {
     matches!(ty, Ty::Named(..))
@@ -20,6 +22,13 @@ fn scalar_size(e: &IrExpr, fns: &HashSet<String>) -> Option<usize> {
             Some(1 + scalar_size(left, fns)? + scalar_size(right, fns)?)
         }
         IrExprKind::UnOp { operand, .. } => Some(1 + scalar_size(operand, fns)?),
+        IrExprKind::If { cond, then, else_ } => {
+            Some(1 + scalar_size(cond, fns)? + scalar_size(then, fns)? + scalar_size(else_, fns)?)
+        }
+        IrExprKind::Call { target: CallTarget::Named { name }, args, .. } if fns.contains(name.as_str()) => {
+            let size = |a: &IrExpr| if is_byte_view_var(a) { Some(1) } else { scalar_size(a, fns) };
+            args.iter().map(size).sum::<Option<usize>>().map(|n| n + 1)
+        }
         _ => admissible_size(e, fns),
     }
 }
