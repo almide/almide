@@ -17,6 +17,9 @@ pub struct MeterPlan {
     pub user: HashSet<String>,
     /// SIMPLE names whose ENTRY charge is exempt.
     pub exempt: HashSet<String>,
+    /// SIMPLE names of the library fns written beside the registry's: they
+    /// charge nothing, but one that runs a callback is where a cut lands.
+    pub library: HashSet<String>,
 }
 
 struct Scan {
@@ -75,11 +78,19 @@ pub fn program_has_regions(ir: &IrProgram) -> bool {
     s.found
 }
 
+/// Whether a module is the standard library's: a bundled module, or a
+/// self-host source the wasm route links as `__selfhost_<n>`. Nothing in one
+/// charges, a helper beside a registry body included: `list.range`'s own
+/// loop runs in `__range_fill`, which is no registry name (#5648).
+pub fn is_library_module(name: &str) -> bool {
+    name.starts_with("__selfhost_") || almide_lang::stdlib_info::is_bundled_module(name)
+}
+
 /// Who charges and whose entry is exempt. `registry_names` are the
 /// self-host registry's implementation symbols: a pool body never charges.
 pub fn meter_plan(ir: &IrProgram, registry_names: &HashSet<&str>) -> MeterPlan {
     if !program_has_regions(ir) {
-        return MeterPlan { user: HashSet::new(), exempt: HashSet::new() };
+        return MeterPlan { user: HashSet::new(), exempt: HashSet::new(), library: HashSet::new() };
     }
     let mut user: HashSet<String> = ir
         .functions
@@ -93,7 +104,7 @@ pub fn meter_plan(ir: &IrProgram, registry_names: &HashSet<&str>) -> MeterPlan {
         .filter(|f| !f.is_test && f.name.as_str() != "main")
         .map(|f| (f.name.as_str(), &f.body))
         .collect();
-    for m in &ir.modules {
+    for m in ir.modules.iter().filter(|m| !is_library_module(m.name.as_str())) {
         for f in &m.functions {
             if registry_names.contains(f.name.as_str()) {
                 continue;
@@ -118,7 +129,16 @@ pub fn meter_plan(ir: &IrProgram, registry_names: &HashSet<&str>) -> MeterPlan {
         .filter(|(name, _)| name.starts_with(crate::runtime_use::REGION_BODY_PREFIX) || !loopy.contains(*name) && !reaches_self(&edges, name))
         .map(|(name, _)| (*name).to_string())
         .collect();
-    MeterPlan { user, exempt }
+    let library = ir
+        .modules
+        .iter()
+        .filter(|m| is_library_module(m.name.as_str()))
+        .flat_map(|m| &m.functions)
+        .map(|f| f.name.as_str())
+        .filter(|n| !registry_names.contains(n) && !user.contains(*n))
+        .map(str::to_string)
+        .collect();
+    MeterPlan { user, exempt, library }
 }
 
 fn reaches_self(edges: &HashMap<String, HashSet<String>>, start: &str) -> bool {

@@ -25,13 +25,10 @@ impl<'a> Interpreter<'a> {
                 self.container_arg_tys = saved;
                 out
             }
-            CallTarget::Named { name } => {
-                let scope = self.root_scope();
-                match self.fn_ref_value(*name, &scope) {
-                    Flow::Value(Value::Closure(clo)) => self.apply_closure(&clo, args),
-                    other => other,
-                }
-            }
+            CallTarget::Named { name } => match self.fn_ref_value(*name, true) {
+                Flow::Value(Value::Closure(clo)) => self.apply_closure(&clo, args),
+                other => other,
+            },
             _ => Flow::Unsupported("protocol compare through a computed target".into()),
         }
     }

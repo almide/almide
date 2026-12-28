@@ -33,7 +33,7 @@ impl LowerCtx {
         let k = konst(self, 0);
         let slot = konst(self, i64::from(crate::lower::layout::SLOT_SIZE));
         let header = konst(self, i64::from(crate::lower::layout::BLOCK_HEADER));
-        self.ops.push(Op::LoopStart);
+        self.open_library_loop();
         let more = bin(self, crate::IntOp::Lt, k, count);
         self.ops.push(Op::LoopBreakUnless { cond: more });
         let off = bin(self, crate::IntOp::Mul, k, slot);

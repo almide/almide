@@ -864,7 +864,7 @@ impl Checker {
             .unwrap_or(false);
         let bundled_sibling = !name.contains('.')
             && self.in_bundled_module
-            && self.current_module_prefix.as_deref().is_some_and(|m| crate::bundled_sigs::bundled_effect_fn_is_template(m, name));
+            && self.current_module_prefix.as_deref().is_some_and(|m| crate::bundled_sigs::bundled_effect_fn_is_template(m, name) == Some(true));
         if sig.is_effect {
             if !ret.is_result() {
                 if self.env.functions.contains_key(&sym(name)) {
@@ -1272,7 +1272,7 @@ fn strip_ty_module(ty: &Ty) -> Ty {
 
 fn bundled_call_is_lifted(name: &str) -> bool {
     name.split_once('.')
-        .is_some_and(|(m, f)| crate::bundled_sigs::bundled_effect_fn_has_body(m, f))
+        .is_some_and(|(m, f)| crate::bundled_sigs::bundled_effect_fn_is_template(m, f) == Some(false))
 }
 
 fn argv_reader_hint(name: &str) -> Option<String> {

@@ -272,7 +272,7 @@ impl LowerCtx {
         self.ops.push(Op::ConstInt { dst: i_v, value: 0 });
         let one_v = self.fresh_value();
         self.ops.push(Op::ConstInt { dst: one_v, value: 1 });
-        self.ops.push(Op::LoopStart);
+        self.open_library_loop();
         let cond_v = self.fresh_value();
         self.ops.push(Op::IntBinOp { dst: cond_v, op: IntOp::Lt, a: i_v, b: len_v });
         self.ops.push(Op::LoopBreakUnless { cond: cond_v });

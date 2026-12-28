@@ -1,5 +1,5 @@
 use almide_base::intern::sym;
-use almide_ir::meter_plan::{meter_plan, program_has_regions, MeterPlan, INLINED_CALLBACK_MODULES};
+use almide_ir::meter_plan::{is_library_module, meter_plan, program_has_regions, MeterPlan, INLINED_CALLBACK_MODULES};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::*;
 use almide_lang::types::Ty;
@@ -33,7 +33,7 @@ impl NanoPass for MeterChargePass {
             meter_fn(f, &plan, &mut loops);
         }
         land_cuts(functions, var_table);
-        for m in modules.iter_mut() {
+        for m in modules.iter_mut().filter(|m| !is_library_module(m.name.as_str())) {
             for f in m.functions.iter_mut().filter(|f| plan.user.contains(f.name.as_str())) {
                 meter_fn(f, &plan, &mut loops);
             }
