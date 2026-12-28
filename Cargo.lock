@@ -3766,9 +3766,9 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasi-preview1-component-adapter-provider"
-version = "51.0.2"
+version = "52.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2bb068d87c3dd26a52c08f02a33313f2a8409357b22cce5b9c907d99414c9ad"
+checksum = "143416c0aa4c5dd1cf3b896b9f3858208a7aa24628854959a845a14646a5d786"
 
 [[package]]
 name = "wasm-bindgen"
