@@ -6743,6 +6743,6 @@ statement = "`fan.min(duration.ms(n)) { a, b }` and `fan.min(duration.ms(n), xs,
 since     = "0.72.0"
 status    = "active"
 evidence  = [
-  { path = "spec/wasm_cross/fan_min_waits.almd", class = "fixture" },
+  { path = "spec/embedded_cross/fan_min_waits.almd", class = "fixture" },
   { path = "tests/diagnostics/e144-serve-in-min-arm/broken.almd", class = "fixture" },
 ]

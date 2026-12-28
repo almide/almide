@@ -144,6 +144,6 @@ Fixtures: `spec/wasm_cross/fan_timeout_waits.almd`、
    拒否される（ALS-DT5 の規則 8）。待ちを終わらせる手段（同 規則 9）、または勝者が決まる
    まで arm の出力を預かる手段を持たない実行環境向けの成果物は、build 時に拒否される。
 
-Fixtures: `spec/wasm_cross/fan_min_waits.almd`、
+Fixtures: `spec/embedded_cross/fan_min_waits.almd`、
 `tests/diagnostics/e144-serve-in-min-arm/`。どの順で動かしても勝者が同じになる場合だけを
 byte 比較し、実時間の勝者は実装側の試験で固定する。
