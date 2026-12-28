@@ -4,11 +4,12 @@
 // witness are unchanged. Before a windowed temporary's event was held to its
 // own window (9e33eb9eb), an unnamed event logged inside another window
 // absorbed that release and the RC check accepted the frame; now the release
-// has no event and the check must refuse it. (`http.with_headers` folds each
-// header into a map through `map.set`, whose window the release follows.)
-import http
-
+// has no event and the check must refuse it. (The fold is written here, not
+// reached through a stdlib function: http.with_headers, the earlier subject,
+// stopped folding and the drill went silent. Each step's `map.set` opens the
+// window the release follows.)
 effect fn main() -> Unit = {
-  let c = http.with_headers(200, "b", [("x-kind", "a/b"), ("X-Kind", "c/d")])
-  println("${http.header(c, "x-kind") ?? "none"} ${list.len(http.headers(c))}")
+  let xs = ["a", "b", "a"]
+  let m = xs |> list.fold(map.new(), (m: Map[String, String], k) => map.set(m, k + "x", "v" + k))
+  println("${map.len(m)}")
 }
