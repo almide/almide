@@ -5,7 +5,7 @@ effect fn listen() -> Unit = http.serve_keep_alive(
   (req) => http.response(200, "hi"),
   http.serve_limits(),
   5000,
-)
+)!
 
 effect fn main() -> Unit = {
   let name = fan.timeout(duration.s(5)) { "site" } ?? "unnamed"
