@@ -39,13 +39,13 @@ fn almide_net_stream_io<R>(h: i64, f: impl FnOnce(&mut AlmideNetTables) -> Resul
 }
 
 fn almide_net_tcp_connect_unlocked(host: &str, port: i64) -> Result<i64, String> {
-    let s = almide_net_each_out("tcp_connect", host, port, |a| std::net::TcpStream::connect(a))?;
+    let s = almide_net_each_out("tcp_connect", host, port, almide_net_dial)?;
     Ok(almide_net(|t| almide_net_slot(&mut t.streams, s)))
 }
 
 fn almide_net_tcp_accept_unlocked(h: i64) -> Result<i64, String> {
     let l = almide_net(|t| t.listener(h)?.try_clone().map_err(|e| net_io_error_text("tcp_accept", &e)))?;
-    let (s, _) = l.accept().map_err(|e| net_io_error_text("tcp_accept", &e))?;
+    let s = almide_net_accept(&l).map_err(|e| net_io_error_text("tcp_accept", &e))?;
     Ok(almide_net(|t| almide_net_slot(&mut t.streams, s)))
 }
 

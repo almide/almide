@@ -180,7 +180,7 @@ pub fn route_wasm(
         && let Some(op) = stock_p1_unserved(&host_ops)
     {
         return Err(wall(
-            format!("host op {op} has no stock-WASI service (the embedded host — `almide run --target wasm` — serves it)"),
+            format!("{} has no stock-WASI service (the embedded host — `almide run --target wasm` — serves it)", host_op_label(op)),
             trace,
         ));
     }
@@ -193,8 +193,9 @@ pub fn route_wasm(
     {
         return Err(wall(
             format!(
-                "host op {op} has no service in the WASI 0.3 component this program builds as \
-                 (the embedded host — `almide run --target wasm` — serves it)"
+                "{} has no service in the WASI 0.3 component this program builds as \
+                 (the embedded host — `almide run --target wasm` — serves it)",
+                host_op_label(*op)
             ),
             trace,
         ));
@@ -203,6 +204,13 @@ pub fn route_wasm(
         trace(&format!("[almide] structural leg emitted the module ({} bytes)", bytes.len()));
     }
     Ok(RoutedWasm { bytes, host_ops: host_ops.iter().copied().collect() })
+}
+
+fn host_op_label(op: i32) -> String {
+    if almide_wasm::host_ops::WAIT_LIMIT.contains(&op) {
+        return almide_wasm::host_ops::WAIT_LIMIT_CALL.to_string();
+    }
+    format!("host op {op}")
 }
 
 fn generic_wasm_export(program: &crate::ast::Program, resolved: &crate::resolve::ResolvedModules) -> Option<String> {

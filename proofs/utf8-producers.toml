@@ -4265,3 +4265,11 @@ embedded = "message"
 p1 = "unserved"
 component = "unserved"
 why = "the answer is the pid as an eight-byte integer; err texts are Rust Strings over the quoted command and log and the host error (process_core.rs almide_proc_spawn_detached); declared @targets(native, embedded), so no stock artifact carries the op"
+
+[[op]]
+id = 171
+name = "the wait limit of a fan.timeout region (set, and clear)"
+embedded = "none"
+p1 = "unserved"
+component = "unserved"
+why = "sets the instant at which the region's waits end, or clears it and answers whether that instant has passed (0 or 1); no text crosses. No stock shim serves it: a stock build refuses the program at check time (E082)"

@@ -10,8 +10,18 @@ pub fn almide_proc_q(s: &str) -> String {
     almide_rt_errtext_quote(s)
 }
 
+const ALMIDE_PROC_LIMIT_PASSED: &str = "the time limit passed";
+
 /// Stdout on exit 0; else the stderr text, or a status line when it is empty.
 pub fn almide_proc_exec(cmd: &str, args: &[impl AsRef<str>]) -> Result<String, String> {
+    if almide_rt_wait_until().is_some() {
+        let (code, out, err) = AlmideProcChild::start("process.exec", cmd, args, "", "", 0)?.wait(almide_proc_try_wait_poll)?;
+        return match (code, err.is_empty()) {
+            (0, _) => Ok(out),
+            (_, true) => Err(format!("process '{}' exited with status exit status: {code}", almide_rt_errtext_escape(cmd))),
+            _ => Err(err),
+        };
+    }
     match almide_rt_launch_command(cmd).args(args.iter().map(|a| a.as_ref())).output() {
         Ok(out) => {
             if out.status.success() {
@@ -466,6 +476,10 @@ impl AlmideProcChild {
             if let Some(r) = self.step(poll) {
                 return r;
             }
+            if almide_rt_wait_over() {
+                almide_proc_stop_tree(&mut self.child);
+                self.done = Some(Err(ALMIDE_PROC_LIMIT_PASSED.to_string()));
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
@@ -568,7 +582,7 @@ pub fn almide_proc_run_cmd(cmd: &str, args: &[impl AsRef<str>], dir: &str, stdin
             Ok(None) => {}
             Err(e) => return Err(almide_proc_call_err("process.run", &operand, e)),
         }
-        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        if almide_rt_wait_over() || deadline.is_some_and(|d| std::time::Instant::now() >= d) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!("exec timed out after {}ms", timeout_ms));

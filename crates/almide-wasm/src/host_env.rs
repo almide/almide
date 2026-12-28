@@ -234,9 +234,11 @@ impl Emitter<'_> {
     fn sleep_ms(&mut self, ms: &IrExpr) -> Result<(), EmitError> {
         self.lower_arg(ms, Some(INT), ArgMode::Borrow)?;
         let hm = self.hold_i64()?;
+        self.f.instructions().local_set(hm);
+        self.emit_det_cut_check();
+        self.sleep_until_the_deadline(hm)?;
         self.note_host_op(crate::fs_meta::OP_SLEEP_MS);
         let mut i = self.f.instructions();
-        i.local_set(hm);
         i.i32_const(crate::fs_meta::OP_SLEEP_MS);
         i.i32_const(0);
         i.local_get(hm).i64_const(0).i64_lt_s();
@@ -255,6 +257,7 @@ impl Emitter<'_> {
         i.call(F_FS_CALL);
         i.drop();
         let _ = i;
+        self.emit_wait_cut();
         self.release_i64();
         Ok(())
     }

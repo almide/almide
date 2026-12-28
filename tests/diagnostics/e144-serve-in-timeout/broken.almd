@@ -1,0 +1,7 @@
+import http
+
+effect fn site() -> Unit = http.serve(8080, (req) => http.response(200, "hi"))
+
+effect fn main() -> Unit = fan.timeout(duration.s(5)) {
+  site()
+} ?? ()

@@ -55,8 +55,9 @@ fn meter_fn(f: &mut IrFunction, plan: &MeterPlan, loops: &mut HashSet<VarId>) {
     if !f.extern_attrs.is_empty() || matches!(f.body.kind, IrExprKind::Hole) {
         return;
     }
-    let active = !f.is_effect;
-    Metering { active, loops }.visit_expr_mut(&mut f.body);
+    let io = plan.inside_io.contains(f.name.as_str());
+    let active = !f.is_effect || io;
+    Metering { active, io: !plan.inside_io.is_empty(), loops }.visit_expr_mut(&mut f.body);
     let name = f.name.as_str();
     if active && plan.user.contains(name) && !plan.exempt.contains(name) {
         prepend(&mut f.body, tick());
@@ -70,6 +71,7 @@ fn tick() -> IrStmt {
 
 struct Metering<'a> {
     active: bool,
+    io: bool,
     loops: &'a mut HashSet<VarId>,
 }
 
@@ -85,9 +87,9 @@ impl IrMutVisitor for Metering<'_> {
                     _ => self.visit_expr_mut(a),
                 }
             }
-            return;
+        } else {
+            walk_expr_mut(self, e);
         }
-        walk_expr_mut(self, e);
         if self.active {
             self.charge_site(e);
         }
@@ -107,7 +109,7 @@ impl Metering<'_> {
         let Ty::Fn { is_effect, .. } = &e.ty else {
             return walk_expr_mut(self, e);
         };
-        let outer = std::mem::replace(&mut self.active, !*is_effect);
+        let outer = std::mem::replace(&mut self.active, !*is_effect || self.io);
         walk_expr_mut(self, e);
         if let (true, false, IrExprKind::Lambda { body, .. }) = (self.active, inline, &mut e.kind) {
             prepend(&mut **body, tick());
@@ -120,6 +122,14 @@ impl Metering<'_> {
             IrExprKind::While { cond, .. } => prepend(&mut **cond, tick()),
             IrExprKind::ForIn { var, .. } => {
                 self.loops.insert(*var);
+            }
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
+                if self.io && runtime_use::starts_within_a_deadline(module.as_str(), func.as_str()) =>
+            {
+                let call = std::mem::take(e);
+                let (ty, span) = (call.ty.clone(), call.span);
+                let template = "{ __almd_wait_before(); let __almd_r = {e}; __almd_wait_after(); __almd_r }".to_string();
+                *e = IrExpr { kind: IrExprKind::InlineRust { template, args: vec![(sym("e"), call)] }, ty, span, def_id: None };
             }
             IrExprKind::BinOp { op: BinOp::ConcatStr, .. } => {
                 let concat = std::mem::take(e);

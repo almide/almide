@@ -135,6 +135,7 @@ equal to the set of codes the compiler emits.
 | [E141](E141.md) | a closure captures a `var` that can hold a function |
 | [E142](E142.md) | an unfinished hole `_` or `todo(...)` (warning) |
 | [E143](E143.md) | a fan runs its elements one at a time, and why (note) |
+| [E144](E144.md) | `http.serve` inside a `fan.timeout` |
 | [E420](E420.md) | Function visibility violation |
 
 Retired codes: **E039** (the result.collect/collect_map deprecation window — the fns are removed, `result.partition` is the substance) and **E040** (the json.*/value.* alias deprecation window) each fired

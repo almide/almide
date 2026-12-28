@@ -5,12 +5,52 @@ pub fn almide_rt_io_print(s: &str) {
     almide_stdout_flush();
 }
 
+static ALMIDE_STDIN_BACK: std::sync::Mutex<std::vec::Vec<u8>> = std::sync::Mutex::new(std::vec::Vec::new());
+
+fn almide_rt_io_stdin_ready() -> bool {
+    use std::io::BufRead;
+    almide_rt_wait_until().is_none() || almide_rt_wait_off_thread(|| {}, || std::io::stdin().lock().fill_buf().map(|b| b.len())).is_some()
+}
+
+fn almide_rt_io_stdin_until(out: &mut std::vec::Vec<u8>, stop: impl Fn(&[u8]) -> Option<usize>) -> std::io::Result<usize> {
+    use std::io::BufRead;
+    let from = out.len();
+    let mut back = std::mem::take(&mut *ALMIDE_STDIN_BACK.lock().unwrap_or_else(|e| e.into_inner()));
+    if !back.is_empty() {
+        let end = stop(&back);
+        let rest = back.split_off(end.unwrap_or(back.len()));
+        out.append(&mut back);
+        if end.is_some() {
+            *ALMIDE_STDIN_BACK.lock().unwrap_or_else(|e| e.into_inner()) = rest;
+            return Ok(out.len() - from);
+        }
+    }
+    loop {
+        if !almide_rt_io_stdin_ready() {
+            *ALMIDE_STDIN_BACK.lock().unwrap_or_else(|e| e.into_inner()) = out.split_off(from);
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        let mut input = std::io::stdin().lock();
+        let got = match input.fill_buf() {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let end = stop(got);
+        let n = end.unwrap_or(got.len());
+        out.extend_from_slice(&got[..n]);
+        input.consume(n);
+        if n == 0 || end.is_some() {
+            return Ok(out.len() - from);
+        }
+    }
+}
+
 pub fn almide_rt_io_read_line() -> Option<AlmideString> {
     let __almide_v: Option<String> = {
-        use std::io::BufRead;
         almide_stdout_flush();
         let mut buf: std::vec::Vec<u8> = std::vec::Vec::new();
-        match std::io::stdin().lock().read_until(b'\n', &mut buf) {
+        match almide_rt_io_stdin_until(&mut buf, |b| b.iter().position(|&c| c == b'\n').map(|i| i + 1)) {
             Ok(0) | Err(_) => None,
             Ok(_) => {
                 let line = String::from_utf8_lossy(&buf);
@@ -24,9 +64,8 @@ pub fn almide_rt_io_read_line() -> Option<AlmideString> {
 pub fn almide_rt_io_read_all() -> AlmideString {
     let __almide_out: String = {
         almide_stdout_flush();
-        use std::io::Read;
         let mut buf: std::vec::Vec<u8> = std::vec::Vec::new();
-        let _ = std::io::stdin().lock().read_to_end(&mut buf);
+        let _ = almide_rt_io_stdin_until(&mut buf, |_| None);
         String::from_utf8_lossy(&buf).into_owned()
     };
     __almide_out.into()
@@ -42,6 +81,17 @@ pub fn almide_rt_io___read_stdin_bytes(n: i64) -> AlmideList<u8> {
     use std::io::Read;
     almide_stdout_flush();
     if n <= 0 { return AlmideList::new(); }
+    if almide_rt_wait_until().is_some() || !ALMIDE_STDIN_BACK.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        let mut out: std::vec::Vec<u8> = std::vec::Vec::new();
+        let want = n as usize;
+        let taken = std::cell::Cell::new(0usize);
+        let _ = almide_rt_io_stdin_until(&mut out, |b| {
+            let left = want - taken.get();
+            taken.set(taken.get() + b.len().min(left));
+            (b.len() >= left).then_some(left)
+        });
+        return AlmideList::from(out);
+    }
     const SLICE: usize = 1 << 16;
     thread_local! {
         static CHUNK: std::cell::RefCell<AlmideList<u8>> = std::cell::RefCell::new(almide_list![0u8; SLICE]);

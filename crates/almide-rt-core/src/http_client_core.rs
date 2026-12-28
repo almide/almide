@@ -408,7 +408,19 @@ pub fn request_response_bytes(
     body: impl AsRef<[u8]>,
     headers: &[(String, String)],
 ) -> Result<HttpRawResponse, String> {
-    http_request_raw(method, url, body.as_ref(), headers).map(|(c, h, b)| (c, http_response_fields(h), b))
+    let fields = |(c, h, b): HttpRawResponse| (c, http_response_fields(h), b);
+    if almide_rt_wait_until().is_none() {
+        return http_request_raw(method, url, body.as_ref(), headers).map(fields);
+    }
+    let (m, u, b, h) = (method.to_string(), url.to_string(), body.as_ref().to_vec(), headers.to_vec());
+    let line = std::sync::Arc::new(HttpLine::default());
+    let theirs = line.clone();
+    almide_rt_wait_off_thread(|| line.close(), move || {
+        HTTP_LINE.with(|l| *l.borrow_mut() = Some(theirs));
+        http_request_raw(&m, &u, &b, &h)
+    })
+    .unwrap_or_else(|| Err(http_error_text(HttpErrorClass::Timeout, url)))
+    .map(fields)
 }
 
 /// A fetched response's header list as every lane hands it to a program
@@ -420,6 +432,34 @@ pub fn http_response_fields(mut h: std::vec::Vec<(String, String)>) -> std::vec:
     h.retain(|(k, _)| !HTTP_FORBIDDEN_HEADERS.iter().any(|f| f.eq_ignore_ascii_case(k)));
     h.iter_mut().for_each(|(k, _)| k.make_ascii_lowercase());
     h
+}
+
+#[derive(Default)]
+struct HttpLine {
+    state: std::sync::Mutex<(bool, Option<std::net::TcpStream>)>,
+}
+
+impl HttpLine {
+    fn close(&self) {
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.0 = true;
+        if let Some(s) = st.1.take() {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    fn connected(&self, s: &std::net::TcpStream) {
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if st.0 {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        } else {
+            st.1 = s.try_clone().ok();
+        }
+    }
+}
+
+thread_local! {
+    static HTTP_LINE: std::cell::RefCell<Option<std::sync::Arc<HttpLine>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The String client: `Ok(body)` for any complete response, `Err` for

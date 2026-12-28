@@ -1,0 +1,46 @@
+// @contract: C-208
+// The body of `fan.timeout` may do I/O. A wait ends at the deadline and the
+// region with it: the program inside cannot go on with a fallback, what was
+// printed before stays, and an enclosing deadline ends the regions inside it.
+// Every deadline here is far from the wait it is measured against.
+import env
+
+effect fn answer(n: Int) -> Result[Int, String] = if n > 1 then err("no answer") else ok(n)
+
+effect fn slow(name: String) -> Result[Int, String] = {
+  println("${name} waits")
+  env.sleep_ms(120000)
+  println("${name} is back")
+  ok(7)
+}
+
+effect fn guarded(name: String) -> Result[Int, String] = {
+  let v = fan.timeout(duration.s(90)) { slow(name) } ?? 5
+  println("${name} went on with ${v}")
+  ok(v)
+}
+
+fn shown(r: Result[Int, String]) -> String = match r {
+  ok(v) => "ok ${v}",
+  err(e) => "err ${e}",
+}
+
+effect fn main() -> Unit = {
+  println("answered: " + shown(fan.timeout(duration.s(60)) { answer(1) }))
+  println("failed: " + shown(fan.timeout(duration.s(60)) { answer(2) }))
+  let brief: Result[Int, String] = fan.timeout(duration.s(60)) {
+    println("a short wait")
+    env.sleep_ms(1)
+    answer(1)! + 1
+  }
+  println("waited: " + shown(brief))
+  println("cut: " + shown(fan.timeout(duration.ms(500)) {
+    slow("alone") ?? 5
+  }))
+  println("outer cut: " + shown(fan.timeout(duration.ms(500)) { guarded("inner") }))
+  let inner: Result[Int, String] = fan.timeout(duration.s(60)) {
+    let v = fan.timeout(duration.ms(500)) { slow("short") } ?? 5
+    v + 1
+  }
+  println("inner cut: " + shown(inner))
+}

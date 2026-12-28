@@ -543,6 +543,7 @@ fn http_client_open(u: &AlmideHttpUrl, read_default_secs: u64) -> Result<(std::n
         let s = http_dial(host, port, &u.except, &|| connect_timeout).map_err(|e| http_dial_error_text(&u.url, &e))?;
         s.set_read_timeout(io_timeout).ok();
         s.set_write_timeout(io_timeout).ok();
+        HTTP_LINE.with(|l| l.borrow().iter().for_each(|l| l.connected(&s)));
         Ok(s)
     })
 }

@@ -185,6 +185,14 @@ the oracle tier — effects allowed, the verdict a recorded host input.
    in; K3 stays out, because a failed arm is skipped, never selected.
    Follow-up: #3788; until it lands the `Duration` clock is a
    type error on `fan.min`.
+   **Settled 2026-12-28 for `fan.timeout` (C-208,
+   [design](../design/fan-real-time-clock.ja.md)):** the cut leaves the region
+   at once and is never an operation's `Err`, so no `??`, `match` or `!` inside
+   catches it. Because: a body that went on with a fallback would send or write
+   what the deadline was there to stop. The wait in progress is ended, not
+   abandoned (a connection closes, a child is killed and awaited). The value is
+   one `Result[T, String]`, and what was printed before the cut stays, since
+   the form runs one body and discards no loser. A server inside is E144.
 5. **G (2026-10-18, ×): `fan.bounded` stays a separate name from
    `fan.timeout`.** The clock-by-type rule is NOT extended to the cut forms.
    Because: every runtime names a fuel/gas limit and a wall deadline
@@ -296,7 +304,7 @@ first thing to revisit.
 | E: single-call arguments metered | `fan.bounded(compute.ns(30)) { id(heavy(100000)) }` is Err on every leg; the same for `fan.timeout` and `fan.min` (`tests/fan_acceptance_test.rs` `a_single_call_bodys_arguments_are_inside_the_region`, `spec/wasm_cross/fuel_single_call_args.almd`) | 4 legs | done (#3790) |
 | H: `fan.min(duration…)` | the winner is the first Ok in real time; a loser's println is discarded; the loser's effect (a written file) remains; the form returns only after the loser stopped; `ALMIDE_OMEGA` replays the winner index on both targets; wasm takes arm 0 | native, wasm | #3788 |
 | H: one shared deadline | two arms that each need 60% of the deadline: the second is cut on the sequential leg | native, wasm | #3788 |
-| H: `fan.timeout(duration…)` with an I/O body | the body's request is sent, the cut lands at the next boundary, the Err is the deadline's | native, wasm | #3788 |
+| H: `fan.timeout(duration…)` with an I/O body | `tests/fan_timeout_io_test.rs`: a wait on a request, a socket, a child process, stdin or a sleep ends at the deadline, nothing inside catches the cut, what ran before it stays; `spec/wasm_cross/fan_timeout_waits.almd` | native, wasm, the interpreter | done (#3788; [design](../design/fan-real-time-clock.ja.md)) |
 | #3783 (empty body), #3781 (wasm ω replay), #3782 (Float winner) | landed in #3786 | 4 legs | done |
 
 ## Ratification record

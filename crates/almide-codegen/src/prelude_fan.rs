@@ -1,8 +1,8 @@
 const FAN_PRELUDE: &str = r#"
 #[derive(Clone)] VIS struct AlmideFanSink { group: std::sync::Arc<AlmideFanGroup>, index: usize }
-VIS struct AlmideFanGroup { state: std::sync::Mutex<AlmideFanState>, cv: std::sync::Condvar, parent: Option<AlmideFanSink> }
+VIS struct AlmideFanGroup { state: std::sync::Mutex<AlmideFanState>, cv: std::sync::Condvar, parent: Option<AlmideFanSink>, wait: Option<AlmideWait> }
 VIS struct AlmideFanState { head: usize, done: Vec<bool>, trapped: Vec<bool>, bufs: Vec<Vec<(bool, Vec<u8>)>> }
-VIS struct AlmideFanElem(AlmideFanSink, Option<AlmideFanSink>);
+VIS struct AlmideFanElem(AlmideFanSink, Option<AlmideFanSink>, Option<AlmideWait>);
 thread_local! { VIS static ALMIDE_FAN_SINK: std::cell::RefCell<Option<AlmideFanSink>> = const { std::cell::RefCell::new(None) }; }
 fn almide_fan_lock(g: &AlmideFanGroup) -> std::sync::MutexGuard<'_, AlmideFanState> { g.state.lock().unwrap_or_else(|e| e.into_inner()) }
 VIS fn almide_fan_current() -> Option<AlmideFanSink> { ALMIDE_FAN_SINK.try_with(|c| c.borrow().clone()).ok().flatten() }
@@ -27,13 +27,15 @@ VIS fn almide_out_write(err: bool, bytes: &[u8]) { let sink = almide_fan_current
 VIS fn almide_fan_group(n: usize) -> std::sync::Arc<AlmideFanGroup> {
     almide_stdout_flush();
     let state = AlmideFanState { head: 0, done: vec![false; n], trapped: vec![false; n], bufs: (0..n).map(|_| Vec::new()).collect() };
-    std::sync::Arc::new(AlmideFanGroup { state: std::sync::Mutex::new(state), cv: std::sync::Condvar::new(), parent: almide_fan_current() })
+    std::sync::Arc::new(AlmideFanGroup { state: std::sync::Mutex::new(state), cv: std::sync::Condvar::new(), parent: almide_fan_current(), wait: ALMIDE_WAIT.with(|c| c.get()) })
 }
 VIS fn almide_fan_enter(g: &std::sync::Arc<AlmideFanGroup>, index: usize) -> AlmideFanElem {
     almide_stack_guard_register();
     let sink = AlmideFanSink { group: g.clone(), index };
     let prev = ALMIDE_FAN_SINK.with(|c| c.replace(Some(sink.clone())));
-    AlmideFanElem(sink, prev)
+    let waited = ALMIDE_WAIT.with(|c| c.replace(g.wait));
+    if let Some(w) = g.wait { (w.adopt)(w.deadline); }
+    AlmideFanElem(sink, prev, waited)
 }
 fn almide_fan_drain(g: &AlmideFanGroup, st: &mut AlmideFanState) {
     while st.head < st.done.len() {
@@ -48,6 +50,8 @@ impl Drop for AlmideFanElem {
     fn drop(&mut self) {
         almide_stdout_flush();
         let g = &self.0.group;
+        if let Some(w) = g.wait { (w.adopt)(self.2.map_or(i64::MAX, |p| p.deadline)); }
+        let _ = ALMIDE_WAIT.try_with(|c| c.set(self.2));
         let mut st = almide_fan_lock(g);
         st.done[self.0.index] = true;
         almide_fan_drain(g, &mut st);

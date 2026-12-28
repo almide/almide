@@ -240,7 +240,6 @@ impl<'a> Interpreter<'a> {
             "almide_rt_prim_budget_spend" => Flow::val(Value::Int(self.det_spend.get())),
             "almide_rt_prim_timeout_enter" => {
                 let saved = self.t_deadline.get();
-                self.t_saved.set(saved);
                 let now = if Self::omega_replay() >= 0 { 0 } else { self.wall_now_ns() };
                 let dl = now.saturating_add(int0());
                 if dl < saved {
@@ -264,7 +263,9 @@ impl<'a> Interpreter<'a> {
         if hit && almide_base::env::flag("ALMIDE_OMEGA_RECORD") {
             self.stderr.push_str(&format!("__ALMD_OMEGA {}\n", self.t_ord.get()));
         }
-        self.t_hit.set(false);
+        let outer = saved != i64::MAX
+            && (saved == self.t_deadline.get() || (Self::omega_replay() < 0 && self.wall_now_ns() >= saved));
+        self.t_hit.set(hit && outer);
         self.t_deadline.set(saved);
         self.det_region_depth.set(self.det_region_depth.get().saturating_sub(1));
     }
@@ -273,8 +274,32 @@ impl<'a> Interpreter<'a> {
         &mut self,
         module: Sym,
         func: Sym,
-        args: Vec<Value>,
+        mut args: Vec<Value>,
     ) -> Flow {
+        let sleeps = (module.as_str(), func.as_str()) == ("env", "sleep_ms");
+        if self.t_deadline.get() == i64::MAX
+            || !self.det_in_user.get()
+            || !(sleeps || almide_ir::runtime_use::starts_within_a_deadline(module.as_str(), func.as_str()))
+        {
+            return self.dispatch_module_itself(module, func, args);
+        }
+        if self.wall_hit() {
+            return Flow::Cut;
+        }
+        let live = Self::omega_replay() < 0;
+        if let (true, true, Some(Value::Int(ms))) = (sleeps, live, args.first_mut()) {
+            let left = self.t_deadline.get().saturating_sub(self.wall_now_ns()).max(0);
+            *ms = (*ms).min(left / 1_000_000 + 1);
+        }
+        let flow = self.dispatch_module_itself(module, func, args);
+        if live && self.wall_now_ns() >= self.t_deadline.get() {
+            self.t_hit.set(true);
+            return Flow::Cut;
+        }
+        flow
+    }
+
+    fn dispatch_module_itself(&mut self, module: Sym, func: Sym, args: Vec<Value>) -> Flow {
         if module.as_str() == "process" && func.as_str() == "exit" {
             let code = match args.first() {
                 Some(Value::Int(n)) => *n,

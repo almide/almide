@@ -812,6 +812,11 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_value_str" => &[false],
         "almide_rt_value_stringify" => &[false],
         "almide_rt_value_tagged_variant" => &[false],
+        "almide_rt_wait_left" => &[],
+        "almide_rt_wait_ms" => &[false],
+        "almide_rt_wait_off_thread" => &[false, false],
+        "almide_rt_wait_over" => &[],
+        "almide_rt_wait_until" => &[],
         "almide_rt_zlib_compress" => &[false],
         "almide_rt_zlib_compress_level" => &[false, false],
         "almide_rt_zlib_decompress" => &[false],
@@ -848,6 +853,7 @@ pub fn crosses_threads(name: &str) -> bool {
         "almide_rt_list_par_any" |
         "almide_rt_list_par_filter" |
         "almide_rt_list_par_map" |
-        "almide_rt_list_wait_map"
+        "almide_rt_list_wait_map" |
+        "almide_rt_wait_off_thread"
     )
 }

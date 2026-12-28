@@ -89,6 +89,15 @@ fn almide_net_len(f: &'static str, len: i64) -> Result<usize, String> {
     usize::try_from(len).map_err(|_| net_err_negative_len(f, len))
 }
 
+fn almide_net_look_up(host: &str, port: u16) -> std::io::Result<std::vec::Vec<std::net::SocketAddr>> {
+    let ask = move |host: &str| std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map(|a| a.collect());
+    if almide_rt_wait_until().is_none() {
+        return ask(host);
+    }
+    let host = host.to_string();
+    almide_rt_wait_off_thread(|| {}, move || ask(&host)).unwrap_or_else(|| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
 fn almide_net_resolve(f: &'static str, host: &str, port: i64) -> Result<std::vec::Vec<std::net::SocketAddr>, String> {
     let head = format!("{f}({}:{port})", almide_rt_errtext_escape(host));
     let port = u16::try_from(port).map_err(|_| net_err_port_range(&head))?;
@@ -96,9 +105,8 @@ fn almide_net_resolve(f: &'static str, host: &str, port: i64) -> Result<std::vec
     if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
         return Ok(::std::vec![std::net::SocketAddr::new(ip, port)]);
     }
-    match std::net::ToSocketAddrs::to_socket_addrs(&(bare, port)) {
+    match almide_net_look_up(bare, port) {
         Ok(addrs) => {
-            let addrs: std::vec::Vec<_> = addrs.collect();
             if addrs.is_empty() { Err(net_err_unresolvable(&head, host)) } else { Ok(addrs) }
         }
         Err(_) => Err(net_err_unresolvable(&head, host)),
@@ -186,7 +194,7 @@ impl AlmideNetTables {
     }
 
     pub fn tcp_connect(&mut self, host: &str, port: i64) -> Result<i64, String> {
-        let s = almide_net_each_out("tcp_connect", host, port, |a| std::net::TcpStream::connect(a))?;
+        let s = almide_net_each_out("tcp_connect", host, port, almide_net_dial)?;
         Ok(almide_net_slot(&mut self.streams, s))
     }
 
@@ -202,7 +210,7 @@ impl AlmideNetTables {
     }
 
     pub fn tcp_accept(&mut self, h: i64) -> Result<i64, String> {
-        let (s, _) = self.listener(h)?.accept().map_err(|e| net_io_error_text("tcp_accept", &e))?;
+        let s = almide_net_accept(self.listener(h)?).map_err(|e| net_io_error_text("tcp_accept", &e))?;
         Ok(almide_net_slot(&mut self.streams, s))
     }
 
@@ -247,7 +255,7 @@ impl AlmideNetTables {
 
     pub fn tcp_write(&mut self, h: i64, data: &[u8]) -> Result<(), String> {
         let s = self.stream(h)?;
-        std::io::Write::write_all(s, data).map_err(|e| net_io_error_text("tcp_write", &e))?;
+        almide_net_write_all(s, data).map_err(|e| net_io_error_text("tcp_write", &e))?;
         std::io::Write::flush(s).map_err(|e| net_io_error_text("tcp_write", &e))
     }
 
@@ -345,6 +353,7 @@ impl AlmideNetTables {
     pub fn udp_recv_from(&mut self, h: i64, max: i64) -> Result<(AlmideList<u8>, String, i64), String> {
         let n = almide_net_len("udp_recv_from", max)?;
         let u = self.udp(h)?;
+        let _limit = AlmideNetLimit::on(u.try_clone().ok(), |u| u.read_timeout(), |u, d| u.set_read_timeout(d), |_| {});
         let mut buf = almide_list![0u8; n.min(65535)];
         loop {
             match u.recv_from(&mut buf) {
@@ -395,10 +404,80 @@ pub fn almide_net_lookup_host(host: &str) -> Result<std::vec::Vec<String>, Strin
 
 const ALMIDE_NET_READ_CHUNK: usize = 64 * 1024;
 
+struct AlmideNetLimit<S> {
+    held: Option<(S, Option<std::time::Duration>)>,
+    set: fn(&S, Option<std::time::Duration>) -> std::io::Result<()>,
+    end: fn(&S),
+}
+
+fn almide_net_hang_up(s: &std::net::TcpStream) {
+    let _ = s.shutdown(std::net::Shutdown::Both);
+}
+
+impl<S> AlmideNetLimit<S> {
+    fn on(
+        s: Option<S>,
+        get: fn(&S) -> std::io::Result<Option<std::time::Duration>>,
+        set: fn(&S, Option<std::time::Duration>) -> std::io::Result<()>,
+        end: fn(&S),
+    ) -> Self {
+        let held = almide_rt_wait_left().and_then(|left| {
+            let s = s?;
+            let before = get(&s).ok()?;
+            set(&s, Some(before.map_or(left, |b| b.min(left)))).ok()?;
+            Some((s, before))
+        });
+        AlmideNetLimit { held, set, end }
+    }
+}
+
+impl<S> Drop for AlmideNetLimit<S> {
+    fn drop(&mut self) {
+        if let Some((s, before)) = self.held.take() {
+            let _ = (self.set)(&s, before);
+            if almide_rt_wait_over() {
+                (self.end)(&s);
+            }
+        }
+    }
+}
+
+pub fn almide_net_dial(a: &std::net::SocketAddr) -> std::io::Result<std::net::TcpStream> {
+    match almide_rt_wait_left() {
+        Some(left) => std::net::TcpStream::connect_timeout(a, left),
+        None => std::net::TcpStream::connect(a),
+    }
+}
+
+pub fn almide_net_accept(l: &std::net::TcpListener) -> std::io::Result<std::net::TcpStream> {
+    if almide_rt_wait_until().is_none() {
+        return l.accept().map(|(s, _)| s);
+    }
+    l.set_nonblocking(true)?;
+    let got = loop {
+        match l.accept() {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && !almide_rt_wait_over() => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            r => break r,
+        }
+    };
+    l.set_nonblocking(false)?;
+    let (s, _) = got?;
+    s.set_nonblocking(false)?;
+    Ok(s)
+}
+
+fn almide_net_write_all(s: &mut std::net::TcpStream, data: &[u8]) -> std::io::Result<()> {
+    let _limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.write_timeout(), |s, d| s.set_write_timeout(d), almide_net_hang_up);
+    std::io::Write::write_all(s, data)
+}
+
 fn almide_net_read_once(s: &mut std::net::TcpStream, n: usize, f: &'static str) -> Result<AlmideList<u8>, String> {
     if n == 0 {
         return Ok(AlmideList::new());
     }
+    let _limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.read_timeout(), |s, d| s.set_read_timeout(d), almide_net_hang_up);
     let mut buf = almide_list![0u8; n.min(ALMIDE_NET_READ_CHUNK)];
     loop {
         match std::io::Read::read(s, &mut buf) {

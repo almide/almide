@@ -28,9 +28,10 @@ Two kinds of stopping must not be confused.
   reach code that checks for them. Dropping a future never un-sends a request.
 
 Almide today has no external cancellation at all. Its only stops are "never
-start an element" and "cut a pure body at a charge site" (fan.bounded /
-fan.timeout / fan.min(compute…) budgets). A cut body cannot have external
-effects, because those bodies are checked pure (E006). The decided
+start an element", "cut a pure body at a charge site" (fan.bounded /
+fan.min(compute…) budgets, whose bodies are checked pure, E006) and "end the
+body of a fan.timeout at its deadline", which may do I/O: the wait in progress
+ends, and what was done before stays (C-208). The decided
 `fan.min(duration…)` (#3788) adds cooperative cancellation of the
 losing arms at their next charge site or I/O boundary, awaited before the
 form returns — the structured kind, as Haskell `race` and Python `TaskGroup`.
@@ -145,7 +146,7 @@ loop with `!` to stop at the first failure.
 | Go `errgroup.WithContext` | `fan.map` | no context; the earliest-index error | `fan.map` |
 | Rust `try_join_all` | `fan.map` | nothing dropped | `fan.map` |
 | Rayon `find_first` / `Iterator::find_map` | `list.find_map(xs, (x) => f(x)?)` | the same answer; elements after the winner never start | `list.find_map` |
-| a timeout around I/O (`asyncio.wait_for`, `context.WithTimeout`) | `fan.timeout { http.get(u) }` | rejected today: the body must be pure (E006) | decided (ADR-0028): the `Duration` clock admits an I/O body, cancelled at its next charge site or I/O boundary and awaited — #3788 |
+| a timeout around I/O (`asyncio.wait_for`, `context.WithTimeout`) | `fan.timeout { http.get(u) }` | `fan.timeout(duration.s(5)) { http.get(u)! }` | the wait ends at the deadline, the connection is closed, and nothing of the body runs on (C-208) |
 
 ## References
 

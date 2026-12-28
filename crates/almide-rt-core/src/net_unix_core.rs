@@ -132,8 +132,28 @@ impl AlmideUnixTables {
         Ok(self.hold(std::os::fd::OwnedFd::from(l)))
     }
 
+    fn ready_in_time(&mut self, call: &'static str, fd: i64) -> Result<(), String> {
+        if almide_rt_wait_until().is_none() || self.unix_poll(fd, almide_rt_wait_ms(-1))? {
+            return Ok(());
+        }
+        Err(format!("{call}: the time limit passed"))
+    }
+
+    fn hang_up(&self, sock: i64) {
+        if let Some(Ok(s)) = self.held.get(&sock).map(|s| s.try_clone()) {
+            let _ = std::os::unix::net::UnixStream::from(s).shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    fn send_limit(&self, sock: i64, limit: Option<std::time::Duration>) {
+        if let Some(Ok(s)) = self.held.get(&sock).map(|s| s.try_clone()) {
+            let _ = std::os::unix::net::UnixStream::from(s).set_write_timeout(limit);
+        }
+    }
+
     /// Wait for the next connection on `listener`; the connected descriptor.
     pub fn unix_accept(&mut self, listener: i64) -> Result<i64, String> {
+        self.ready_in_time("unix_accept", listener)?;
         let r = self.with_as("unix_accept", listener, |l: &std::os::unix::net::UnixListener| l.accept())?;
         let (s, _) = r.map_err(|e| format!("unix_accept: {e}"))?;
         Ok(self.hold(std::os::fd::OwnedFd::from(s)))
@@ -151,6 +171,21 @@ impl AlmideUnixTables {
         for &f in fds {
             self.check("unix_send", f)?;
         }
+        let limited = almide_rt_wait_left();
+        if limited.is_some() {
+            self.send_limit(sock, limited);
+        }
+        let sent = self.send_all(sock, data, fds);
+        if limited.is_some() {
+            self.send_limit(sock, None);
+            if almide_rt_wait_over() {
+                self.hang_up(sock);
+            }
+        }
+        sent
+    }
+
+    fn send_all(&self, sock: i64, data: &[u8], fds: &[i64]) -> Result<(), String> {
         let riders: std::vec::Vec<_> = fds.iter().map(|f| self.borrow(*f)).collect();
         let s = self.borrow(sock);
         let mut sent = almide_unix_retry(|| almide_unix_sys::send(&s, data, &riders)).map_err(|e| format!("unix_send: {e}"))?;
@@ -167,6 +202,7 @@ impl AlmideUnixTables {
     /// wait untaken is closed on receipt and never held, so a peer cannot
     /// fill the program's descriptor table through a socket it only reads.
     pub fn unix_recv(&mut self, sock: i64, max: i64) -> Result<AlmideList<u8>, String> {
+        self.ready_in_time("unix_recv", sock).inspect_err(|_| self.hang_up(sock))?;
         let sock = self.check("unix_recv", sock)?;
         let mut buf = almide_list![0u8; (max.max(0) as usize).min(ALMIDE_UNIX_RECV_CHUNK)];
         let s = self.borrow(sock);
@@ -219,6 +255,7 @@ impl AlmideUnixTables {
     /// The descriptors among `fds` that have something to read within
     /// `timeout_ms` milliseconds, in the order given; empty when none did.
     pub fn unix_wait(&mut self, fds: &[i64], timeout_ms: i64) -> Result<AlmideList<i64>, String> {
+        let timeout_ms = almide_rt_wait_ms(timeout_ms);
         for &f in fds {
             self.check("unix_wait", f)?;
         }

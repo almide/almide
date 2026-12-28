@@ -17,6 +17,9 @@ pub struct MeterPlan {
     pub user: HashSet<String>,
     /// SIMPLE names whose ENTRY charge is exempt.
     pub exempt: HashSet<String>,
+    /// SIMPLE names a region whose body does I/O may run: its effect fns
+    /// charge too, so a loop in one is cut at the deadline.
+    pub inside_io: HashSet<String>,
     /// SIMPLE names of the library fns written beside the registry's: they
     /// charge nothing, but one that runs a callback is where a cut lands.
     pub library: HashSet<String>,
@@ -90,7 +93,7 @@ pub fn is_library_module(name: &str) -> bool {
 /// self-host registry's implementation symbols: a pool body never charges.
 pub fn meter_plan(ir: &IrProgram, registry_names: &HashSet<&str>) -> MeterPlan {
     if !program_has_regions(ir) {
-        return MeterPlan { user: HashSet::new(), exempt: HashSet::new(), library: HashSet::new() };
+        return MeterPlan { user: HashSet::new(), exempt: HashSet::new(), inside_io: HashSet::new(), library: HashSet::new() };
     }
     let mut user: HashSet<String> = ir
         .functions
@@ -126,9 +129,10 @@ pub fn meter_plan(ir: &IrProgram, registry_names: &HashSet<&str>) -> MeterPlan {
     }
     let exempt = bodies
         .iter()
-        .filter(|(name, _)| name.starts_with(crate::runtime_use::REGION_BODY_PREFIX) || !loopy.contains(*name) && !reaches_self(&edges, name))
+        .filter(|(name, _)| name.contains(crate::runtime_use::REGION_BODY_PREFIX) || !loopy.contains(*name) && !reaches_self(&edges, name))
         .map(|(name, _)| (*name).to_string())
         .collect();
+    let inside_io = inside_io_regions(ir, &edges);
     let library = ir
         .modules
         .iter()
@@ -138,7 +142,37 @@ pub fn meter_plan(ir: &IrProgram, registry_names: &HashSet<&str>) -> MeterPlan {
         .filter(|n| !registry_names.contains(n) && !user.contains(*n))
         .map(str::to_string)
         .collect();
-    MeterPlan { user, exempt, library }
+    MeterPlan { user, exempt, inside_io, library }
+}
+
+fn inside_io_regions(ir: &IrProgram, edges: &HashMap<String, HashSet<String>>) -> HashSet<String> {
+    struct Values(HashSet<String>);
+    impl IrVisitor for Values {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            if let IrExprKind::FnRef { name } = &e.kind {
+                self.0.insert(name.as_str().to_string());
+            }
+            walk_expr(self, e);
+        }
+    }
+    let all = || ir.functions.iter().chain(ir.modules.iter().flat_map(|m| &m.functions));
+    let bodies: Vec<String> = all()
+        .filter(|f| f.is_effect && f.name.as_str().contains(crate::runtime_use::REGION_BODY_PREFIX))
+        .map(|f| f.name.as_str().to_string())
+        .collect();
+    let mut inside = HashSet::new();
+    if bodies.is_empty() {
+        return inside;
+    }
+    let mut values = Values(HashSet::new());
+    all().for_each(|f| values.visit_expr(&f.body));
+    let mut todo: Vec<String> = bodies.into_iter().chain(values.0).collect();
+    while let Some(name) = todo.pop() {
+        if inside.insert(name.clone()) {
+            todo.extend(edges.get(&name).into_iter().flatten().cloned());
+        }
+    }
+    inside
 }
 
 fn reaches_self(edges: &HashMap<String, HashSet<String>>, start: &str) -> bool {

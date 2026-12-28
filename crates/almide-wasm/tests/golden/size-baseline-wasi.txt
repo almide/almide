@@ -262,10 +262,11 @@
 14128	spec/wasm_cross/fan_race_walled_program.almd
 2470	spec/wasm_cross/fan_record_err_source_order.almd
 5409	spec/wasm_cross/fan_record_serial_elision.almd
-7451	spec/wasm_cross/fan_region_own_bang.almd
+7576	spec/wasm_cross/fan_region_own_bang.almd
 3116	spec/wasm_cross/fan_settle_own_bang.almd
 9657	spec/wasm_cross/fan_settle_tuple.almd
 3633	spec/wasm_cross/fan_sibling_trap.almd
+6152	spec/wasm_cross/fan_timeout_waits.almd
 3848	spec/wasm_cross/fan_trap_waits_for_elements_below.almd
 4085	spec/wasm_cross/fan_trap_waits_for_slow_element_below.almd
 2994	spec/wasm_cross/fan_var_thunk_list.almd
@@ -331,7 +332,7 @@
 4627	spec/wasm_cross/fuel_race_boundary.almd
 4287	spec/wasm_cross/fuel_race_err_skip.almd
 4374	spec/wasm_cross/fuel_single_call_args.almd
-1326	spec/wasm_cross/fuel_timeout_ends.almd
+1376	spec/wasm_cross/fuel_timeout_ends.almd
 1854	spec/wasm_cross/fuel_trap_cut.almd
 1855	spec/wasm_cross/fuel_trap_window.almd
 3610	spec/wasm_cross/fuel_var_budget.almd
