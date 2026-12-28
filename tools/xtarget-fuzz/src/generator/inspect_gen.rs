@@ -157,6 +157,7 @@ fn has_size(t: &GenType) -> bool {
             | GenType::Set(_)
             | GenType::String
             | GenType::Bytes
+            | GenType::Buf
             | GenType::Matrix
             | GenType::Value
             | GenType::Nominal(_)
@@ -292,7 +293,7 @@ const SHAPE_RECIPES: &[Recipe] = &[
     Recipe {
         func: "bytes.copy_within",
         size: "b",
-        args: &[("b", "bytes.from_list(list.range(0, {n}) |> list.map((i) => i % 256))"), ("src_start", "0"), ("src_end", "2"), ("dst", "2")],
+        args: &[("b", "bytes.thaw(bytes.from_list(list.range(0, {n}) |> list.map((i) => i % 256)))"), ("src_start", "0"), ("src_end", "2"), ("dst", "2")],
     },
     Recipe { func: "bytes.copy_from", size: "b", args: &[("src_off", "0")] },
     Recipe { func: "int.parse_radix", size: "s", args: &[("s", RADIX_DIGITS), ("radix", "16")] },
@@ -304,7 +305,7 @@ const SHAPE_RECIPES: &[Recipe] = &[
     Recipe { func: "uint16.parse_radix", size: "s", args: &[("s", RADIX_DIGITS), ("radix", "16")] },
     Recipe { func: "uint32.parse_radix", size: "s", args: &[("s", RADIX_DIGITS), ("radix", "16")] },
     Recipe { func: "uint64.parse_radix", size: "s", args: &[("s", RADIX_DIGITS), ("radix", "16")] },
-    Recipe { func: "bytes.pop", size: "b", args: &[("b", "bytes.from_list(list.range(0, {n}) |> list.map((i) => i % 251))")] },
+    Recipe { func: "bytes.pop", size: "b", args: &[("b", "bytes.thaw(bytes.from_list(list.range(0, {n}) |> list.map((i) => i % 251)))")] },
     Recipe { func: "regex.new", size: "pattern", args: &[("pattern", "string.repeat(\"ab\", {n})")] },
     Recipe { func: "regex.compile", size: "pattern", args: &[("pattern", "string.repeat(\"ab\", {n})")] },
     Recipe { func: "regex.is_match", size: "s", args: &[("re", REGEX_TAIL), ("s", SUBJECT_TAIL)] },
@@ -419,6 +420,11 @@ impl Target {
         fill: GenType,
     ) -> Result<Target, String> {
         let name = format!("{}.{}", sig.module, sig.func);
+        if sig.takes_buf {
+            return Err(format!(
+                "{name}: takes its Buf, and the probes call it again on one input"
+            ));
+        }
         let mut subst = sig.forced_bindings();
         let mut vars = Vec::new();
         for p in &sig.params {
@@ -568,6 +574,7 @@ impl Target {
         let rebind_param = params
             .iter()
             .position(|(_, t)| concrete(t).as_ref() == Some(&ret))
+            .filter(|_| ret != GenType::Buf)
             .filter(|_| {
                 sig.verdict.is_none()
                     || matches!(ret, GenType::List(_) | GenType::Set(_) | GenType::Map(_) | GenType::Coll(..))
@@ -742,7 +749,7 @@ impl Target {
             return None;
         }
         match self.ty(i)? {
-            GenType::Bytes => Some("bytes.push(x, i % 251)".into()),
+            GenType::Buf => Some("bytes.push(x, i % 251)".into()),
             GenType::String => Some("string.push(x, \"é\")".into()),
             GenType::List(e) => Some(format!("list.push(x, {})", elem(&e))),
             _ => None,
@@ -872,7 +879,7 @@ impl Target {
         let mut s = String::from("effect fn main() -> Unit = {\n");
         s.push_str(&effect_recipes::prelude_for(&self.name, n).unwrap_or_default());
         let slot = self.size_param.map(|i| {
-            let varies = !matches!(self.ty(i), Some(GenType::String))
+            let varies = !matches!(self.ty(i), Some(GenType::String | GenType::Buf))
                 && !self.ty(i).is_some_and(|t| t.refuses_var())
                 && !self.is_routed(i);
             let kw = if varies || Some(i) == self.mut_param || self.per_step(i) {
@@ -1409,6 +1416,7 @@ fn small(t: &GenType) -> String {
         GenType::Map(v) => format!("[\"k\": {}]", small(v)),
         GenType::Sized(name) => GenType::sized_literal(name, "2"),
         GenType::Bytes => "bytes.from_list([1, 2])".into(),
+        GenType::Buf => "bytes.thaw(bytes.from_list([1, 2]))".into(),
         GenType::Matrix => "matrix.from_lists([[1.5, 2.0], [0.5, 3.0]])".into(),
         GenType::Value => {
             "value.object([(\"a\", value.int(1)), (\"snake_case\", value.string(\"x\"))])".into()
@@ -1466,6 +1474,7 @@ fn sized(t: &GenType, n: u64) -> String {
         GenType::List(e) => format!("list.range(0, {n}) |> list.map((i) => {})", elem(e)),
         GenType::Map(v) => format!("list.range(0, {n}) |> list.fold(map.new(), (m, i) => map.set(m, \"k${{100000000 + i}}\", {}))", elem(v)),
         GenType::Bytes => format!("bytes.zeros({n})"),
+        GenType::Buf => format!("bytes.buf({n})"),
         GenType::Matrix => format!("matrix.zeros({n}, 2)"),
         GenType::Value => format!("value.object(list.range(0, {n}) |> list.map((i) => (\"k${{100000000 + i}}\", value.int(100000000 + i))))"),
         GenType::Set(e) => format!("list.range(0, {n}) |> list.map((i) => {}) |> set.from_list", elem(e)),
@@ -1539,7 +1548,7 @@ fn digest(v: &str, t: &GenType) -> String {
             format!("(if float.from({v}) > 0.0 then 1 else 0)")
         }
         GenType::Sized(_) => format!("int.from_wrapping({v})"),
-        GenType::Bytes => format!("bytes.len({v})"),
+        GenType::Bytes | GenType::Buf => format!("bytes.len({v})"),
         GenType::Matrix => format!("matrix.rows({v})"),
         GenType::Value => format!("string.len(json.stringify({v}))"),
         GenType::Set(_) => format!("set.len({v})"),
@@ -1923,7 +1932,7 @@ pub(crate) mod tests {
         let t = target("bytes.push");
         let direct = t.direct_program(1000, 4, true);
         assert!(
-            direct.contains("  var x: Bytes = bytes.zeros(1000)"),
+            direct.contains("  var x: Buf = bytes.buf(1000)"),
             "{direct}"
         );
         assert!(direct.contains("let r: Unit = bytes.push(x, "), "{direct}");
@@ -1938,14 +1947,14 @@ pub(crate) mod tests {
         };
         assert!(
             file("base.almd")
-                .contains("pub fn call(mut a0: Bytes, a1: Int) -> Unit = bytes.push(a0, a1)"),
+                .contains("pub fn call(mut a0: Buf, a1: Int) -> Unit = bytes.push(a0, a1)"),
             "{}",
             file("base.almd")
         );
         let main = file("main.almd");
         for v in ["d", "l", "r"] {
             assert!(
-                main.contains(&format!("  var {v}m: Bytes = bytes.zeros(1000)")),
+                main.contains(&format!("  var {v}m: Buf = bytes.buf(1000)")),
                 "{main}"
             );
             assert!(main.contains(&format!("let {v}m_o: List[Int] = bytes.to_list({v}m)\n  println(\"{v}m = ${{{v}m_o}}\")")), "{main}");
