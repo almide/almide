@@ -69,6 +69,11 @@ fn tick() -> IrStmt {
     stmt_of(IrExpr { kind, ty: Ty::Unit, span: None, def_id: None })
 }
 
+fn before_a_wait() -> IrStmt {
+    let kind = IrExprKind::InlineRust { template: "__almd_wait_before()".to_string(), args: Vec::new() };
+    stmt_of(IrExpr { kind, ty: Ty::Unit, span: None, def_id: None })
+}
+
 struct Metering<'a> {
     active: bool,
     io: bool,
@@ -126,6 +131,9 @@ impl Metering<'_> {
             IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
                 if self.io && runtime_use::starts_within_a_deadline(module.as_str(), func.as_str()) =>
             {
+                if e.ty == Ty::Never {
+                    return prepend(e, before_a_wait());
+                }
                 let call = std::mem::take(e);
                 let (ty, span) = (call.ty.clone(), call.span);
                 let template = "{ __almd_wait_before(); let __almd_r = {e}; __almd_wait_after(); __almd_r }".to_string();

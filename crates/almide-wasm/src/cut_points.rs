@@ -214,6 +214,9 @@ impl Checks<'_> {
     }
 
     fn then_check(&mut self, e: &mut IrExpr) {
+        if e.ty == Ty::Never {
+            return;
+        }
         let span = e.span;
         let first = if e.ty == Ty::Unit {
             let done = IrExpr { kind: IrExprKind::Unit, ty: Ty::Unit, span, def_id: None };
@@ -229,6 +232,10 @@ impl Checks<'_> {
         let span = e.span;
         let mut stmts = self.waits_among_arguments(e);
         stmts.push(self.check(before, span));
+        if e.ty == Ty::Never {
+            *e = block(stmts, std::mem::take(e));
+            return;
+        }
         let first = if e.ty == Ty::Unit {
             let done = IrExpr { kind: IrExprKind::Unit, ty: Ty::Unit, span, def_id: None };
             IrStmt { kind: IrStmtKind::Expr { expr: std::mem::replace(e, done) }, span }

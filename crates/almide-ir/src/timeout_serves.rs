@@ -1,4 +1,4 @@
-use crate::runtime_use::is_metered_region;
+use crate::runtime_use::{is_metered_region, race_prim, sets_a_deadline};
 use crate::visit::{walk_expr, IrVisitor};
 use crate::{CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, Span};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -11,8 +11,9 @@ const SERVES: &[(&str, &str)] = &[
     ("__serve_keep_alive", "serve_keep_alive"),
 ];
 
-/// A `fan.timeout` whose body reaches one of the `http.serve` family.
+/// A `fan.timeout`, or an arm of `fan.min` over a duration, that reaches one of the `http.serve` family.
 pub struct TimeoutServes {
+    pub surface: &'static str,
     pub module: Option<String>,
     pub serve: &'static str,
     pub path: Vec<String>,
@@ -25,7 +26,7 @@ type Key = (Option<String>, String);
 struct Reads {
     calls: Vec<(Key, Option<Span>)>,
     serve: Option<(&'static str, Option<Span>)>,
-    sets_a_deadline: bool,
+    deadline_of: Option<&'static str>,
 }
 
 struct Reader<'a> {
@@ -48,14 +49,16 @@ impl IrVisitor for Reader<'_> {
                 _ => {}
             },
             IrExprKind::FnRef { name } => self.reads.calls.push(((self.module.clone(), name.to_string()), e.span)),
-            IrExprKind::RuntimeCall { symbol, .. } => self.reads.sets_a_deadline |= symbol.as_str() == "almide_rt_prim_timeout_enter",
+            IrExprKind::RuntimeCall { symbol, .. } if sets_a_deadline(symbol.as_str()) => {
+                self.reads.deadline_of = Some(if symbol.as_str() == race_prim("enter") { "fan.min" } else { "fan.timeout" });
+            }
             _ => {}
         }
         walk_expr(self, e);
     }
 }
 
-/// Every `fan.timeout` of the program whose body reaches `http.serve`,
+/// Every such region of the program whose body reaches `http.serve`,
 /// `http.serve_with_limits` or `http.serve_keep_alive`, by the calls it makes.
 pub fn timeout_serves(ir: &IrProgram) -> Vec<TimeoutServes> {
     let own = ir.functions.iter().map(|f| (None, f));
@@ -72,11 +75,9 @@ pub fn timeout_serves(ir: &IrProgram) -> Vec<TimeoutServes> {
         .filter(|(_, f)| is_metered_region(f.name.as_str()))
         .filter_map(|(module, f)| {
             let start = (module.clone(), f.name.to_string());
-            if !read[&start].sets_a_deadline {
-                return None;
-            }
+            let surface = read[&start].deadline_of?;
             let (serve, path, at) = first_serve(&read, start)?;
-            Some(TimeoutServes { module: module.clone(), serve, path, span: at.or(f.body.span) })
+            Some(TimeoutServes { surface, module: module.clone(), serve, path, span: at.or(f.body.span) })
         })
         .collect()
 }

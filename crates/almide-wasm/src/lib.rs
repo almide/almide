@@ -256,6 +256,7 @@ pub use calls_modules::test_novel_callback_arm;
 pub use inline_calls::{reader_sites, writer_sites};
 pub use fs_meta::{ABORT_SITE_OPS, OP_ABORT_SITE_RUN, OP_ABORT_SITE_SELECTED};
 mod fuel;
+mod fuel_race;
 mod inline_calls;
 mod ranges;
 mod rc_ownership;

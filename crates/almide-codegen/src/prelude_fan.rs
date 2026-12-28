@@ -1,6 +1,6 @@
 const FAN_PRELUDE: &str = r#"
 #[derive(Clone)] VIS struct AlmideFanSink { group: std::sync::Arc<AlmideFanGroup>, index: usize }
-VIS struct AlmideFanGroup { state: std::sync::Mutex<AlmideFanState>, cv: std::sync::Condvar, parent: Option<AlmideFanSink>, wait: Option<AlmideWait> }
+VIS struct AlmideFanGroup { state: std::sync::Mutex<AlmideFanState>, cv: std::sync::Condvar, parent: Option<AlmideFanSink>, wait: Option<AlmideWait>, race: Option<&'static AlmideRace> }
 VIS struct AlmideFanState { head: usize, done: Vec<bool>, trapped: Vec<bool>, bufs: Vec<Vec<(bool, Vec<u8>)>> }
 VIS struct AlmideFanElem(AlmideFanSink, Option<AlmideFanSink>, Option<AlmideWait>);
 thread_local! { VIS static ALMIDE_FAN_SINK: std::cell::RefCell<Option<AlmideFanSink>> = const { std::cell::RefCell::new(None) }; }
@@ -27,7 +27,7 @@ VIS fn almide_out_write(err: bool, bytes: &[u8]) { let sink = almide_fan_current
 VIS fn almide_fan_group(n: usize) -> std::sync::Arc<AlmideFanGroup> {
     almide_stdout_flush();
     let state = AlmideFanState { head: 0, done: vec![false; n], trapped: vec![false; n], bufs: (0..n).map(|_| Vec::new()).collect() };
-    std::sync::Arc::new(AlmideFanGroup { state: std::sync::Mutex::new(state), cv: std::sync::Condvar::new(), parent: almide_fan_current(), wait: ALMIDE_WAIT.with(|c| c.get()) })
+    std::sync::Arc::new(AlmideFanGroup { state: std::sync::Mutex::new(state), cv: std::sync::Condvar::new(), parent: almide_fan_current(), wait: ALMIDE_WAIT.with(|c| c.get()), race: None })
 }
 VIS fn almide_fan_enter(g: &std::sync::Arc<AlmideFanGroup>, index: usize) -> AlmideFanElem {
     almide_stack_guard_register();
@@ -54,6 +54,7 @@ impl Drop for AlmideFanElem {
         let _ = ALMIDE_WAIT.try_with(|c| c.set(self.2));
         let mut st = almide_fan_lock(g);
         st.done[self.0.index] = true;
+        st.trapped[self.0.index] = false;
         almide_fan_drain(g, &mut st);
         drop(st);
         g.cv.notify_all();
@@ -66,6 +67,12 @@ VIS fn almide_fan_trap_wait() {
     let mut cur = almide_fan_current();
     while let Some(s) = cur {
         let g = &s.group;
+        if let Some(r) = g.race {
+            if !almide_race_claim(r, ALMIDE_RACE_TRAPPED) { almide_race_leave() }
+            almide_race_print(g);
+            cur = g.parent.clone();
+            continue;
+        }
         let mut st = almide_fan_lock(g);
         st.trapped[s.index] = true;
         g.cv.notify_all();
@@ -76,6 +83,54 @@ VIS fn almide_fan_trap_wait() {
         drop(st);
         cur = g.parent.clone();
     }
+}
+// `fan.min` over a duration. An arm prints into a group of its own, which
+// nothing drains until the arm is decided: the winner's goes to where the
+// `fan.min` stands, a loser's is dropped.
+const ALMIDE_RACE_TRAPPED: i64 = -2;
+static ALMIDE_RACES: std::sync::Mutex<(Vec<&'static AlmideRace>, Vec<usize>)> = std::sync::Mutex::new((Vec::new(), Vec::new()));
+VIS fn almide_race_open(deadline: i64) -> i64 {
+    let mut races = ALMIDE_RACES.lock().unwrap_or_else(|e| e.into_inner());
+    let at = races.1.pop().unwrap_or(races.0.len());
+    if at == races.0.len() {
+        races.0.push(Box::leak(Box::new(AlmideRace { winner: std::sync::atomic::AtomicI64::new(0), deadline: std::sync::atomic::AtomicI64::new(0), outer: std::sync::Mutex::new(None) }))); // sanctioned: the emitted program's, never the compiler's
+    }
+    let r = races.0[at];
+    *r.outer.lock().unwrap_or_else(|e| e.into_inner()) = almide_wait_race();
+    r.deadline.store(deadline, std::sync::atomic::Ordering::Release); // sanctioned: the emitted program's, never the compiler's
+    r.winner.store(ALMIDE_RACE_OPEN, std::sync::atomic::Ordering::Release); // sanctioned: the emitted program's, never the compiler's
+    at as i64
+}
+VIS fn almide_race_at(race: i64) -> &'static AlmideRace { ALMIDE_RACES.lock().unwrap_or_else(|e| e.into_inner()).0[race as usize] }
+VIS fn almide_race_close(race: i64) -> i64 {
+    let winner = almide_race_at(race).winner.load(std::sync::atomic::Ordering::Acquire); // sanctioned: the emitted program's, never the compiler's
+    ALMIDE_RACES.lock().unwrap_or_else(|e| e.into_inner()).1.push(race as usize);
+    winner
+}
+VIS fn almide_race_claim(r: &AlmideRace, winner: i64) -> bool {
+    r.winner.compare_exchange(ALMIDE_RACE_OPEN, winner, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire).is_ok() // sanctioned: the emitted program's, never the compiler's
+}
+VIS fn almide_race_hold(r: &'static AlmideRace) {
+    almide_stdout_flush();
+    let state = AlmideFanState { head: 1, done: vec![false], trapped: vec![false], bufs: vec![Vec::new()] };
+    let group = AlmideFanGroup { state: std::sync::Mutex::new(state), cv: std::sync::Condvar::new(), parent: almide_fan_current(), wait: None, race: Some(r) };
+    almide_fan_adopt(Some(AlmideFanSink { group: std::sync::Arc::new(group), index: 0 }));
+}
+fn almide_race_print(g: &AlmideFanGroup) {
+    let held = { let mut st = almide_fan_lock(g); st.head = 0; std::mem::take(&mut st.bufs[0]) };
+    for (e, b) in held { almide_out_route(g.parent.as_ref(), e, &b); }
+    almide_stdout_flush();
+}
+VIS fn almide_race_release(print: bool) {
+    let Some(s) = almide_fan_current().filter(|s| s.group.race.is_some()) else { return };
+    if print { almide_race_print(&s.group); }
+    almide_fan_adopt(s.group.parent.clone());
+}
+VIS fn almide_race_abandon() {
+    if let Some(r) = almide_fan_current().and_then(|s| s.group.race) { let first = almide_race_claim(r, ALMIDE_RACE_TRAPPED); almide_race_release(first); }
+}
+fn almide_race_leave() -> ! {
+    match ALMIDE_WAIT.with(|c| c.get()) { Some(w) => (w.cut)(), None => loop { std::thread::park() } }
 }
 VIS fn almide_fan_join<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> T { match h.join() { Ok(v) => v, Err(p) => std::panic::resume_unwind(p) } }
 VIS enum AlmideFanArm<'s, T> { Spawned(std::thread::ScopedJoinHandle<'s, T>), Ran(T) }

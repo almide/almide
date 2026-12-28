@@ -68,7 +68,7 @@ timeout は charge site 協調チェックの壁時計期限(ALS-DT5、C-208)。
 持たない。旧 tombstone 裁定(C-004/C-006)はこの復活で SUPERSEDED。
 現在の最小 spend の綴りは `fan.min`（dialect epoch 14）。`fan.race` は
 上記の復活時点の名前であり、現在の呼び出し名ではない。
-Contracts: C-004, C-005, C-006, C-500。
+Contracts: C-004, C-005, C-006, C-500, C-501。
 
 ## ALS-R4 非有限浮動小数の定数表示
 

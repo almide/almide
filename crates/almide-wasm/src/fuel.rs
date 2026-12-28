@@ -10,6 +10,7 @@ const NS_PER_MS: i64 = 1_000_000;
 pub(crate) enum RegionRepair {
     Budget { saved: u32, depth: u32 },
     Deadline { saved: u32 },
+    RaceArm { saved: u32 },
 }
 
 impl Emitter<'_> {
@@ -58,6 +59,7 @@ impl Emitter<'_> {
                 self.release_i64();
                 Ok(Some(INT))
             }
+            (race, _) if race.starts_with(&almide_ir::runtime_use::race_prim("")) => self.lower_race_prim(race, args),
             ("almide_rt_prim_timeout_enter", [ns]) => {
                 self.lower(ns, Some(INT))?;
                 let hn = self.hold_i64()?;
@@ -290,7 +292,7 @@ impl Emitter<'_> {
         i.global_get(G_T_HIT).i32_or();
     }
 
-    fn close_deadline(&mut self, saved: u32) {
+    pub(crate) fn close_deadline(&mut self, saved: u32) {
         let mut i = self.f.instructions();
         i.global_get(G_T_HIT).i64_extend_i32_u().global_set(G_T_VERDICT);
         i.global_get(G_T_HIT).local_get(saved).i64_const(i64::MAX).i64_ne().i32_and();
@@ -316,6 +318,11 @@ impl Emitter<'_> {
             }
             Some(RegionRepair::Deadline { saved }) => {
                 self.close_deadline(saved);
+            }
+            Some(RegionRepair::RaceArm { saved }) => {
+                self.close_deadline(saved);
+                self.race_step(crate::host_ops::RaceStep::Cut);
+                self.f.instructions().drop();
             }
             None => {}
         }

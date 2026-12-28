@@ -6733,3 +6733,16 @@ evidence  = [
   { path = "spec/wasm_cross/fan_region_own_bang.almd", class = "fixture" },
   { path = "spec/wasm_cross/fan_settle_own_bang.almd", class = "fixture" },
 ]
+
+# ── FIRST TO SUCCEED (fan.min on the duration clock) ─
+[[contract]]
+id        = "C-501"
+spec      = "ALS-DT6"
+title     = "fan.min on the duration clock takes the first arm to succeed, and only its output appears"
+statement = "`fan.min(duration.ms(n)) { a, b }` and `fan.min(duration.ms(n), xs, f)` yield Ok of the FIRST arm to succeed in real time; the arms may do I/O. An arm that returned Err, or ended with its own `!`, is never the winner, and a plain value is a success. One deadline, counted from entry, is shared by every arm. The deadline and the winner both cut the arms still running: a wait in progress ends as in C-208, the cut leaves the arm at once and no `??`, `match` or `!` inside catches it, and an arm that had not started does not start. The form returns after every arm has stopped, and nothing of an arm runs later. On stdout and stderr only the winner's output appears, and none when there is no winner; every other effect an arm performed stays. No winner, an empty list included, is `Err(\"fan.min: no branch succeeded within budget\")`. The order the arms run in is not specified: starting them together and trying them one at a time in source order both conform, so the winner may differ between runs; the winning index is the omega, and a replay with it fixed makes that arm the winner. An arm that traps or reaches process.exit before a winner is settled ends the program, with no other arm's output. An enclosing deadline's cut leaves the form too, and an arm that reaches http.serve, http.serve_with_limits or http.serve_keep_alive is E144 at check time."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/embedded_cross/fan_min_waits.almd", class = "fixture" },
+  { path = "tests/diagnostics/e144-serve-in-min-arm/broken.almd", class = "fixture" },
+]

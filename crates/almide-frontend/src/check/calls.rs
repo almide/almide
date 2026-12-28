@@ -545,6 +545,13 @@ impl Checker {
 
     pub(crate) fn report_effect_isolation(&mut self, name: &str, via: Option<&str>) {
         let (msg, hint) = match self.env.metered_region {
+            Some("fan.min") => (
+                format!("cannot call effect function '{name}' inside a fan.min region"),
+                "fan.min over compute.ms(...) picks the arm that computes least, so its arms are PURE. \
+                 Run the effect before the region and pass the value in. To take the first arm to succeed in real time, give it duration.ms(...): \
+                 those arms may call effect functions"
+                    .to_string(),
+            ),
             Some(region) => (
                 format!("cannot call effect function '{}' inside a {} region", name, region),
                 format!(

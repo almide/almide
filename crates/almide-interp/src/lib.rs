@@ -28,6 +28,7 @@ mod hofs;
 mod inplace;
 mod kv_bridge;
 mod protocol_order;
+mod race;
 mod stdlib_pool;
 mod surface;
 mod surface_regex;
@@ -336,6 +337,7 @@ pub struct Interpreter<'a> {
     pub(crate) t_deadline: Cell<i64>,
     pub(crate) t_hit: Cell<bool>,
     pub(crate) t_verdict: Cell<i64>,
+    pub(crate) race: crate::race::Race,
     pub(crate) t_ord: Cell<i64>,
     pub(crate) t_start: std::time::Instant,
 }
@@ -577,6 +579,7 @@ impl<'a> Interpreter<'a> {
             t_deadline: Cell::new(i64::MAX),
             t_hit: Cell::new(false),
             t_verdict: Cell::new(0),
+            race: crate::race::Race::default(),
             t_ord: Cell::new(0),
             t_start: std::time::Instant::now(),
         }

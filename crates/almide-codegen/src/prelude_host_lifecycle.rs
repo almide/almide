@@ -16,15 +16,29 @@ pub(crate) static ALMIDE_TEST_SCOPES: std::sync::atomic::AtomicU64 = std::sync::
 thread_local! { pub(crate) static ALMIDE_TEST_SCOPE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 pub(crate) fn almide_test_scope_enter() { ALMIDE_TEST_SCOPE.with(|c| c.set(ALMIDE_TEST_SCOPES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)); } // sanctioned: the emitted program's, never the compiler's
 pub(crate) fn almide_test_scope() -> u64 { ALMIDE_TEST_SCOPE.with(|c| c.get()) }
-#[derive(Clone, Copy)] pub(crate) struct AlmideWait { pub until: Option<std::time::Instant>, pub deadline: i64, pub begin: fn(), pub cut: fn() -> !, pub adopt: fn(i64) } // sanctioned: the emitted program's, never the compiler's
+pub(crate) struct AlmideRace { pub winner: std::sync::atomic::AtomicI64, pub deadline: std::sync::atomic::AtomicI64, pub outer: std::sync::Mutex<Option<&'static AlmideRace>> } // sanctioned: the emitted program's, never the compiler's
+pub(crate) const ALMIDE_RACE_OPEN: i64 = -1;
+pub(crate) fn almide_race_outer(r: &AlmideRace) -> Option<&'static AlmideRace> { *r.outer.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
+pub(crate) fn almide_race_over(r: Option<&'static AlmideRace>) -> bool { let mut cur = r; while let Some(r) = cur { if r.winner.load(std::sync::atomic::Ordering::Acquire) != ALMIDE_RACE_OPEN { return true } cur = almide_race_outer(r) } false } // sanctioned: the emitted program's, never the compiler's
+#[derive(Clone, Copy)] pub(crate) struct AlmideWait { pub until: Option<std::time::Instant>, pub deadline: i64, pub begin: fn(), pub cut: fn() -> !, pub adopt: fn(i64), pub race: Option<&'static AlmideRace> } // sanctioned: the emitted program's, never the compiler's
 thread_local! { pub(crate) static ALMIDE_WAIT: std::cell::Cell<Option<AlmideWait>> = const { std::cell::Cell::new(None) }; }
 pub(crate) fn almide_wait_set(w: Option<AlmideWait>) { ALMIDE_WAIT.with(|c| c.set(w)); }
 pub(crate) fn almide_wait_begin() -> Option<std::time::Instant> { ALMIDE_WAIT.with(|c| c.get()).and_then(|w| { (w.begin)(); w.until }) } // sanctioned: the emitted program's, never the compiler's
 pub(crate) fn almide_wait_cut() -> ! { match ALMIDE_WAIT.with(|c| c.get()) { Some(w) => (w.cut)(), None => unreachable!("a wait outside a time limit is never cut") } }
+pub(crate) fn almide_wait_race() -> Option<&'static AlmideRace> { ALMIDE_WAIT.with(|c| c.get()).and_then(|w| w.race) }
+pub(crate) fn almide_wait_lost() -> bool { almide_race_over(almide_wait_race()) }
 pub(crate) fn almide_wait_sleep(full: std::time::Duration) { // sanctioned: the emitted program's, never the compiler's
     let left = almide_wait_begin().map(|t| t.saturating_duration_since(std::time::Instant::now())); // sanctioned: the emitted program's, never the compiler's
-    match left {
-        Some(left) if left < full => { std::thread::sleep(left); almide_wait_cut() }
-        _ => std::thread::sleep(full),
+    let cut = left.is_some_and(|left| left < full);
+    let nap = if cut { left.unwrap_or(full) } else { full };
+    if almide_wait_race().is_some() {
+        let began = std::time::Instant::now(); // sanctioned: the emitted program's, never the compiler's
+        while let Some(rest) = nap.checked_sub(began.elapsed()).filter(|r| !r.is_zero()) {
+            std::thread::sleep(rest.min(std::time::Duration::from_millis(5))); // sanctioned: the emitted program's, never the compiler's
+            if almide_wait_lost() { almide_wait_cut() }
+        }
+    } else {
+        std::thread::sleep(nap);
     }
+    if cut { almide_wait_cut() }
 }

@@ -1,2 +1,2 @@
 # The almide/als commit this tree's contract ledger is judged against
-a95266372d7264f0a3a7e307c084a1790258e110
+bfcf06e1a51d4bd5391fd9ffdf87ad6f655ef822

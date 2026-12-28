@@ -108,6 +108,7 @@ op_families! {
     KV = 152..=157 => OpCaps::All(&[CAP_KV]);
     PROC_BYTES = 162..=163 => OpCaps::PerOp(proc_bytes_caps);
     WAIT_LIMIT = 171..=171 => OpCaps::All(&[]);
+    RACE = 172..=172 => OpCaps::All(&[]);
 }
 
 /// The numbers of families that were removed whole (158..=161 and
@@ -185,6 +186,28 @@ pub fn family_of(op: i32) -> Option<&'static str> {
 /// The `k`th op of `family`, refused at compile time when `k` falls past
 /// the family's end (a family that grows a member grows its range here).
 pub const WAIT_LIMIT_CALL: &str = "ending a request, a socket, a child process or a read of stdin at the deadline of fan.timeout";
+
+pub const RACE_CALL: &str = "holding what an arm of fan.min prints until the winner is known";
+
+/// The steps of the [`RACE`] op, its first argument: a `fan.min` over a
+/// duration opens, asks before each arm whether one has won, enters the arm,
+/// then cuts it or lets it claim the win, and closes with the winner's index.
+#[derive(Clone, Copy)]
+pub enum RaceStep {
+    Open,
+    Undecided,
+    Enter,
+    Cut,
+    Claim,
+    Close,
+}
+
+impl RaceStep {
+    pub fn of(step: i32) -> Option<RaceStep> {
+        use RaceStep::*;
+        [Open, Undecided, Enter, Cut, Claim, Close].into_iter().find(|s| *s as i32 == step)
+    }
+}
 
 pub const fn nth(family: RangeInclusive<i32>, k: i32) -> i32 {
     let op = *family.start() + k;
