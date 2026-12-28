@@ -548,7 +548,7 @@ impl Checker {
             Some("fan.min") => (
                 format!("cannot call effect function '{name}' inside a fan.min region"),
                 "fan.min over compute.ms(...) picks the arm that computes least, so its arms are PURE. \
-                 To take the first arm to succeed in real time, give it duration.ms(...): \
+                 Run the effect before the region and pass the value in. To take the first arm to succeed in real time, give it duration.ms(...): \
                  those arms may call effect functions"
                     .to_string(),
             ),
