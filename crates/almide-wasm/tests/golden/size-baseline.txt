@@ -254,6 +254,7 @@
 6497	spec/wasm_cross/fan_map_nested_combinators.almd
 8678	spec/wasm_cross/fan_map_parallel_scalar.almd
 3034	spec/wasm_cross/fan_map_worker_abort_keeps_stdout.almd
+14173	spec/wasm_cross/fan_min_waits.almd
 5090	spec/wasm_cross/fan_ordered_arms.almd
 3608	spec/wasm_cross/fan_ordered_direct_call_arms.almd
 4840	spec/wasm_cross/fan_prefetch_fs.almd
