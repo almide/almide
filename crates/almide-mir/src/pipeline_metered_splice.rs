@@ -147,11 +147,11 @@ pub(super) fn __almd_meter_iter<I: IntoIterator>(it: I) -> __AlmdMeterIter<I::In
 /// the CLI appends to the codegen's output. The meter prims the region
 /// desugars call are exported under their runtime names.
 pub fn native_meter_runtime() -> String {
-    use crate::render_native_shims::{BUDGET_SHIM, CHARGE_DYN_SHIM, CHARGE_SHIM, COUNTER_SHIM, CUT_SHIM, FUEL_LT0_SHIM, TIMEOUT_SHIM};
-    let shims = [COUNTER_SHIM, CHARGE_SHIM, CHARGE_DYN_SHIM, CUT_SHIM, FUEL_LT0_SHIM, BUDGET_SHIM.as_str(), TIMEOUT_SHIM.as_str()].join("\n\n");
+    use crate::render_native_shims::{BUDGET_SHIM, CHARGE_DYN_SHIM, CHARGE_SHIM, COUNTER_SHIM, CUT_SHIM, FUEL_LT0_SHIM, RACE_SHIM, TIMEOUT_SHIM};
+    let shims = [COUNTER_SHIM, CHARGE_SHIM, CHARGE_DYN_SHIM, CUT_SHIM, FUEL_LT0_SHIM, BUDGET_SHIM.as_str(), TIMEOUT_SHIM.as_str(), RACE_SHIM].join("\n\n");
     let module = "__almd_meter";
     let mut out = format!(
-        "\n// The deterministic meter of the standard codegen's own charges (#3673).\nmod {module} {{\n#![allow(unused_variables, unused_mut, dead_code, non_snake_case, non_upper_case_globals)]\nuse super::{{almide_wait_set, AlmideWait}};\n{shims}\n{METER_ENTRY_POINTS}"
+        "\n// The deterministic meter of the standard codegen's own charges (#3673).\nmod {module} {{\n#![allow(unused_variables, unused_mut, dead_code, non_snake_case, non_upper_case_globals)]\nuse super::{{almide_race_outer, almide_race_over, almide_wait_lost, almide_wait_race, almide_wait_set, AlmideRace, AlmideWait}};\n{shims}\n{METER_ENTRY_POINTS}"
     );
     let prims = meter_prim_exports(&shims);
     for (prim, sig_and_body) in &prims {
@@ -165,10 +165,15 @@ pub fn native_meter_runtime() -> String {
         "__almd_meter_tick_len",
         "__almd_meter_iter",
         "__almd_meter_region",
+        "__almd_race_region",
     ];
     let names: Vec<&str> = prims.iter().map(|(p, _)| p.as_str()).chain(entry_points).collect();
     out.push_str(&format!("use self::{module}::{{{}}};\n", names.join(", ")));
     out
+}
+
+fn wall_race() -> LowerError {
+    LowerError::at(None, "native: `fan.min` over a duration runs its arms on the standard codegen's threads")
 }
 
 /// Render the metered regions of `source` as a module the standard codegen's
@@ -182,6 +187,9 @@ pub fn try_render_metered_splice(source: &str) -> Result<String, LowerError> {
     crate::charge_probe::note_program_regions(almide_ir::meter_plan::program_has_regions(&ir));
     let record_layouts = crate::lower::build_record_layouts(&ir.type_decls);
     let variant_layouts = crate::lower::build_variant_layouts(&ir.type_decls);
+    if almide_ir::runtime_use::uses_a_race(&ir) {
+        return Err(wall_race());
+    }
     let roots = metered_region_roots(&ir)?;
     if let Some(f) = ir.functions.iter().find(|f| f.is_effect && f.name.as_str().starts_with(almide_ir::runtime_use::REGION_BODY_PREFIX)) {
         return Err(LowerError::at(f.body.span, format!(

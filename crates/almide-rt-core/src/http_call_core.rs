@@ -95,12 +95,13 @@ impl AlmideHttpCallShared {
     fn cancel_at(&self, until: std::time::Instant) {
         let mut st = self.lock();
         while st.outcome.is_none() {
-            let now = std::time::Instant::now();
-            if now >= until || self.past_deadline() {
+            if almide_rt_wait_over() || self.past_deadline() {
                 break;
             }
             let next = self.deadline.map_or(until, |d| d.min(until));
-            st = self.cv.wait_timeout(st, next - now).unwrap_or_else(|p| p.into_inner()).0;
+            let left = next.saturating_duration_since(std::time::Instant::now());
+            let look = almide_rt_wait_left().map_or(left, |l| l.min(left));
+            st = self.cv.wait_timeout(st, look).unwrap_or_else(|p| p.into_inner()).0;
         }
         let over = st.outcome.is_none() && !self.past_deadline();
         drop(st);

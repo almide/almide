@@ -367,7 +367,9 @@ impl<'a> Interpreter<'a> {
 
     fn land_cut(&mut self, region: &IrFunction, deadline_was: i64) -> Flow {
         if self.t_hit.get() {
-            if sets_a_deadline(region) {
+            if enters(region, |s| s == almide_ir::runtime_use::race_prim("enter")) {
+                self.leave_race_arm(deadline_was);
+            } else if enters(region, almide_ir::runtime_use::sets_a_deadline) {
                 self.close_deadline(deadline_was);
             } else {
                 let _ = self.budget_prim_rt("almide_rt_prim_budget_exhausted", &[]);
@@ -542,11 +544,11 @@ pub fn interpret(program: &IrProgram) -> RunOutcome {
     Interpreter::new(program).run_main()
 }
 
-fn sets_a_deadline(region: &IrFunction) -> bool {
+fn enters(region: &IrFunction, by: impl Fn(&str) -> bool) -> bool {
     use almide_ir::{IrExprKind, IrStmtKind};
     let IrExprKind::Block { stmts, .. } = &region.body.kind else { return false };
     stmts.iter().any(|s| {
         matches!(&s.kind, IrStmtKind::Bind { value, .. }
-            if matches!(&value.kind, IrExprKind::RuntimeCall { symbol, .. } if symbol.as_str() == "almide_rt_prim_timeout_enter"))
+            if matches!(&value.kind, IrExprKind::RuntimeCall { symbol, .. } if by(symbol.as_str())))
     })
 }

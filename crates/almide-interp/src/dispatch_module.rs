@@ -253,16 +253,20 @@ impl<'a> Interpreter<'a> {
                 Flow::val(Value::Int(0))
             }
             "almide_rt_prim_timeout_hit" => Flow::val(Value::Int(self.t_verdict.get())),
-            other => Flow::Unsupported(format!("budget prim `{other}`")),
+            other => self.race_prim_rt(other, args),
         }
     }
 
     pub(crate) fn close_deadline(&mut self, saved: i64) {
-        let hit = self.t_hit.get();
-        self.t_verdict.set(hit as i64);
-        if hit && almide_base::env::flag("ALMIDE_OMEGA_RECORD") {
+        if self.t_hit.get() && almide_base::env::flag("ALMIDE_OMEGA_RECORD") {
             self.stderr.push_str(&format!("__ALMD_OMEGA {}\n", self.t_ord.get()));
         }
+        self.leave_deadline(saved);
+    }
+
+    pub(crate) fn leave_deadline(&mut self, saved: i64) {
+        let hit = self.t_hit.get();
+        self.t_verdict.set(hit as i64);
         let outer = saved != i64::MAX
             && (saved == self.t_deadline.get() || (Self::omega_replay() < 0 && self.wall_now_ns() >= saved));
         self.t_hit.set(hit && outer);

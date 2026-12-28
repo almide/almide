@@ -279,6 +279,12 @@ const METER_PRIMS: &[&str] = &[
     "almide_rt_prim_timeout_enter",
     "almide_rt_prim_timeout_exit",
     "almide_rt_prim_timeout_hit",
+    "almide_rt_prim_race_open",
+    "almide_rt_prim_race_go",
+    "almide_rt_prim_race_enter",
+    "almide_rt_prim_race_exit",
+    "almide_rt_prim_race_claim",
+    "almide_rt_prim_race_close",
 ];
 
 fn extraction_or_rt_subset(e: &IrExpr) -> Option<Why> {

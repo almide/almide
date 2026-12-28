@@ -250,3 +250,21 @@ effect fn main() -> Unit = {
 fn a_cut_read_hangs_up_and_a_cut_accept_does_not_stop_the_listener() {
     on_every_route(HANGS_UP, &[], "cut\ntheir side reads 0\nthe listener goes on\n");
 }
+
+const LEAVES: &str = r#"import process
+effect fn leaves() -> Result[String, String] = {
+  println("leaving")
+  process.exit(7)
+}
+effect fn main() -> Unit = println(fan.timeout(duration.s(60)) { leaves() } ?? "cut")
+"#;
+
+#[test]
+fn a_body_inside_a_deadline_may_exit_the_program() {
+    let dir = tempfile::tempdir().expect("scratch");
+    std::fs::write(dir.path().join("main.almd"), LEAVES).expect("source");
+    for args in [&["run", "main.almd"][..], &["run", "--target", "wasm", "main.almd"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(args).current_dir(dir.path()).output().expect("almide");
+        assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stdout).as_ref()), (Some(7), "leaving\n"), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}

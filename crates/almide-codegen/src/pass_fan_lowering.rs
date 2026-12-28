@@ -132,11 +132,12 @@ fn mark(program: &mut IrProgram, owned_bytes: bool) {
                 && exprs.len() > 1
             {
                 let key = almide_ir::annotations::CodegenAnnotations::fan_key(span);
+                let races = exprs.iter().any(races);
                 if exprs.iter().any(|arm| self.arm_holds_rc(arm))
-                    || exprs.iter().any(|arm| self.reach.expr_reaches_ordered(arm, self.module))
+                    || !races && exprs.iter().any(|arm| self.reach.expr_reaches_ordered(arm, self.module))
                 {
                     self.out.insert(key);
-                } else if exprs.iter().any(|arm| self.waits.expr_reaches_ordered(arm, self.module)) {
+                } else if races || exprs.iter().any(|arm| self.waits.expr_reaches_ordered(arm, self.module)) {
                     self.waiting.insert(key);
                 }
             }
@@ -178,6 +179,21 @@ fn mark(program: &mut IrProgram, owned_bytes: bool) {
     program.codegen_annotations.waiting_fans = waiting;
 }
 
+/// Whether an element of a fan is an arm of `fan.min` over a duration.
+pub(super) fn races(element: &IrExpr) -> bool {
+    use almide_ir::visit::{walk_expr, IrVisitor};
+    struct Find(bool);
+    impl IrVisitor for Find {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            self.0 = self.0 || almide_ir::runtime_use::is_race_arm(e);
+            if !self.0 { walk_expr(self, e); }
+        }
+    }
+    let mut find = Find(false);
+    find.visit_expr(element);
+    find.0
+}
+
 pub(super) struct WaitReach<'a> {
     ordered: OrderedReach<'a>,
     waiting: OrderedReach<'a>,
@@ -189,7 +205,7 @@ impl<'a> WaitReach<'a> {
     }
 
     pub(super) fn overlaps(&self, body: &IrExpr, module: Option<Sym>) -> bool {
-        !self.ordered.expr_reaches_ordered(body, module) && self.waiting.expr_reaches_ordered(body, module)
+        races(body) || !self.ordered.expr_reaches_ordered(body, module) && self.waiting.expr_reaches_ordered(body, module)
     }
 }
 

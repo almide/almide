@@ -210,6 +210,9 @@ fn host_op_label(op: i32) -> String {
     if almide_wasm::host_ops::WAIT_LIMIT.contains(&op) {
         return almide_wasm::host_ops::WAIT_LIMIT_CALL.to_string();
     }
+    if almide_wasm::host_ops::RACE.contains(&op) {
+        return almide_wasm::host_ops::RACE_CALL.to_string();
+    }
     format!("host op {op}")
 }
 

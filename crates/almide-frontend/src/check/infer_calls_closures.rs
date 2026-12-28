@@ -248,6 +248,14 @@ impl Checker {
         Ty::TypeVar(sym(&format!("?{}", id)))
     }
 
+    fn min_clock_is_real(&mut self, budget: &mut Option<Box<ast::Expr>>) -> bool {
+        let Some(b) = budget else { return false };
+        let budget_ty = self.infer_expr(b);
+        let clock = resolve_ty(&budget_ty, &self.uf);
+        self.check_budget_clock("fan.min", &clock);
+        matches!(clock, Ty::Named(n, _) if n.as_str() == "Duration")
+    }
+
     fn check_budget_clock(&mut self, surface: &'static str, budget_concrete: &Ty) {
         let clock = almide_lang::time_units::surface_clock(surface).unwrap_or_else(|| {
             panic!(
@@ -256,25 +264,15 @@ impl Checker {
             )
         });
         match budget_concrete {
-            Ty::Named(n, _) if n.as_str() == clock => {}
+            Ty::Named(n, _) if almide_lang::time_units::surface_reads(surface, n.as_str()) => {}
             Ty::Named(n, _) if n.as_str() == "Duration" && clock == "Compute" => {
-                let hint = if surface == "fan.min" {
-                    format!(
-                        "{surface} measures deterministic computation today; the duration clock \
-                         (`fan.min(duration.ms(n))`, the first branch to succeed in real time, \
-                         I/O allowed) is decided and tracked in #3788. Build the budget with \
-                         compute.ms(...)"
-                    )
-                } else {
+                self.emit(super::err(
+                    format!("expected {clock}, found Duration"),
                     format!(
                         "{surface} budgets deterministic computation, not wall-clock time. \
                          Build the budget with compute.ms(...); for a wall-clock limit use \
                          fan.timeout (oracle tier)"
-                    )
-                };
-                self.emit(super::err(
-                    format!("expected {clock}, found Duration"),
-                    hint,
+                    ),
                     format!("{surface} budget")));
             }
             Ty::Named(n, _) if n.as_str() == "Compute" && clock == "Duration" => {
@@ -342,14 +340,10 @@ impl Checker {
                 "Mark the enclosing function as `effect fn`",
                 "fan.min".to_string()).with_code("E007"));
         }
-        if let Some(b) = budget {
-            let budget_ty = self.infer_expr(b);
-            let budget_concrete = resolve_ty(&budget_ty, &self.uf);
-            self.check_budget_clock("fan.min", &budget_concrete);
-        }
+        let real = self.min_clock_is_real(budget);
         let saved_effect = self.env.can_call_effect;
         let saved_region = self.env.metered_region;
-        self.env.can_call_effect = false;
+        self.env.can_call_effect = real;
         self.env.metered_region = Some("fan.min");
         let mut arm_ty: Option<Ty> = None;
         for arm in arms.iter_mut() {
@@ -381,11 +375,7 @@ impl Checker {
                 "Mark the enclosing function as `effect fn`",
                 "fan.min".to_string()).with_code("E007"));
         }
-        if let Some(b) = budget {
-            let budget_ty = self.infer_expr(b);
-            let budget_concrete = resolve_ty(&budget_ty, &self.uf);
-            self.check_budget_clock("fan.min", &budget_concrete);
-        }
+        let real = self.min_clock_is_real(budget);
         let list_ty = self.infer_expr(list);
         let elem = self.fresh_var();
         self.constrain(
@@ -395,7 +385,7 @@ impl Checker {
         );
         let saved_effect = self.env.can_call_effect;
         let saved_region = self.env.metered_region;
-        self.env.can_call_effect = false;
+        self.env.can_call_effect = real;
         self.env.metered_region = Some("fan.min");
         let mapper_ty = self.infer_expr(mapper);
         self.env.can_call_effect = saved_effect;

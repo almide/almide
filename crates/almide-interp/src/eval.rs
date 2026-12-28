@@ -339,7 +339,8 @@ impl<'a> Interpreter<'a> {
             )),
             IrExprKind::RuntimeCall { symbol, args }
                 if symbol.as_str().starts_with("almide_rt_prim_budget_")
-                    || symbol.as_str().starts_with("almide_rt_prim_timeout_") =>
+                    || symbol.as_str().starts_with("almide_rt_prim_timeout_")
+                    || symbol.as_str().starts_with(&almide_ir::runtime_use::race_prim("")) =>
             {
                 let mut vals = Vec::with_capacity(args.len());
                 for a in args {
