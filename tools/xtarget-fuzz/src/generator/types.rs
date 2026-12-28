@@ -36,6 +36,10 @@ pub enum GenType {
     Sized(&'static str),
     /// `Bytes`, built with `bytes.from_list` (or `bytes.zeros(n)` when sized).
     Bytes,
+    /// `Buf`, a byte buffer with one owner (#5509): only ever a parameter or a
+    /// result, since no other type may hold one (E134). Built with
+    /// `bytes.thaw` (or `bytes.buf(n)` when sized).
+    Buf,
     /// `Matrix` (Float elements), built with `matrix.from_lists` (or
     /// `matrix.zeros(n, 2)` when sized).
     Matrix,
@@ -142,6 +146,7 @@ impl GenType {
                 out.push(']');
             }
             GenType::Bytes => out.push_str("Bytes"),
+            GenType::Buf => out.push_str("Buf"),
             GenType::Matrix => out.push_str("Matrix"),
             GenType::Value => out.push_str("Value"),
             GenType::Nominal(k) => out.push_str(super::nominal::spelled(k)),
@@ -259,7 +264,7 @@ impl GenType {
                 .observe(&format!("{}.to_list({v})", coll_module(k)), depth + 1);
         }
         match self {
-            GenType::Bytes => Some((String::new(), format!("bytes.to_list({v})"))),
+            GenType::Bytes | GenType::Buf => Some((String::new(), format!("bytes.to_list({v})"))),
             GenType::Matrix => Some((String::new(), format!("matrix.to_lists({v})"))),
             GenType::Value => Some((String::new(), format!("json.stringify({v})"))),
             GenType::Nominal(k) => Some((
@@ -368,7 +373,7 @@ impl GenType {
         }
         let inner = |e: &GenType| e.observed().map(Box::new);
         Some(match self {
-            GenType::Bytes => GenType::List(Box::new(GenType::Int)),
+            GenType::Bytes | GenType::Buf => GenType::List(Box::new(GenType::Int)),
             GenType::Matrix => GenType::List(Box::new(GenType::List(Box::new(GenType::Float)))),
             GenType::Value => GenType::String,
             GenType::Nominal(k) => (super::nominal::get(k)?.observed)(),
@@ -393,7 +398,7 @@ impl GenType {
             GenType::Map(v) => v.is_observable(),
             GenType::Sized(_) => true,
             GenType::Set(e) => e.is_observable(),
-            GenType::Bytes | GenType::Matrix | GenType::Value => false,
+            GenType::Bytes | GenType::Buf | GenType::Matrix | GenType::Value => false,
             GenType::Nominal(_) | GenType::ResultNom(..) => false,
             GenType::Secret(_) => false,
             GenType::Coll(..) => false,
@@ -411,6 +416,7 @@ impl GenType {
             | GenType::Unit
             | GenType::Sized(_)
             | GenType::Bytes
+            | GenType::Buf
             | GenType::Matrix
             | GenType::Value => 1,
             GenType::Nominal(_) => 1,
