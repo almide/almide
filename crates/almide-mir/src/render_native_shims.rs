@@ -147,7 +147,7 @@ fn __almd_timeout_exit(saved: i64) -> i64 {
 fn __almd_deadline_set(dl: i64) {
     __ALMD_T_DEADLINE.with(|d| d.set(dl));
     let until = if __ALMD_OMEGA >= 0 { None } else {
-        __ALMD_T0.get().and_then(|t| t.checked_add(std::time::Duration::from_nanos(dl.max(0) as u64)))
+        __ALMD_T0.get().and_then(|t| t.checked_add(std::time::Duration::from_nanos(dl.max(0) as u64))) // sanctioned: the emitted program's, never the compiler's
     };
     let wait = AlmideWait { until, deadline: dl, begin: __almd_wait_check, cut: __almd_wall_leave, adopt: __almd_deadline_adopt };
     almide_wait_set(if dl == i64::MAX { None } else { Some(wait) });
