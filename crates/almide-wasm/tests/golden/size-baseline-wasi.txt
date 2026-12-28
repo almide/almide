@@ -47,7 +47,7 @@
 10257	spec/wasm_cross/branch_lift_stdlib_mut_arg.almd
 7298	spec/wasm_cross/branch_lift_user_fn_named_like_stdlib.almd
 9840	spec/wasm_cross/bundled_pure_modules.almd
-12054	spec/wasm_cross/bytes_access_under_a_length_floor.almd
+11956	spec/wasm_cross/bytes_access_under_a_length_floor.almd
 4011	spec/wasm_cross/bytes_alloc_ceiling_domain.almd
 4313	spec/wasm_cross/bytes_array_count_domain.almd
 3992	spec/wasm_cross/bytes_clear_mut_param.almd
@@ -55,7 +55,7 @@
 18095	spec/wasm_cross/bytes_copy_literal_length.almd
 13813	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 6350	spec/wasm_cross/bytes_copy_within_offset_domain.almd
-11195	spec/wasm_cross/bytes_cursor_read_domain.almd
+11201	spec/wasm_cross/bytes_cursor_read_domain.almd
 9023	spec/wasm_cross/bytes_display.almd
 1775	spec/wasm_cross/bytes_equality_call_operands.almd
 6300	spec/wasm_cross/bytes_f16.almd
@@ -68,7 +68,7 @@
 3410	spec/wasm_cross/bytes_index_write_truncates.almd
 4173	spec/wasm_cross/bytes_is_equal_constant_time.almd
 3327	spec/wasm_cross/bytes_item_less_than.almd
-10088	spec/wasm_cross/bytes_negative_offset_family.almd
+10054	spec/wasm_cross/bytes_negative_offset_family.almd
 2126	spec/wasm_cross/bytes_new_exhaustion.almd
 2437	spec/wasm_cross/bytes_pad_ceiling_oom.almd
 6609	spec/wasm_cross/bytes_param_writeback.almd
@@ -77,12 +77,12 @@
 15278	spec/wasm_cross/bytes_rawptr.almd
 3172	spec/wasm_cross/bytes_repeat_product_wrap_oom.almd
 3383	spec/wasm_cross/bytes_repeat_size_ceiling.almd
-9291	spec/wasm_cross/bytes_room_boundary_matrix.almd
-10035	spec/wasm_cross/bytes_room_limit_in_loops.almd
+9219	spec/wasm_cross/bytes_room_boundary_matrix.almd
+9675	spec/wasm_cross/bytes_room_limit_in_loops.almd
 19803	spec/wasm_cross/bytes_search_edit_family.almd
-9316	spec/wasm_cross/bytes_set_on_record_field.almd
+9312	spec/wasm_cross/bytes_set_on_record_field.almd
 4761	spec/wasm_cross/bytes_set_value_semantics.almd
-7486	spec/wasm_cross/bytes_store_reads_its_own_window.almd
+7330	spec/wasm_cross/bytes_store_reads_its_own_window.almd
 8294	spec/wasm_cross/bytes_temp_receiver.almd
 5386	spec/wasm_cross/bytes_to_string_err_release.almd
 3714	spec/wasm_cross/bytes_walk_reduction_fused.almd
@@ -142,7 +142,7 @@
 21511	spec/wasm_cross/compound_repr_interp.almd
 19588	spec/wasm_cross/compound_repr_records_interp.almd
 16021	spec/wasm_cross/compound_repr_recursive_interp.almd
-11239	spec/wasm_cross/condition_and_chain_branches.almd
+11227	spec/wasm_cross/condition_and_chain_branches.almd
 3660	spec/wasm_cross/cons_map_rebuild_swap.almd
 4744	spec/wasm_cross/const_fold_nonfinite_float.almd
 31422	spec/wasm_cross/constructor_map_of_heap_values.almd
@@ -209,7 +209,7 @@
 9265	spec/wasm_cross/empty_collection_fold.almd
 9034	spec/wasm_cross/empty_from_list_mono.almd
 5669	spec/wasm_cross/encoding_base64.almd
-12796	spec/wasm_cross/endian_auto_import.almd
+12748	spec/wasm_cross/endian_auto_import.almd
 6491	spec/wasm_cross/endian_explicit_import.almd
 2026	spec/wasm_cross/enumerate_unnameable_element.almd
 3586	spec/wasm_cross/env_args.almd
@@ -388,7 +388,7 @@
 8687	spec/wasm_cross/half_built_block_released.almd
 5699	spec/wasm_cross/hash_digests.almd
 30763	spec/wasm_cross/hash_hmac_rfc4231.almd
-44137	spec/wasm_cross/heap_payload_result_paths.almd
+44143	spec/wasm_cross/heap_payload_result_paths.almd
 2600	spec/wasm_cross/heap_result_err_interp.almd
 2996	spec/wasm_cross/heap_result_if_append.almd
 12353	spec/wasm_cross/heap_result_if_bind.almd
@@ -598,7 +598,7 @@
 18052	spec/wasm_cross/map_set_typechange.almd
 10001	spec/wasm_cross/map_upsert_str.almd
 6491	spec/wasm_cross/map_wide_int_key.almd
-8730	spec/wasm_cross/match_binder_stored_owned.almd
+8780	spec/wasm_cross/match_binder_stored_owned.almd
 2497	spec/wasm_cross/match_box_pattern_backstop.almd
 6386	spec/wasm_cross/match_catchall_binder_eq.almd
 3419	spec/wasm_cross/match_container_literal.almd
@@ -625,7 +625,7 @@
 10806	spec/wasm_cross/matrix_elementwise_family.almd
 7113	spec/wasm_cross/matrix_fma_ieee_specials.almd
 7257	spec/wasm_cross/matrix_from_bytes_count_domain.almd
-11403	spec/wasm_cross/matrix_from_bytes_offset_domain.almd
+11393	spec/wasm_cross/matrix_from_bytes_offset_domain.almd
 9223	spec/wasm_cross/matrix_index_domain_family.almd
 3406	spec/wasm_cross/matrix_linear_f32_empty_extent_ceiling.almd
 10273	spec/wasm_cross/matrix_mul_no_fma.almd
@@ -669,7 +669,7 @@
 2670	spec/wasm_cross/mut_param_effect_never_err.almd
 6170	spec/wasm_cross/mut_param_effect_unpropagated.almd
 22915	spec/wasm_cross/mut_param_element_place.almd
-22646	spec/wasm_cross/mut_param_element_writes.almd
+22652	spec/wasm_cross/mut_param_element_writes.almd
 11274	spec/wasm_cross/mut_param_err_write_visible.almd
 4317	spec/wasm_cross/mut_param_fn_value_alternatives.almd
 4869	spec/wasm_cross/mut_param_global_callee_sees_precall.almd
@@ -686,7 +686,7 @@
 9982	spec/wasm_cross/mut_param_typed_err_propagates.almd
 3240	spec/wasm_cross/mut_param_writeback_growth.almd
 4916	spec/wasm_cross/mut_scalar_param_reassign.almd
-6886	spec/wasm_cross/mutable_global_bytes_arena.almd
+6874	spec/wasm_cross/mutable_global_bytes_arena.almd
 4575	spec/wasm_cross/mutable_global_bytes_copy_from.almd
 9540	spec/wasm_cross/mutable_global_field_mut_arg.almd
 6001	spec/wasm_cross/mutable_global_mut_arg_callee_touches_global.almd
@@ -696,7 +696,7 @@
 2843	spec/wasm_cross/mutual_append.almd
 3187	spec/wasm_cross/mutual_recursive_types.almd
 1216	spec/wasm_cross/mutual_tail_recursion.almd
-5895	spec/wasm_cross/nan_canonical_bytes_set_write.almd
+5885	spec/wasm_cross/nan_canonical_bytes_set_write.almd
 3731	spec/wasm_cross/nan_canonical_bytes_write.almd
 1413	spec/wasm_cross/nan_canonical_observation.almd
 5357	spec/wasm_cross/native_list_option_fallback_float.almd
@@ -815,7 +815,7 @@
 45504	spec/wasm_cross/record_field_rust_keyword.almd
 14551	spec/wasm_cross/record_field_writes.almd
 1989	spec/wasm_cross/record_forms.almd
-7294	spec/wasm_cross/record_kept_in_locals.almd
+7312	spec/wasm_cross/record_kept_in_locals.almd
 13698	spec/wasm_cross/record_map_field_update.almd
 14831	spec/wasm_cross/record_option_none_cells.almd
 7519	spec/wasm_cross/record_pair_result_return.almd

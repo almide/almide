@@ -175,6 +175,29 @@ fn literal(e: &IrExpr) -> Option<i64> {
     }
 }
 
+fn cut_of(value: &IrExpr) -> Option<(VarId, i64)> {
+    let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &value.kind else { return None };
+    match args.as_slice() {
+        [IrExpr { kind: IrExprKind::Var { id }, .. }, _, n] if module.as_str() == "bytes" && func.as_str() == "__cut" => Some((*id, literal(n)?)),
+        _ => None,
+    }
+}
+
+fn checked_start(value: &IrExpr) -> Option<(VarId, i64)> {
+    let IrExprKind::If { cond, then, else_ } = &value.kind else { return None };
+    let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &cond.kind else { return None };
+    let (IrExprKind::Var { id: start }, [IrExpr { kind: IrExprKind::Var { id: base }, .. }, IrExpr { kind: IrExprKind::Var { id: tested }, .. }, n]) =
+        (&then.kind, args.as_slice())
+    else {
+        return None;
+    };
+    let room = module.as_str() == "bytes" && func.as_str() == crate::emit::front_desugar::BYTES_ROOM;
+    if !room || start != tested || !crate::read_group::never_returns(else_) {
+        return None;
+    }
+    Some((*base, literal(n)?))
+}
+
 impl Emitter<'_> {
     fn keeps_length(&self, target: &CallTarget, k: usize) -> bool {
         if self.never_returns(target) {
@@ -291,32 +314,24 @@ impl Emitter<'_> {
         }
     }
 
-    fn cut_covers(&self, b: &IrExpr, pos: &IrExpr, width: u8) -> bool {
-        let IrExprKind::Var { id: base } = b.kind else { return false };
-        let (at, k) = match &pos.kind {
-            IrExprKind::Var { id } => (*id, 0),
-            IrExprKind::BinOp { op: BinOp::AddInt, left, right } => match (&left.kind, literal(right)) {
-                (IrExprKind::Var { id }, Some(k)) => (*id, k),
-                _ => return false,
-            },
-            _ => return false,
+    pub(crate) fn cut_place<'a>(&self, b: &IrExpr, pos: &'a IrExpr, width: u8) -> Option<(&'a IrExpr, u8)> {
+        let IrExprKind::Var { id: base } = b.kind else { return None };
+        let (from, k) = match &pos.kind {
+            IrExprKind::BinOp { op: BinOp::AddInt, left, right } => (&**left, literal(right)?),
+            _ => (pos, 0),
         };
-        match self.cut_facts.get(&at) {
-            Some(&(cut_base, n)) => cut_base == base && k >= 0 && k.checked_add(i64::from(width)).is_some_and(|end| end <= n),
-            None => false,
-        }
+        let IrExprKind::Var { id: at } = from.kind else { return None };
+        let &(cut_base, n) = self.cut_facts.get(&at)?;
+        let inside = cut_base == base && k >= 0 && k.checked_add(i64::from(width)).is_some_and(|end| end <= n);
+        Some((from, u8::try_from(k).ok().filter(|_| inside)?))
     }
 
     pub(crate) fn learn_cut(&mut self, s: &IrStmt) {
         let IrStmtKind::Bind { var, mutability: almide_ir::Mutability::Let, value, .. } = &s.kind else { return };
-        let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &value.kind else { return };
-        if module.as_str() != "bytes" || func.as_str() != "__cut" {
-            return;
-        }
-        let [IrExpr { kind: IrExprKind::Var { id: base }, .. }, _, n] = args.as_slice() else { return };
-        let buffer = self.locals.get(base).is_some_and(|&(_, t)| t == crate::bytes::BYTES) && !self.cells.contains(base);
-        if let (true, Some(n)) = (buffer, literal(n)) {
-            self.cut_facts.insert(*var, (*base, n));
+        let Some((base, n)) = cut_of(value).or_else(|| checked_start(value)) else { return };
+        let buffer = self.locals.get(&base).is_some_and(|&(_, t)| t == crate::bytes::BYTES) && !self.cells.contains(&base);
+        if buffer {
+            self.cut_facts.insert(*var, (base, n));
         }
     }
 
@@ -341,8 +356,8 @@ impl Emitter<'_> {
         }
     }
 
-    fn room_free(&self, b: &IrExpr, pos: &IrExpr, width: u8) -> bool {
-        if self.cut_covers(b, pos, width) {
+    pub(crate) fn room_free(&self, b: &IrExpr, pos: &IrExpr, width: u8) -> bool {
+        if self.cut_place(b, pos, width).is_some() {
             return true;
         }
         let IrExprKind::Var { id } = b.kind else { return false };
