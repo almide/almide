@@ -30,7 +30,7 @@ pub const TIME_MODULES: &[(&str, &str)] = &[("compute", "Compute"), ("duration",
 /// through [`surface_clock`] — a time-consuming surface missing from this
 /// table fails loudly on its first type-check (the S6-6 face check).
 pub const TIME_CONSUMING_SURFACES: &[(&str, &str)] =
-    &[("fan.bounded", "Compute"), ("fan.min", "Compute"), ("fan.min", "Duration"), ("fan.timeout", "Duration")];
+    &[("fan.bounded", "Compute"), ("fan.min", "Compute"), ("fan.timeout", "Duration")];
 
 /// Nanoseconds per unit, `None` for a name outside the closed set.
 pub fn unit_factor(unit: &str) -> Option<i64> {
@@ -42,14 +42,7 @@ pub fn clock_type_of_module(module: &str) -> Option<&'static str> {
     TIME_MODULES.iter().find(|(m, _)| *m == module).map(|(_, t)| *t)
 }
 
-/// Does `surface` read `clock`? `fan.min` reads either: its budget's type says
-/// what the winner is least on.
-pub fn surface_reads(surface: &str, clock: &str) -> bool {
-    TIME_CONSUMING_SURFACES.contains(&(surface, clock))
-}
-
-/// The clock a surface reads (`fan.bounded` → `Compute`), the first declared
-/// for one that reads either.
+/// The declared clock a surface reads (`fan.bounded` → `Compute`).
 pub fn surface_clock(surface: &str) -> Option<&'static str> {
     TIME_CONSUMING_SURFACES.iter().find(|(s, _)| *s == surface).map(|(_, c)| *c)
 }
@@ -86,7 +79,6 @@ mod tests {
         }
         assert_eq!(surface_clock("fan.bounded"), Some("Compute"));
         assert_eq!(surface_clock("fan.min"), Some("Compute"));
-        assert!(surface_reads("fan.min", "Duration") && !surface_reads("fan.bounded", "Duration"));
         assert_eq!(surface_clock("fan.timeout"), Some("Duration"));
     }
 }

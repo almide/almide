@@ -51,7 +51,7 @@
 | [ALS-D9](./data-formats.md#als-d9-webassembly-バイナリの表面の読み取り) | WebAssembly バイナリの表面の読み取り | C-487 |
 | [ALS-D10](./data-formats.md#als-d10-json-schema-による検査（削除）) | JSON Schema による検査（削除） | C-488 |
 
-## deterministic-time.md — 5 section(s)
+## deterministic-time.md — 6 section(s)
 
 | ID | Section | Contracts |
 |----|---------|-----------|
@@ -60,6 +60,7 @@
 | [ALS-DT3](./deterministic-time.md#als-dt3-決定的-race（fanmin）) | 決定的 race（fan.min） | C-205 |
 | [ALS-DT4](./deterministic-time.md#als-dt4-settle-の-tuple-契約) | settle の tuple 契約 | C-206 |
 | [ALS-DT5](./deterministic-time.md#als-dt5-壁時計期限（fantimeout、oracle-層）) | 壁時計期限（fan.timeout、oracle 層） | C-208 |
+| [ALS-DT6](./deterministic-time.md#als-dt6-最初に成功した-arm（fanmin、duration-時計）) | 最初に成功した arm（fan.min、duration 時計） | C-501 |
 
 ## expressions.md — 39 section(s)
 
@@ -217,4 +218,4 @@
 | [ALS-T31](./text-and-numbers.md#als-t31-hmac-と定数時間比較) | HMAC と定数時間比較 | C-422, C-423 |
 | [ALS-T32](./text-and-numbers.md#als-t32-ip-アドレスの範囲) | IP アドレスの範囲 | C-489 |
 
-164 sections across 11 chapters.
+165 sections across 11 chapters.

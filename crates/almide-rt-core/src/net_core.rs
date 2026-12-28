@@ -431,8 +431,6 @@ impl<S> AlmideNetLimit<S> {
         AlmideNetLimit { held, since: std::time::Instant::now(), set, end }
     }
 
-    /// Whether `e` is only this limit's own look at the clock: neither it nor
-    /// the socket's own timeout has passed.
     fn again(&self, e: &std::io::Error) -> bool {
         let Some((_, own)) = &self.held else { return false };
         matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)

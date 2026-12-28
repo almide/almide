@@ -11,8 +11,6 @@ pub(crate) enum Stream {
 
 pub(crate) type Printed = Vec<(Stream, Vec<u8>)>;
 
-/// `fan.min` over a duration, as the guest runs it one arm at a time: who won,
-/// and what each open arm printed before it was decided.
 pub(crate) struct Race {
     winner: i64,
     open_arms: Vec<Printed>,
@@ -31,7 +29,6 @@ impl Race {
         true
     }
 
-    /// The step's answer, and what the guest's own streams get now.
     pub(crate) fn step(&mut self, step: i32, arm: i32, succeeded: bool) -> Option<(i64, Printed)> {
         let mut shown = Vec::new();
         let answer = match RaceStep::of(step)? {
@@ -65,7 +62,6 @@ impl Race {
         Some((answer, shown))
     }
 
-    /// The program ended inside these arms: what they printed, outermost first.
     pub(crate) fn end(&mut self) -> Printed {
         self.winner = NOBODY;
         std::mem::take(&mut self.open_arms).into_iter().flatten().collect()

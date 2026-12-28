@@ -4,7 +4,6 @@ use crate::host_ops::RaceStep;
 use crate::*;
 use wasm_encoder::BlockType;
 
-/// `fan.min` over a duration, its arms run one at a time in source order.
 impl Emitter<'_> {
     pub(crate) fn lower_race_prim(&mut self, symbol: &str, args: &[almide_ir::IrExpr]) -> Result<Option<SliceTy>, EmitError> {
         let live = omega_replay() < 0;

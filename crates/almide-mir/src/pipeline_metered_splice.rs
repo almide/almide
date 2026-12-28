@@ -226,3 +226,16 @@ pub fn try_render_metered_splice(source: &str) -> Result<String, LowerError> {
     let items = crate::render_native::render_native_items(&program, &sigs)?;
     Ok(wrap_metered_splice(&items, &roots))
 }
+
+#[cfg(test)]
+mod race_shim_tests {
+    #[test]
+    fn the_meter_answers_every_step_of_a_race() {
+        let meter = super::native_meter_runtime();
+        for shim in ["__almd_race_open", "__almd_race_go", "__almd_race_enter", "__almd_race_exit", "__almd_race_claim", "__almd_race_close"] {
+            let step = shim.strip_prefix("__almd_race_").expect("a step");
+            assert!(meter.contains(&format!("pub(super) fn {}(", almide_ir::runtime_use::race_prim(step))), "{step}");
+            assert!(meter.contains(&format!("{{ {shim}(")), "{step}");
+        }
+    }
+}

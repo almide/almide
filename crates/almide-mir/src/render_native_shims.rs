@@ -281,7 +281,7 @@ pub(super) fn __almd_race_region<T>(body: impl FnOnce() -> T) -> Option<T> {
     let dl = __ALMD_T_DEADLINE.with(|d| d.get());
     __ALMD_T_HIT.with(|h| h.set(true));
     __almd_race_exit(saved);
-    if __almd_outer_over(dl, saved) {
+    if __ALMD_OMEGA >= 0 && __almd_outer_over(dl, saved) {
         __almd_wall_leave();
     }
     None

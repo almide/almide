@@ -8,9 +8,9 @@ with [ADR-0028](../../adr/0028-fan-selection-names-and-cost-contract.md) decidin
 selection names and clocks after this design:
 
 - `fan.any` is removed; use `??` / `list.find_map`.
-- `fan.race` is renamed `fan.min`; current calls require a Compute clock.
-  Duration min is an ADR-0028 design decision pending #3788, rejected by the
-  current checker. Compute belongs to the deterministic tier; logical cost is scoped
+- `fan.race` is renamed `fan.min`; calls require a clock. A Compute
+  clock picks the arm that computes least, a Duration clock the first to
+  succeed in real time (C-501). Compute belongs to the deterministic tier; logical cost is scoped
   to a meter version, not invariant across arbitrary compiler versions.
 - `fan.timeout(duration.ms(n)) { body }` exists; it is not a pending tombstone.
 - The August T1-1/T1-2 items below were completed in

@@ -1,0 +1,75 @@
+// @contract: C-501
+// `fan.min` on the real clock takes the first arm to SUCCEED. Only the
+// winner's output appears, an arm that failed or was cut prints nothing, and
+// one deadline covers every arm. Every winner here is the same whichever order
+// the arms run in, and every deadline is far from the wait it is measured
+// against.
+import env
+
+effect fn quick(name: String) -> Result[String, String] = {
+  println("${name} answers")
+  ok(name)
+}
+
+effect fn broken(name: String) -> Result[String, String] = {
+  println("${name} fails")
+  err("${name} is down")
+}
+
+effect fn slow(name: String) -> Result[String, String] = {
+  println("${name} waits")
+  env.sleep_ms(120000)
+  println("${name} is back")
+  ok(name)
+}
+
+effect fn pick(name: String) -> Result[String, String] = {
+  eprintln("asking ${name}")
+  if name == "b" then ok(name) else err("no ${name}")
+}
+
+fn shown(r: Result[String, String]) -> String = match r {
+  ok(v) => "ok ${v}",
+  err(e) => "err ${e}",
+}
+
+effect fn main() -> Unit = {
+  println("first: " + shown(fan.min(duration.s(60)) {
+    quick("main")
+    slow("mirror")
+  }))
+  println("skips: " + shown(fan.min(duration.s(60)) {
+    broken("main")
+    quick("mirror")
+  }))
+  println("none: " + shown(fan.min(duration.s(60)) {
+    broken("main")
+    broken("mirror")
+  }))
+  println("cut: " + shown(fan.min(duration.ms(500)) {
+    slow("main")
+    slow("mirror")
+  }))
+  println("list: " + shown(fan.min(duration.s(60), ["a", "b", "c"], (n) => pick(n))))
+  let nobody: List[String] = []
+  println("empty: " + shown(fan.min(duration.s(60), nobody, (n) => pick(n))))
+  println("fallback: " + (fan.min(duration.s(60)) {
+    broken("main")
+  } ?? "cached"))
+  let own: Result[String, String] = fan.min(duration.s(60)) {
+    {
+      let got = broken("bang")!
+      "never " + got
+    }
+    {
+      env.sleep_ms(1)
+      quick("tail")! + "!"
+    }
+  }
+  println("own bang: " + shown(own))
+  println("outer cut: " + shown(fan.timeout(duration.ms(500)) {
+    fan.min(duration.s(90)) {
+      slow("inner")
+    } ?? "never"
+  }))
+}

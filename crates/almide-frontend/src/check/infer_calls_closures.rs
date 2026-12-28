@@ -264,7 +264,7 @@ impl Checker {
             )
         });
         match budget_concrete {
-            Ty::Named(n, _) if almide_lang::time_units::surface_reads(surface, n.as_str()) => {}
+            Ty::Named(n, _) if n.as_str() == clock || (surface, n.as_str()) == ("fan.min", "Duration") => {}
             Ty::Named(n, _) if n.as_str() == "Duration" && clock == "Compute" => {
                 self.emit(super::err(
                     format!("expected {clock}, found Duration"),

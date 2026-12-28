@@ -179,7 +179,6 @@ fn mark(program: &mut IrProgram, owned_bytes: bool) {
     program.codegen_annotations.waiting_fans = waiting;
 }
 
-/// Whether an element of a fan is an arm of `fan.min` over a duration.
 pub(super) fn races(element: &IrExpr) -> bool {
     use almide_ir::visit::{walk_expr, IrVisitor};
     struct Find(bool);

@@ -3,7 +3,6 @@ use std::cell::{Cell, RefCell};
 
 const NOBODY: i64 = -1;
 
-/// `fan.min` over a duration, its arms run one at a time in source order.
 pub(crate) struct Race {
     winner: Cell<i64>,
     printed_before: RefCell<Vec<(usize, usize)>>,

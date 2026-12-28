@@ -390,8 +390,8 @@ test "the tuple carries the unwrapped values" {
   必須(型が「何で測って最小か」を言う)。腕は純粋(E006)で、ソース順に一本ずつ
   実行され、予算内で決定的な計算量が最小の Ok を選ぶ(同量ならソース順で先のもの)。
   (Go の select が仕様で RANDOM を要求するのと対照的な設計選択。)
-  `fan.min(duration.X(n)) { }` — 実時間で最初に成功した腕(oracle 層、I/O 可、負けた腕は
-  次の区切りで止めて待つ)は決定済み(ADR-0028)で、#3788 で入る。
+  `fan.min(duration.X(n)) { }` / `fan.min(duration.X(n), xs, f)` — 実時間で最初に成功した
+  腕(oracle 層、I/O 可)。負けた腕は止めて待ち、その表示は捨てる(ADR-0028、C-501)。
 - 順に試して最初の Ok は fan ではない: `a() ?? b() ?? 既定値`(`??` の右辺は左辺が
   失敗したときだけ評価される)、リストなら `list.find_map(xs, (x) => f(x)?) ?? 既定値`。
   旧 `fan.any { }` / `fan.any(xs, f)` は方言 epoch 14 で撤去(E027 が置換先を示す)。
