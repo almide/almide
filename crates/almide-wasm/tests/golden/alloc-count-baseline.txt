@@ -327,6 +327,7 @@
 0	0	0	0	spec/wasm_cross/fuel_divergence_cut.almd
 80	71	13440	80	spec/wasm_cross/fuel_dyn_charge.almd
 14	8	66	14	spec/wasm_cross/fuel_interp_uncharged.almd
+43	37	10824	43	spec/wasm_cross/fuel_library_loops_uncharged.almd
 0	0	0	0	spec/wasm_cross/fuel_race_boundary.almd
 6	0	96	6	spec/wasm_cross/fuel_race_err_skip.almd
 3	0	48	3	spec/wasm_cross/fuel_single_call_args.almd

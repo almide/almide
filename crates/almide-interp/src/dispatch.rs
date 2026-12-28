@@ -379,7 +379,7 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    pub(crate) fn fn_ref_value(&mut self, name: Sym, _scope: &Scope) -> Flow {
+    pub(crate) fn fn_ref_value(&mut self, name: Sym, hop: bool) -> Flow {
         if let Some(func) = self.fns.get(&name).copied() {
             let params = func.params.iter().map(|p| p.var).collect();
             let clo = Closure {
@@ -387,6 +387,8 @@ impl<'a> Interpreter<'a> {
                 body: Rc::new(func.body.clone()),
                 captured: self.space_scope(self.fn_space_of(func)).clone(),
                 ret_ty: Some(func.ret_ty.clone()),
+                hop,
+                in_user: self.is_user_fn(func),
             };
             return Flow::val(Value::Closure(Rc::new(clo)));
         }

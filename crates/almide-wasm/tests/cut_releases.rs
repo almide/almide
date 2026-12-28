@@ -9,7 +9,7 @@ fn late(x: Int) -> Int = if x == 2 then dig(x) else x
 fn text(x: Int) -> String = "t${late(x)}"
 "#;
 
-const CUT: [&str; 17] = [
+const CUT: [&str; 20] = [
     "list.len(list.map([1, 2, 3], (x) => late(x)))",
     "list.len(list.map([1, 2, 3], (x) => text(x)))",
     "list.len(list.map([1, 2, 3], (x) => [text(x), \"b\"]))",
@@ -27,6 +27,9 @@ const CUT: [&str; 17] = [
     "map.len(map.map([\"k\": 2, \"j\": 1], (x) => text(x)))",
     "string.len(\"a\" + text(1) + text(2) + \"b\")",
     "list.len([\"a\" + \"b\", text(1), text(2)])",
+    "list.len(list.iterate(1, (x) => late(x + 1), 1000000000000))",
+    "list.len(list.iterate(\"s\", (s) => s + text(2), 1000000000000))",
+    "list.binary_search_with([1, 2, 3, 4], 3, (a, b) => late(2) + a - b) ?? 9",
 ];
 
 fn answer(body: &str) -> (String, i64) {

@@ -236,13 +236,20 @@ fn insert_native_probe_charges(
     ir: &almide_ir::IrProgram,
     functions: &mut Vec<crate::MirFunction>,
     sigs: &mut crate::render_native::NativeSigs,
-) {
+    library: &std::collections::BTreeSet<String>,
+) -> Result<(), LowerError> {
+    if let Some(f) = crate::charge_probe::region_reaching_function_value(functions) {
+        return Err(LowerError::at(None, format!(
+            "native: metered region fn `{f}` calls a function value, which the charge probe does not charge as the program's own meter does"
+        )));
+    }
     let exempt = crate::charge_probe::entry_exempt_set(ir);
-    for (clone, base) in crate::charge_probe::insert_probe_charges(functions, &exempt) {
+    for (clone, base) in crate::charge_probe::insert_probe_charges(functions, &exempt, library) {
         if let Some(sig) = sigs.get(base.as_str()).cloned() {
             sigs.insert(clone, sig);
         }
     }
+    Ok(())
 }
 
 fn native_ownership_certs(
@@ -450,7 +457,7 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
     crate::native_identity_calls::inline(&mut functions);
     rewrite_native_linked_mir(&ir, &linked, &mut functions, &host_results, test_harness)?;
     let mut sigs = native_sigs_with_linked(&ir, &functions, &linked, &record_layouts, &variant_layouts)?;
-    insert_native_probe_charges(&ir, &mut functions, &mut sigs);
+    insert_native_probe_charges(&ir, &mut functions, &mut sigs, &linked_names)?;
     crate::alias_safety::elide_unaliased_make_unique(&mut functions);
     crate::native_borrowed_slots::rewrite(&mut functions, &sigs);
     let before_modes = functions.clone();

@@ -158,33 +158,22 @@ fn store_module(module: &str, sigs: HashMap<Sym, FnSig>) {
     }
 }
 
-/// Whether the bundled fn `module.func` is an `effect fn` the backends LIFT
-/// to `Result[T, String]`: one with an Almide body, not dispatched through a
-/// runtime template (`@intrinsic`, `@inline_rust`, `@wasm_intrinsic`) or an
-/// `@extern`. The predicate mirrors codegen's `should_lift_effect_fn_ret`
-/// (pass_result_propagation.rs), so the checker types a call the way the
-/// backends compile it.
-pub fn bundled_effect_fn_has_body(module: &str, func: &str) -> bool {
-    let Some(source) = super::stdlib::get_bundled_source(module) else { return false };
-    let Some(program) = almide_lang::parse_cached(source) else { return false };
-    program.decls.iter().any(|d| matches!(d,
-        ast::Decl::Fn { name, effect: Some(true), extern_attrs, attrs, .. }
-            if name.as_str() == func
-                && extern_attrs.is_empty()
-                && !attrs.iter().any(|a| matches!(a.name.as_str(), "intrinsic" | "inline_rust" | "wasm_intrinsic"))))
-}
-
-/// The complement within effect fns: `func` is an effect fn of bundled
-/// `module` dispatched to a runtime template (`@intrinsic`, `@inline_rust`,
-/// `@wasm_intrinsic`, `@extern`), whose call returns its declared value.
-pub fn bundled_effect_fn_is_template(module: &str, func: &str) -> bool {
-    let Some(source) = super::stdlib::get_bundled_source(module) else { return false };
-    let Some(program) = almide_lang::parse_cached(source) else { return false };
-    program.decls.iter().any(|d| matches!(d,
-        ast::Decl::Fn { name, effect: Some(true), extern_attrs, attrs, .. }
-            if name.as_str() == func
-                && (!extern_attrs.is_empty()
-                    || attrs.iter().any(|a| matches!(a.name.as_str(), "intrinsic" | "inline_rust" | "wasm_intrinsic")))))
+/// How a call of the bundled `effect fn` `module.func` compiles, or `None` when
+/// it is no such fn: `true` when it is dispatched to a runtime template
+/// (`@intrinsic`, `@inline_rust`, `@wasm_intrinsic`, `@extern`) and returns its
+/// declared value, `false` when it has an Almide body and the backends LIFT it
+/// to `Result[T, String]`. The predicate mirrors codegen's
+/// `should_lift_effect_fn_ret` (pass_result_propagation.rs), so the checker
+/// types a call the way the backends compile it.
+pub fn bundled_effect_fn_is_template(module: &str, func: &str) -> Option<bool> {
+    let program = almide_lang::parse_cached(super::stdlib::get_bundled_source(module)?)?;
+    program.decls.iter().find_map(|d| match d {
+        ast::Decl::Fn { name, effect: Some(true), extern_attrs, attrs, .. } if name.as_str() == func => Some(
+            !extern_attrs.is_empty()
+                || attrs.iter().any(|a| matches!(a.name.as_str(), "intrinsic" | "inline_rust" | "wasm_intrinsic")),
+        ),
+        _ => None,
+    })
 }
 
 fn build_module_sigs(module: &str) -> Option<HashMap<Sym, FnSig>> {

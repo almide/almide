@@ -423,7 +423,12 @@ impl<'a> Interpreter<'a> {
                     self.det_fuel.set(self.det_fuel.get().wrapping_sub(1));
                 }
             }
-            TailCallee::Clo(_) => self.det_charge(),
+            TailCallee::Clo(c) => {
+                self.det_in_user.set(c.in_user);
+                if c.hop {
+                    self.det_charge();
+                }
+            }
         }
         self.det_cut().then_some(Flow::Cut)
     }

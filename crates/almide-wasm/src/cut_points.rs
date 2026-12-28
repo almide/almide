@@ -56,6 +56,7 @@ struct Mentions {
     names: HashSet<String>,
     from_values: HashSet<String>,
     charges: bool,
+    runs_values: bool,
     in_lambda: bool,
 }
 
@@ -70,6 +71,10 @@ impl Mentions {
 
 impl IrVisitor for Mentions {
     fn visit_expr(&mut self, e: &IrExpr) {
+        if let IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args } = &e.kind {
+            self.runs_values |= matches!(target, CallTarget::Computed { .. } | CallTarget::Method { .. })
+                || args.iter().any(|a| matches!(a.ty, Ty::Fn { .. }));
+        }
         match &e.kind {
             IrExprKind::While { .. } | IrExprKind::ForIn { .. } | IrExprKind::BinOp { op: BinOp::ConcatStr, .. } => self.charges = true,
             IrExprKind::Call { target, .. } | IrExprKind::TailCall { target, .. } => match target {
@@ -109,10 +114,11 @@ impl Reach {
         }
         let mut cut: HashSet<String> = plan.user.iter()
             .filter(|n| !plan.exempt.contains(*n) || mentions.get(n.as_str()).is_some_and(|m| m.charges))
+            .chain(plan.library.iter().filter(|n| mentions.get(n.as_str()).is_some_and(|m| m.runs_values)))
             .cloned()
             .collect();
         loop {
-            let more: Vec<String> = plan.user.iter()
+            let more: Vec<String> = plan.user.iter().chain(&plan.library)
                 .filter(|n| !cut.contains(*n) && mentions.get(n.as_str()).is_some_and(|m| m.names.iter().any(|c| cut.contains(c))))
                 .cloned()
                 .collect();
@@ -126,10 +132,11 @@ impl Reach {
             .collect();
         let mut inside = HashSet::new();
         while let Some(name) = todo.pop() {
-            if plan.user.contains(name) && inside.insert(name.to_string()) {
+            if (plan.user.contains(name) || plan.library.contains(name)) && inside.insert(name.to_string()) {
                 todo.extend(mentions.get(name).into_iter().flat_map(|m| m.names.iter().map(String::as_str)));
             }
         }
+        inside.retain(|n: &String| plan.user.contains(n) || cut.contains(n));
         Reach { cut, inside }
     }
 

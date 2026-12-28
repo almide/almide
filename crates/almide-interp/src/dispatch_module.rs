@@ -6,6 +6,10 @@ impl<'a> Interpreter<'a> {
         args: &[IrExpr],
         scope: &Scope,
     ) -> Flow {
+        if almide_ir::meter_plan::INLINED_CALLBACK_MODULES.contains(&module.as_str()) {
+            let written = args.iter().filter(|a| matches!(a.kind, IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }));
+            self.library_callbacks.borrow_mut().extend(written.map(|a| a as *const IrExpr as usize));
+        }
         if crate::dispatch::is_hof(module.as_str(), func.as_str()) {
             return self.eval_hof(module, func, args, scope);
         }
