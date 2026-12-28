@@ -379,6 +379,30 @@ class = "legacy"
 names = 2
 
 [[site]]
+id = "crates/almide-ir/src/runtime_use.rs::starts_within_a_deadline::OUTSIDE::table"
+class = "justified"
+names = 7
+why = "The modules whose calls reach outside the program, narrowed by the effect each function declares (stdlib_call_effect must be non-empty), so a pure function of one is not matched and a new effectful one is without an edit here. C-208 states the rule per module; every leg asks this one function, and tests/fan_timeout_io_test.rs compares them."
+
+[[site]]
+id = "crates/almide-ir/src/runtime_use.rs::starts_within_a_deadline::PRINTS::table"
+class = "justified"
+names = 5
+why = "C-208 names what a program prints as the one kind of outside call a passed deadline does not hold back. print and eprint share the io effect with read_line, which it does hold back, so the declared effect cannot tell them apart; the stream handles only name a stream."
+
+[[site]]
+id = "crates/almide-ir/src/runtime_use.rs::waits_on_the_outside::or-pattern"
+class = "justified"
+names = 2
+why = "Which modules answer from this machine's files (fs, kv) and so need no limit on the wait itself. C-208 draws the line per module, and a module left out here is treated as one that may wait, the side that keeps the deadline."
+
+[[site]]
+id = "crates/almide-ir/src/timeout_serves.rs::SERVES::table"
+class = "justified"
+names = 5
+why = "The http.serve family never returns, so a deadline has nothing to end (E144). The table also maps the two lowered spellings back to the name the program wrote, which is a fact about the lowering and not about the functions."
+
+[[site]]
 id = "crates/almide-mir/src/alias_safety.rs::TRUSTED_FRESH_ALLOCATORS::table"
 class = "legacy"
 names = 3
