@@ -266,6 +266,7 @@
 10	1	133	10	spec/wasm_cross/fan_settle_own_bang.almd
 ~	spec/wasm_cross/fan_settle_tuple.almd
 2	0	32	0	spec/wasm_cross/fan_sibling_trap.almd
+~	spec/wasm_cross/fan_timeout_waits.almd
 3	1	48	1	spec/wasm_cross/fan_trap_waits_for_elements_below.almd
 3	1	48	1	spec/wasm_cross/fan_trap_waits_for_slow_element_below.almd
 4	0	56	4	spec/wasm_cross/fan_var_thunk_list.almd
