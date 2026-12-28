@@ -19,10 +19,12 @@ name: History replay — the kernel's rules against re-injected memory bugs (nig
 # red that only turns a job summary red is read by nobody (#2391). Pull
 # requests that touch the gate run it too, without the issue routing.
 #
-# The proof toolchain is the Trust Spine's: this workflow only RESTORES the
-# opam root that trust-spine.yml builds and saves, under the key that file
-# names, so the two cannot drift apart. On a cache miss a job fails saying so;
-# the next Trust Spine run on develop rebuilds the cache.
+# The proof toolchain is the Trust Spine's: the versions, the opam-repository
+# commit and the cache key are read from trust-spine.yml, so the two cannot
+# drift apart. The `toolchain` job builds and saves the opam root when the
+# cache holds none (8 minutes in run 52128696660) and the replays restore it.
+# Until 2026-12-28 a miss failed all twelve replays before they judged
+# anything (#5694).
 
 on:
   schedule:
@@ -64,9 +66,76 @@ jobs:
       - name: Every replay's patch applies and the matrix below lists the table
         run: bash scripts/check-history-replay-path-rule.sh applies
 
+  toolchain:
+    name: The proof toolchain is in the cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # trust-spine.yml's commit, written out so scripts/check-action-pins.sh
+      # can read the pin; the key step refuses a value that differs from it.
+      OPAM_REPO_SHA: a04b045f1534714416da6b4f8e8e67d2defbb750
+    outputs:
+      key: ${{ steps.opam.outputs.key }}
+      ocaml: ${{ steps.opam.outputs.ocaml }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: The Trust Spine's opam cache key
+        id: opam
+        run: |
+          set -euo pipefail
+          v() { sed -n "s/^  $1: *\"\{0,1\}\([^\"# ]*\)\"\{0,1\}.*/\1/p" .github/workflows/trust-spine.yml | head -n 1; }
+          ocaml="$(v OCAML_VERSION)"; rocq="$(v ROCQ_CORE_VERSION)"; cache="$(v OPAM_CACHE_VERSION)"; repo="$(v OPAM_REPO_SHA)"
+          for x in "$ocaml" "$rocq" "$cache" "$repo"; do
+            [ -n "$x" ] || { echo "trust-spine.yml no longer names its opam cache key the way this step reads it" >&2; exit 1; }
+          done
+          [ "$repo" = "$OPAM_REPO_SHA" ] || { echo "OPAM_REPO_SHA here is $OPAM_REPO_SHA, trust-spine.yml has $repo: write the same commit in both" >&2; exit 1; }
+          echo "key=opam-${RUNNER_OS}-ocaml${ocaml}-rocq${rocq}-${cache}-${repo}" >> "$GITHUB_OUTPUT"
+          { echo "ocaml=${ocaml}"; echo "rocq=${rocq}"; } >> "$GITHUB_OUTPUT"
+      - name: Look the opam root up
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: ${{ steps.opam.outputs.key }}
+          lookup-only: true
+      # The same commands as trust-spine.yml's build step: that workflow
+      # restores what this job saves.
+      - name: Build opam switch + Rocq (cache miss only)
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          OCAML_VERSION: ${{ steps.opam.outputs.ocaml }}
+          ROCQ_CORE_VERSION: ${{ steps.opam.outputs.rocq }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends opam
+          opam init --bare --disable-sandboxing -y default "git+https://github.com/ocaml/opam-repository.git#${OPAM_REPO_SHA}"
+          opam switch create "${OCAML_VERSION}" -y
+          eval "$(opam env)"
+          opam install -y "rocq-prover>=9.0.0" "rocq-core=${ROCQ_CORE_VERSION}"
+      - name: The built toolchain proves and compiles
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          eval "$(opam env)"
+          cd "$(mktemp -d)"
+          printf 'Theorem probe : 1 + 1 = 2.\nProof. reflexivity. Qed.\n' > probe.v
+          rocq compile probe.v
+          rocq check probe
+          printf 'let () = print_endline "probe"\n' > native.ml
+          ocamlopt native.ml -o native
+          [ "$(./native)" = probe ]
+      - name: Save opam root (OCaml + Rocq)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: ${{ steps.opam.outputs.key }}
+
   replay:
     name: Replay ${{ matrix.variant }}
-    needs: preflight
+    needs: [preflight, toolchain]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -88,28 +157,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
-      - name: The Trust Spine's opam cache key
-        id: opam
-        run: |
-          set -euo pipefail
-          v() { sed -n "s/^  $1: *\"\{0,1\}\([^\"# ]*\)\"\{0,1\}.*/\1/p" .github/workflows/trust-spine.yml | head -n 1; }
-          ocaml="$(v OCAML_VERSION)"; rocq="$(v ROCQ_CORE_VERSION)"; cache="$(v OPAM_CACHE_VERSION)"; repo="$(v OPAM_REPO_SHA)"
-          for x in "$ocaml" "$rocq" "$cache" "$repo"; do
-            [ -n "$x" ] || { echo "trust-spine.yml no longer names its opam cache key the way this step reads it" >&2; exit 1; }
-          done
-          echo "key=opam-${RUNNER_OS}-ocaml${ocaml}-rocq${rocq}-${cache}-${repo}" >> "$GITHUB_OUTPUT"
-          echo "ocaml=${ocaml}" >> "$GITHUB_OUTPUT"
       - name: Restore opam root (OCaml + Rocq)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.opam
-          key: ${{ steps.opam.outputs.key }}
+          key: ${{ needs.toolchain.outputs.key }}
       - name: Rocq on PATH
         env:
-          OCAML: ${{ steps.opam.outputs.ocaml }}
+          OCAML: ${{ needs.toolchain.outputs.ocaml }}
         run: |
           BIN="$HOME/.opam/$OCAML/bin"
-          ls "$BIN" 2>/dev/null | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root (a cache miss): the Trust Spine run on develop rebuilds it" >&2; exit 1; }
+          ls "$BIN" 2>/dev/null | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root though the toolchain job found or saved one" >&2; exit 1; }
           if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
           echo "$BIN" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -149,7 +207,7 @@ jobs:
 
   report:
     name: Deliver the verdict to the A-ci issue
-    needs: [preflight, replay]
+    needs: [preflight, toolchain, replay]
     # Only a scheduled or a manual run speaks for the tree: a pull request's run
     # is its author's to read.
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
@@ -163,6 +221,7 @@ jobs:
       ISSUE_TITLE: "history-replay: a kernel rule no longer tells a re-injected memory bug apart"
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       PREFLIGHT: ${{ needs.preflight.result }}
+      TOOLCHAIN: ${{ needs.toolchain.result }}
       REPLAY: ${{ needs.replay.result }}
     steps:
       - name: Open, comment or close
@@ -177,14 +236,14 @@ jobs:
             exit 0
           fi
           {
-            echo "history-replay-nightly.yml at \`${GITHUB_SHA::9}\` ($GITHUB_EVENT_NAME): preflight **$PREFLIGHT**, replays **$REPLAY** — $RUN_URL"
+            echo "history-replay-nightly.yml at \`${GITHUB_SHA::9}\` ($GITHUB_EVENT_NAME): preflight **$PREFLIGHT**, toolchain **$TOOLCHAIN**, replays **$REPLAY** — $RUN_URL"
             echo
             echo "One of these happened; the job summaries name which replay and which:"
             echo
             echo "- a replay's patch no longer applies to the tree (\`preflight\`, or a replay with no verdicts): regenerate the patch from the fix's current code;"
             echo "- the rule the table names for a bug no longer tells the module with the bug from the unpatched one;"
             echo "- a bug the table marks \`none\` is now told apart: say so in the table of \`scripts/check-history-replay-path-rule.sh\`;"
-            echo "- the proof toolchain was not restored (\`no Rocq in the restored opam root\`): re-run after the Trust Spine run on develop has rebuilt its opam cache."
+            echo "- the proof toolchain was neither in the cache nor built (\`toolchain\`), or a replay could not restore it (\`no Rocq in the restored opam root\`): nothing was judged; re-run."
             echo
             echo "Reproduce one replay (needs coqc and cargo): \`bash scripts/check-history-replay-path-rule.sh replay <name> /tmp/replay\`. The patches alone, no build: \`bash scripts/check-history-replay-path-rule.sh applies\`."
           } > /tmp/body.md
