@@ -209,7 +209,9 @@ fn lower_for_interp(source: &str) -> almide_ir::IrProgram {
     ir
 }
 
-fn run_text(source: &str, flags: &[&str]) -> (Option<i32>, String, String) {
+const PROGRAMS_OWN_METER: &[(&str, &str)] = &[("ALMIDE_FORCE_METER_CODEGEN", "1")];
+
+fn run_text(source: &str, flags: &[&str], envs: &[(&str, &str)]) -> (Option<i32>, String, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("p.almd");
     std::fs::write(&file, source).expect("write program");
@@ -218,6 +220,7 @@ fn run_text(source: &str, flags: &[&str]) -> (Option<i32>, String, String) {
         .args(flags)
         .arg(&file)
         .env_remove("ALMIDE_FUEL_PROBE")
+        .envs(envs.iter().copied())
         .output()
         .expect("spawn almide");
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
@@ -246,8 +249,8 @@ effect fn main() -> Unit = {
 }
 ";
     let want = "124750\n249500\n500\n124750\n-1\n135";
-    for flags in [&[][..], &["--target", "wasm"][..]] {
-        let (code, out, err) = run_text(source, flags);
+    for (flags, envs) in [(&[][..], PROGRAMS_OWN_METER), (&["--target", "wasm"][..], &[][..])] {
+        let (code, out, err) = run_text(source, flags, envs);
         assert_eq!((code, out.as_str()), (Some(0), want), "{flags:?}: {err}");
     }
     let ir = lower_for_interp(source);
@@ -269,13 +272,14 @@ fn time_report_keeps_the_programs_answer() {
         ("list.sum(xs |> list.filter((x) => x > 1))", "124749"),
     ] {
         let source = race(body);
-        let (code, plain, err) = run_text(&source, &[]);
+        let (code, plain, err) = run_text(&source, &[], PROGRAMS_OWN_METER);
         assert_eq!((code, plain.as_str()), (Some(0), want), "{body}: {err}");
-        let (code, measured, err) = run_text(&source, &["--time-report"]);
+        let (code, measured, err) = run_text(&source, &["--time-report"], &[]);
         assert_eq!((code, measured.as_str()), (Some(0), want), "{body} under --time-report: {err}");
         assert!(err.contains("deterministic (≈"), "{body}: no report: {err}");
     }
-    let (code, out, err) = run_text(&race("list.len(list.sort_by(xs, (x) => 0 - x))"), &["--time-report"]);
+    let refused = std::fs::read_to_string(fixture_path("region_callback")).expect("fixture");
+    let (code, out, err) = run_text(&refused, &["--time-report"], &[]);
     assert_eq!((code, out.as_str()), (Some(1), ""), "a callback the probe would charge must be refused: {err}");
     assert!(err.contains("calls a function value"), "the refusal names the cause: {err}");
 }
