@@ -156,7 +156,7 @@ fn arg(at: Option<&Option<CommandAt>>) -> Option<usize> {
     }
 }
 
-fn fs_kinds(module: &str, func: &str) -> Vec<PlaceKind> {
+pub(super) fn fs_kinds(module: &str, func: &str) -> Vec<PlaceKind> {
     let effects = almide::ir::effect::stdlib_call_effect(module, func);
     [PlaceKind::FsRead, PlaceKind::FsWrite].into_iter().filter(|kind| effects.iter().any(|e| PlaceKind::of(*e) == Some(*kind))).collect()
 }

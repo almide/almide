@@ -135,7 +135,7 @@ fn runs_effects(ctx: &LowerCtx, body: &IrExpr) -> bool {
                 }
                 IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => match self.0.functions.get(&sym(&format!("{module}.{func}"))) {
                     Some(sig) => sig.is_effect,
-                    None => !almide_ir::effect::stdlib_call_effect(module.as_str(), func.as_str()).is_empty(),
+                    None => crate::stdlib::lookup_sig(module.as_str(), func.as_str()).is_none_or(|sig| sig.is_effect),
                 },
                 IrExprKind::Call { target: CallTarget::Computed { callee }, .. } => matches!(callee.ty, Ty::Fn { is_effect: true, .. }),
                 _ => false,
