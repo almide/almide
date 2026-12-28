@@ -95,6 +95,12 @@ fn is_race_arm_name(name: &str) -> bool {
     own.strip_prefix(RACE_ARM_PREFIX).and_then(|n| n.strip_prefix('_')).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Does `program` hold a region with a compute budget, which each thread would
+/// count for itself? A deadline is one instant, the same on every thread.
+pub fn budgets_compute(program: &IrProgram) -> bool {
+    calls_runtime_symbol(program, |s| s.starts_with("almide_rt_prim_budget_"))
+}
+
 /// Does `program` hold a `fan.min` over a duration?
 pub fn uses_a_race(program: &IrProgram) -> bool {
     calls_runtime_symbol(program, |s| s.starts_with(RACE_PRIM_PREFIX))

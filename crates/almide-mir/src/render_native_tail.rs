@@ -71,6 +71,11 @@ fn cut_landing(func: &MirFunction, sig: &str, body: &str, ret: Option<NTy>) -> R
     } else {
         format!("__almd_cut_landed({ran})")
     };
+    let landed = if body.contains("__almd_race_enter(") {
+        format!("__almd_race_region(move || {m}__body({args}))")
+    } else {
+        landed
+    };
     Ok(format!(
         "{inner}{body}{sig}    {landed}\n        .unwrap_or_else(|| {{ {unread} }})\n}}\n"
     ))

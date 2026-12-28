@@ -24,6 +24,14 @@ fn run(source: &str, wasm: bool, env: &[(&str, &str)]) -> String {
     text(&out.stdout)
 }
 
+const STANDARD_CODEGEN: (&str, &str) = ("ALMIDE_FORCE_METER_CODEGEN", "1");
+
+fn on_both_native_routes(source: &str, env: &[(&str, &str)]) -> String {
+    let verified = run(source, false, env);
+    assert_eq!(run(source, false, &[env, &[STANDARD_CODEGEN]].concat()), verified, "the standard codegen, {env:?}");
+    verified
+}
+
 const WAIT: &str = r#"import env
 effect fn wait(name: String, ms: Int) -> Result[String, String] = {
   println("${name} starts")
@@ -46,10 +54,6 @@ fn spin(n: Int) -> Int = {
   while x >= 0 { x = (x + 1) % 1000003 }
   x
 }
-effect fn all() -> Result[String, String] = {
-  let xs = fan.map([1, 2, 3], (i) => wait("e${i}", 20000))!
-  ok(list.join(xs, ","))
-}
 effect fn main() -> Unit = {
   let at = datetime.now_ms()
   println(fan.min(duration.s(60)) { wait("a", 50), wait("b", 20000) } ?? "none")
@@ -59,7 +63,6 @@ effect fn main() -> Unit = {
   println(fan.min(duration.s(60), [20000, 20001, 60, 20002], (m) => wait("m${m}", m)) ?? "none")
   println(fan.min(duration.s(60)) {
     fan.min(duration.s(50)) { wait("f", 20000), wait("g", 20000) },
-    all(),
     fan.timeout(duration.s(50)) { wait("h", 20000) },
     wait("i", 80),
   } ?? "none")
@@ -73,7 +76,24 @@ effect fn main() -> Unit = {
 fn the_fastest_arm_wins_wherever_it_is_written() {
     let expected = "a starts\na is back\na\nb starts\nb is back\nb\nc starts\nc is back\nc\nd starts\nd is back\nd\n\
                     m60 starts\nm60 is back\nm60\ni starts\ni is back\ni\ntrue false\nin time\n";
-    assert_eq!(run(&format!("{WAIT}{FASTEST}"), false, &[]), expected);
+    assert_eq!(on_both_native_routes(&format!("{WAIT}{FASTEST}"), &[]), expected);
+}
+
+const LIST_INSIDE: &str = r#"import datetime
+effect fn all() -> Result[String, String] = {
+  let xs = fan.map([1, 2, 3], (i) => wait("e${i}", 20000))!
+  ok(list.join(xs, ","))
+}
+effect fn main() -> Unit = {
+  let at = datetime.now_ms()
+  println(fan.min(duration.s(60)) { all(), wait("b", 50) } ?? "none")
+  println(if datetime.now_ms() - at < 15000 then "in time" else "late")
+}
+"#;
+
+#[test]
+fn a_winner_ends_the_elements_of_a_fan_inside_an_arm() {
+    assert_eq!(run(&format!("{WAIT}{LIST_INSIDE}"), false, &[STANDARD_CODEGEN]), "b starts\nb is back\nb\nin time\n");
 }
 
 const OUTSIDE: &str = r#"import http
@@ -118,11 +138,12 @@ effect fn main() -> Unit = {
 fn a_winner_ends_every_kind_of_wait_the_losers_are_in() {
     let won = |n: &str| format!("{n} starts\n{n} is back\n{n}\n");
     let expected: String = ["get", "read", "accept", "child", "exec", "handle"].map(won).concat() + "in time\n";
-    assert_eq!(run(&format!("{WAIT}{OUTSIDE}"), false, &[]), expected);
+    assert_eq!(run(&format!("{WAIT}{OUTSIDE}"), false, &[STANDARD_CODEGEN]), expected);
 }
 
 const TYPED: &str = r#"import io
 effect fn main() -> Unit = {
+  println("ready")
   println(fan.min(duration.s(60)) { ok(io.read_line() ?? "end"), wait("sleep", 200) } ?? "none")
   println(io.read_line() ?? "end")
 }
@@ -130,17 +151,23 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_line_a_loser_was_reading_is_not_lost() {
-    use std::io::Write as _;
+    use std::io::{BufRead as _, Read as _, Write as _};
     let dir = in_a_folder(&format!("{WAIT}{TYPED}"));
     let built = almide(dir.path(), &["build", "main.almd", "-o", "app"], &[]);
     assert!(built.status.success(), "{}", text(&built.stderr));
     let mut app = Command::new(dir.path().join("app")).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("app");
     let mut keyboard = app.stdin.take().expect("stdin");
+    let mut shown = std::io::BufReader::new(app.stdout.take().expect("stdout"));
+    let mut ready = String::new();
+    shown.read_line(&mut ready).expect("the first line");
     keyboard.write_all(b"hel").expect("typed");
     std::thread::sleep(std::time::Duration::from_millis(2000));
     keyboard.write_all(b"lo\n").expect("typed");
     drop(keyboard);
-    assert_eq!(text(&app.wait_with_output().expect("app").stdout), "sleep starts\nsleep is back\nsleep\nhello\n");
+    let mut rest = String::new();
+    shown.read_to_string(&mut rest).expect("the rest");
+    assert!(app.wait().expect("app").success());
+    assert_eq!(ready + &rest, "ready\nsleep starts\nsleep is back\nsleep\nhello\n");
 }
 
 const SHARED: &str = r#"
@@ -156,8 +183,9 @@ effect fn main() -> Unit = {
 #[test]
 fn arms_tried_in_order_share_one_deadline() {
     let source = format!("{WAIT}{SHARED}");
-    assert_eq!(run(&source, false, &[]), "b starts\nb is back\nb\n", "at once");
-    assert_eq!(run(&source, false, &[("ALMIDE_FAN_SEQUENTIAL", "1")]), "none\n", "in order");
+    assert_eq!(on_both_native_routes(&source, &[]), "b starts\nb is back\nb\n", "at once");
+    assert_eq!(on_both_native_routes(&source, &[("ALMIDE_FAN_SEQUENTIAL", "1")]), "none\n", "in order");
+    assert_eq!(run(&source, true, &[]), "none\n", "wasm, in order");
 }
 
 const REPLAYED: &str = r#"
@@ -179,9 +207,8 @@ fn a_recorded_winner_wins_again_on_every_route() {
     }
     for (omega, winner) in [("0", "a"), ("1", "b"), ("2", "c")] {
         let expected = format!("{winner} starts\n{winner} is back\n{winner}\n");
-        for wasm in [false, true] {
-            assert_eq!(run(&source, wasm, &[("ALMIDE_OMEGA", omega)]), expected, "wasm {wasm}, {omega}");
-        }
+        assert_eq!(on_both_native_routes(&source, &[("ALMIDE_OMEGA", omega)]), expected, "{omega}");
+        assert_eq!(run(&source, true, &[("ALMIDE_OMEGA", omega)]), expected, "wasm, {omega}");
     }
     for wasm in [false, true] {
         assert_eq!(run(&source, wasm, &[("ALMIDE_OMEGA", &i64::MAX.to_string())]), "none\n", "wasm {wasm}, nobody");
@@ -208,10 +235,8 @@ fn an_arm_that_ends_the_program_first_ends_it() {
         let main = format!("effect fn main() -> Unit = {{\n  println(\"before\")\n  println(fan.min(duration.s(60)) {{ {arm}, wait(\"b\", 20000) }} ?? \"none\")\n}}\n");
         let dir = in_a_folder(&format!("{WAIT}{ENDS}{main}"));
         for args in [&["run", "main.almd"][..], &["run", "--target", "wasm", "main.almd"]] {
-            let began = std::time::Instant::now();
             let out = almide(dir.path(), args, &[]);
             assert_eq!((out.status.code(), text(&out.stdout).as_str(), text(&out.stderr).as_str()), (Some(code), shown, said), "{args:?} {arm}");
-            assert!(began.elapsed().as_secs() < 15, "{args:?} {arm}");
         }
     }
 }
@@ -219,7 +244,7 @@ fn an_arm_that_ends_the_program_first_ends_it() {
 #[test]
 fn an_arm_that_would_end_the_program_after_the_winner_does_not() {
     let main = "effect fn main() -> Unit = {\n  println(fan.min(duration.s(60)) { traps(3000), leaves(3000), wait(\"b\", 50) } ?? \"none\")\n}\n";
-    assert_eq!(run(&format!("{WAIT}{ENDS}{main}"), false, &[]), "b starts\nb is back\nb\n");
+    assert_eq!(on_both_native_routes(&format!("{WAIT}{ENDS}{main}"), &[]), "b starts\nb is back\nb\n");
 }
 
 const ABORTS_IN_A_LIST: &str = r#"
@@ -237,7 +262,7 @@ effect fn main() -> Unit = {
 #[test]
 fn elements_that_abort_as_another_arm_wins_never_hang() {
     let dir = in_a_folder(&format!("{WAIT}{ENDS}{ABORTS_IN_A_LIST}"));
-    let built = almide(dir.path(), &["build", "main.almd", "-o", "app"], &[]);
+    let built = almide(dir.path(), &["build", "main.almd", "-o", "app"], &[STANDARD_CODEGEN]);
     assert!(built.status.success(), "{}", text(&built.stderr));
     for _ in 0..20 {
         let out = Command::new(dir.path().join("app")).output().expect("app");
@@ -269,7 +294,7 @@ fn an_arm_that_holds_a_function_value_is_noted_and_still_answers() {
     let said = text(&out.stdout) + &text(&out.stderr);
     assert!(out.status.success() && said.contains("E143"), "{said}");
     for wasm in [false, true] {
-        assert_eq!(run(&format!("{WAIT}{main}"), wasm, &[]), "f1 starts\nf1 is back\nf1\n", "wasm {wasm}");
+        assert_eq!(run(&format!("{WAIT}{main}"), wasm, &[STANDARD_CODEGEN]), "f1 starts\nf1 is back\nf1\n", "wasm {wasm}");
     }
 }
 

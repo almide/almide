@@ -36,6 +36,7 @@ fn almide_unix_retry<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::R
     }
 }
 
+#[cfg(unix)]
 fn almide_unix_patient<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     loop {
         match almide_unix_retry(&mut f) {

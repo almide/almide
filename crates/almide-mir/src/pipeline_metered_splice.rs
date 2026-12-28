@@ -151,7 +151,7 @@ pub fn native_meter_runtime() -> String {
     let shims = [COUNTER_SHIM, CHARGE_SHIM, CHARGE_DYN_SHIM, CUT_SHIM, FUEL_LT0_SHIM, BUDGET_SHIM.as_str(), TIMEOUT_SHIM.as_str(), RACE_SHIM].join("\n\n");
     let module = "__almd_meter";
     let mut out = format!(
-        "\n// The deterministic meter of the standard codegen's own charges (#3673).\nmod {module} {{\n#![allow(unused_variables, unused_mut, dead_code, non_snake_case, non_upper_case_globals)]\nuse super::{{almide_race_outer, almide_race_over, almide_wait_lost, almide_wait_race, almide_wait_set, AlmideRace, AlmideWait}};\n{shims}\n{METER_ENTRY_POINTS}"
+        "\n// The deterministic meter of the standard codegen's own charges (#3673).\nmod {module} {{\n#![allow(unused_variables, unused_mut, dead_code, non_snake_case, non_upper_case_globals)]\nuse super::{{almide_race_abandon, almide_race_at, almide_race_claim, almide_race_close, almide_race_hold, almide_race_open, almide_race_outer, almide_race_over, almide_race_release, almide_wait_lost, almide_wait_race, almide_wait_set, AlmideRace, AlmideWait}};\n{shims}\n{METER_ENTRY_POINTS}"
     );
     let prims = meter_prim_exports(&shims);
     for (prim, sig_and_body) in &prims {
@@ -173,7 +173,7 @@ pub fn native_meter_runtime() -> String {
 }
 
 fn wall_race() -> LowerError {
-    LowerError::at(None, "native: `fan.min` over a duration runs its arms on the standard codegen's threads")
+    LowerError::at(None, "native: `fan.min` over a duration runs its arms on threads a splice of its regions does not start")
 }
 
 /// Render the metered regions of `source` as a module the standard codegen's

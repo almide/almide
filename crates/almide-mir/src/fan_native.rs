@@ -79,7 +79,7 @@ pub(crate) fn lift_fan_arms(mut ir: IrProgram) -> Result<IrProgram, LowerError> 
     if fans.blocks == 0 {
         return Ok(ir);
     }
-    if almide_ir::meter_plan::program_has_regions(&ir) {
+    if almide_ir::runtime_use::budgets_compute(&ir) {
         return Err(LowerError::at(fans.first, format!("{DECLINE} (a metered region's budget is per thread)")));
     }
     let user: BTreeMap<String, (Vec<Ty>, Ty, bool)> = ir

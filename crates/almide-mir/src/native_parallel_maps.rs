@@ -46,7 +46,7 @@ pub(crate) fn prepare(ir: &mut IrProgram) -> Result<(), LowerError> {
     MAPS.with(|m| m.borrow_mut().clear());
     if !has_fan(ir) { return Ok(()); }
     if !almide_codegen::pass_rust_lowering_fan::route_fan_parallel_with_owned_bytes(ir) { return Ok(()); }
-    if almide_ir::meter_plan::program_has_regions(ir) {
+    if almide_ir::runtime_use::budgets_compute(ir) {
         return Err(LowerError::at(None, "native: parallel map in a metered region requires per-thread budgets"));
     }
     let globals = ir.top_lets.iter().map(|t| t.var).collect();

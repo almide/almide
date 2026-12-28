@@ -227,20 +227,20 @@ fn __almd_wall_hit() -> bool {
 }";
 
 pub(crate) const RACE_SHIM: &str = "fn __almd_race_open(d_ns: i64) -> i64 {
-    super::almide_race_open(__almd_now_ns().saturating_add(d_ns).min(i64::MAX - 1))
+    almide_race_open(__almd_now_ns().saturating_add(d_ns).min(i64::MAX - 1))
 }
 fn __almd_race_go(race: i64, arm: i64) -> i64 {
     if __ALMD_OMEGA >= 0 {
         return (arm == __ALMD_OMEGA) as i64;
     }
-    let r = super::almide_race_at(race);
+    let r = almide_race_at(race);
     let limit = r.deadline.load(std::sync::atomic::Ordering::Acquire).min(__ALMD_T_DEADLINE.with(|d| d.get())); // sanctioned: the emitted program's, never the compiler's
     (!almide_race_over(Some(r)) && __almd_now_ns() < limit) as i64
 }
 fn __almd_race_enter(race: i64) -> i64 {
     let saved = __ALMD_T_DEADLINE.with(|d| d.get());
-    let r = super::almide_race_at(race);
-    super::almide_race_hold(r);
+    let r = almide_race_at(race);
+    almide_race_hold(r);
     if __ALMD_OMEGA < 0 {
         __almd_deadline_set(saved.min(r.deadline.load(std::sync::atomic::Ordering::Acquire)), Some(r)); // sanctioned: the emitted program's, never the compiler's
     }
@@ -252,12 +252,12 @@ fn __almd_race_exit(saved: i64) -> i64 {
     0
 }
 fn __almd_race_claim(race: i64, arm: i64, ok: i64) -> i64 {
-    let won = ok == 1 && super::almide_race_claim(super::almide_race_at(race), arm);
-    super::almide_race_release(won);
+    let won = ok == 1 && almide_race_claim(almide_race_at(race), arm);
+    almide_race_release(won);
     won as i64
 }
 fn __almd_race_close(race: i64) -> i64 {
-    let winner = super::almide_race_close(race);
+    let winner = almide_race_close(race);
     if __ALMD_OMEGA_RECORD {
         eprintln!(\"__ALMD_OMEGA {}\", if winner < 0 { i64::MAX } else { winner });
     }
@@ -266,18 +266,18 @@ fn __almd_race_close(race: i64) -> i64 {
     }
     winner
 }
-pub(super) fn __almd_race_region<T>(body: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn __almd_race_region<T>(body: impl FnOnce() -> T) -> Option<T> {
     let saved = __ALMD_T_DEADLINE.with(|d| d.get());
     let p = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
         Ok(v) => return Some(v),
         Err(p) => p,
     };
     if !p.downcast_ref::<__AlmdCut>().is_some_and(|c| c.wall) {
-        super::almide_race_abandon();
+        almide_race_abandon();
         __almd_race_exit(saved);
         std::panic::resume_unwind(p);
     }
-    super::almide_race_release(false);
+    almide_race_release(false);
     let dl = __ALMD_T_DEADLINE.with(|d| d.get());
     __ALMD_T_HIT.with(|h| h.set(true));
     __almd_race_exit(saved);
