@@ -215,7 +215,7 @@ mod availability_rows_tests {
         assert!(a.len() > 10, "the LF read found {} rows", a.len());
         assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
         for (k, row) in &a {
-            for leg in ["stock-p1", "embedded", "rustc-wasip1"] {
+            for leg in ["stock-p1", "p3-component", "embedded", "rustc-wasip1"] {
                 assert_eq!(row.walls(leg), b[k].walls(leg), "{k} on {leg}");
                 assert_eq!(row.alt_on(leg), b[k].alt_on(leg), "{k} alt on {leg}");
             }
@@ -370,11 +370,14 @@ fn check_wasm_availability(
     if almide_base::env::flag("ALMIDE_NO_AVAIL_CHECK") {
         return Ok(!embedded_leg && serve_shape.is_ok() && reaches_http_serve(ir_program));
     }
-    let leg = if embedded_leg { "embedded" } else { "stock-p1" };
-    let (mut hits, serves, _, declared) = scan_unavailable(ir_program, package, leg, &std::collections::BTreeMap::new());
-    if almide_base::env::flag("ALMIDE_COMPONENT_P3") {
-        hits.retain(|_, row| row.class_on(leg).as_deref() != Some("pending-port"));
-    }
+    let leg = if embedded_leg {
+        "embedded"
+    } else if almide_base::env::flag("ALMIDE_COMPONENT_P3") {
+        "p3-component"
+    } else {
+        "stock-p1"
+    };
+    let (hits, serves, _, declared) = scan_unavailable(ir_program, package, leg, &std::collections::BTreeMap::new());
     let serve_export = !embedded_leg && serves && serve_shape.is_ok();
     let shape_refusal = match serve_shape {
         Err(why) if !embedded_leg && serves => Some(why),

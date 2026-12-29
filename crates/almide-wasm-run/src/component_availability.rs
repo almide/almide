@@ -213,6 +213,7 @@ fn operation_name(op: i32) -> &'static str {
             140..=145 => "the net core's udp and name lookup (net.udp_* / net.lookup_host)",
             171 => almide_wasm::host_ops::WAIT_LIMIT_CALL,
             172 => almide_wasm::host_ops::RACE_CALL,
+            152..=157 => "the key-value store (kv.*)",
             162 => "process.output_bytes", 163 => "process.spawn_detached",
             _ => "unknown operation",
         })
