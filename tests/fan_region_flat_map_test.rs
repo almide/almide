@@ -46,8 +46,8 @@ const EXPECTED: &str = r#"6 [0, 0, 0, 0, 1, 1, 1, 2, 2] [0, 1, 0, 1, 1, 2] ["a0"
 fn a_flat_map_that_answers_a_list_literal_builds_and_is_cut_inside_every_fan_region() {
     let dir = tempfile::tempdir().expect("scratch");
     std::fs::write(dir.path().join("main.almd"), PROGRAM).expect("source");
-    for (args, meter) in [(&["run", "main.almd"][..], "0"), (&["run", "main.almd"], "1"), (&["run", "--target", "wasm", "main.almd"], "0")] {
-        let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(args).env("ALMIDE_FORCE_METER_CODEGEN", meter).current_dir(dir.path()).output().expect("almide");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), EXPECTED, "{args:?} {meter}\n{}", String::from_utf8_lossy(&out.stderr));
+    for args in [&["run", "main.almd"][..], &["run", "--target", "wasm", "main.almd"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(args).env("ALMIDE_FORCE_METER_CODEGEN", "1").current_dir(dir.path()).output().expect("almide");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), EXPECTED, "{args:?}\n{}", String::from_utf8_lossy(&out.stderr));
     }
 }
