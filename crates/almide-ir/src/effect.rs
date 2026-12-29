@@ -310,12 +310,6 @@ pub fn stdlib_call_effect(module: &str, func: &str) -> Vec<Effect> {
     module_fns(module).find(|d| fn_name(d) == func).map_or_else(unknown_call_effects, |d| decl_effects(row, d))
 }
 
-/// Does stdlib `module.func` only read files? It then changes nothing outside,
-/// and it answers an unreadable path instead of aborting.
-pub fn only_reads_files(module: &str, func: &str) -> bool {
-    stdlib_call_effect(module, func) == [Effect::FsRead] && !almide_lang::stdlib_info::is_ordered_stdlib_fn(module, func)
-}
-
 fn runtime_symbol_module(symbol: &str) -> Option<&'static str> {
     let rest = symbol.strip_prefix("almide_rt_").or_else(|| symbol.strip_prefix("almide_"))?;
     stdlib_module_effects()
@@ -917,8 +911,6 @@ mod classification_gate {
         assert_eq!(stdlib_call_effect("fs", "read_text"), vec![FsRead]);
         assert_eq!(stdlib_call_effect("fs", "remove_all"), vec![FsWrite]);
         assert_eq!(stdlib_call_effect("fs", "copy"), vec![FsRead, FsWrite]);
-        assert!(super::only_reads_files("fs", "read_text") && super::only_reads_files("fs", "exists"));
-        assert!(["copy", "remove_all", "temp_dir"].iter().all(|f| !super::only_reads_files("fs", f)));
         assert_eq!(stdlib_call_effect("http", "serve"), vec![NetListen]);
         assert_eq!(stdlib_call_effect("net", "tcp_connect"), vec![NetFetch]);
         assert_eq!(stdlib_call_effect("net", "tcp_accept"), vec![NetListen]);
