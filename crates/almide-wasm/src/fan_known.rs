@@ -234,7 +234,9 @@ impl Known {
         match target {
             CallTarget::Named { name } => self.ctors.contains(name) || self.total.contains(&(module, *name)),
             CallTarget::Module { module, func, .. } => {
-                almide_types::stdlib_info::is_total_stdlib_fn(module.as_str(), func.as_str()) || self.total.contains(&(Some(*module), *func))
+                almide_types::stdlib_info::is_total_stdlib_fn(module.as_str(), func.as_str())
+                    || almide_ir::effect::only_reads_files(module.as_str(), func.as_str())
+                    || self.total.contains(&(Some(*module), *func))
             }
             _ => false,
         }

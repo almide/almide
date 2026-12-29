@@ -643,7 +643,7 @@ effect fn main() -> Unit = http.serve(8080, (req) => http.response(200, answer(h
         for conn in peer.incoming() {
             let mut conn = conn.expect("a connection");
             let path = path_of(&mut conn);
-            if path == "/held" {
+            if path.is_empty() || path == "/held" {
                 held.push(conn);
                 continue;
             }
