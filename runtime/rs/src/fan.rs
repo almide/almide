@@ -49,7 +49,7 @@ pub fn almide_rt_fan_map_par<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) -
         let block = almide_fan_block(n, workers);
         let blocks: std::vec::Vec<_> = items.chunks(block).zip(slots.chunks_mut(block)).enumerate().collect();
         let group = almide_fan_group(blocks.len());
-        almide_fan_panic_if_any(almide_fan_deal(blocks, workers, |blocks| {
+        almide_fan_panic_if_any(&group, almide_fan_deal(blocks, workers, |blocks| {
             for (b, (chunk, out)) in blocks {
                 let _blk = almide_fan_enter(&group, b);
                 clock.worker(out.iter_mut().zip(chunk.iter()), |(slot, item)| {
@@ -97,7 +97,7 @@ fn almide_fan_wait_each<A: Send + Sync + Clone, R: Send>(items: AlmideList<A>, f
     let queue = AlmideFanBlocks::new(items.iter().zip(slots.iter_mut()).collect());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let more = || next.load(std::sync::atomic::Ordering::Relaxed) < n;
-    let left: std::sync::Mutex<Option<std::boxed::Box<dyn std::any::Any + Send>>> = std::sync::Mutex::new(None);
+    let left: std::sync::Mutex<Option<(usize, std::boxed::Box<dyn std::any::Any + Send>)>> = std::sync::Mutex::new(None);
     let work = || loop {
         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some((item, slot)) = queue.take(i) else { return };
@@ -108,8 +108,12 @@ fn almide_fan_wait_each<A: Send + Sync + Clone, R: Send>(items: AlmideList<A>, f
         match ran {
             Ok(v) => *slot = Some(v),
             Err(p) => {
+                almide_abort_caught();
                 next.store(n, std::sync::atomic::Ordering::Relaxed);
-                left.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(p);
+                let mut left = left.lock().unwrap_or_else(|e| e.into_inner());
+                if left.as_ref().is_none_or(|(at, _)| i < *at) {
+                    *left = Some((i, p));
+                }
                 return;
             }
         }
@@ -118,8 +122,8 @@ fn almide_fan_wait_each<A: Send + Sync + Clone, R: Send>(items: AlmideList<A>, f
         let (more, work): (&(dyn Fn() -> bool + Sync), &(dyn Fn() + Sync)) = (&more, &work);
         almide_fan_wait_workers(s, more, work);
     });
-    if let Some(p) = left.into_inner().unwrap_or_else(|e| e.into_inner()) {
-        std::panic::resume_unwind(p);
+    if let Some((_, p)) = left.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        almide_resume(p);
     }
     drop(queue);
     slots
