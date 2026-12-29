@@ -273,3 +273,21 @@ fn a_built_component_ends_a_request_and_a_socket_at_the_deadline() {
         assert!(!closed.recv_timeout(Duration::from_secs(20)).expect("a peer's report"), "connection {k} was never closed");
     }
 }
+
+#[test]
+fn a_full_response_cut_on_the_embedded_host_leaves_nothing_running() {
+    let (open, closed) = std::sync::mpsc::channel();
+    let quiet = peer(b"", open);
+    let answers = peer(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi", std::sync::mpsc::channel().0);
+    let source = format!(
+        "import http\neffect fn whole(port: Int) -> Result[String, String] = ok(\"${{http.status(http.get_response(\"http://127.0.0.1:${{port}}/\")!)}}\")\n\
+         effect fn main() -> Unit = {{\n  println(fan.timeout(duration.ms(200)) {{ whole({quiet}) }} ?? \"cut\")\n  println(fan.timeout(duration.s(20)) {{ whole({answers}) }} ?? \"cut\")\n}}\n"
+    );
+    let dir = tempfile::tempdir().expect("scratch");
+    std::fs::write(dir.path().join("main.almd"), source).expect("source");
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(["run", "--target", "wasm", "main.almd"]).current_dir(dir.path()).output().expect("almide");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "cut\n200\n", "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(started.elapsed() < Duration::from_secs(20), "the cut request kept the program alive");
+    assert!(!closed.recv_timeout(Duration::from_secs(5)).expect("the peer's report"), "its connection was never closed");
+}

@@ -412,7 +412,7 @@ fn a_deadline_told_to_the_host_ends_the_child_of_the_next_call() {
     let engine = wasmtime::Engine::default();
     let mut linker = wasmtime::Linker::new(&engine);
     link_spawn_import(&mut linker).expect("link");
-    let mut asks = |case: i32, a: &[u8], b: &[u8]| {
+    let asks = |case: i32, a: &[u8], b: &[u8]| {
         let module = wasmtime::Module::new(&engine, guest_calling(case, a, b)).expect("guest validates");
         let mut store = wasmtime::Store::new(&engine, P1Run::default());
         let inst = linker.instantiate(&mut store, &module).expect("instantiate");
