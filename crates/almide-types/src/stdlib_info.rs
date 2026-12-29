@@ -492,7 +492,7 @@ fn total_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
 }
 
 /// True if `module.func` is a `@total` stdlib fn (#5655): it returns for every
-/// argument, never aborts and changes nothing outside (it may read a file, the
+/// argument, never aborts and changes nothing outside (it may read the
 /// environment or a clock), so a wasm `fan` may run it for an element before
 /// the elements ahead of it have finished; a fn it is handed must be total too.
 /// A fn without the mark only waits its turn.
@@ -596,7 +596,7 @@ mod total_tests {
         for (module, func, _) in super::total_stdlib_fns() {
             assert!(!super::is_ordered_stdlib_fn(module, func), "{module}.{func}");
             let src = super::bundled_source(module).expect("source");
-            let reads = matches!(*module, "fs" | "env" | "datetime");
+            let reads = matches!(*module, "env" | "datetime");
             let named = |l: &str| {
                 let l = l.strip_prefix("effect ").filter(|_| reads).unwrap_or(l);
                 l.starts_with(&format!("fn {func}(")) || l.starts_with(&format!("fn {func}["))

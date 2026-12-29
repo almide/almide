@@ -37,7 +37,7 @@
   `env.sleep_ms` of an element or arm overlaps with the others', on
   `almide run --target wasm`, in a built component and in a built
   `http.serve` export. An element goes on past work that cannot abort and
-  changes nothing outside (a `@total` fn: a file read, a list operation), and
+  changes nothing outside (a file read, or a `@total` fn such as a list operation), and
   past `xs[i]` and a division once a test shows they are safe. Work that may
   abort, a `while` or a recursion with no wait in it waits for the elements
   ahead of it, so output and aborts keep list order (D1).
