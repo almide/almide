@@ -393,7 +393,8 @@ impl AlmideFanClock {
     }
 }
 
-fn almide_fan_panic_if_any(outcomes: std::vec::Vec<std::thread::Result<()>>) {
+fn almide_fan_panic_if_any(group: &AlmideFanGroup, outcomes: std::vec::Vec<std::thread::Result<()>>) {
+    almide_fan_resume_abort(group);
     if outcomes.iter().any(Result::is_err) {
         panic!("a scoped thread panicked");
     }
@@ -450,6 +451,7 @@ fn almide_fan_deal<'a, T: Send + 'a>(blocks: std::vec::Vec<T>, workers: usize, w
         almide_fan_pool_wake(workers.saturating_sub(1));
     }
     let mine = std::panic::catch_unwind(std::panic::AssertUnwindSafe(take)).map(|_| ());
+    almide_abort_caught();
     almide_stdout_flush();
     if let Some(slot) = slot {
         almide_fan_withdraw(slot);
@@ -610,6 +612,7 @@ fn almide_fan_help(gate: *const AlmideFanGate) {
         // before the gate was published.
         let take = unsafe { &*(*gate.take.get()).expect("set before the gate is published") };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(take));
+        almide_abort_caught();
         if !matches!(outcome, Ok(false)) {
             almide_fan_adopt(None);
             almide_stdout_flush();
@@ -809,7 +812,7 @@ pub fn almide_rt_list_par_map<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) 
     let mut slots: std::vec::Vec<Option<B>> = (0..n).map(|_| None).collect();
     let blocks: std::vec::Vec<_> = xs.chunks(block).zip(slots.chunks_mut(block)).enumerate().collect();
     let group = almide_fan_group(blocks.len());
-    almide_fan_panic_if_any(almide_fan_deal(blocks, workers, |blocks| {
+    almide_fan_panic_if_any(&group, almide_fan_deal(blocks, workers, |blocks| {
         for (b, (chunk, out)) in blocks {
             let _blk = almide_fan_enter(&group, b);
             clock.worker(out.iter_mut().zip(chunk.iter()), |(slot, x)| {
@@ -841,7 +844,7 @@ pub fn almide_rt_list_par_filter<A: Send + Sync + Clone, F: Fn(A) -> bool + Send
     let mut keep = ::std::vec![false; n];
     let blocks: std::vec::Vec<_> = xs.chunks(block).zip(keep.chunks_mut(block)).enumerate().collect();
     let group = almide_fan_group(blocks.len());
-    if let Some(Err(panic)) = almide_fan_deal(blocks, workers, |blocks| {
+    almide_fan_panic_if_any(&group, almide_fan_deal(blocks, workers, |blocks| {
         for (b, (chunk, out)) in blocks {
             let _blk = almide_fan_enter(&group, b);
             clock.worker(out.iter_mut().zip(chunk.iter()), |(k, x)| {
@@ -849,12 +852,7 @@ pub fn almide_rt_list_par_filter<A: Send + Sync + Clone, F: Fn(A) -> bool + Send
                 Some(true)
             });
         }
-    })
-    .into_iter()
-    .find(Result::is_err)
-    {
-        std::panic::resume_unwind(panic);
-    }
+    }));
     clock.record();
     xs.into_iter().zip(keep).filter_map(|(x, k)| k.then_some(x)).collect()
 }
@@ -876,7 +874,7 @@ fn almide_fan_search<A: Send + Sync + Clone, F: Fn(A) -> bool + Send + Sync>(sit
         let hit = std::sync::atomic::AtomicBool::new(false);
         let blocks: std::vec::Vec<_> = xs.chunks(block).enumerate().collect();
         let group = almide_fan_group(blocks.len());
-        almide_fan_panic_if_any(almide_fan_deal(blocks, workers, |blocks| {
+        almide_fan_panic_if_any(&group, almide_fan_deal(blocks, workers, |blocks| {
             for (b, chunk) in blocks {
                 let _blk = almide_fan_enter(&group, b);
                 clock.worker(chunk.iter(), |x| {
