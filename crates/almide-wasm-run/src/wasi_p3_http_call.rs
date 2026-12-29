@@ -263,6 +263,22 @@ fn hc_slot_get(i: &mut Sink<'_>, hg: HcGlobals, id: u32, out: u32) {
     i.end();
 }
 
+fn hc_drop_all(i: &mut Sink<'_>, hg: HcGlobals, fns: HcFns, (k, blk): (u32, u32)) {
+    i.i32_const(0).local_set(k);
+    i.block(BlockType::Empty).loop_(BlockType::Empty);
+    i.local_get(k).global_get(hg.n).i32_ge_u().br_if(1);
+    i.local_get(k).i32_const(1).i32_add().local_set(k);
+    hc_slot_get(i, hg, k, blk);
+    i.local_get(blk).i32_eqz().br_if(0);
+    hc_ld(i, blk, HC_STATE);
+    i.i32_const(2).i32_eq().br_if(0);
+    i.local_get(blk).call(fns.teardown);
+    i.br(0).end().end();
+    for gl in [hg.tab, hg.n, hg.cap] {
+        i.i32_const(0).global_set(gl);
+    }
+}
+
 fn hc_fn_dec() -> Function {
     let (dst, v) = (0u32, 1u32);
     let (u, d, k) = (2u32, 3u32, 4u32);

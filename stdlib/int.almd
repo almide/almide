@@ -29,6 +29,7 @@
 fn to_string(x: Int) -> String = _
 
 /// Lowercase hex, no 0x; -1 gives 16 f digits.
+@total
 @intrinsic("almide_rt_int_to_hex")
 fn to_hex(x: Int) -> String = _
 
@@ -55,14 +56,17 @@ fn __bits_to_f32(bits: Int) -> Float = _
 
 // ── Arithmetic ──
 /// Magnitude of x; min_value wraps to itself.
+@total
 @intrinsic("almide_rt_int_abs")
 fn abs(x: Int) -> Int = _
 
 /// Lesser of a and b.
+@total
 @intrinsic("almide_rt_int_min")
 fn min(a: Int, b: Int) -> Int = _
 
 /// Greater of a and b.
+@total
 @intrinsic("almide_rt_int_max")
 fn max(a: Int, b: Int) -> Int = _
 
@@ -334,6 +338,7 @@ fn max_value() -> Int = 9223372036854775807
 
 // ── Integer: order, sign, power, floored division (R-sized-02, R-math-01, R-int-03, R-int-13) ──
 /// -1, 0 or 1 as a is below, equal to or above b.
+@total
 fn compare(a: Int, b: Int) -> Int = if a < b then -1
 else if a > b then 1 else 0
 

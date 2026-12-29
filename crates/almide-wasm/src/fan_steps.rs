@@ -78,7 +78,7 @@ pub(crate) fn stepped_fn(module: Option<Sym>, mut f: IrFunction, over: Over, var
     f.name = over.stepped(f.name);
     f.ret_ty = started;
     f.params.push(owned_param(then, "__fan_then", then_ty));
-    f.generics = Some(vec![out_param()]);
+    f.generics.get_or_insert_default().push(out_param());
     f.def_id = None;
     f
 }
@@ -90,7 +90,7 @@ fn rewrite_in(module: Option<Sym>, functions: &mut [IrFunction], vars: &mut VarT
     }
 }
 
-const OUT: &str = "T";
+const OUT: &str = "__FanOut";
 
 fn out_param() -> almide_lang::ast::GenericParam {
     almide_lang::ast::GenericParam { name: sym(OUT), bounds: None, bound_refs: None, bound_spans: Vec::new(), structural_bound: None }
@@ -134,6 +134,12 @@ fn ok_ty(t: &Ty) -> Option<Ty> {
         Ty::Applied(almide_types::types::TypeConstructorId::Result, a) if a.len() == 2 => Some(a[0].clone()),
         _ => None,
     }
+}
+
+fn called_on_the_spot(e: &mut IrExpr, t: &Ty) -> Option<IrExpr> {
+    let IrExprKind::Call { target: CallTarget::Computed { callee }, args, .. } = &mut e.kind else { return None };
+    let IrExprKind::Lambda { params, body, .. } = &mut callee.kind else { return None };
+    (args.is_empty() && params.is_empty() && body.ty == *t).then(|| std::mem::take(&mut **body))
 }
 
 fn leaves_early(e: &IrExpr) -> bool {
@@ -226,10 +232,16 @@ impl Builder<'_> {
         self.whole(body, t)
     }
 
-    pub(crate) fn step(&mut self, mut body: IrExpr, t: &Ty) -> IrExpr {
-        if matches!(body.kind, IrExprKind::Break | IrExprKind::Continue) {
-            body = self.turned(matches!(body.kind, IrExprKind::Continue));
+    fn leapt(&mut self, body: IrExpr) -> IrExpr {
+        match body.kind {
+            IrExprKind::Break => self.turned(false),
+            IrExprKind::Continue => self.turned(true),
+            _ => body,
         }
+    }
+
+    pub(crate) fn step(&mut self, body: IrExpr, t: &Ty) -> IrExpr {
+        let mut body = self.leapt(body);
         let on = self.goes_on(&body);
         let open = on || self.then.is_some() || self.known.mentions_wait(self.module, &body);
         if let IrExprKind::Block { stmts, expr } = &mut body.kind && open {
@@ -248,18 +260,13 @@ impl Builder<'_> {
         if body.ty != self.step_ty() && !self.known.mentions_wait(self.module, &body) {
             return self.whole(body, t);
         }
-        if let IrExprKind::Call { target: CallTarget::Computed { callee }, args, .. } = &mut body.kind
-            && args.is_empty()
-            && let IrExprKind::Lambda { params, body: inner, .. } = &mut callee.kind
-            && params.is_empty()
-            && inner.ty == *t
-        {
-            let inner = std::mem::take(&mut **inner);
+        if let Some(inner) = called_on_the_spot(&mut body, t) {
             return self.step(inner, t);
         }
-        if let Some(asked) = self.ask(&mut body, t) {
-            return asked.finish(self, body, t);
-        }
+        let mut body = match self.first_wait(body, t) {
+            Ok(step) => return step,
+            Err(body) => body,
+        };
         match &mut body.kind {
             IrExprKind::If { cond, then, else_ } if self.known.total(self.module, cond) => {
                 let muts = self.muts.clone();
@@ -290,6 +297,16 @@ impl Builder<'_> {
         body
     }
 
+    fn first_wait(&mut self, mut body: IrExpr, t: &Ty) -> Result<IrExpr, IrExpr> {
+        if let Some(asked) = self.ask(&mut body, t) {
+            return Ok(asked.finish(self, body, t));
+        }
+        match self.argument(&mut body, t) {
+            Some(first) => Ok(self.step_first(first, body, t)),
+            None => Err(body),
+        }
+    }
+
     pub(crate) fn on_ok(&mut self, subject: IrExpr, (var, ty): (VarId, Ty), rest: IrExpr, t: &Ty) -> IrExpr {
         let message = self.fresh("__fan_message", &Ty::String);
         let failed = at(IrExprKind::ResultErr { expr: Box::new(self.var(message, &Ty::String)) }, t.clone(), None);
@@ -300,12 +317,35 @@ impl Builder<'_> {
         at(IrExprKind::Match { subject: Box::new(subject), arms }, self.step_ty(), None)
     }
 
-    fn slot<'e>(&self, e: &'e mut IrExpr, t: &Ty) -> Option<&'e mut IrExpr> {
-        let ready = |e: &IrExpr| self.known.total(self.module, e);
-        let asks = |e: &IrExpr| match &e.kind {
-            IrExprKind::Call { args, .. } => self.known.waits(self.module, e) && args.iter().all(ready),
-            _ => false,
+    fn unready(&self, e: &IrExpr) -> Option<usize> {
+        let IrExprKind::Call { args, .. } = &e.kind else { return None };
+        args.iter().position(|a| !self.known.total(self.module, a))
+    }
+
+    pub(crate) fn argument(&mut self, e: &mut IrExpr, t: &Ty) -> Option<IrStmt> {
+        let slot = self.slot_where(e, t, &|b, call| {
+            let IrExprKind::Call { args, .. } = &call.kind else { return false };
+            b.unready(call).is_some_and(|k| !matches!(args[k].ty, Ty::Fn { .. }) && !leaves_early(&args[k]) && !b.known.mentions_wait(b.module, &args[k]))
+        })?;
+        let call = match &mut slot.kind {
+            IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => &mut **expr,
+            _ => slot,
         };
+        let at_arg = self.unready(call)?;
+        let IrExprKind::Call { args, .. } = &mut call.kind else { return None };
+        let ty = args[at_arg].ty.clone();
+        let var = self.vars.alloc(sym("__fan_given"), ty.clone(), Mutability::Let, None);
+        let value = std::mem::replace(&mut args[at_arg], at(IrExprKind::Var { id: var }, ty.clone(), None));
+        Some(IrStmt { kind: IrStmtKind::Bind { var, mutability: Mutability::Let, ty, value }, span: None })
+    }
+
+    fn slot<'e>(&self, e: &'e mut IrExpr, t: &Ty) -> Option<&'e mut IrExpr> {
+        self.slot_where(e, t, &|b, call| b.unready(call).is_none())
+    }
+
+    fn slot_where<'e>(&self, e: &'e mut IrExpr, t: &Ty, fits: &dyn Fn(&Self, &IrExpr) -> bool) -> Option<&'e mut IrExpr> {
+        let ready = |e: &IrExpr| self.known.total(self.module, e);
+        let asks = |e: &IrExpr| matches!(e.kind, IrExprKind::Call { .. }) && self.known.waits(self.module, e) && fits(self, e);
         if asks(e) {
             return Some(e);
         }
@@ -314,13 +354,13 @@ impl Builder<'_> {
         {
             return Some(e);
         }
-        let among = |es: Vec<&'e mut IrExpr>| es.into_iter().find(|e| !ready(e)).and_then(|e| self.slot(e, t));
+        let among = |es: Vec<&'e mut IrExpr>| es.into_iter().find(|e| !ready(e)).and_then(|e| self.slot_where(e, t, fits));
         match &mut e.kind {
             IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } | IrExprKind::ToOption { expr } | IrExprKind::ResultOk { expr }
             | IrExprKind::ResultErr { expr } | IrExprKind::OptionSome { expr } | IrExprKind::UnwrapOr { expr, .. }
             | IrExprKind::Member { object: expr, .. } | IrExprKind::TupleIndex { object: expr, .. }
-            | IrExprKind::Match { subject: expr, .. } | IrExprKind::If { cond: expr, .. } => self.slot(expr, t),
-            IrExprKind::BinOp { op: BinOp::And | BinOp::Or, left, .. } => self.slot(left, t),
+            | IrExprKind::Match { subject: expr, .. } | IrExprKind::If { cond: expr, .. } => self.slot_where(expr, t, fits),
+            IrExprKind::BinOp { op: BinOp::And | BinOp::Or, left, .. } => self.slot_where(left, t, fits),
             IrExprKind::BinOp { left, right, .. } => among(vec![left, right]),
             IrExprKind::List { elements } | IrExprKind::Tuple { elements } => among(elements.iter_mut().collect()),
             IrExprKind::Record { fields, .. } => among(fields.iter_mut().map(|(_, v)| v).collect()),
@@ -329,8 +369,8 @@ impl Builder<'_> {
                 IrStringPart::Lit { .. } => None,
             }).collect()),
             IrExprKind::Block { stmts, expr } => match stmts.first_mut() {
-                None => expr.as_deref_mut().and_then(|e| self.slot(e, t)),
-                Some(IrStmt { kind: IrStmtKind::Bind { value, .. } | IrStmtKind::BindDestructure { value, .. } | IrStmtKind::Expr { expr: value }, .. }) => self.slot(value, t),
+                None => expr.as_deref_mut().and_then(|e| self.slot_where(e, t, fits)),
+                Some(IrStmt { kind: IrStmtKind::Bind { value, .. } | IrStmtKind::BindDestructure { value, .. } | IrStmtKind::Expr { expr: value }, .. }) => self.slot_where(value, t, fits),
                 Some(_) => None,
             },
             IrExprKind::Call { target: CallTarget::Module { .. } | CallTarget::Named { .. }, args, .. } => among(args.iter_mut().collect()),
@@ -498,7 +538,10 @@ impl Asked {
             return b.stepper("__step_ask", vec![ask, next]);
         };
         b.wanted.insert((key, b.over));
-        let IrExprKind::Call { mut target, mut args, type_args } = self.call.kind else { return next };
+        let IrExprKind::Call { mut target, mut args, mut type_args } = self.call.kind else { return next };
+        if !type_args.is_empty() {
+            type_args.push(b.out.clone());
+        }
         match &mut target {
             CallTarget::Named { name } => *name = b.over.stepped(*name),
             CallTarget::Module { func, def_id, .. } => {

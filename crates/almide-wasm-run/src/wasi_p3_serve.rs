@@ -653,7 +653,7 @@ fn http_decimal_i32(i: &mut wasm_encoder::InstructionSink<'_>, at: i32, n: u32, 
     i.br(0).end().end();
 }
 
-fn shim_serve_handle(g: P3Globals, s: ServeGlobals, fns: ServeFns, (abi, t, arena): (&ServeAbi, &ServeTexts, &ServeArena), main: u32) -> Function {
+fn shim_serve_handle(g: P3Globals, s: ServeGlobals, fns: ServeFns, (abi, t, arena): (&ServeAbi, &ServeTexts, &ServeArena), (main, calls): (u32, Option<(HcGlobals, HcFns)>)) -> Function {
     use HandleLocals as L;
     let mut f = Function::new([(L::I32S, ValType::I32), (1, ValType::I64), (ServeArena::LOCALS, ValType::I32)]);
     debug_assert_eq!(L::S64, L::I32S + 1);
@@ -682,6 +682,9 @@ fn shim_serve_handle(g: P3Globals, s: ServeGlobals, fns: ServeFns, (abi, t, aren
         i.i32_const(-1).global_set(g_tx);
         i.i32_const(-1).global_set(g_fut);
         i.end();
+    }
+    if let Some((hg, fns)) = calls {
+        hc_drop_all(&mut i, hg, fns, (L::K, L::TMP));
     }
     arena.close(&mut i);
     i.call(S_BP_DEC);

@@ -151,9 +151,7 @@ pub fn check(host_ops: &[i32], p3: bool) -> Result<(), String> {
 
 pub(crate) fn serves_service(op: i32) -> bool {
     let fs = matches!(op, 40..=42) || crate::wasi::FS_SERVICE_OPS.iter().any(|(o, _, _)| *o == op);
-    let net = almide_wasm::host_ops::UDP.contains(&op)
-        || almide_wasm::host_ops::TCP.contains(&op)
-        || almide_wasm::host_ops::HTTP_CALL.contains(&op);
+    let net = almide_wasm::host_ops::UDP.contains(&op) || almide_wasm::host_ops::TCP.contains(&op);
     matches!(op, 70..=72 | 75) || (!fs && !net && serves(op, true))
 }
 

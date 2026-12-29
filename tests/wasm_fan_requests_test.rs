@@ -563,3 +563,87 @@ const HELPERS: &str = r#"effect fn inner(url: String) -> Result[String, String] 
 
 effect fn outer(port: Int, i: Int) -> Result[String, String] = inner("http://127.0.0.1:${port}/${i}")
 "#;
+
+const EARLY: &str = r#"import env
+import fs
+
+effect fn title(path: String) -> Result[String, String] = {
+  let text = fs.read_text(path)!
+  var words = 0
+  for line in string.lines(text) { words = words + list.len(string.split(line, " ")) }
+  if words > 0 then ok("t") else err("empty")
+}
+
+effect fn reads(base: String, i: Int) -> Result[String, String] = {
+  let tag = title("main.almd")!
+  let first = http.get("${base}/a${i}")!
+  let again = if fs.exists("main.almd") then title("main.almd")! else "no"
+  let second = http.get("${base}/b${first}${tag}${again}${env.get("NO_SUCH_NAME") ?? ""}")!
+  ok(second)
+}
+
+effect fn indexed(urls: List[String], base: String, i: Int) -> Result[String, String] = {
+  let first = http.get(urls[i])!
+  let part = 80 / (i + 1)
+  let second = http.get(urls[i] + "/${part}")!
+  ok(string.replace(second, urls[i], base) + first)
+}
+
+effect fn listed(base: String, i: Int) -> Result[String, String] = {
+  let names = list.filter(list.map([1, 2, 3], (n) => "${n + i}"), (s) => string.len(s) > 0)
+  let first = http.get("${base}/" + list.join(names, "-"))!
+  let second = http.get("${base}/" + string.reverse(first))!
+  ok(second)
+}
+
+effect fn paired[T](x: T, base: String, i: Int) -> Result[(T, String), String] = {
+  let first = http.get("${base}/a${i}")!
+  let second = http.get("${base}/b${first}")!
+  ok((x, second))
+}
+"#;
+
+#[test]
+fn work_that_cannot_abort_before_or_between_the_waits_does_not_hold_them() {
+    let urls = |port: u16| format!("  let base = \"http://127.0.0.1:{port}\"\n  let ns = list.range(0, {PEERS})\n  let urls = list.map(ns, (n) => \"${{base}}/u${{n}}\")\n");
+    for (body, expected) in [
+        ("println(fan.map(ns, (i) => reads(base, i))![39])", "/b/a39tt\n"),
+        ("println(\"${list.len(urls)} \" + fan.map(ns, (i) => indexed(urls, base, i))![39])", "40 /u39/2/u39\n"),
+        ("println(\"${list.len(urls)} \" + fan.map(ns, (i) => listed(base, i))![39])", "40 /24-14-04/\n"),
+        ("let xs = fan.map(ns, (i) => paired(i, base, i))!\n  println(\"${xs[39].0 + list.len(urls)} ${xs[39].1}\")", "79 /b/a39\n"),
+        ("let xs = fan.map(ns, (i) => paired(\"s\", base, i))!\n  println(\"${xs[39].0} ${list.len(urls)} ${xs[39].1}\")", "s 40 /b/a39\n"),
+    ] {
+        finishes_only_if_both_rounds_overlap_with(PEERS, EARLY, |port| format!("{}  {body}", urls(port)), expected);
+    }
+}
+
+const ABORTS_LATE: &str = r#"import http
+
+effect fn nth(urls: List[String], i: Int, by: Int) -> Result[String, String] = {
+  println("start ${i}")
+  let first = http.get(urls[i])!
+  let part = 80 / by
+  let second = http.get(urls[i] + "/${part}")!
+  println("end ${i}")
+  ok(first + second)
+}
+
+effect fn main() -> Unit = {
+  let urls = list.map([0, 1, 2], (n) => "http://127.0.0.1:PORT/${n}")
+  println("${fan.settle([(0, 1), (1, -1), (2, 4)], ((i, by)) => nth(urls, i, by))}")
+  println("${fan.settle(AT, ((i, by)) => nth(urls, i, by))}")
+  println("not reached")
+}
+"#;
+
+#[test]
+fn an_abort_the_test_foresees_comes_in_its_elements_turn() {
+    for (at, why) in [("[(0, 1), (1, 1), (7, 1), (2, 1)]", "index out of bounds"), ("[(2, 1), (0, 0), (1, 1)]", "division by zero"), ("[(1, 1), (-1, 1), (9, 1)]", "index out of bounds")] {
+        let source = ABORTS_LATE.replace("PORT", &uneven().to_string()).replace("AT", at);
+        let sequential = run(&source, Some("wasm"), &[("ALMIDE_FAN_SEQUENTIAL", "1")]);
+        let overlapped = run(&source, Some("wasm"), &[]);
+        assert_ne!(sequential.2, Some(0), "{}", sequential.0);
+        assert!(sequential.1.contains(why), "{}", sequential.1);
+        assert_eq!(overlapped, sequential, "{at}");
+    }
+}

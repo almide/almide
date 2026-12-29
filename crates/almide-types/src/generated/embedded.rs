@@ -5278,14 +5278,17 @@ fn month(ts: Int) -> Int = _
 
 
 /// Wall-clock Unix seconds (not monotonic).
+@total
 @intrinsic("almide_rt_datetime_now")
 effect fn now() -> Int = _
 
 /// Monotonic ns since first call; compare differences.
+@total
 @intrinsic("almide_rt_datetime_monotonic_ns")
 effect fn monotonic_ns() -> Int = _
 
 /// Wall-clock milliseconds since the Unix epoch (not monotonic).
+@total
 @intrinsic("almide_rt_datetime_now_ms")
 effect fn now_ms() -> Int = _
 
@@ -5999,10 +6002,12 @@ pub const SRC_ENV: &str = r#"
 import secret
 
 /// Program arguments, argv[0] excluded.
+@total
 @intrinsic("almide_rt_env_args")
 effect fn args() -> List[String] = _
 
 /// Value of name, or none if unset.
+@total
 @intrinsic("almide_rt_env_get")
 @env_name(name)
 effect fn get(name: String) -> String? = _
@@ -6121,6 +6126,7 @@ local fn __vars_kept(entry: (String, String)) -> Bool = entry.1 != "\u{0}"
 effect fn __environ() -> List[String] = _
 
 /// Absolute current directory; err if unreadable.
+@total
 @intrinsic("almide_rt_env_cwd")
 effect fn cwd() -> Result[String, String] = _
 
@@ -6321,6 +6327,7 @@ effect fn __steps_first[T](steps: List[NapStep[Result[T, String]]], turn: (Int) 
 }
 
 /// Host OS: macos, linux, windows or unknown; "wasi" on wasm (C-189).
+@total
 @intrinsic("almide_rt_env_os")
 @category
 fn os() -> String = _
@@ -6954,6 +6961,7 @@ pub const SRC_FLOAT: &str = r#"
 
 
 /// Shortest round-trip digits, no exponent; 2.0 keeps .0.
+@total
 @intrinsic("almide_rt_float_to_string")
 fn to_string(x: Float) -> String = _
 
@@ -6972,6 +6980,7 @@ fn __to_int(n: Float) -> Int = _
 fn __from_int(n: Int) -> Float = _
 
 /// Finite Float from s trimmed of ASCII space; err on junk, inf, NaN, overflow.
+@total
 @intrinsic("almide_rt_float_parse")
 fn parse(s: String) -> Result[Float, String] = _
 
@@ -6985,14 +6994,17 @@ fn to_bits(f: Float) -> Int = _
 
 
 /// Magnitude; -0.0 gives 0.0, NaN stays NaN.
+@total
 @intrinsic("almide_rt_float_abs")
 fn abs(x: Float) -> Float = _
 
 /// Round toward -inf; -0.5 gives -1.0.
+@total
 @intrinsic("almide_rt_float_floor")
 fn floor(x: Float) -> Float = _
 
 /// Round toward +inf; -0.5 gives -0.0.
+@total
 @intrinsic("almide_rt_float_ceil")
 fn ceil(x: Float) -> Float = _
 
@@ -7000,14 +7012,17 @@ fn ceil(x: Float) -> Float = _
 
 
 /// Nearest whole value; halves round away from zero.
+@total
 @intrinsic("almide_rt_float_round")
 fn round(x: Float) -> Float = _
 
 /// Lesser; a NaN operand is ignored; -0.0 < 0.0.
+@total
 @intrinsic("almide_rt_float_min")
 fn min(a: Float, b: Float) -> Float = _
 
 /// Greater; a NaN operand is ignored; 0.0 > -0.0.
+@total
 @intrinsic("almide_rt_float_max")
 fn max(a: Float, b: Float) -> Float = _
 
@@ -13724,6 +13739,7 @@ pub const SRC_INT: &str = r#"
 fn to_string(x: Int) -> String = _
 
 /// Lowercase hex, no 0x; -1 gives 16 f digits.
+@total
 @intrinsic("almide_rt_int_to_hex")
 fn to_hex(x: Int) -> String = _
 
@@ -13750,14 +13766,17 @@ fn __bits_to_f32(bits: Int) -> Float = _
 
 
 /// Magnitude of x; min_value wraps to itself.
+@total
 @intrinsic("almide_rt_int_abs")
 fn abs(x: Int) -> Int = _
 
 /// Lesser of a and b.
+@total
 @intrinsic("almide_rt_int_min")
 fn min(a: Int, b: Int) -> Int = _
 
 /// Greater of a and b.
+@total
 @intrinsic("almide_rt_int_max")
 fn max(a: Int, b: Int) -> Int = _
 
@@ -14029,6 +14048,7 @@ fn max_value() -> Int = 9223372036854775807
 
 
 /// -1, 0 or 1 as a is below, equal to or above b.
+@total
 fn compare(a: Int, b: Int) -> Int = if a < b then -1
 else if a > b then 1 else 0
 
@@ -15851,11 +15871,13 @@ fn parse(text: String) -> Result[Value, String] = _
 
 
 /// Compact JSON; a Float 1.0 prints as 1, NaN/inf as null.
+@total
 @intrinsic("almide_rt_json_stringify")
 @value_op("text")
 fn stringify(v: Value) -> String = _
 
 /// JSON with 2-space indent; [] and {} inline, NaN/inf null.
+@total
 @intrinsic("almide_json_stringify_pretty")
 fn stringify_pretty(v: Value) -> String = _
 
@@ -17576,19 +17598,23 @@ fn swap[A](xs: List[A], i: Int, j: Int) -> List[A] = _
 fn sort[A](xs: List[A]) -> List[A] = _
 
 /// Elements in reverse order.
+@total
 @intrinsic("almide_rt_list_reverse")
 fn reverse[A](xs: List[A]) -> List[A] = _
 
 /// true if some element == x; NaN never matches.
+@total
 @intrinsic("almide_rt_list_contains")
 fn contains[A](xs: List[A], x: A) -> Bool = _
 
 /// (index, element) pairs, index from 0.
+@total
 @intrinsic("almide_rt_list_enumerate")
 @consume(xs)
 fn enumerate[A](xs: List[A]) -> List[(Int, A)] = _
 
 /// Pairs by position; stops at the shorter list.
+@total
 @intrinsic("almide_rt_list_zip")
 @consume(xs, ys)
 fn zip[A, B](xs: List[A], ys: List[B]) -> List[(A, B)] = _
@@ -17599,6 +17625,7 @@ fn zip[A, B](xs: List[A], ys: List[B]) -> List[(A, B)] = _
 
 
 /// Inner lists concatenated in order.
+@total
 @intrinsic("almide_rt_list_flatten")
 fn flatten[A](xs: List[List[A]]) -> List[A] = _
 
@@ -17608,22 +17635,26 @@ fn flatten[A](xs: List[List[A]]) -> List[A] = _
 
 
 /// First n elements; all if n >= len, [] if n < 0.
+@total
 @intrinsic("almide_rt_list_take")
 @reuse(xs)
 @sized_by(xs)
 fn take[A](xs: List[A], n: Int) -> List[A] = _
 
 /// All but the first n; [] if n >= len, all if n < 0.
+@total
 @intrinsic("almide_rt_list_drop")
 @reuse(xs)
 @sized_by(xs)
 fn drop[A](xs: List[A], n: Int) -> List[A] = _
 
 /// Duplicates removed; first occurrences kept.
+@total
 @intrinsic("almide_rt_list_unique")
 fn unique[A](xs: List[A]) -> List[A] = _
 
 /// Index of the first x, or none.
+@total
 @intrinsic("almide_rt_list_index_of")
 fn index_of[A](xs: List[A], x: A) -> Int? = _
 
@@ -17722,6 +17753,7 @@ fn min[A](xs: List[A]) -> A? = _
 fn max[A](xs: List[A]) -> A? = _
 
 /// The parts joined by sep (R-L0-42): Strings or Bytes; empty for [].
+@total
 fn join[T: Text](xs: List[T], sep: T) -> T = T.__join(xs, sep)
 
 
@@ -17733,43 +17765,52 @@ fn __join_string(xs: List[String], sep: String) -> String = _
 
 
 /// f applied to each element, in order.
+@total
 @intrinsic("almide_rt_list_map")
 @consume(xs)
 fn map[A, B](xs: List[A], f: (A) -> B) -> List[B] = _
 
 /// Elements where f is true, order kept.
+@total
 @intrinsic("almide_rt_list_filter")
 @consume(xs)
 fn filter[A](xs: List[A], f: (A) -> Bool) -> List[A] = _
 
 /// First element where f holds, or none.
+@total
 @intrinsic("almide_rt_list_find")
 @reuse(xs)
 fn find[A](xs: List[A], f: (A) -> Bool) -> A? = _
 
 /// true if f holds for some x; false when empty.
+@total
 @intrinsic("almide_rt_list_any")
 fn any[A](xs: List[A], f: (A) -> Bool) -> Bool = _
 
 /// true if f holds for every x; true when empty.
+@total
 @intrinsic("almide_rt_list_all")
 fn all[A](xs: List[A], f: (A) -> Bool) -> Bool = _
 
 /// Number of elements where f holds.
+@total
 @intrinsic("almide_rt_list_count")
 fn count[A](xs: List[A], f: (A) -> Bool) -> Int = _
 
 /// f(x) lists concatenated in order.
+@total
 @intrinsic("almide_rt_list_flat_map")
 @consume(xs)
 fn flat_map[A, B](xs: List[A], f: (A) -> List[B]) -> List[B] = _
 
 /// The some values of f(x), in order.
+@total
 @intrinsic("almide_rt_list_filter_map")
 @consume(xs)
 fn filter_map[A, B](xs: List[A], f: (A) -> B?) -> List[B] = _
 
 /// Left fold from init; init when empty.
+@total
 @intrinsic("almide_rt_list_fold")
 @consume(xs)
 fn fold[A, B](xs: List[A], init: B, f: (B, A) -> B) -> B = _
@@ -17806,6 +17847,7 @@ fn take_while[A](xs: List[A], f: (A) -> Bool) -> List[A] = _
 fn drop_while[A](xs: List[A], f: (A) -> Bool) -> List[A] = _
 
 /// (where f holds, the rest), order kept.
+@total
 @intrinsic("almide_rt_list_partition")
 @consume(xs)
 fn partition[A](xs: List[A], f: (A) -> Bool) -> (List[A], List[A]) = _
@@ -17828,6 +17870,7 @@ fn group_by[A, B](xs: List[A], f: (A) -> B) -> Map[B, List[A]] = _
 fn __group_count[A, B](xs: List[A], f: (A) -> B) -> Map[B, Int] = _
 
 /// Index of the first x where f holds, or none.
+@total
 @intrinsic("almide_rt_list_find_index")
 fn find_index[A](xs: List[A], f: (A) -> Bool) -> Int? = _
 
@@ -17859,6 +17902,7 @@ fn unique_by[A, K](xs: List[A], f: (A) -> K) -> List[A] = _
 fn range(start: Int, end: Int) -> List[Int] = _
 
 /// Indices start..<end, each clamped to 0..len; [] if start >= end.
+@total
 @intrinsic("almide_rt_list_slice")
 @reuse(xs)
 @sized_by(xs)
@@ -17891,6 +17935,7 @@ fn intersperse[A](xs: List[A], sep: A) -> List[A] = _
 fn dedup[A](xs: List[A]) -> List[A] = _
 
 /// Last n elements; all if n >= len, [] if n < 0.
+@total
 @intrinsic("almide_rt_list_take_end")
 @reuse(xs)
 @sized_by(xs)
@@ -23708,27 +23753,32 @@ fn new[K, V]() -> Map[K, V] = _
 fn get[K, V](m: Map[K, V], key: K) -> V? = _
 
 /// Copy with key -> value; an existing key is overwritten and keeps its position.
+@total
 @intrinsic("almide_rt_map_set")
 @reuse(m)
 @consume(m)
 fn set[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V] = _
 
 /// true when key is present.
+@total
 @intrinsic("almide_rt_map_contains")
 @borrow_ref(key)
 fn contains[K, V](m: Map[K, V], key: K) -> Bool = _
 
 /// Copy without key; unchanged if absent.
+@total
 @intrinsic("almide_rt_map_remove")
 @reuse(m)
 fn remove[K, V](m: Map[K, V], key: K) -> Map[K, V] = _
 
 /// Every key, in insertion order.
+@total
 @intrinsic("almide_rt_map_keys")
 @reuse(m)
 fn keys[K, V](m: Map[K, V]) -> List[K] = _
 
 /// Every value, in key insertion order.
+@total
 @intrinsic("almide_rt_map_values")
 @reuse(m)
 fn values[K, V](m: Map[K, V]) -> List[V] = _
@@ -23739,11 +23789,13 @@ fn values[K, V](m: Map[K, V]) -> List[V] = _
 fn len[K, V](m: Map[K, V]) -> Int = _
 
 /// (key, value) pairs in insertion order.
+@total
 @intrinsic("almide_rt_map_entries")
 @reuse(m)
 fn to_list[K, V](m: Map[K, V]) -> List[(K, V)] = _
 
 /// a plus b's entries; b wins on shared keys.
+@total
 @intrinsic("almide_rt_map_merge")
 @reuse(a)
 fn merge[K, V](a: Map[K, V], b: Map[K, V]) -> Map[K, V] = _
@@ -23755,21 +23807,25 @@ fn is_empty[K, V](m: Map[K, V]) -> Bool = _
 
 
 /// Map of the pairs xs; a repeated key takes the last value.
+@total
 @intrinsic("almide_rt_map_from_entries")
 @consume(xs)
 fn from_list[K, V](xs: List[(K, V)]) -> Map[K, V] = _
 
 
 /// Same keys and order, values replaced by f(v).
+@total
 @intrinsic("almide_rt_map_map_values")
 @reuse(m)
 fn map[K, V, B](m: Map[K, V], f: (V) -> B) -> Map[K, B] = _
 
 /// Entries where f((k, v)) holds, order kept.
+@total
 @intrinsic("almide_rt_map_filter")
 fn filter[K, V](m: Map[K, V], f: ((K, V)) -> Bool) -> Map[K, V] = _
 
 /// Folds f(acc, (k, v)) in insertion order.
+@total
 @intrinsic("almide_rt_map_fold")
 fn fold[K, V, A](m: Map[K, V], init: A, f: (A, (K, V)) -> A) -> A = _
 
@@ -40347,6 +40403,7 @@ fn split(s: String, sep: String) -> List[String] = _
 
 
 /// Split at the FIRST occurrence of `sep`: `(before, after)`, none ⇔ `sep` absent.
+@total
 @intrinsic("almide_rt_string_split_once")
 fn split_once(s: String, sep: String) -> (String, String)? = _
 
@@ -40383,6 +40440,7 @@ fn starts_with(s: String, prefix: String) -> Bool = _
 fn ends_with(s: String, suffix: String) -> Bool = _
 
 /// Codepoints [start, end), clamped to s.
+@total
 @intrinsic("almide_rt_string_slice")
 @sized_by(s)
 fn slice(s: String, start: Int, end: Int = 9223372036854775807) -> String = _
@@ -40399,6 +40457,7 @@ fn byte_slice(s: String, start: Int, end: Int) -> String? = _
 fn pad_start(s: String, n: Int, fill: String) -> String = _
 
 /// First char uppercased as to_upper does, rest untouched.
+@total
 @intrinsic("almide_rt_string_capitalize")
 fn capitalize(s: String) -> String = _
 
@@ -40430,10 +40489,12 @@ fn get(s: String, i: Int) -> String? = _
 fn lines(s: String) -> List[String] = _
 
 /// Each codepoint as a one-char string.
+@total
 @intrinsic("almide_rt_string_chars")
 fn to_list(s: String) -> List[String] = _
 
 /// Codepoint index of first needle, or none.
+@total
 @intrinsic("almide_rt_string_index_of")
 fn index_of(s: String, needle: String) -> Int? = _
 
@@ -40509,6 +40570,7 @@ fn count(s: String, f: (String) -> Bool) -> Int = list.count(string.to_list(s), 
 fn is_empty(s: String) -> Bool = _
 
 /// Codepoints reversed; not grapheme-aware.
+@total
 @intrinsic("almide_rt_string_reverse")
 fn reverse(s: String) -> String = _
 
@@ -40523,10 +40585,12 @@ fn strip_prefix(s: String, prefix: String) -> String? = _
 fn strip_suffix(s: String, suffix: String) -> String? = _
 
 /// First from replaced by to, if any.
+@total
 @intrinsic("almide_rt_string_replace_first")
 fn replace_first(s: String, from: String, to: String) -> String = _
 
 /// Codepoint index of last needle, or none.
+@total
 @intrinsic("almide_rt_string_last_index_of")
 fn last_index_of(s: String, needle: String) -> Int? = _
 
@@ -40539,21 +40603,25 @@ fn first(s: String) -> String? = _
 fn last(s: String) -> String? = _
 
 /// First n codepoints; "" if n < 0.
+@total
 @intrinsic("almide_rt_string_take")
 @sized_by(s)
 fn take(s: String, n: Int) -> String = _
 
 /// Last n codepoints; "" if n < 0.
+@total
 @intrinsic("almide_rt_string_take_end")
 @sized_by(s)
 fn take_end(s: String, n: Int) -> String = _
 
 /// s minus first n codepoints; s if n < 0.
+@total
 @intrinsic("almide_rt_string_drop")
 @sized_by(s)
 fn drop(s: String, n: Int) -> String = _
 
 /// s minus last n codepoints; s if n < 0.
+@total
 @intrinsic("almide_rt_string_drop_end")
 @reuse(s)
 @sized_by(s)
@@ -40593,6 +40661,7 @@ else if cp < 2048 then 2
 else if cp < 65536 then 3 else 4
 
 /// UTF-8 byte count (string.len counts codepoints).
+@total
 @intrinsic("almide_rt_string_byte_len")
 fn byte_len(s: String) -> Int = _
 
@@ -46321,23 +46390,27 @@ fn uuid_v7_stamp(ms: Int) -> Int = {
 "#;
 pub const SRC_VALUE: &str = r#"
 /// Wraps xs as an Array Value.
+@total
 @intrinsic("almide_rt_value_array")
 @reuse(xs)
 @value_op("make", "array")
 fn array(xs: List[Value]) -> Value = _
 
 /// Array items; err if v is another kind.
+@total
 @intrinsic("almide_rt_value_as_array")
 @reuse(v)
 @value_op("as", "array")
 fn as_array(v: Value) -> Result[List[Value], String] = _
 
 /// Bool payload; err otherwise (no truthiness).
+@total
 @intrinsic("almide_rt_value_as_bool")
 @value_op("as", "bool")
 fn as_bool(v: Value) -> Result[Bool, String] = _
 
 /// Float payload (Int widens); err otherwise.
+@total
 @intrinsic("almide_rt_value_as_float")
 @value_op("as", "float")
 fn as_float(v: Value) -> Result[Float, String] = _
@@ -46355,16 +46428,19 @@ fn as_int(v: Value) -> Result[Int, String] = _
 fn as_string(v: Value) -> Result[String, String] = _
 
 /// Value holding the Bool b.
+@total
 @intrinsic("almide_rt_value_bool")
 @value_op("make", "bool")
 fn bool(b: Bool) -> Value = _
 
 /// Value holding the Float f.
+@total
 @intrinsic("almide_rt_value_float")
 @value_op("make", "float")
 fn float(f: Float) -> Value = _
 
 /// Value holding the Int n.
+@total
 @intrinsic("almide_rt_value_int")
 @value_op("make", "int")
 fn int(n: Int) -> Value = _
@@ -46381,11 +46457,13 @@ fn __eq(a: Value, b: Value) -> Bool = _
 fn merge(a: Value, b: Value) -> Value = _
 
 /// The JSON null Value.
+@total
 @intrinsic("almide_rt_value_null")
 @value_op("make", "null")
 fn null() -> Value = _
 
 /// Wraps the pairs xs as an Object; a repeated key keeps its first position, last value.
+@total
 @intrinsic("almide_rt_value_object")
 @reuse(xs)
 @value_op("make", "object")
@@ -46400,6 +46478,7 @@ fn omit(v: Value, keys: List[String]) -> Value = _
 fn pick(v: Value, keys: List[String]) -> Value = _
 
 /// Value holding the String s.
+@total
 @intrinsic("almide_rt_value_str")
 @value_op("make", "string")
 fn string(s: String) -> Value = _
@@ -46436,6 +46515,7 @@ fn __err_at_index(e: String, i: Int) -> String = _
 fn __decode_list_string(v: Value) -> Result[List[String], String] = _
 
 /// Object pairs in order; err if v is another kind.
+@total
 @intrinsic("almide_rt_value_as_object")
 @value_op("as", "object")
 fn as_object(v: Value) -> Result[List[(String, Value)], String] = _
@@ -46467,6 +46547,7 @@ fn get_int(v: Value, key: String) -> Int? = match value.get(v, key) {
 }
 
 /// Float at key (an Int widens); none if absent or another kind.
+@total
 @value_op("get", "float")
 fn get_float(v: Value, key: String) -> Float? = match value.get(v, key) {
   some(x) => result.to_option(value.as_float(x)),
@@ -46474,6 +46555,7 @@ fn get_float(v: Value, key: String) -> Float? = match value.get(v, key) {
 }
 
 /// Bool at key; none if absent or another kind.
+@total
 @value_op("get", "bool")
 fn get_bool(v: Value, key: String) -> Bool? = match value.get(v, key) {
   some(x) => result.to_option(value.as_bool(x)),
@@ -46481,6 +46563,7 @@ fn get_bool(v: Value, key: String) -> Bool? = match value.get(v, key) {
 }
 
 /// Array items at key; none if absent or another kind.
+@total
 @value_op("get", "array")
 fn get_array(v: Value, key: String) -> List[Value]? = match value.get(v, key) {
   some(x) => result.to_option(value.as_array(x)),
@@ -46488,6 +46571,7 @@ fn get_array(v: Value, key: String) -> List[Value]? = match value.get(v, key) {
 }
 
 /// Object pairs at key; none if absent or another kind.
+@total
 @value_op("get", "object")
 fn get_object(v: Value, key: String) -> List[(String, Value)]? = match value.get(v, key) {
   some(x) => result.to_option(value.as_object(x)),

@@ -23,27 +23,32 @@ fn new[K, V]() -> Map[K, V] = _
 fn get[K, V](m: Map[K, V], key: K) -> V? = _
 
 /// Copy with key -> value; an existing key is overwritten and keeps its position.
+@total
 @intrinsic("almide_rt_map_set")
 @reuse(m)
 @consume(m)
 fn set[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V] = _
 
 /// true when key is present.
+@total
 @intrinsic("almide_rt_map_contains")
 @borrow_ref(key)
 fn contains[K, V](m: Map[K, V], key: K) -> Bool = _
 
 /// Copy without key; unchanged if absent.
+@total
 @intrinsic("almide_rt_map_remove")
 @reuse(m)
 fn remove[K, V](m: Map[K, V], key: K) -> Map[K, V] = _
 
 /// Every key, in insertion order.
+@total
 @intrinsic("almide_rt_map_keys")
 @reuse(m)
 fn keys[K, V](m: Map[K, V]) -> List[K] = _
 
 /// Every value, in key insertion order.
+@total
 @intrinsic("almide_rt_map_values")
 @reuse(m)
 fn values[K, V](m: Map[K, V]) -> List[V] = _
@@ -54,11 +59,13 @@ fn values[K, V](m: Map[K, V]) -> List[V] = _
 fn len[K, V](m: Map[K, V]) -> Int = _
 
 /// (key, value) pairs in insertion order.
+@total
 @intrinsic("almide_rt_map_entries")
 @reuse(m)
 fn to_list[K, V](m: Map[K, V]) -> List[(K, V)] = _
 
 /// a plus b's entries; b wins on shared keys.
+@total
 @intrinsic("almide_rt_map_merge")
 @reuse(a)
 fn merge[K, V](a: Map[K, V], b: Map[K, V]) -> Map[K, V] = _
@@ -70,21 +77,25 @@ fn is_empty[K, V](m: Map[K, V]) -> Bool = _
 
 // ── construction ──
 /// Map of the pairs xs; a repeated key takes the last value.
+@total
 @intrinsic("almide_rt_map_from_entries")
 @consume(xs)
 fn from_list[K, V](xs: List[(K, V)]) -> Map[K, V] = _
 
 // ── closure-bearing (direct runtime dispatch — map has no IterChain) ──
 /// Same keys and order, values replaced by f(v).
+@total
 @intrinsic("almide_rt_map_map_values")
 @reuse(m)
 fn map[K, V, B](m: Map[K, V], f: (V) -> B) -> Map[K, B] = _
 
 /// Entries where f((k, v)) holds, order kept.
+@total
 @intrinsic("almide_rt_map_filter")
 fn filter[K, V](m: Map[K, V], f: ((K, V)) -> Bool) -> Map[K, V] = _
 
 /// Folds f(acc, (k, v)) in insertion order.
+@total
 @intrinsic("almide_rt_map_fold")
 fn fold[K, V, A](m: Map[K, V], init: A, f: (A, (K, V)) -> A) -> A = _
 

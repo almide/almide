@@ -91,9 +91,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let (env, n_env) = EnvImports::plan(host_ops, env_base, wants_http);
     let (net, n_net) = NetImports::plan(host_ops, n_env);
     let (hci, n_hc) = HcImports::plan(host_ops, n_net, net);
-    if service && hci.is_some() {
-        anyhow::bail!("the serve export reaches the http call handle, which its shim does not serve (check_service refuses it)");
-    }
     let t = P3Types::new(&mut types);
     let net_types = net.map(|_| NetFns::types(&mut types));
     let hc_types = hci.map(|_| HcFns::types(&mut types));
@@ -330,7 +327,7 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     if let (Some(a), Some(st), Some(sg), Some(sf)) = (&sabi, &serve_texts, serve_globals, serve_fns) {
         code.function(&shim_serve_op(g, sg));
         let arena = ServeArena::new(heap_global, g);
-        code.function(&shim_serve_handle(g, sg, sf, (a, st, &arena), main_index + shift));
+        code.function(&shim_serve_handle(g, sg, sf, (a, st, &arena), (main_index + shift, hc_globals.zip(hc_fns))));
         code.function(&shim_serve_cell());
     }
     let net_texts = nabi.as_ref().map(|a| NetTexts::new(park, a));
