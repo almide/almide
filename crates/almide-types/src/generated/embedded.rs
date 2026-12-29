@@ -6278,6 +6278,48 @@ effect fn __steps_run[T](steps: List[NapStep[T]]) -> Result[List[T], String] = {
   }))
 }
 
+
+
+
+effect fn __steps_first[T](steps: List[NapStep[Result[T, String]]], turn: (Int) -> Int) -> Result[List[(Int, Result[T, String])], String] = {
+  let n = list.len(steps)
+  var now = steps
+  var wakes = list.map(now, (step) => int.max(__step_nap_ms(step), 0))
+  var won: List[(Int, Result[T, String])] = []
+  var at = 0
+  var live = n > 0
+  while live {
+    var nearest = -1
+    for i in 0..<n {
+      if wakes[i] >= 0 and list.is_empty(won) then {
+        if wakes[i] <= at then {
+          let _ = turn(i)
+          let (step, _) = __step_settle(__step_wake(now[i]), true, [])
+          let _ = turn(-1)
+          now[i] = step
+          wakes[i] = if __step_nap_ms(step) < 0 then -1 else at + __step_nap_ms(step)
+          match step {
+            NapDone(ok(v)) => {
+              won = [(i, ok(v))]
+            },
+            _ => (),
+          }
+        } else ()
+        if wakes[i] >= 0 and (nearest < 0 or wakes[i] < nearest) then {
+          nearest = wakes[i]
+        } else ()
+      } else ()
+    }
+    live = nearest >= 0 and list.is_empty(won)
+    if live and nearest > at then {
+      sleep_ms(nearest - at)
+      at = nearest
+    } else ()
+    let _ = turn(-1)
+  }
+  ok(won)
+}
+
 /// Host OS: macos, linux, windows or unknown; "wasi" on wasm (C-189).
 @intrinsic("almide_rt_env_os")
 @category
@@ -12078,6 +12120,99 @@ effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = 
   }))
 }
 
+effect fn __overlap_ready(call: Result[HttpCall, String]) -> Result[Bool, String] = _
+
+
+
+
+
+effect fn __steps_first[T](steps: List[HttpStep[Result[T, String]]], turn: (Int) -> Int) -> Result[List[(Int, Result[T, String])], String] = {
+  let n = list.len(steps)
+  var now = steps
+  var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
+  var wakes = list.map(steps, (_) => 0)
+  var under = list.map(steps, (_) => true)
+  var won: List[(Int, Result[T, String])] = []
+  var fresh = 0
+  var live = 0
+  while list.is_empty(won) and (fresh < n or live > 0) {
+    let _ = turn(-1)
+    let clock: Result[Int, String] = __overlap_nap(0)
+    let look: Result[Int, String] = __overlap_nap(2)
+    var next = -1
+    if fresh < n and live < 64 then {
+      fresh = fresh + 1
+      live = live + 1
+      next = 0
+    } else ()
+    for i in 0..<fresh {
+      if under[i] and list.is_empty(won) then {
+        var step = now[i]
+        var due = true
+        match step {
+          StepAsk(_, rest) => match calls[i] {
+            some(call) => {
+              let ready: Result[Bool, String] = __overlap_ready(call)
+              due = ready ?? true
+              if due then {
+                let answer: Result[String, String] = __overlap_take(call)
+                calls[i] = none
+                let _ = turn(i)
+                step = __step_feed(rest, answer)
+              } else {
+                next = if next < 0 then look ?? 0
+                else int.min(next, look ?? 0)
+              }
+            },
+            none => (),
+          },
+          StepNap(_, rest) => if wakes[i] > 0 then {
+            due = wakes[i] <= (clock ?? 0)
+            if due then {
+              let _ = turn(i)
+              step = __step_wake(rest)
+            } else {
+              next = if next < 0 then wakes[i] else int.min(next, wakes[i])
+            }
+          } else (),
+          _ => (),
+        }
+        if due then {
+          let _ = turn(i)
+          let (settled, _) = __step_settle(step, true, [])
+          let _ = turn(-1)
+          now[i] = settled
+          next = 0
+          match settled {
+            StepAsk(ask, _) => {
+              calls[i] = some(__overlap_open(ask))
+            },
+            StepNap(ms, _) => {
+              let until: Result[Int, String] = __overlap_nap(ms)
+              wakes[i] = int.max(until ?? 1, 1)
+            },
+            StepDone(end) => {
+              under[i] = false
+              live = live - 1
+              match end {
+                ok(v) => {
+                  won = [(i, ok(v))]
+                },
+                err(_) => (),
+              }
+            },
+            _ => (),
+          }
+        } else ()
+      } else ()
+    }
+    if next > 0 then {
+      let _: Result[Int, String] = __overlap_rest(next)
+    } else ()
+  }
+  ok(won)
+}
+
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
 @net_url(url)
@@ -12803,6 +12938,13 @@ else if ms > 2147483647 then 2147483647 else ms) * 1000000)
 effect fn __hc_rest(until: Int) -> Result[Int, String] = {
   env.sleep_ms((until - datetime.monotonic_ns() + 999999) / 1000000)
   ok(0)
+}
+
+
+@implements("http.__overlap_ready")
+effect fn __hc_ready(call: Result[HttpCall, String]) -> Result[Bool, String] = match call {
+  ok(c) => ok((__http_call_state(c) ?? "1") == "1"),
+  err(_) => ok(true),
 }
 "#;
 pub const SRC_HTTP_FRAMED: &str = r#"

@@ -126,3 +126,10 @@ effect fn __hc_rest(until: Int) -> Result[Int, String] = {
   env.sleep_ms((until - datetime.monotonic_ns() + 999999) / 1000000)
   ok(0)
 }
+
+// Has the request ended? Never blocks.
+@implements("http.__overlap_ready")
+effect fn __hc_ready(call: Result[HttpCall, String]) -> Result[Bool, String] = match call {
+  ok(c) => ok((__http_call_state(c) ?? "1") == "1"),
+  err(_) => ok(true),
+}

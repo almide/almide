@@ -5,16 +5,16 @@ use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrMatchArm, I
 use almide_types::types::Ty;
 use std::collections::{BTreeMap, BTreeSet};
 
-type Key = (Option<Sym>, Sym);
+pub(crate) type Key = (Option<Sym>, Sym);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Over {
+pub(crate) enum Over {
     Http,
     Sleep,
 }
 
 impl Over {
-    fn module(self) -> &'static str {
+    pub(crate) fn module(self) -> &'static str {
         match self {
             Over::Http => "http",
             Over::Sleep => "env",
@@ -45,11 +45,21 @@ pub(crate) struct Known {
     ctors: BTreeSet<Sym>,
     declared: BTreeSet<Key>,
     methods: BTreeMap<String, Vec<Key>>,
+    races: bool,
+    pub(crate) bodies: BTreeMap<Key, IrFunction>,
+    blocking: BTreeSet<Key>,
+    ending: BTreeSet<Key>,
 }
 
 pub fn rewrite(ir: &mut IrProgram, orders: fn(&str, &str) -> bool) {
     let known = Known::of(ir, orders);
     let mut wanted = BTreeSet::new();
+    if known.races {
+        crate::fan_first::overlap(None, &mut ir.functions, &mut ir.var_table, &known, &mut wanted);
+        for m in ir.modules.iter_mut() {
+            crate::fan_first::overlap(Some(m.name), &mut m.functions, &mut m.var_table, &known, &mut wanted);
+        }
+    }
     rewrite_in(None, &mut ir.functions, &mut ir.var_table, &known, &mut wanted);
     for m in ir.modules.iter_mut() {
         rewrite_in(Some(m.name), &mut m.functions, &mut m.var_table, &known, &mut wanted);
@@ -65,25 +75,30 @@ pub fn rewrite(ir: &mut IrProgram, orders: fn(&str, &str) -> bool) {
                 None => continue,
             },
         };
-        let Some(mut f) = functions.iter().find(|f| f.name == key.1).cloned() else { continue };
-        let out = Ty::TypeVar(sym(OUT));
-        let then_ty = Ty::Fn { params: vec![f.ret_ty.clone()], ret: Box::new(step_ty(over, &out)), is_effect: false };
-        let then = vars.alloc(sym("__fan_then"), then_ty.clone(), Mutability::Let, None);
-        let mut b = Builder { module: key.0, vars, known: &known, wanted: &mut wanted, asks: 0, over, out: out.clone(), then: Some((then, then_ty.clone())), lane: None, muts: Vec::new(), turns: Vec::new(), failed: false };
-        let started = Ty::result(step_ty(over, &out), Ty::String);
-        let step = b.stepped(f.body, &f.ret_ty);
-        f.body = at(IrExprKind::ResultOk { expr: Box::new(step) }, started.clone(), None);
-        f.name = over.stepped(f.name);
-        f.ret_ty = started;
-        f.params.push(owned_param(then, "__fan_then", then_ty));
-        f.generics = Some(vec![out_param()]);
-        f.def_id = None;
+        let Some(f) = functions.iter().find(|f| f.name == key.1).cloned() else { continue };
+        let f = stepped_fn(key.0, f, over, vars, &known, &mut wanted);
         functions.push(f);
     }
 }
 
+pub(crate) fn stepped_fn(module: Option<Sym>, mut f: IrFunction, over: Over, vars: &mut VarTable, known: &Known, wanted: &mut BTreeSet<(Key, Over)>) -> IrFunction {
+    let out = Ty::TypeVar(sym(OUT));
+    let then_ty = Ty::Fn { params: vec![f.ret_ty.clone()], ret: Box::new(step_ty(over, &out)), is_effect: false };
+    let then = vars.alloc(sym("__fan_then"), then_ty.clone(), Mutability::Let, None);
+    let mut b = Builder { module, vars, known, wanted, asks: 0, over, out: out.clone(), then: Some((then, then_ty.clone())), lane: None, muts: Vec::new(), turns: Vec::new(), failed: false };
+    let started = Ty::result(step_ty(over, &out), Ty::String);
+    let step = b.stepped(f.body, &f.ret_ty);
+    f.body = at(IrExprKind::ResultOk { expr: Box::new(step) }, started.clone(), None);
+    f.name = over.stepped(f.name);
+    f.ret_ty = started;
+    f.params.push(owned_param(then, "__fan_then", then_ty));
+    f.generics = Some(vec![out_param()]);
+    f.def_id = None;
+    f
+}
+
 fn rewrite_in(module: Option<Sym>, functions: &mut [IrFunction], vars: &mut VarTable, known: &Known, wanted: &mut BTreeSet<(Key, Over)>) {
-    let mut v = Fans(Builder { module, vars, known, wanted, asks: 0, over: Over::Http, out: Ty::Unit, then: None, lane: None, muts: Vec::new(), turns: Vec::new(), failed: false });
+    let mut v = Fans(Builder::over(module, vars, known, wanted, Over::Http, Ty::Unit));
     for f in functions.iter_mut() {
         v.visit_expr_mut(&mut f.body);
     }
@@ -97,6 +112,10 @@ fn out_param() -> almide_lang::ast::GenericParam {
 
 fn step_ty(over: Over, t: &Ty) -> Ty {
     Ty::Named(sym(over.step()), vec![t.clone()].into())
+}
+
+fn is_step(t: &Ty) -> bool {
+    matches!(t, Ty::Named(name, _) if [Over::Http, Over::Sleep].iter().any(|o| o.step() == name.as_str()))
 }
 
 fn last_name(name: Sym) -> &'static str {
@@ -121,11 +140,11 @@ impl Known {
             })
             .flatten()
             .collect();
-        let mut known = Known { orders_a_fan, waiting: BTreeSet::new(), asking: BTreeSet::new(), ordered: BTreeSet::new(), total: BTreeSet::new(), ctors, declared: BTreeSet::new(), methods: BTreeMap::new() };
+        let mut known = Known { orders_a_fan, waiting: BTreeSet::new(), asking: BTreeSet::new(), ordered: BTreeSet::new(), total: BTreeSet::new(), ctors, declared: BTreeSet::new(), methods: BTreeMap::new(), races: almide_ir::runtime_use::uses_a_race(ir) && crate::fuel::omega_replay() < 0, bodies: BTreeMap::new(), blocking: BTreeSet::new(), ending: BTreeSet::new() };
         let all: Vec<(Option<Sym>, &IrFunction)> = ir.functions.iter().map(|f| (None, f))
             .chain(ir.modules.iter().flat_map(|m| m.functions.iter().map(|f| (Some(m.name), f))))
             .filter(|(_, f)| !f.is_test && f.generics.is_none() && f.extern_attrs.is_empty() && f.export_attrs.is_empty()
-                && f.attrs.is_empty() && f.mutated_params.is_empty() && f.params.iter().all(|p| !p.is_mut))
+                && !f.has_attrs_besides_effect_origin() && f.mutated_params.is_empty() && f.params.iter().all(|p| !p.is_mut))
             .collect();
         let every: Vec<(Option<Sym>, &IrFunction)> = ir.functions.iter().map(|f| (None, f))
             .chain(ir.modules.iter().flat_map(|m| m.functions.iter().map(|f| (Some(m.name), f))))
@@ -146,24 +165,33 @@ impl Known {
                 if !known.asking.contains(&key) && known.mentions(*module, &f.body, Known::asks) {
                     known.asking.insert(key);
                 }
+                if known.races && !known.blocking.contains(&key) && known.mentions(*module, &f.body, Known::blocks_here) {
+                    known.blocking.insert(key);
+                }
+                if known.races && !known.ending.contains(&key) && known.ends(*module, &f.body) {
+                    known.ending.insert(key);
+                }
             }
             for (module, f) in &all {
                 let key = (*module, f.name);
                 if !f.is_effect && known.total(*module, &f.body) {
                     known.total.insert(key);
                 }
-                if f.is_effect && f.name.as_str() != "main" && f.ret_ty.is_result() && f.body.ty == f.ret_ty && known.mentions_wait(*module, &f.body) {
+                if f.is_effect && f.name.as_str() != "main" && f.ret_ty.is_result() && (f.body.ty == f.ret_ty || known.races && f.body.ty == Ty::Never) && known.mentions_wait(*module, &f.body) {
                     known.waiting.insert(key);
                 }
             }
             if before == known.sizes() {
+                if known.races {
+                    known.bodies = every.iter().map(|(module, f)| ((*module, f.name), (*f).clone())).filter(|(key, _)| known.waiting.contains(key)).collect();
+                }
                 return known;
             }
         }
     }
 
-    fn sizes(&self) -> [usize; 4] {
-        [&self.waiting, &self.asking, &self.ordered, &self.total].map(BTreeSet::len)
+    fn sizes(&self) -> [usize; 6] {
+        [&self.waiting, &self.asking, &self.ordered, &self.total, &self.blocking, &self.ending].map(BTreeSet::len)
     }
 
     pub(crate) fn mentions(&self, module: Option<Sym>, e: &IrExpr, is: fn(&Known, Option<Sym>, &IrExpr) -> bool) -> bool {
@@ -203,6 +231,44 @@ impl Known {
             _ => false,
         };
         unseen || self.named(module, e).is_some_and(|key| self.ordered.contains(&key))
+    }
+
+    pub(crate) fn waits_over(&self, module: Option<Sym>, bodies: &[&IrExpr]) -> Option<Over> {
+        let some = |is: fn(&Known, Option<Sym>, &IrExpr) -> bool| bodies.iter().any(|b| self.mentions(module, b, is));
+        some(Known::waits).then(|| if some(Known::asks) { Over::Http } else { Over::Sleep })
+    }
+
+    pub(crate) fn blocks(&self, module: Option<Sym>, e: &IrExpr) -> bool {
+        self.mentions(module, e, Known::blocks_here)
+    }
+
+    fn blocks_here(&self, module: Option<Sym>, e: &IrExpr) -> bool {
+        let here = match &e.kind {
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => {
+                nap_of(e).is_some() || e.ty != Ty::Never && almide_ir::runtime_use::waits_on_the_outside(module.as_str(), func.as_str())
+            }
+            IrExprKind::RuntimeCall { .. } => true,
+            _ => self.unseen(module, e, |key| self.blocking.contains(key)),
+        };
+        here || self.named(module, e).is_some_and(|key| self.blocking.contains(&key))
+    }
+
+    pub(crate) fn ends(&self, module: Option<Sym>, e: &IrExpr) -> bool {
+        !self.mentions(module, e, |known, module, e| {
+            matches!(e.kind, IrExprKind::While { .. })
+                || known.unseen(module, e, |key| !known.ending.contains(key))
+                || known.named(module, e).is_some_and(|key| known.declared.contains(&key) && !known.ending.contains(&key))
+        })
+    }
+
+    fn unseen(&self, module: Option<Sym>, e: &IrExpr, is: impl Fn(&Key) -> bool) -> bool {
+        let any = |method: Sym| self.methods.get(last_name(method)).is_none_or(|all| all.iter().any(&is));
+        match &e.kind {
+            IrExprKind::Call { target: CallTarget::Computed { callee }, .. } => !matches!(callee.kind, IrExprKind::Lambda { .. }) && !is_step(&e.ty),
+            IrExprKind::Call { target: CallTarget::Method { method, .. }, .. } => any(*method),
+            IrExprKind::Call { target: CallTarget::Named { name }, .. } if name.as_str().contains('.') && !self.declared.contains(&(module, *name)) && !self.ctors.contains(name) => any(*name),
+            _ => false,
+        }
     }
 
     fn method_orders(&self, method: Sym) -> bool {
@@ -363,6 +429,10 @@ fn leaves_early(e: &IrExpr) -> bool {
 }
 
 impl Builder<'_> {
+    pub(crate) fn over<'a>(module: Option<Sym>, vars: &'a mut VarTable, known: &'a Known, wanted: &'a mut BTreeSet<(Key, Over)>, over: Over, out: Ty) -> Builder<'a> {
+        Builder { module, vars, known, wanted, asks: 0, over, out, then: None, lane: None, muts: Vec::new(), turns: Vec::new(), failed: false }
+    }
+
     pub(crate) fn fresh(&mut self, name: &str, ty: &Ty) -> VarId {
         self.vars.alloc(sym(name), ty.clone(), Mutability::Let, None)
     }
@@ -406,7 +476,12 @@ impl Builder<'_> {
         self.stepper("__step_held", vec![self.lambda(Vec::new(), rest)])
     }
 
-    pub(crate) fn whole(&mut self, body: IrExpr, t: &Ty) -> IrExpr {
+    pub(crate) fn whole(&mut self, mut body: IrExpr, t: &Ty) -> IrExpr {
+        if body.ty == Ty::Never && boxed_message(t) {
+            let unread = at(IrExprKind::ResultErr { expr: Box::new(crate::fan_requests::text("")) }, t.clone(), None);
+            let ends = IrStmt { kind: IrStmtKind::Expr { expr: body }, span: None };
+            body = at(IrExprKind::Block { stmts: vec![ends], expr: Some(Box::new(unread)) }, t.clone(), None);
+        }
         if self.known.total(self.module, &body) {
             return self.done(body);
         }
@@ -416,7 +491,7 @@ impl Builder<'_> {
         self.held(self.done(call))
     }
 
-    fn stepped(&mut self, body: IrExpr, t: &Ty) -> IrExpr {
+    pub(crate) fn stepped(&mut self, body: IrExpr, t: &Ty) -> IrExpr {
         self.failed = false;
         let step = self.step(body.clone(), t);
         self.muts.clear();

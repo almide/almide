@@ -573,6 +573,99 @@ effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = 
   }))
 }
 
+effect fn __overlap_ready(call: Result[HttpCall, String]) -> Result[Bool, String] = _
+
+// The arms of `fan.min` over a duration (#3788): the first to finish with ok
+// and its place in the list, or nothing. An arm goes on as soon as the wait it
+// is in ends; `turn` names the arm about to run, whose output is kept apart. A
+// request still open when this returns is cancelled with its last handle.
+effect fn __steps_first[T](steps: List[HttpStep[Result[T, String]]], turn: (Int) -> Int) -> Result[List[(Int, Result[T, String])], String] = {
+  let n = list.len(steps)
+  var now = steps
+  var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
+  var wakes = list.map(steps, (_) => 0)
+  var under = list.map(steps, (_) => true)
+  var won: List[(Int, Result[T, String])] = []
+  var fresh = 0
+  var live = 0
+  while list.is_empty(won) and (fresh < n or live > 0) {
+    let _ = turn(-1)
+    let clock: Result[Int, String] = __overlap_nap(0)
+    let look: Result[Int, String] = __overlap_nap(2)
+    var next = -1
+    if fresh < n and live < 64 then {
+      fresh = fresh + 1
+      live = live + 1
+      next = 0
+    } else ()
+    for i in 0..<fresh {
+      if under[i] and list.is_empty(won) then {
+        var step = now[i]
+        var due = true
+        match step {
+          StepAsk(_, rest) => match calls[i] {
+            some(call) => {
+              let ready: Result[Bool, String] = __overlap_ready(call)
+              due = ready ?? true
+              if due then {
+                let answer: Result[String, String] = __overlap_take(call)
+                calls[i] = none
+                let _ = turn(i)
+                step = __step_feed(rest, answer)
+              } else {
+                next = if next < 0 then look ?? 0
+                else int.min(next, look ?? 0)
+              }
+            },
+            none => (),
+          },
+          StepNap(_, rest) => if wakes[i] > 0 then {
+            due = wakes[i] <= (clock ?? 0)
+            if due then {
+              let _ = turn(i)
+              step = __step_wake(rest)
+            } else {
+              next = if next < 0 then wakes[i] else int.min(next, wakes[i])
+            }
+          } else (),
+          _ => (),
+        }
+        if due then {
+          let _ = turn(i)
+          let (settled, _) = __step_settle(step, true, [])
+          let _ = turn(-1)
+          now[i] = settled
+          next = 0
+          match settled {
+            StepAsk(ask, _) => {
+              calls[i] = some(__overlap_open(ask))
+            },
+            StepNap(ms, _) => {
+              let until: Result[Int, String] = __overlap_nap(ms)
+              wakes[i] = int.max(until ?? 1, 1)
+            },
+            StepDone(end) => {
+              under[i] = false
+              live = live - 1
+              match end {
+                ok(v) => {
+                  won = [(i, ok(v))]
+                },
+                err(_) => (),
+              }
+            },
+            _ => (),
+          }
+        } else ()
+      } else ()
+    }
+    if next > 0 then {
+      let _: Result[Int, String] = __overlap_rest(next)
+    } else ()
+  }
+  ok(won)
+}
+
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
 @net_url(url)
