@@ -273,11 +273,13 @@ pub(crate) fn __almd_race_region<T>(body: impl FnOnce() -> T) -> Option<T> {
         Err(p) => p,
     };
     if !p.downcast_ref::<__AlmdCut>().is_some_and(|c| c.wall) {
-        almide_race_abandon();
-        __almd_race_exit(saved);
-        std::panic::resume_unwind(p);
+        if almide_race_abandon(&*p) {
+            __almd_race_exit(saved);
+            std::panic::resume_unwind(p);
+        }
+    } else {
+        almide_race_release(false);
     }
-    almide_race_release(false);
     let dl = __ALMD_T_DEADLINE.with(|d| d.get());
     __ALMD_T_HIT.with(|h| h.set(true));
     __almd_race_exit(saved);
