@@ -415,12 +415,23 @@ pub fn request_response_bytes(
     let (m, u, b, h) = (method.to_string(), url.to_string(), body.as_ref().to_vec(), headers.to_vec());
     let line = std::sync::Arc::new(HttpLine::default());
     let theirs = line.clone();
-    almide_rt_wait_off_thread(|| line.close(), move || {
-        HTTP_LINE.with(|l| *l.borrow_mut() = Some(theirs));
-        http_request_raw(&m, &u, &b, &h)
-    })
+    almide_rt_wait_off_thread(|| line.close(), move || request_on_line(theirs, &m, &u, &b, &h))
     .unwrap_or_else(|| Err(http_error_text(HttpErrorClass::Timeout, url)))
     .map(fields)
+}
+
+/// A request whose connection `line` can close from another thread.
+pub fn request_on_line(
+    line: std::sync::Arc<HttpLine>,
+    method: &str,
+    url: &str,
+    body: &[u8],
+    headers: &[(String, String)],
+) -> Result<HttpRawResponse, String> {
+    HTTP_LINE.with(|l| *l.borrow_mut() = Some(line));
+    let answered = http_request_raw(method, url, body, headers);
+    HTTP_LINE.with(|l| *l.borrow_mut() = None);
+    answered
 }
 
 /// A fetched response's header list as every lane hands it to a program
@@ -434,13 +445,14 @@ pub fn http_response_fields(mut h: std::vec::Vec<(String, String)>) -> std::vec:
     h
 }
 
+/// The connection of a request, held where another thread can close it.
 #[derive(Default)]
-struct HttpLine {
+pub struct HttpLine {
     state: std::sync::Mutex<(bool, Option<std::net::TcpStream>)>,
 }
 
 impl HttpLine {
-    fn close(&self) {
+    pub fn close(&self) {
         let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
         st.0 = true;
         if let Some(s) = st.1.take() {

@@ -459,7 +459,16 @@ fn net_fn_resolve(g: P3Globals, a: &NetAbi, t: &NetTexts, parts: NetParts) -> Fu
     i.i32_const(1).return_();
     i.end();
     i.i32_const(NET_LOOKUP_RESERVE).call(g.f_reserve);
+    if let Some((lim, nl)) = g.limit.and_then(|lim| lim.net.map(|n| (lim, n))) {
+        lim.is_set(&mut i);
+        i.if_(BlockType::Empty);
+        i.local_get(ptr).local_get(len).i32_const(ret).call(nl.resolve).call(lim.f_sub).i32_eqz().if_(BlockType::Empty).i32_const(0).return_().end();
+        i.else_();
+    }
     i.local_get(ptr).local_get(len).i32_const(ret).call(imp.at(NI_RESOLVE));
+    if g.limit.is_some_and(|lim| lim.net.is_some()) {
+        i.end();
+    }
     i.i32_const(ret).i32_load8_u(net_m8(0)).if_(BlockType::Empty).i32_const(0).return_().end();
     i.i32_const(ret).i32_load(net_m32(a.lookup_payload)).global_set(ng.addrs);
     i.i32_const(ret).i32_load(net_m32(a.lookup_payload + 4));

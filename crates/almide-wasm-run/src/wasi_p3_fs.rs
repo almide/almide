@@ -1,27 +1,28 @@
-fn shim_print(port: PrintPort, park: u64, f_await: u32, newline: bool) -> Function {
+fn shim_print(port: PrintPort, (park, f_await): (u64, u32), race: Option<(Race, Printed)>) -> Function {
     let PrintPort { g_tx, g_fut, call_import, new_import, write_import } = port;
     let (ptr, len) = (0u32, 1u32);
     let n = 2u32;
     let s64 = 3u32;
     let mut f = Function::new([(1, ValType::I32), (1, ValType::I64)]);
     let mut i = f.instructions();
+    if let Some((r, stream)) = race {
+        r.before_print(&mut i, stream, (ptr, len));
+    }
     open_stream(&mut i, g_tx, g_fut, call_import, new_import, s64);
     write_all(&mut i, g_tx, write_import, f_await, (ptr, len, n));
-    if newline {
-        i.i32_const(park as i32).i32_const(0x0A).i32_store8(mem8(0));
-        i.i32_const(park as i32).local_set(ptr);
-        i.i32_const(1).local_set(len);
-        write_all(&mut i, g_tx, write_import, f_await, (ptr, len, n));
-    }
+    i.i32_const(park as i32).i32_const(0x0A).i32_store8(mem8(0));
+    i.i32_const(park as i32).local_set(ptr);
+    i.i32_const(1).local_set(len);
+    write_all(&mut i, g_tx, write_import, f_await, (ptr, len, n));
     i.end();
     f
 }
 
-fn shim_exit(report: Option<u32>) -> Function {
+fn shim_exit(report: Option<u32>, race: Option<Race>) -> Function {
     let mut f = Function::new([]);
     let mut i = f.instructions();
-    if let Some(r) = report {
-        i.call(r);
+    for f in report.into_iter().chain(race.map(Race::f_end)) {
+        i.call(f);
     }
     i.local_get(0);
     i.call(I_EXIT);
@@ -184,6 +185,12 @@ fn shim_fs_call(g: P3Globals, abi: &FsAbi, (f_self, f_http, f_serve, (f_net, f_t
     let mut f = Function::new([(2, ValType::I32), (1, ValType::I64), (7, ValType::I32)]);
     let mut i = f.instructions();
 
+    if let Some(r) = g.race {
+        r.arms(&mut i);
+    }
+    if let Some(l) = g.limit {
+        limit_arms(&mut i, l);
+    }
     if let Some(h) = f_http {
         i.local_get(op).i32_const(43).i32_ge_s();
         i.local_get(op).i32_const(49).i32_le_s();

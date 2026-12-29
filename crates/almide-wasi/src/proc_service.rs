@@ -8,6 +8,9 @@ pub const PROC_CHILD_OPS: std::ops::RangeInclusive<i32> = almide_wasm::host_ops:
 /// `op − CHILD_CASE_BIAS` is a child op's WIT case index (11..=16).
 pub const CHILD_CASE_BIAS: i32 = *PROC_CHILD_OPS.start() - (*PROC_OPS.end() - *PROC_OPS.start() + 1);
 
+/// The WIT case past the child ops: the deadline the next operation ends at.
+pub const LIMIT_CASE: i32 = *PROC_CHILD_OPS.end() - CHILD_CASE_BIAS + 1;
+
 /// Is `op` one of `almide:process/spawn`'s operations?
 pub fn is_proc_op(op: i32) -> bool {
     PROC_OPS.contains(&op) || PROC_CHILD_OPS.contains(&op)

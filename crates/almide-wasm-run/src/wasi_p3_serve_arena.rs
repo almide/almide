@@ -4,15 +4,16 @@ struct ServeArena {
 }
 
 impl ServeArena {
-    const LOCALS: u32 = 26;
-
     fn new(heap_global: u32, g: P3Globals) -> Self {
         use almide_wasm::host_exports::arena;
         assert_eq!(heap_global, arena::GLOBALS[0], "the module's __heap is not the structural leg's bump pointer");
-        let globals: Vec<u32> = arena::GLOBALS.into_iter().chain([g.g_slots, g.g_slotn, g.g_env, g.g_envn]).collect();
+        let globals: Vec<u32> = arena::GLOBALS.into_iter().chain([g.g_slots, g.g_slotn, g.g_env, g.g_envn]).chain(g.limit.into_iter().flat_map(P3Limit::kept)).chain(g.race.into_iter().flat_map(Race::log)).collect();
         let words: Vec<u32> = arena::head_words().collect();
-        assert_eq!((globals.len() + words.len()) as u32, Self::LOCALS, "ServeArena::LOCALS drift");
         ServeArena { globals, words }
+    }
+
+    fn locals(&self) -> u32 {
+        (self.globals.len() + self.words.len()) as u32
     }
 
     fn open(&self, i: &mut wasm_encoder::InstructionSink<'_>) {
