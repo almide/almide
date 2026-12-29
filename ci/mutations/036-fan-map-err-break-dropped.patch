@@ -1,13 +1,13 @@
 diff --git a/crates/almide-wasm/src/fan.rs b/crates/almide-wasm/src/fan.rs
-index 8d2ebad..ae337e5 100644
+index 6d708701ab..3c302bca88 100644
 --- a/crates/almide-wasm/src/fan.rs
 +++ b/crates/almide-wasm/src/fan.rs
-@@ -139,7 +139,7 @@ impl Emitter<'_> {
-                         }
-                         Some(herr) => {
-                             i.if_(BlockType::Empty);
--                            i.local_get(herr).i32_eqz().if_(BlockType::Empty);
-+                            i.i32_const(1).if_(BlockType::Empty);
-                             i.local_get(hr).local_set(herr);
-                             i.else_();
-                             i.local_get(hr).call(carrier_dec);
+@@ -123,7 +123,7 @@ impl Emitter<'_> {
+                     i.local_set(hr);
+                     i.local_get(hr).i32_load(slot_memarg(almide_layout::SUM_TAG));
+                     i.if_(BlockType::Empty);
+-                    i.local_get(herr).i32_eqz().if_(BlockType::Empty);
++                    i.i32_const(1).if_(BlockType::Empty);
+                     i.local_get(hr).local_set(herr);
+                     i.else_();
+                     i.local_get(hr).call(carrier_dec);
