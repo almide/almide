@@ -25,6 +25,10 @@ fn heavy(i: Int, bad: Int) -> Int = {
   let n = upto(200000 + i)
   if i >= bad then 10 / (bad - bad) + n else if i == bad - 1 then at([1], i + 5) else n % 2
 }
+effect fn late(path: String) -> Result[Int, String] = {
+  env.sleep_ms(80)
+  ok(10 / (string.len(path) - 6))
+}
 effect fn dial() -> Result[String, String] = {
   let _ = net.tcp_connect("127.0.0.1", QUIET)!
   ok("dialed")
@@ -35,8 +39,7 @@ effect fn answer(path: String) -> Result[String, String] = match path {
     ok(a + b + c)
   },
   "/first" => {
-    let (a, b) = fan { { env.sleep_ms(80)
-      10 / (string.len(path) - 6) }, work("b", 1, 7)! }
+    let (a, b) = fan { late(path)!, work("b", 1, 7)! }
     ok("${a}" + b)
   },
   "/map" => ok(list.join(fan.map([0, 0, 9, 0], (i) => work("m", 1, i))!, ",")),
