@@ -410,10 +410,3 @@ fn a_server_inside_an_arm_is_refused() {
     let said = text(&out.stdout) + &text(&out.stderr);
     assert!(!out.status.success() && said.contains("error[E144]: http.serve cannot run inside a fan.min region"), "{said}");
 }
-
-#[test]
-fn a_stock_module_that_cannot_hold_an_arms_output_is_refused() {
-    let dir = in_a_folder(&format!("{WAIT}{REPLAYED}"));
-    let out = almide(dir.path(), &["build", "main.almd", "--target", "wasm"], &[]);
-    assert!(!out.status.success() && text(&out.stderr).contains("error[E082]"), "{}", text(&out.stderr));
-}

@@ -59,7 +59,7 @@ pub const P1_SERVED_OPS: &[i32] = &[
     29, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 51, 52, 60, 61, 62, 63, 64, 73,
     66,
     164,
-    171,
+    171, 172,
     77,
     74,
     76,
@@ -73,6 +73,7 @@ pub mod fs_service;
 mod limit;
 mod proc_service;
 mod prune;
+pub mod race;
 mod services;
 use limit::Limit;
 pub use services::P1Services;
@@ -429,7 +430,9 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let t_fs = type_index(&mut types, &[ValType::I32; 5], &[ValType::I64]);
     let t_read = type_index(&mut types, &[ValType::I32], &[]);
     let t_proc = services.proc.then(|| type_index(&mut types, &[ValType::I32; 6], &[]));
-    let t_realloc = (services.realloc() || limited_stdin).then(|| type_index(&mut types, &[ValType::I32; 4], &[ValType::I32]));
+    let raced = race::races(host_ops);
+    let race_types = raced.then(|| race::Race::declare(&mut types, t_fs));
+    let t_realloc = (services.realloc() || limited_stdin || raced).then(|| type_index(&mut types, &[ValType::I32; 4], &[ValType::I32]));
     let fs_types = fs.as_ref().map(|f| f.register_types(&mut types));
 
     let mut type_sec = TypeSection::new();
@@ -499,7 +502,11 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         next_shim += 1;
         next_shim - 1
     });
-    let fs_first = next_shim;
+    let race_first = next_shim;
+    let fs_first = next_shim + race_types.map_or(0, |types| {
+        race::Race::functions(&mut functions, types);
+        race::Race::FUNCTIONS
+    });
     let f_fs = fs.as_ref().zip(fs_types.as_ref()).map(|(f, t)| f.declare(&mut functions, t, fs_first));
     let forward: Vec<(i32, u32)> = [(26, f_env_get), (37, f_env_set), (29, f_args), (77, f_env_vars)]
         .into_iter()
@@ -543,8 +550,16 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         }),
         proc: proc_import.map(|i_call| (i_call, proc_service::LIMIT_CASE)),
     });
-    let fs_first_global = g_limit + limit.map_or(0, |l| 1 + l.back.map_or(0, |_| Limit::BACK_GLOBALS));
+    let race = f_realloc.filter(|_| raced).map(|f_alloc| race::Race {
+        globals: g_limit + limit.map_or(0, Limit::globals),
+        functions: race_first,
+        f_alloc,
+        f_print: [shim_base, shim_base + 1],
+        f_call: shim_base + 3,
+    });
+    let fs_first_global = g_limit + race.map_or(0, |_| race::Race::GLOBALS) + limit.map_or(0, Limit::globals);
     limit.iter().for_each(|l| l.emit_globals(&mut globals));
+    race.iter().for_each(|_| race::Race::emit_globals(&mut globals));
     fs.iter().for_each(|f| f.emit_globals(&mut globals));
 
     let mut exports = ExportSection::new();
@@ -561,18 +576,18 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let mut remap = Remap { shim_base, shift };
     let exit_wall = exit_can_exceed_preview1(&bodies)?;
     for b in bodies {
-        code.function(&reencode_body(&b, &mut remap, 1)?);
+        code.function(&reencode_body(&b, &mut remap, race.map_or(1, |_| shim_base + 2))?);
     }
-    code.function(&shim_print(1, park));
-    code.function(&shim_print(2, park));
-    code.function(&shim_exit(park, exit_wall));
+    code.function(&shim_print(1, park, race));
+    code.function(&shim_print(2, park, race));
+    code.function(&shim_exit(park, exit_wall, race));
     if host_ops.is_empty() {
         let mut stub = Function::new([]);
         stub.instructions().unreachable().end();
         code.function(&stub);
         code.function(&stub);
     } else {
-        code.function(&shim_fs_call(park, (g_plen, g_ppos, heap_global), &forward, host_ops, limit));
+        code.function(&shim_fs_call(park, (g_plen, g_ppos, heap_global), &forward, host_ops, (limit, race)));
         code.function(&shim_host_read(park, g_plen, g_ppos));
     }
     if f_env_get.is_some() {
@@ -597,6 +612,7 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     if f_realloc.is_some() {
         code.function(&proc_service::shim_cabi_realloc(heap_global));
     }
+    race.iter().for_each(|r| r.push(&mut code));
     if let (Some(f), Some(t), Some(import_at)) = (&fs, &fs_types, fs_import_at) {
         let to = fs_service::SpliceTargets {
             import_at,

@@ -19,7 +19,8 @@ const NET_SCR_HEAD: u64 = 128;
 const NET_SCR_TAIL: u64 = 160;
 const NET_SCR_EV: u64 = 112;
 const NET_SCR_ACCEPT: u64 = 120;
-const NET_SCR_SPAN: u64 = 192;
+const NET_SCR_ARGS: u64 = 192;
+const NET_SCR_SPAN: u64 = 256;
 
 const NET_EC_NAMES: &[(&str, almide_rt_core::net_core::NetErrorClass)] = {
     use almide_rt_core::net_core::NetErrorClass as C;

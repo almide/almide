@@ -9,8 +9,6 @@ const EVENT: u64 = 32;
 const COUNT: u64 = EVENTS + 2 * EVENT;
 const CHUNK: i32 = 4096;
 
-/// The deadline of `fan.timeout` a wait has to end at (`WAIT_LIMIT`): stdin
-/// is read through `poll_oneoff`, and the process host is told what is left.
 #[derive(Clone, Copy)]
 pub(crate) struct Limit {
     pub(crate) g_limit: u32,
@@ -18,8 +16,6 @@ pub(crate) struct Limit {
     pub(crate) proc: Option<(u32, i32)>,
 }
 
-/// The bytes of stdin read under a deadline: those a cut read took are read
-/// again by the next one.
 #[derive(Clone, Copy)]
 pub(crate) struct Back {
     pub(crate) g_limit: u32,
@@ -37,11 +33,15 @@ fn word(offset: u64) -> MemArg {
 }
 
 impl Limit {
-    pub(crate) const BACK_GLOBALS: u32 = 5;
+    const BACK_GLOBALS: u32 = 5;
+
+    pub(crate) fn globals(self) -> u32 {
+        1 + self.back.map_or(0, |_| Self::BACK_GLOBALS)
+    }
 
     pub(crate) fn emit_globals(self, globals: &mut GlobalSection) {
         globals.global(GlobalType { val_type: ValType::I64, mutable: true, shared: false }, &ConstExpr::i64_const(i64::MAX));
-        for _ in 0..self.back.map_or(0, |_| Self::BACK_GLOBALS) {
+        for _ in 1..self.globals() {
             globals.global(GlobalType { val_type: ValType::I32, mutable: true, shared: false }, &ConstExpr::i32_const(0));
         }
     }

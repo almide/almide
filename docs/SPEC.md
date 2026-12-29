@@ -1261,8 +1261,9 @@ let n = fan.min(compute.us(50), xs, (x) => ok(solve(x))) ?? fallback  // mapper 
   that wait ends, so a long computation in one arm holds the others back. The
   arms run in source order when one of them waits on anything else (a socket, a
   child, stdin, another http call), opens a `fan` or a time limit that waits,
-  calls a function value, or has no wait and may loop without end.
-  `almide build --target wasm` refuses the form (E082). ω record/replay pins the winning index.
+  calls a function value, or has no wait and may loop without end. An
+  artifact of `almide build --target wasm` does the same: the module keeps what
+  an arm prints until the arm is decided. ω record/replay pins the winning index.
 - History: an earlier spec revision promised both "results are identical on
   every target" (§13.1) and "the first arm to COMPLETE wins" (then-§13.2) —
   incompatible, since the second makes wall-clock scheduling observable. The
@@ -1293,10 +1294,11 @@ let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
   after the form returns.
 - A body that reaches `http.serve`, `http.serve_with_limits` or
   `http.serve_keep_alive` is E144.
-- Native, `almide run --target wasm` and the interpreter end every wait above.
-  An artifact of `almide build --target wasm` ends sleeps and does file
-  operations inside a region; one whose region reaches a request, a socket, a
-  child process or stdin is refused at build time (E082).
+- Native, `almide run --target wasm`, the interpreter and the artifacts of
+  `almide build --target wasm` end every wait above. A host that runs a child
+  process for an artifact is told the deadline (`almide:process/spawn`, the
+  case `limit`) and ends the child. The WASI 0.2 component of `--component`
+  has none of this and refuses such a region (E081).
 - A body that returns a `Result` gives that `Result`, not one inside another:
   `fan.timeout(d) { parse(s) }` is `Result[T, String]`.
 - The verdict is ω-RELATIVE: which check the deadline fires at is a host

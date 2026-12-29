@@ -67,11 +67,14 @@ fn write_all(i: &mut wasm_encoder::InstructionSink<'_>, fd: i32, park: u64, at: 
 }
 const _: () = assert!(IOV == 0, "write_all passes the park itself as the iovec address");
 
-fn shim_print(fd: i32, park: u64) -> Function {
+fn shim_print(fd: i32, park: u64, race: Option<race::Race>) -> Function {
     let (ptr, len, n, p) = (0u32, 1u32, 2u32, 3u32);
     let at = ParkAt::Local(p);
     let mut f = Function::new([(2, ValType::I32)]);
     let mut i = f.instructions();
+    if let Some(r) = race {
+        r.before_print(&mut i, if fd == 1 { race::Printed::OutLine } else { race::Printed::ErrLine }, (ptr, len));
+    }
     i.i32_const(park as i32).local_set(p);
     write_all(&mut i, fd, park, at, (ptr, len, n));
     i.local_get(p).i32_const(0x0A).i32_store8(mem8(NL));
@@ -87,9 +90,12 @@ fn shim_print(fd: i32, park: u64) -> Function {
     f
 }
 
-fn shim_exit(park: u64, wall: bool) -> Function {
+fn shim_exit(park: u64, wall: bool, race: Option<race::Race>) -> Function {
     let mut f = Function::new([]);
     let mut i = f.instructions();
+    if let Some(r) = race {
+        i.call(r.f_end());
+    }
     if wall {
         i.local_get(0).i32_const(EXIT_WALL_FROM).i32_ge_u();
         i.if_(BlockType::Empty);
@@ -105,7 +111,7 @@ fn shim_fs_call(
     (g_plen, g_ppos, heap): (u32, Option<u32>, u32),
     forward: &[(i32, u32)],
     ops: &[i32],
-    limit: Option<Limit>,
+    (limit, race): (Option<Limit>, Option<race::Race>),
 ) -> Function {
     let has = |op: i32| ops.contains(&op);
     let (op, a_len, b_ptr, b_len, nread) = (0u32, 2u32, 3u32, 4u32, 5u32);
@@ -120,6 +126,9 @@ fn shim_fs_call(
         i.i32_const((park + DATA) as i32).global_set(g);
     }
 
+    if let Some(r) = race {
+        r.arms(&mut i);
+    }
     if let Some(l) = limit {
         l.arm(&mut i, park, (op, deadline, 7));
     }

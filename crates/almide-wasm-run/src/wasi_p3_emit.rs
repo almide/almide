@@ -90,7 +90,7 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     };
     let (env, n_env) = EnvImports::plan(host_ops, env_base, wants_http);
     let (net, n_net) = NetImports::plan(host_ops, n_env);
-    let (hci, n_hc) = HcImports::plan(host_ops, n_net, net);
+    let (hci, n_calls) = HcImports::plan(host_ops, n_net, net);
     let t = P3Types::new(&mut types);
     let net_types = net.map(|_| NetFns::types(&mut types));
     let hc_types = hci.map(|_| HcFns::types(&mut types));
@@ -112,6 +112,8 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
         _ => Vec::new(),
     };
     let hc_import_list = hci.map(|h| h.import_list(&mut types)).unwrap_or_default();
+    let limit_plan = LimitPlan::new(host_ops, n_calls, (net, hci), &mut types);
+    let n_hc = n_calls + limit_plan.as_ref().map_or(0, |l| l.list.len() as u32);
     let mut blocks: Vec<&[(u32, &str, &str, u32)]> = vec![&import_list];
     if http_types {
         blocks.push(&http_import_list);
@@ -122,6 +124,7 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     blocks.push(&env_import_list);
     blocks.push(&net_import_list);
     blocks.push(&hc_import_list);
+    blocks.extend(limit_plan.iter().map(|l| l.list.as_slice()));
     let has = |m: &str, n: &str| blocks.iter().flat_map(|b| b.iter()).any(|(_, bm, bn, _)| *bm == m && *bn == n);
     let fs = P3Fs::plan(host_ops, (park + PARK_SPAN) as u32, &resolve, world, &abi, &has)?;
     if service && fs.is_some() {
@@ -156,7 +159,10 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let net_fns = net.map(|_| NetFns::at(net_first));
     let hc_first = net_first + NetFns::COUNT * u32::from(net.is_some());
     let hc_fns = hci.map(|_| HcFns::at(hc_first));
-    let fs_first = hc_first + HcFns::COUNT * u32::from(hci.is_some());
+    let race_first = hc_first + HcFns::COUNT * u32::from(hci.is_some());
+    let race_types = races(host_ops).then(|| Race::declare(&mut types, t.fs));
+    let limit_first = race_first + race_types.map_or(0, |_| Race::FUNCTIONS);
+    let fs_first = limit_first + limit_plan.as_ref().map_or(0, |_| P3Limit::FUNCTIONS);
 
     let (g_plen, g_ppos) = (global_count, global_count + 1);
     let (g_out_tx, g_out_fut) = (global_count + 2, global_count + 3);
@@ -207,6 +213,16 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
         let hg = HcGlobals::at(globals.len());
         HcGlobals::emit(&mut globals);
         hg
+    });
+    let race = race_types.map(|_| {
+        let at = globals.len();
+        Race::emit_globals(&mut globals);
+        Race { globals: at, functions: race_first, f_alloc, f_print: [shim_base, shim_base + 1], f_call: shim_base + 3 }
+    });
+    let limit = limit_plan.as_ref().map(|l| {
+        let at = globals.len();
+        P3Limit::emit_globals(&mut globals);
+        l.at(at, limit_first)
     });
 
     let fs_types = fs.as_ref().map(|f| f.splice.register_types(&mut types));
@@ -261,6 +277,10 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     if let Some(ht) = &hc_types {
         HcFns::declare(&mut functions, t.fs, ht);
     }
+    race_types.into_iter().for_each(|types| Race::functions(&mut functions, types));
+    if limit.is_some() {
+        P3Limit::declare(&mut functions, &t);
+    }
     let svc = fs.as_ref().zip(fs_types.as_ref()).map(|(f, ft)| FsService {
         f: f.splice.declare(&mut functions, ft, fs_first),
         ops: f.forwarded.clone(),
@@ -291,18 +311,20 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let mut code = CodeSection::new();
     let mut remap = Remap { shim_base, shift };
     for b in bodies {
-        code.function(&reencode_body(&b, &mut remap, if f_report.is_some() { shim_base + 2 } else { I_EXIT })?);
+        code.function(&reencode_body(&b, &mut remap, if f_report.is_some() || race.is_some() { shim_base + 2 } else { I_EXIT })?);
     }
     let g = P3Globals {
         park, f_alloc, g_plen, g_ppos, g_in_rx, g_in_fut, g_out_tx, g_out_fut,
         g_err_tx, g_err_fut, g_wset, g_slots, g_slotn, f_reserve, f_await, g_env, g_envn,
         heap: heap_global,
+        limit,
+        race,
     };
     let out_port = PrintPort { g_tx: g_out_tx, g_fut: g_out_fut, call_import: I_OUT_CALL, new_import: I_OUT_NEW, write_import: I_OUT_WRITE };
     let err_port = PrintPort { g_tx: g_err_tx, g_fut: g_err_fut, call_import: I_ERR_CALL, new_import: I_ERR_NEW, write_import: I_ERR_WRITE };
-    code.function(&shim_print(out_port, park, f_await, true));
-    code.function(&shim_print(err_port, park, f_await, true));
-    code.function(&shim_exit(f_report));
+    code.function(&shim_print(out_port, (park, f_await), race.map(|r| (r, Printed::OutLine))));
+    code.function(&shim_print(err_port, (park, f_await), race.map(|r| (r, Printed::ErrLine))));
+    code.function(&shim_exit(f_report, race));
     let env_ops = env.ops();
     code.function(&shim_fs_call(g, &abi, (f_fs_self, f_http, serve_fns.map(|s| s.op), (net_fns.filter(|_| wants_udp).map(|n| n.shim), net_fns.filter(|_| wants_tcp).map(|n| n.tcp), hc_fns.map(|h| h.shim))), f_env.map(|fe| (fe, env_ops.as_slice())), svc.as_ref()));
     code.function(&shim_host_read(g_plen, g_ppos));
@@ -336,6 +358,10 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     }
     if let (Some(fns), Some(imp), Some(hg), Some(h), Some(t), Some(efns)) = (hc_fns, hci, hc_globals, habi.as_ref(), texts.as_ref(), http_fns) {
         push_http_call_shims(&mut code, HcCx { g, hg, fns, imp, h, t, efns });
+    }
+    race.iter().for_each(|r| r.push(&mut code));
+    if let Some(l) = limit {
+        l.push(&mut code, g);
     }
     let fs_to = fs_import_at.map(|import_at| SpliceTargets {
         import_at,

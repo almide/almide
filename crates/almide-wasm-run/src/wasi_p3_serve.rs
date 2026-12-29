@@ -655,7 +655,7 @@ fn http_decimal_i32(i: &mut wasm_encoder::InstructionSink<'_>, at: i32, n: u32, 
 
 fn shim_serve_handle(g: P3Globals, s: ServeGlobals, fns: ServeFns, (abi, t, arena): (&ServeAbi, &ServeTexts, &ServeArena), (main, calls): (u32, Option<(HcGlobals, HcFns)>)) -> Function {
     use HandleLocals as L;
-    let mut f = Function::new([(L::I32S, ValType::I32), (1, ValType::I64), (ServeArena::LOCALS, ValType::I32)]);
+    let mut f = Function::new([(L::I32S, ValType::I32), (1, ValType::I64), (arena.locals(), ValType::I32)]);
     debug_assert_eq!(L::S64, L::I32S + 1);
     debug_assert_eq!(L::ARENA, L::S64 + 1);
     let mut i = f.instructions();

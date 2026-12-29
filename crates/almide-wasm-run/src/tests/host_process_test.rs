@@ -193,12 +193,13 @@ fn the_wit_names_the_ops_in_host_op_order_and_the_call_shape() {
         cases,
         [
             "exec", "exec-in", "exec-with-stdin", "exec-status", "output", "run", "spawn", "kill", "is-alive", "pid",
-            "run-with", "start", "poll", "wait", "stop", "read-new", "child-pid",
+            "run-with", "start", "poll", "wait", "stop", "read-new", "child-pid", "limit",
         ]
     );
     let first_block = super::OP_LAST - super::OP_FIRST + 1;
-    assert_eq!(first_block + super::CHILD_LAST - super::CHILD_FIRST + 1, cases.len() as i32);
-    for (case, _) in cases.iter().enumerate() {
+    assert_eq!(first_block + super::CHILD_LAST - super::CHILD_FIRST + 1, crate::wasi::LIMIT_CASE);
+    assert_eq!(crate::wasi::LIMIT_CASE, cases.len() as i32 - 1);
+    for (case, _) in cases[..cases.len() - 1].iter().enumerate() {
         let op = crate::wasi::proc_op_of_case(case as i32);
         let want = if (case as i32) < first_block { super::OP_FIRST + case as i32 } else { super::CHILD_FIRST + case as i32 - first_block };
         assert_eq!(op, want, "case {case}");
@@ -210,9 +211,9 @@ fn the_wit_names_the_ops_in_host_op_order_and_the_call_shape() {
     assert_eq!(params, ["op", "a", "b"]);
 }
 
-fn raw_exec_status_module() -> Vec<u8> {
+fn raw_module(main: &wasm_encoder::Function, frame: &str) -> Vec<u8> {
     use wasm_encoder::{
-        CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection, Function, FunctionSection,
+        CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection, FunctionSection,
         GlobalSection, GlobalType, ImportSection, MemorySection, MemoryType, Module, TypeSection, ValType,
     };
     let i32t = ValType::I32;
@@ -235,8 +236,20 @@ fn raw_exec_status_module() -> Vec<u8> {
     exports.export("memory", ExportKind::Memory, 0);
     exports.export("main", ExportKind::Func, 5);
     exports.export("__heap", ExportKind::Global, 0);
+    let mut code = CodeSection::new();
+    code.function(main);
+    let mut data = DataSection::new();
+    data.active(0, &ConstExpr::i32_const(0), b"sh".iter().copied());
+    data.active(0, &ConstExpr::i32_const(16), frame.bytes());
+    let mut m = Module::new();
+    m.section(&types).section(&imports).section(&funcs).section(&mem).section(&globals);
+    m.section(&exports).section(&code).section(&data);
+    m.finish()
+}
+
+fn raw_exec_status_module() -> Vec<u8> {
     let frame = frame(&["-c", "printf hi"]);
-    let mut main = Function::new([(1, i32t)]);
+    let mut main = wasm_encoder::Function::new([(1, wasm_encoder::ValType::I32)]);
     main.instructions()
         .i32_const(83)
         .i32_const(0)
@@ -252,15 +265,7 @@ fn raw_exec_status_module() -> Vec<u8> {
         .local_get(0)
         .call(0)
         .end();
-    let mut code = CodeSection::new();
-    code.function(&main);
-    let mut data = DataSection::new();
-    data.active(0, &ConstExpr::i32_const(0), b"sh".iter().copied());
-    data.active(0, &ConstExpr::i32_const(16), frame.into_bytes());
-    let mut m = Module::new();
-    m.section(&types).section(&imports).section(&funcs).section(&mem).section(&globals);
-    m.section(&exports).section(&code).section(&data);
-    m.finish()
+    raw_module(&main, &frame)
 }
 
 #[test]
@@ -398,4 +403,62 @@ fn the_p1_import_route_stops_its_children_when_the_run_ends() {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+}
+
+#[test]
+fn a_deadline_told_to_the_host_ends_the_child_of_the_next_call() {
+    let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    set_allowlist(None);
+    let engine = wasmtime::Engine::default();
+    let mut linker = wasmtime::Linker::new(&engine);
+    link_spawn_import(&mut linker).expect("link");
+    let mut asks = |case: i32, a: &[u8], b: &[u8]| {
+        let module = wasmtime::Module::new(&engine, guest_calling(case, a, b)).expect("guest validates");
+        let mut store = wasmtime::Store::new(&engine, P1Run::default());
+        let inst = linker.instantiate(&mut store, &module).expect("instantiate");
+        let started = std::time::Instant::now();
+        inst.get_typed_func::<(), ()>(&mut store, "run").expect("run export").call(&mut store, ()).expect("run");
+        let mut disc = [0u8; 1];
+        inst.get_memory(&mut store, "memory").expect("memory").read(&store, RET as usize, &mut disc).expect("result cell");
+        (disc[0], started.elapsed().as_secs())
+    };
+    assert_eq!(asks(crate::wasi::LIMIT_CASE, b"200000000", b""), (0, 0));
+    let (disc, took) = asks(0, b"sleep", b"2\n30");
+    assert!(disc == 1 && took < 10, "{disc} after {took} s");
+    assert_eq!(asks(crate::wasi::LIMIT_CASE, b"", b""), (0, 0));
+    assert_eq!(asks(0, b"echo", b"2\nhi"), (0, 0));
+}
+
+#[test]
+fn the_p1_artifact_tells_the_host_what_is_left_of_a_deadline() {
+    let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    set_allowlist(None);
+    let frame = frame(&["-c", "sleep 30"]);
+    let mut main = wasm_encoder::Function::new([]);
+    let limit = |i: &mut wasm_encoder::InstructionSink<'_>, on: i32| {
+        i.i32_const(171).i32_const(1_200_000_000).i32_const(0).i32_const(on).i32_const(0).call(3);
+    };
+    let mut i = main.instructions();
+    limit(&mut i, 1);
+    i.drop().i32_const(80).i32_const(0).i32_const(2).i32_const(16).i32_const(frame.len() as i32).call(3).drop();
+    limit(&mut i, 0);
+    i.i32_wrap_i64().i32_const(40).i32_add().call(2).end();
+    let p1 = crate::wasi::to_wasi(&raw_module(&main, &frame), &[80, 171]).expect("to_wasi");
+    let engine = wasmtime::Engine::default();
+    let module = wasmtime::Module::new(&engine, &p1).expect("artifact validates");
+    let mut linker = wasmtime::Linker::<P1Run>::new(&engine);
+    link_spawn_import(&mut linker).expect("link");
+    let started = std::time::Instant::now();
+    linker.func_wrap("wasi_snapshot_preview1", "clock_time_get", move |mut caller: wasmtime::Caller<'_, P1Run>, _id: i32, _precision: i64, at: i32| -> i32 {
+        let now = 1_000_000_000 + started.elapsed().as_nanos() as u64;
+        caller.get_export("memory").and_then(|e| e.into_memory()).expect("memory").write(&mut caller, at as usize, &now.to_le_bytes()).expect("clock");
+        0
+    }).expect("clock");
+    linker.func_wrap("wasi_snapshot_preview1", "proc_exit", |code: i32| -> wasmtime::Result<()> { Err(wasmtime::Error::msg(format!("exit {code}"))) }).expect("exit");
+    linker.define_unknown_imports_as_traps(&module).expect("the rest");
+    let mut store = wasmtime::Store::new(&engine, P1Run::default());
+    let inst = linker.instantiate(&mut store, &module).expect("instantiate");
+    let ended = inst.get_typed_func::<(), ()>(&mut store, "_start").expect("_start").call(&mut store, ()).expect_err("it exits");
+    assert!(format!("{ended:#}").contains("exit 41"), "{ended:#}");
+    assert!(started.elapsed().as_secs() < 10, "the child was not ended");
 }

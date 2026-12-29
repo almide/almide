@@ -12,11 +12,15 @@
 /// (wasi_p3_net.rs), the tcp family (91..=103 but the body-less
 /// `tcp_read_exact`, #3620) over `tcp-socket` (wasi_p3_tcp.rs), and the
 /// http call handle (53..=59 but the retired streaming step 58, ADR-0023
-/// §4.3) over the same `client.send` (wasi_p3_http_call.rs).
+/// §4.3) over the same `client.send` (wasi_p3_http_call.rs). The deadline of
+/// `fan.timeout` ends each of those waits (wasi_p3_limit.rs, #5703), and what
+/// an arm of `fan.min` prints is kept in the module (almide-wasi's race.rs).
 pub fn serves(op: i32, p3: bool) -> bool {
     let common = matches!(op, 30..=32 | 34..=35 | 60 | 73 | 74 | 76);
     let extra = p3
         && (matches!(op, 26 | 29 | 36 | 37 | 40..=49 | 65 | 77)
+            || almide_wasm::host_ops::WAIT_LIMIT.contains(&op)
+            || almide_wasm::host_ops::RACE.contains(&op)
             || almide_wasm::host_ops::UDP.contains(&op)
             || crate::wasi_p3::tcp_served(op)
             || crate::wasi_p3::http_call_served(op)

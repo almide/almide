@@ -199,8 +199,8 @@ the oracle tier — effects allowed, the verdict a recorded host input.
    cannot cross threads on native and run in source order (E143). An abort or
    an exit before there is a winner ends the program and is never read as a
    loss, as in every other `fan`; one that comes after the winner is only the
-   end of a cut arm. A stock wasm artifact has no host that holds an arm's
-   output, so `almide build --target wasm` refuses the form (#5703).
+   end of a cut arm. A stock wasm artifact keeps an arm's output in the module
+   itself (#5703).
    **Amended 2026-12-29:** wasm no longer waits for async to overlap arms. Its
    arms take turns on one thread, each until its next `http.get`,
    `http.request` or `env.sleep_ms`, as `fan.map` does (#5655). An arm that
