@@ -33,6 +33,14 @@
   `http.request` whose arguments are plain values, `almide run --target wasm`
   sends those requests together, at most 64 in flight, and runs the rest of
   each element in list order. A built component still runs them in order.
+  D8 is done (2026-12-29, #5655): every `http.get`, `http.request` and
+  `env.sleep_ms` of an element or arm overlaps with the others', on
+  `almide run --target wasm`, in a built component and in a built
+  `http.serve` export. An element goes on past work that cannot abort and
+  changes nothing outside (a `@total` fn: a file read, a list operation), and
+  past `xs[i]` and a division once a test shows they are safe. Work that may
+  abort, a `while` or a recursion with no wait in it waits for the elements
+  ahead of it, so output and aborts keep list order (D1).
   Amended 2026-10-05 (#3383): D3 and D8 for async JS hooks on `--host js`
   (see the amendment section before the references).
 - **Date**: 2026-09-30

@@ -23,6 +23,7 @@ type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device:
 // larger file errs `File too large (the read limit is 1073741824 bytes)`, a
 // directory keeps its EISDIR. A bigger file streams through fold_lines.
 /// Whole regular file (<= 1 GiB) as UTF-8; err if missing or not UTF-8.
+@total
 @intrinsic("almide_rt_fs_read_text")
 @fs_path(path)
 @category("FS.read")
@@ -32,6 +33,7 @@ effect fn read_text(path: String) -> Result[String, String] = _
 // (R-fs-05): six cells, each `<verb>_text` / `<verb>_bytes`, and `Bytes` is the
 // one byte container (R-fs-01).
 /// Whole regular file (<= 1 GiB) as Bytes; err if missing.
+@total
 @intrinsic("almide_rt_fs_read_bytes")
 @fs_path(path)
 @category("FS.read")
@@ -99,12 +101,14 @@ effect fn append_text_private(path: String, content: String) -> Result[Unit, Str
 effect fn mkdir_p(path: String) -> Result[Unit, String] = _
 
 /// False if missing or a dangling symlink.
+@total
 @intrinsic("almide_rt_fs_exists")
 @fs_path(path)
 @category("FS.read")
 effect fn exists(path: String) -> Bool = _
 
 /// CRLF-aware lines of a regular file <= 1 GiB; a final newline adds no line.
+@total
 @intrinsic("almide_rt_fs_read_lines")
 @fs_path(path)
 @category("FS.read")
@@ -191,18 +195,21 @@ effect fn fold_lines_chunked[A](path: String, workers: Int, init: A, f: (A, Stri
 // intentional (tests/fs_if_exists_family_gate). A FIFO, a device or a file
 // over 1 GiB is an err, never none (#4201, the plain readers' bound).
 /// Text, or none if missing; err if not UTF-8.
+@total
 @intrinsic("almide_rt_fs_read_text_if_exists")
 @fs_path(path)
 @category("FS.read")
 effect fn read_text_if_exists(path: String) -> Result[String?, String] = _
 
 /// File Bytes, or none if missing.
+@total
 @intrinsic("almide_rt_fs_read_bytes_if_exists")
 @fs_path(path)
 @category("FS.read")
 effect fn read_bytes_if_exists(path: String) -> Result[Bytes?, String] = _
 
 /// read_lines result, or none if missing.
+@total
 @intrinsic("almide_rt_fs_read_lines_if_exists")
 @fs_path(path)
 @category("FS.read")
@@ -216,18 +223,21 @@ effect fn read_lines_if_exists(path: String) -> Result[List[String]?, String] = 
 effect fn remove(path: String) -> Result[Unit, String] = _
 
 /// Sorted names (not paths); err if not a dir.
+@total
 @intrinsic("almide_rt_fs_list_dir")
 @fs_path(path)
 @category("FS.read")
 effect fn list_dir(path: String) -> Result[List[String], String] = _
 
 /// True for a dir; follows symlinks.
+@total
 @intrinsic("almide_rt_fs_is_dir")
 @fs_path(path)
 @category("FS.read")
 effect fn is_dir(path: String) -> Bool = _
 
 /// True for a regular file; follows symlinks.
+@total
 @intrinsic("almide_rt_fs_is_file")
 @fs_path(path)
 @category("FS.read")
@@ -249,6 +259,7 @@ effect fn copy(src: String, dst: String) -> Result[Unit, String] = _
 effect fn rename(src: String, dst: String) -> Result[Unit, String] = _
 
 /// Sorted paths below dir; links listed, not followed.
+@total
 @intrinsic("almide_rt_fs_walk")
 @fs_path(dir)
 @category("FS.read")
@@ -269,12 +280,14 @@ effect fn remove_all(path: String) -> Result[Unit, String] = _
 effect fn temp_dir() -> String = _
 
 /// Size, kind, times and identity; err if missing.
+@total
 @intrinsic("almide_rt_fs_stat")
 @fs_path(path)
 @category("FS.read")
 effect fn stat(path: String) -> Result[FileStat, String] = _
 
 /// Sorted * and ** matches; links not followed.
+@total
 @intrinsic("almide_rt_fs_glob")
 @fs_glob(pattern)
 @category("FS.read")

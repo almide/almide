@@ -492,9 +492,10 @@ fn total_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
 }
 
 /// True if `module.func` is a `@total` stdlib fn (#5655): it returns for every
-/// argument, never aborts and has no effect, so a wasm `fan` may run it for an
-/// element before the elements ahead of it have finished. A fn without the
-/// mark only waits its turn.
+/// argument, never aborts and changes nothing outside (it may read a file, the
+/// environment or a clock), so a wasm `fan` may run it for an element before
+/// the elements ahead of it have finished; a fn it is handed must be total too.
+/// A fn without the mark only waits its turn.
 pub fn is_total_stdlib_fn(module: &str, func: &str) -> bool {
     total_stdlib_fns().iter().any(|(m, f, _)| *m == module && f == func)
 }
@@ -588,14 +589,19 @@ pub fn is_ordered_runtime_symbol(symbol: &str) -> bool {
 #[cfg(test)]
 mod total_tests {
     #[test]
-    fn a_total_fn_has_no_effect_and_no_order() {
+    fn a_total_fn_changes_nothing_and_has_no_order() {
         assert!(super::is_total_stdlib_fn("string", "len"));
         assert!(super::is_total_stdlib_fn("json", "parse"));
         assert!(!super::is_total_stdlib_fn("string", "repeat"));
         for (module, func, _) in super::total_stdlib_fns() {
             assert!(!super::is_ordered_stdlib_fn(module, func), "{module}.{func}");
             let src = super::bundled_source(module).expect("source");
-            assert!(src.lines().any(|l| l.starts_with(&format!("fn {func}(")) || l.starts_with(&format!("fn {func}["))), "{module}.{func}");
+            let reads = matches!(module, "fs" | "env" | "datetime");
+            let named = |l: &str| {
+                let l = l.strip_prefix("effect ").filter(|_| reads).unwrap_or(l);
+                l.starts_with(&format!("fn {func}(")) || l.starts_with(&format!("fn {func}["))
+            };
+            assert!(src.lines().any(named), "{module}.{func}");
         }
     }
 }

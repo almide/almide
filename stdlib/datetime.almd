@@ -58,14 +58,17 @@ fn month(ts: Int) -> Int = _
 // `let t = datetime.now()`. These two were the last Clock reads a pure fn
 // could reach.
 /// Wall-clock Unix seconds (not monotonic).
+@total
 @intrinsic("almide_rt_datetime_now")
 effect fn now() -> Int = _
 
 /// Monotonic ns since first call; compare differences.
+@total
 @intrinsic("almide_rt_datetime_monotonic_ns")
 effect fn monotonic_ns() -> Int = _
 
 /// Wall-clock milliseconds since the Unix epoch (not monotonic).
+@total
 @intrinsic("almide_rt_datetime_now_ms")
 effect fn now_ms() -> Int = _
 
