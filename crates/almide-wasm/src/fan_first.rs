@@ -1,5 +1,6 @@
+use crate::fan_known::Known;
 use crate::fan_requests::{at, is_module_call, list, module_call, owned_param};
-use crate::fan_steps::{stepped_fn, Builder, Key, Known, Over};
+use crate::fan_steps::{stepped_fn, Builder, Key, Over};
 use almide_base::intern::{sym, Sym};
 use almide_ir::runtime_use::{is_race_arm, race_prim};
 use almide_ir::substitute::substitute_var_in_expr;
