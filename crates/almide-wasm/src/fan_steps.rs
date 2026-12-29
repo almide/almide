@@ -136,6 +136,12 @@ fn ok_ty(t: &Ty) -> Option<Ty> {
     }
 }
 
+fn called_on_the_spot(e: &mut IrExpr, t: &Ty) -> Option<IrExpr> {
+    let IrExprKind::Call { target: CallTarget::Computed { callee }, args, .. } = &mut e.kind else { return None };
+    let IrExprKind::Lambda { params, body, .. } = &mut callee.kind else { return None };
+    (args.is_empty() && params.is_empty() && body.ty == *t).then(|| std::mem::take(&mut **body))
+}
+
 fn leaves_early(e: &IrExpr) -> bool {
     struct Find(bool);
     impl almide_ir::visit::IrVisitor for Find {
@@ -226,10 +232,16 @@ impl Builder<'_> {
         self.whole(body, t)
     }
 
-    pub(crate) fn step(&mut self, mut body: IrExpr, t: &Ty) -> IrExpr {
-        if matches!(body.kind, IrExprKind::Break | IrExprKind::Continue) {
-            body = self.turned(matches!(body.kind, IrExprKind::Continue));
+    fn leapt(&mut self, body: IrExpr) -> IrExpr {
+        match body.kind {
+            IrExprKind::Break => self.turned(false),
+            IrExprKind::Continue => self.turned(true),
+            _ => body,
         }
+    }
+
+    pub(crate) fn step(&mut self, body: IrExpr, t: &Ty) -> IrExpr {
+        let mut body = self.leapt(body);
         let on = self.goes_on(&body);
         let open = on || self.then.is_some() || self.known.mentions_wait(self.module, &body);
         if let IrExprKind::Block { stmts, expr } = &mut body.kind && open {
@@ -248,21 +260,13 @@ impl Builder<'_> {
         if body.ty != self.step_ty() && !self.known.mentions_wait(self.module, &body) {
             return self.whole(body, t);
         }
-        if let IrExprKind::Call { target: CallTarget::Computed { callee }, args, .. } = &mut body.kind
-            && args.is_empty()
-            && let IrExprKind::Lambda { params, body: inner, .. } = &mut callee.kind
-            && params.is_empty()
-            && inner.ty == *t
-        {
-            let inner = std::mem::take(&mut **inner);
+        if let Some(inner) = called_on_the_spot(&mut body, t) {
             return self.step(inner, t);
         }
-        if let Some(asked) = self.ask(&mut body, t) {
-            return asked.finish(self, body, t);
-        }
-        if let Some(first) = self.argument(&mut body, t) {
-            return self.step_first(first, body, t);
-        }
+        let mut body = match self.first_wait(body, t) {
+            Ok(step) => return step,
+            Err(body) => body,
+        };
         match &mut body.kind {
             IrExprKind::If { cond, then, else_ } if self.known.total(self.module, cond) => {
                 let muts = self.muts.clone();
@@ -291,6 +295,16 @@ impl Builder<'_> {
         }
         body.ty = self.step_ty();
         body
+    }
+
+    fn first_wait(&mut self, mut body: IrExpr, t: &Ty) -> Result<IrExpr, IrExpr> {
+        if let Some(asked) = self.ask(&mut body, t) {
+            return Ok(asked.finish(self, body, t));
+        }
+        match self.argument(&mut body, t) {
+            Some(first) => Ok(self.step_first(first, body, t)),
+            None => Err(body),
+        }
     }
 
     pub(crate) fn on_ok(&mut self, subject: IrExpr, (var, ty): (VarId, Ty), rest: IrExpr, t: &Ty) -> IrExpr {

@@ -596,7 +596,7 @@ mod total_tests {
         for (module, func, _) in super::total_stdlib_fns() {
             assert!(!super::is_ordered_stdlib_fn(module, func), "{module}.{func}");
             let src = super::bundled_source(module).expect("source");
-            let reads = matches!(module, "fs" | "env" | "datetime");
+            let reads = matches!(*module, "fs" | "env" | "datetime");
             let named = |l: &str| {
                 let l = l.strip_prefix("effect ").filter(|_| reads).unwrap_or(l);
                 l.starts_with(&format!("fn {func}(")) || l.starts_with(&format!("fn {func}["))
