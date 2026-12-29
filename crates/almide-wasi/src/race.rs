@@ -67,7 +67,7 @@ impl Race {
     pub fn f_end(self) -> u32 {
         self.functions + 3
     }
-    pub fn f_step(self) -> u32 {
+    pub(crate) fn f_step(self) -> u32 {
         self.functions + 4
     }
 
