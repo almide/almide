@@ -192,6 +192,7 @@ pub const RACE_CALL: &str = "holding what an arm of fan.min prints until the win
 /// The steps of the [`RACE`] op, its first argument: a `fan.min` over a
 /// duration opens, asks before each arm whether one has won, enters the arm,
 /// then cuts it or lets it claim the win, and closes with the winner's index.
+/// Overlapping arms share one entry, and each says when its turn starts.
 #[derive(Clone, Copy)]
 pub enum RaceStep {
     Open,
@@ -200,12 +201,13 @@ pub enum RaceStep {
     Cut,
     Claim,
     Close,
+    Turn,
 }
 
 impl RaceStep {
     pub fn of(step: i32) -> Option<RaceStep> {
         use RaceStep::*;
-        [Open, Undecided, Enter, Cut, Claim, Close].into_iter().find(|s| *s as i32 == step)
+        [Open, Undecided, Enter, Cut, Claim, Close, Turn].into_iter().find(|s| *s as i32 == step)
     }
 }
 

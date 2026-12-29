@@ -112,6 +112,8 @@ mod arm_rc;
 mod fan_par;
 pub mod fan_requests;
 mod fan_flow;
+mod fan_first;
+mod fan_known;
 mod fan_steps;
 mod cut_points;
 mod cut_callbacks;

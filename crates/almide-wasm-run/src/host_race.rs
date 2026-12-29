@@ -1,4 +1,5 @@
 use almide_wasm::host_ops::RaceStep;
+use std::collections::BTreeMap;
 
 const NOBODY: i64 = -1;
 
@@ -11,9 +12,31 @@ pub(crate) enum Stream {
 
 pub(crate) type Printed = Vec<(Stream, Vec<u8>)>;
 
+#[derive(Default)]
+struct Entered {
+    printed: Printed,
+    turns: BTreeMap<i32, Printed>,
+    turn: Option<i32>,
+}
+
+impl Entered {
+    fn page(&mut self) -> &mut Printed {
+        match self.turn {
+            Some(arm) => self.turns.entry(arm).or_default(),
+            None => &mut self.printed,
+        }
+    }
+
+    fn of(mut self, arm: Option<i32>) -> Printed {
+        let turn = arm.and_then(|arm| self.turns.remove(&arm));
+        self.printed.extend(turn.into_iter().flatten());
+        self.printed
+    }
+}
+
 pub(crate) struct Race {
     winner: i64,
-    open_arms: Vec<Printed>,
+    open_arms: Vec<Entered>,
 }
 
 impl Default for Race {
@@ -25,7 +48,7 @@ impl Default for Race {
 impl Race {
     pub(crate) fn keep(&mut self, stream: Stream, bytes: &[u8]) -> bool {
         let Some(arm) = self.open_arms.last_mut() else { return false };
-        arm.push((stream, bytes.to_vec()));
+        arm.page().push((stream, bytes.to_vec()));
         true
     }
 
@@ -38,7 +61,7 @@ impl Race {
             }
             RaceStep::Undecided => i64::from(self.winner == NOBODY),
             RaceStep::Enter => {
-                self.open_arms.push(Vec::new());
+                self.open_arms.push(Entered::default());
                 0
             }
             RaceStep::Cut => {
@@ -47,15 +70,21 @@ impl Race {
                 0
             }
             RaceStep::Claim => {
-                let printed = self.open_arms.pop().unwrap_or_default();
+                let printed = self.open_arms.pop().unwrap_or_default().of(Some(arm));
                 self.winner = if succeeded { i64::from(arm) } else { NOBODY };
                 if succeeded {
                     match self.open_arms.last_mut() {
-                        Some(outer) => outer.extend(printed),
+                        Some(outer) => outer.page().extend(printed),
                         None => shown = printed,
                     }
                 }
                 i64::from(succeeded)
+            }
+            RaceStep::Turn => {
+                if let Some(entered) = self.open_arms.last_mut() {
+                    entered.turn = (arm >= 0).then_some(arm);
+                }
+                0
             }
             RaceStep::Close => std::mem::replace(&mut self.winner, NOBODY),
         };
@@ -64,7 +93,7 @@ impl Race {
 
     pub(crate) fn end(&mut self) -> Printed {
         self.winner = NOBODY;
-        std::mem::take(&mut self.open_arms).into_iter().flatten().collect()
+        std::mem::take(&mut self.open_arms).into_iter().flat_map(|e| { let turn = e.turn; e.of(turn) }).collect()
     }
 }
 
@@ -95,6 +124,25 @@ mod tests {
         assert!(step(&mut r, RaceStep::Claim, 1, true) == (1, vec![(Stream::Out, b"inner".to_vec())]));
         assert_eq!(step(&mut r, RaceStep::Close, 0, false).0, 1);
         assert!(r.step(99, 0, false).is_none());
+    }
+
+    #[test]
+    fn each_overlapping_arm_keeps_its_own_output() {
+        let mut r = Race::default();
+        for won in [true, false] {
+            step(&mut r, RaceStep::Open, 0, false);
+            step(&mut r, RaceStep::Enter, 0, false);
+            for (arm, said) in [(0, b"a1"), (1, b"b1"), (0, b"a2"), (1, b"b2")] {
+                step(&mut r, RaceStep::Turn, arm, false);
+                r.keep(Stream::Out, said);
+            }
+            if won {
+                step(&mut r, RaceStep::Turn, -1, false);
+                assert!(step(&mut r, RaceStep::Claim, 1, true).1 == vec![(Stream::Out, b"b1".to_vec()), (Stream::Out, b"b2".to_vec())]);
+                assert_eq!(step(&mut r, RaceStep::Close, 0, false).0, 1);
+            }
+        }
+        assert!(r.end() == vec![(Stream::Out, b"b1".to_vec()), (Stream::Out, b"b2".to_vec())], "the arm that ends the program");
     }
 
     #[test]

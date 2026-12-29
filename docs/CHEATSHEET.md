@@ -888,7 +888,7 @@ let sums = fan.map(chunks, (c) => ok(heavy(c)))!            // parallel natively
 // fan { } — named arms run in parallel natively; the value is a record read by name
 // (see the record form below). Unnamed arms give a tuple: `let (a, b) = fan { f()!, g()! }`
 // Block heads — arms separated by `,` or newline (`fan { }` and fan.settle run them in parallel natively;
-// fan.min(compute…) runs them in source order, fan.min(duration…) at once natively)
+// fan.min(compute…) runs them in source order, fan.min(duration…) at once)
 // (`;` between arms is an error: it means sequencing, and stays legal only
 //  INSIDE a block arm — `{ let x = f(); g(x) }`)
 let all   = fan.settle { job_a(), job_b() }               // TUPLE of per-arm Results (heterogeneous arms allowed)
@@ -900,7 +900,7 @@ let first = fetch_a() ?? fetch_b() ?? fallback            // T: first Ok in SOUR
 // (it says what "least" is measured on; `fan.min { 3, 5 }` would read as the smallest value)
 let w = fan.min(compute.us(50)) { a(), b() } ?? -1          // Compute: the Ok that spent the LEAST deterministic compute; tie → source order; arms over budget are excluded; arms are PURE
 let p = fan.min(duration.s(2)) { ask(main), ask(mirror) } ?? cached   // Duration: the first to SUCCEED in real time; arms may do I/O; one deadline for all; losers are stopped and awaited, and what they printed is dropped
-let q = fan.min(duration.s(2), hosts, (h) => ask(h)) ?? cached        // the same over a list. Native runs the arms at once, wasm in source order
+let q = fan.min(duration.s(2), hosts, (h) => ask(h)) ?? cached        // the same over a list. `almide run --target wasm` overlaps http.get / http.request / env.sleep_ms; arms with other waits run in source order there
 
 // Budget: a deterministic compute-time limit on ONE body, built with compute.* constructors
 let r = fan.bounded(compute.ms(100)) { work(input) } ?? -1   // Err if work exceeds 100ms of deterministic compute

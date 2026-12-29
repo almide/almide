@@ -1256,8 +1256,13 @@ let n = fan.min(compute.us(50), xs, (x) => ok(solve(x))) ?? fallback  // mapper 
   once, one thread each, also when they write files or start processes
   (ADR-0024 D3 orders results that an order can decide; here time decides).
   Arms that hold a function value run in source order, with the note E143.
-  wasm runs the arms in source order; `almide build --target wasm` refuses the
-  form (E082). ω record/replay pins the winning index.
+  `almide run --target wasm` overlaps the waits on one thread: an arm runs until
+  it waits on `http.get`, `http.request` or `env.sleep_ms`, and goes on when
+  that wait ends, so a long computation in one arm holds the others back. The
+  arms run in source order when one of them waits on anything else (a socket, a
+  child, stdin, another http call), opens a `fan` or a time limit that waits,
+  calls a function value, or has no wait and may loop without end.
+  `almide build --target wasm` refuses the form (E082). ω record/replay pins the winning index.
 - History: an earlier spec revision promised both "results are identical on
   every target" (§13.1) and "the first arm to COMPLETE wins" (then-§13.2) —
   incompatible, since the second makes wall-clock scheduling observable. The
