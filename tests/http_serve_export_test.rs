@@ -594,3 +594,72 @@ effect fn main() -> Unit = {
     assert!(wrong.is_empty(), "{wrong:#?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_fan_in_a_served_handler_overlaps_its_waits_and_leaves_no_call_behind() {
+    const APP: &str = r#"import env
+import http
+
+effect fn two(n: Int) -> Result[String, String] = {
+  let a = http.get("http://127.0.0.1:PEER/a${n}")!
+  let b = http.get("http://127.0.0.1:PEER/b${n}")!
+  ok(a + b)
+}
+effect fn answer(path: String) -> Result[String, String] = match path {
+  "/map" => ok(list.join(fan.map([1, 2, 3], (n) => two(n))!, ",")),
+  "/arms" => {
+    let (a, b, c) = fan { http.get("http://127.0.0.1:PEER/x")!, two(7)!, two(8)! }
+    ok(a + b + c)
+  },
+  "/left" => {
+    let _ = http.start(http.new_request("GET", "http://127.0.0.1:PEER/held", "", []), http.HttpLimits { total_ms: 0, idle_ms: 0 })!
+    ok("left")
+  },
+  _ => ok("hi"),
+}
+effect fn main() -> Unit = http.serve(8080, (req) => http.response(200, answer(http.path(req))!))
+"#;
+    if !wasmtime_serves_p3() {
+        return;
+    }
+    let dir = scratch("fan");
+    let peer = std::net::TcpListener::bind("127.0.0.1:0").expect("a peer");
+    let at = peer.local_addr().expect("address").port().to_string();
+    let (src, wasm) = (dir.join("app.almd"), dir.join("app.wasm"));
+    std::fs::write(&src, APP.replace("PEER", &at)).expect("source");
+    let built = Command::new(almide_bin()).arg("build").arg(&src).args(["--target", "wasm", "-o"]).arg(&wasm).output().expect("build");
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    std::thread::spawn(move || {
+        let path_of = |conn: &mut TcpStream| {
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && conn.read(&mut byte).is_ok_and(|n| n == 1) {
+                head.push(byte[0]);
+            }
+            String::from_utf8_lossy(&head).split(' ').nth(1).unwrap_or_default().to_string()
+        };
+        let mut together: Vec<(TcpStream, String)> = Vec::new();
+        let mut held = Vec::new();
+        for conn in peer.incoming() {
+            let mut conn = conn.expect("a connection");
+            let path = path_of(&mut conn);
+            if path == "/held" {
+                held.push(conn);
+                continue;
+            }
+            together.push((conn, path));
+            let two = together.iter().all(|(_, p)| p == "/b7" || p == "/b8");
+            if together.len() == if two { 2 } else { 3 } {
+                for (mut conn, path) in together.drain(..) {
+                    let _ = write!(conn, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{path}", path.len());
+                }
+            }
+        }
+    });
+    let (port, mut server) = serve_artifact(&dir, &wasm, &[]);
+    let body = |path: &str| observe(&ask(port, &request("GET", path, &[], b""))).map(|o| (o.status, String::from_utf8_lossy(&o.body).into_owned()));
+    let got: Vec<_> = (0..3).flat_map(|_| ["/map", "/left", "/arms"].map(&body)).collect();
+    kill_group(&mut server);
+    let want = [Ok((200, "/a1/b1,/a2/b2,/a3/b3".to_string())), Ok((200, "left".to_string())), Ok((200, "/x/a7/b7/a8/b8".to_string()))];
+    assert_eq!(got, want.iter().cycle().take(9).cloned().collect::<Vec<_>>());
+}
