@@ -1,17 +1,14 @@
-/// Desugar `fan.race` / `fan.any` over a LITERAL thunk list by INLINING each thunk's body — avoiding a
-/// `List[funcref]` (unrepresentable in v1) entirely. On wasm the fan combinators are deterministic:
-///   `fan.any([() => t0, () => t1, …])`   ≡  `match t0 { ok(v) => ok(v), err(_) => <any of the rest> }`
-///                                             (the FIRST Ok in list order; if every thunk errs, the
-///                                              ledger-constant `err("fan.any: all candidates failed")`)
+/// Desugar `fan.race` / `fan.settle` over a LITERAL thunk list by INLINING each thunk's body — avoiding a
+/// `List[funcref]` (unrepresentable in v1) entirely. On wasm the fan combinators are deterministic.
 /// The `fan.race([…]) ≡ t0` rewrite below (`rewrite_race_head`) is the pre-0.42 thunk-list form and is
 /// unreachable from source: that call is E027, and the live `fan.race` heads lower in the frontend to a
 /// least-(spend, index) fold (docs/design/fan-semantics-audit.md §5).
 /// Each `t_i` is a no-param lambda whose body is a `Result[T, String]` (an effect fn call). The inlined
 /// form is a plain match-over-a-call chain, all in v1's subset. A NON-literal thunk list (`let ts =
 /// […]; fan.race(ts)`) has no inlinable bodies → left for the call-site purity wall.
-pub fn desugar_fan_race_any(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
+pub fn desugar_fan_thunk_lists(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
-    use almide_ir::{CallTarget, IrPattern};
+    use almide_ir::CallTarget;
     fn collect_thunk_list_lets(body: &IrExpr) -> std::collections::HashMap<u32, Vec<IrExpr>> {
         use almide_ir::visit::{walk_stmt, IrVisitor};
         use almide_lang::types::Ty;
@@ -99,144 +96,24 @@ pub fn desugar_fan_race_any(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr>
     }
     impl IrMutVisitor for V {
         fn visit_expr_mut(&mut self, e: &mut IrExpr) {
-            if self.bind_match_over_any(e) {
-                walk_expr_mut(self, e);
-                return;
-            }
-            self.rewrite_settle_any_in_block(e);
+            self.rewrite_settle_in_block(e);
             walk_expr_mut(self, e);
             self.rewrite_race_head(e);
             let _ = e;
         }
     }
     impl V {
-        fn bind_match_over_any(&mut self, e: &mut IrExpr) -> bool {
-            use almide_lang::types::constructor::TypeConstructorId;
-            let IrExprKind::Match { subject, arms } = &e.kind else {
-                return false;
-            };
-            if arms.len() != 2 {
-                return false;
-            }
-            let has_ok = arms.iter().any(|a| matches!(a.pattern, IrPattern::Ok { .. }));
-            let has_err = arms.iter().any(|a| matches!(a.pattern, IrPattern::Err { .. }));
-            if !has_ok || !has_err {
-                return false;
-            }
-            let Some(bodies) = fan_bodies(subject, "any", &self.thunk_lets) else {
-                return false;
-            };
-            let (result_ty, ok_ty) = match &subject.ty {
-                Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 => {
-                    (subject.ty.clone(), a[0].clone())
-                }
-                _ => return false,
-            };
-            let arms = arms.clone();
-            let chain = self.first_ok_chain(bodies, &result_ty, &ok_ty);
-            let r = VarId(self.next_var);
-            self.next_var += 1;
-            let match_once = IrExpr {
-                kind: IrExprKind::Match {
-                    subject: Box::new(IrExpr {
-                        kind: IrExprKind::Var { id: r },
-                        ty: result_ty.clone(),
-                        span: None,
-                        def_id: None,
-                    }),
-                    arms,
-                },
-                ty: e.ty.clone(),
-                span: e.span.clone(),
-                def_id: e.def_id,
-            };
-            *e = IrExpr {
-                kind: IrExprKind::Block {
-                    stmts: vec![almide_ir::IrStmt {
-                        kind: almide_ir::IrStmtKind::Bind {
-                            var: r,
-                            mutability: almide_ir::Mutability::Let,
-                            ty: result_ty,
-                            value: chain,
-                        },
-                        span: None,
-                    }],
-                    expr: Some(Box::new(match_once)),
-                },
-                ty: e.ty.clone(),
-                span: e.span.clone(),
-                def_id: e.def_id,
-            };
-            self.changed = true;
-            true
-        }
-        fn first_ok_chain(&mut self, bodies: Vec<IrExpr>, result_ty: &Ty, ok_ty: &Ty) -> IrExpr {
-            use almide_ir::{IrMatchArm, IrPattern};
-            let mut acc = IrExpr {
-                kind: IrExprKind::ResultErr {
-                    expr: Box::new(IrExpr {
-                        kind: IrExprKind::LitStr {
-                            value: "fan.any: all candidates failed".to_string(),
-                        },
-                        ty: Ty::String,
-                        span: None,
-                        def_id: None,
-                    }),
-                },
-                ty: result_ty.clone(),
-                span: None,
-                def_id: None,
-            };
-            for tb in bodies.into_iter().rev() {
-                let x = VarId(self.next_var);
-                self.next_var += 1;
-                let x_ref = IrExpr {
-                    kind: IrExprKind::Var { id: x },
-                    ty: ok_ty.clone(),
-                    span: None,
-                    def_id: None,
-                };
-                acc = IrExpr {
-                    kind: IrExprKind::Match {
-                        subject: Box::new(tb),
-                        arms: vec![
-                            IrMatchArm {
-                                pattern: IrPattern::Ok {
-                                    inner: Box::new(IrPattern::Bind { var: x, ty: ok_ty.clone() }),
-                                },
-                                guard: None,
-                                body: IrExpr {
-                                    kind: IrExprKind::ResultOk { expr: Box::new(x_ref) },
-                                    ty: result_ty.clone(),
-                                    span: None,
-                                    def_id: None,
-                                },
-                            },
-                            IrMatchArm {
-                                pattern: IrPattern::Err { inner: Box::new(IrPattern::Wildcard) },
-                                guard: None,
-                                body: acc,
-                            },
-                        ],
-                    },
-                    ty: result_ty.clone(),
-                    span: None,
-                    def_id: None,
-                };
-            }
-            acc
-        }
-        fn rewrite_settle_any_in_block(&mut self, e: &mut IrExpr) {
+        fn rewrite_settle_in_block(&mut self, e: &mut IrExpr) {
             if let IrExprKind::Block { stmts, expr } = &mut e.kind {
                 for st in stmts.iter_mut() {
                     if let IrStmtKind::Bind { value, .. } | IrStmtKind::Assign { value, .. } =
                         &mut st.kind
                     {
-                        self.rewrite_settle_any(value);
+                        self.rewrite_settle(value);
                     }
                 }
                 if let Some(t) = expr {
-                    self.rewrite_settle_any(t);
+                    self.rewrite_settle(t);
                 }
             }
         }
@@ -258,7 +135,7 @@ pub fn desugar_fan_race_any(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr>
                 self.changed = true;
             }
         }
-        fn rewrite_settle_any(&mut self, e: &mut IrExpr) {
+        fn rewrite_settle(&mut self, e: &mut IrExpr) {
             if let Some(bodies) = fan_bodies(e, "settle", &self.thunk_lets) {
                 use almide_lang::types::constructor::TypeConstructorId;
                 use almide_lang::types::Ty;
@@ -287,18 +164,6 @@ pub fn desugar_fan_race_any(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr>
                     .collect();
                 e.kind = IrExprKind::List { elements };
                 self.changed = true;
-                return;
-            }
-            if let Some(bodies) = fan_bodies(e, "any", &self.thunk_lets) {
-                use almide_lang::types::constructor::TypeConstructorId;
-                use almide_lang::types::Ty;
-                let ok_ty = match &e.ty {
-                    Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 => a[0].clone(),
-                    _ => return,
-                };
-                let ty = e.ty.clone();
-                *e = self.first_ok_chain(bodies, &ty, &ok_ty);
-                self.changed = true;
             }
         }
     }
@@ -311,32 +176,6 @@ pub fn desugar_fan_race_any(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr>
         Some(out)
     } else {
         None
-    }
-}
-
-fn is_first_ok_chain(e: &IrExpr) -> bool {
-    use almide_ir::IrPattern;
-    match &e.kind {
-        IrExprKind::ResultErr { expr } => matches!(
-            &expr.kind,
-            IrExprKind::LitStr { value } if value == "fan.any: all candidates failed"
-        ),
-        IrExprKind::Match { subject: _, arms } => {
-            let [ok, err] = &arms[..] else { return false };
-            let ok_shape = ok.guard.is_none()
-                && match (&ok.pattern, &ok.body.kind) {
-                    (IrPattern::Ok { inner }, IrExprKind::ResultOk { expr }) => matches!(
-                        (&**inner, &expr.kind),
-                        (IrPattern::Bind { var, .. }, IrExprKind::Var { id }) if var == id
-                    ),
-                    _ => false,
-                };
-            let err_shape = err.guard.is_none()
-                && matches!(&err.pattern, IrPattern::Err { inner }
-                    if matches!(&**inner, IrPattern::Wildcard));
-            ok_shape && err_shape && is_first_ok_chain(&err.body)
-        }
-        _ => false,
     }
 }
 

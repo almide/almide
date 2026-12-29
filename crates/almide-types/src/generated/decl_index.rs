@@ -33,7 +33,6 @@ pub const DECL_INDEX: &[DeclRow] = &[
     ("env_get", &["env_get"], &[], false),
     ("env_os", &["env_os"], &[], false),
     ("eprintln", &["__eprintln_str"], &[], false),
-    ("fan_any", &["__fan_any_go", "fan_any", "__fan_any_is_go", "fan_any_is", "__fan_any_ss_go", "fan_any_ss", "__fan_any_si_go", "fan_any_si", "__fan_any_if_go", "fan_any_if", "__fan_any_fi_go", "fan_any_fi", "__fan_any_ff_go", "fan_any_ff", "__fan_any_fs_go", "fan_any_fs", "__fan_any_sf_go", "fan_any_sf"], &[], false),
     ("fan_map", &["__fan_map_go", "fan_map", "__fan_map_is_go", "fan_map_is", "__fan_map_ss_go", "fan_map_ss", "__fan_map_si_go", "fan_map_si", "__fan_map_if_go", "fan_map_if", "__fan_map_fi_go", "fan_map_fi", "__fan_map_ff_go", "fan_map_ff", "__fan_map_fs_go", "fan_map_fs", "__fan_map_sf_go", "fan_map_sf"], &[], false),
     ("ffi", &["region", "alloc", "len", "is_writable", "read", "write", "to_bytes", "slice", "Region.repr", "__address", "__export_view", "__lend", "__load", "__store", "__block", "__block_load", "__block_store"], &[(38, 41), (115, 115)], false),
     ("ffi_bridge", &["ffi_address", "__ffi_copy", "ffi_load", "ffi_store"], &[], false),

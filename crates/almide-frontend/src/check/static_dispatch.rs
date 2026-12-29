@@ -5,17 +5,6 @@ use crate::types::{Ty, TypeConstructorId};
 use super::types::resolve_ty;
 use super::Checker;
 
-fn unwrap_fn_return(fn_ty: &Ty) -> Option<Ty> {
-    if let Ty::Fn { ret, .. } = fn_ty {
-        Some(match ret.as_ref() {
-            Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => args[0].clone(),
-            other => other.clone(),
-        })
-    } else {
-        None
-    }
-}
-
 fn unwrap_list_fn_result_ty(list_ty: &Ty) -> Ty {
     match list_ty {
         Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => {
@@ -26,15 +15,6 @@ fn unwrap_list_fn_result_ty(list_ty: &Ty) -> Ty {
                 },
                 _ => Ty::Unknown,
             }
-        }
-        _ => Ty::Unknown,
-    }
-}
-
-fn unwrap_list_fn_return(list_ty: &Ty) -> Ty {
-    match list_ty {
-        Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => {
-            unwrap_fn_return(&args[0]).unwrap_or(Ty::Unknown)
         }
         _ => Ty::Unknown,
     }
@@ -240,10 +220,6 @@ impl Checker {
 
     fn resolve_fan_collecting(&mut self, field: &str, arg_tys: &[Ty]) -> Option<Ty> {
         match field {
-            "__any_block" => {
-                let list_ty = self.opened(&arg_tys[0]);
-                Some(Ty::result(unwrap_list_fn_return(&list_ty), Ty::String))
-            }
             "__settle_block" => {
                 let list_ty = self.opened(&arg_tys[0]);
                 Some(Ty::list(unwrap_list_fn_result_ty(&list_ty)))

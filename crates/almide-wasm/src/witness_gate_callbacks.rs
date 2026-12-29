@@ -17,7 +17,7 @@ pub(super) fn inline_callback_subset(module: &str, func: &str, args: &[IrExpr]) 
         ("result", "unwrap_or_else" | "map" | "map_err" | "flat_map", [_, _])
         | ("option", "map" | "flat_map" | "filter", [_, _]) => 1,
         ("option", "unwrap_or_else" | "or_else", [_, _]) => 0,
-        ("fan", "map" | "any" | "any_map", [_, _]) => 1,
+        ("fan", "map", [_, _]) => 1,
         ("fs", "fold_lines", [_, _, _]) | ("fs", "fold_lines_chunked", [_, _, _, _]) => 2,
         ("fs", "fold_lines_range", [_, _, _, _, _]) => 2,
         ("fs", "for_each_line", [_, _]) => 1,

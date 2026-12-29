@@ -323,7 +323,7 @@ fn region_triggers(root: &IrExpr) -> RegionTriggers {
 const BRANCH_PASSES: &[(RowTrigger, BranchPass)] = &[
     (RowTrigger::Always, |src, next_var, _| desugar_match_subject_hoist(src, next_var)),
     (RowTrigger::MapLiteral, |src, _, _| desugar_map_literal(src)),
-    (RowTrigger::FanCall, |src, next_var, _| desugar_fan_race_any(src, next_var)),
+    (RowTrigger::FanCall, |src, next_var, _| desugar_fan_thunk_lists(src, next_var)),
     (RowTrigger::AnyMatch, |src, next_var, layouts| desugar_grouped_variant_match(src, next_var, layouts)),
     (RowTrigger::StringInterp, |src, next_var, _| desugar_interp_literal_aggregate_hoist(src, next_var)),
     (RowTrigger::TupleMatch, |src, _, _| desugar_tuple_match(src)),

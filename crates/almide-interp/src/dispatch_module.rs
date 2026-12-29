@@ -18,10 +18,6 @@ impl<'a> Interpreter<'a> {
             return self.eval_inplace_mutation(module, func, args, scope);
         }
 
-        if module.as_str() == "fan" && func.as_str() == "any" {
-            return self.eval_fan_any(args, scope);
-        }
-
         let mut evaled = Vec::with_capacity(args.len());
         for a in args {
             evaled.push(val!(self.eval_expr(a, scope)));
@@ -63,33 +59,6 @@ impl<'a> Interpreter<'a> {
             }
             _ => flow,
         }
-    }
-
-    fn eval_fan_any(&mut self, args: &[IrExpr], scope: &Scope) -> Flow {
-        let [thunks_expr] = args else {
-            return Flow::Unsupported(format!(
-                "fan.any with {} args (thunk-list ABI takes 1)",
-                args.len()
-            ));
-        };
-        let thunks_val = val!(self.eval_expr(thunks_expr, scope));
-        let Value::List(thunks) = thunks_val else {
-            return Flow::Unsupported("fan.any over a non-list thunk carrier".to_string());
-        };
-        for t in thunks.iter() {
-            let Value::Closure(clo) = t else {
-                return Flow::Unsupported("fan.any arm that is not a thunk closure".to_string());
-            };
-            let v = val!(self.apply_closure(clo, Vec::new()));
-            match v {
-                ok @ Value::Result(Ok(_)) => return Flow::val(ok),
-                Value::Result(Err(_)) => {}
-                pure => return Flow::val(Value::Result(Ok(Box::new(pure)))),
-            }
-        }
-        Flow::val(Value::Result(Err(Box::new(Value::str(
-            "fan.any: all candidates failed".to_string(),
-        )))))
     }
 
     fn eval_inplace_mutation(

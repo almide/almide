@@ -6,7 +6,7 @@
 /// #3908) over the same environment and overlay, the http client
 /// (43..=49; op 50 is retired), and — through the spliced p1 fs service over its
 /// wasi:filesystem@0.3 adapter (#3140) — every op the p1 fs service
-/// answers, the fan prefetch triple (40..=42) and env.os / fs.temp_dir /
+/// answers, the fan prefetch pair (40..=41) and env.os / fs.temp_dir /
 /// env.cwd (27 / 28 / 33) among them — and UDP and name lookup (140..=145,
 /// #4306) over wasi:sockets@0.3 `udp-socket` and `ip-name-lookup`
 /// (wasi_p3_net.rs), the tcp family (91..=103 but the body-less
@@ -154,7 +154,7 @@ pub fn check(host_ops: &[i32], p3: bool) -> Result<(), String> {
 }
 
 pub(crate) fn serves_service(op: i32) -> bool {
-    let fs = matches!(op, 40..=42) || crate::wasi::FS_SERVICE_OPS.iter().any(|(o, _, _)| *o == op);
+    let fs = matches!(op, 40..=41) || crate::wasi::FS_SERVICE_OPS.iter().any(|(o, _, _)| *o == op);
     let net = almide_wasm::host_ops::UDP.contains(&op) || almide_wasm::host_ops::TCP.contains(&op);
     matches!(op, 70..=72 | 75) || (!fs && !net && serves(op, true))
 }
@@ -195,7 +195,7 @@ fn operation_name(op: i32) -> &'static str {
     usize::try_from(op).ok().and_then(|index| NAMES.get(index)).copied()
         .unwrap_or(match op {
             38 => "fs.stat", 39 => "fs.glob",
-            40..=42 => "filesystem fan prefetch",
+            40..=41 => "filesystem fan prefetch",
             43 => "http.get", 44 => "http.post", 45 => "http.put",
             46 => "http.patch", 47 => "http.delete",
             48 | 49 | 65 => "the framed http client (http.request, its status shape, the *_response family)",
