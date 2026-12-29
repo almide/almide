@@ -105,18 +105,23 @@ fn shim_fs_call(
     (g_plen, g_ppos, heap): (u32, Option<u32>, u32),
     forward: &[(i32, u32)],
     ops: &[i32],
+    limit: Option<Limit>,
 ) -> Function {
     let has = |op: i32| ops.contains(&op);
     let (op, a_len, b_ptr, b_len, nread) = (0u32, 2u32, 3u32, 4u32, 5u32);
     let deadline = 6u32;
     let mut locals = vec![(1, ValType::I32), (1, ValType::I64)];
-    if has(35) {
+    if has(35) || limit.is_some() {
         locals.push((3, ValType::I32));
     }
     let mut f = Function::new(locals);
     let mut i = f.instructions();
     if let Some(g) = g_ppos {
         i.i32_const((park + DATA) as i32).global_set(g);
+    }
+
+    if let Some(l) = limit {
+        l.arm(&mut i, park, (op, deadline, 7));
     }
 
     for &(code, target) in forward {
@@ -138,6 +143,13 @@ fn shim_fs_call(
     if has(35) {
         let l = StdinLocals { a_len, nread, base: 7, total: 8, room: 9, wide: deadline };
         let g_ppos = g_ppos.expect("op 35 stages outside the park");
+        if let Some(back) = limit.and_then(|limit| limit.back) {
+            i.local_get(op).i32_const(35).i32_eq();
+            i.global_get(back.g_limit).i64_const(i64::MAX).i64_ne();
+            i.global_get(back.g_at).global_get(back.g_len).i32_ne().i32_or().i32_and().if_(BlockType::Empty);
+            back.read(&mut i, park, (g_plen, g_ppos), l);
+            i.end();
+        }
         stdin_arm(&mut i, park, (g_plen, g_ppos, heap), op, l);
     }
 

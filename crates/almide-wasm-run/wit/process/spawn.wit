@@ -93,6 +93,10 @@ interface spawn {
     read-new,
     /// a = handle. ok = the child's pid in decimal.
     child-pid,
+    /// a = nanoseconds from now, or "" for no deadline (`fan.timeout`). An
+    /// operation that waits ends when the deadline passes, and the child it
+    /// waited for is killed; its answer is then read by no one.
+    limit,
   }
 
   /// Run one operation.

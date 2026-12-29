@@ -59,6 +59,7 @@ pub const P1_SERVED_OPS: &[i32] = &[
     29, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 51, 52, 60, 61, 62, 63, 64, 73,
     66,
     164,
+    171,
     77,
     74,
     76,
@@ -69,11 +70,13 @@ pub const P1_SERVED_OPS: &[i32] = &[
 
 pub mod env_overlay;
 pub mod fs_service;
+mod limit;
 mod proc_service;
 mod prune;
 mod services;
+use limit::Limit;
 pub use services::P1Services;
-pub use proc_service::{is_proc_op, proc_case, proc_op_of_case, wants_proc, PROC_CHILD_OPS, PROC_OPS};
+pub use proc_service::{is_proc_op, LIMIT_CASE, proc_case, proc_op_of_case, wants_proc, PROC_CHILD_OPS, PROC_OPS};
 pub use fs_service::{fs_op_name, FS_SERVICE_OPS};
 /// The last pass every shipped form runs (p1 here, p2/p3 in almide-wasm-run).
 pub use prune::prune;
@@ -388,7 +391,9 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let park: u64 = heap_init;
     let fs = fs_service::FsSplice::plan(host_ops, (park + PARK_SPAN) as u32, services.environ())?;
     let fs_span: u64 = fs.as_ref().map_or(0, |_| fs_service::FS_PAGE);
-    let shift: u32 = services.extra_imports() + fs.as_ref().map_or(0, fs_service::FsSplice::fresh_imports);
+    let limited = host_ops.iter().any(|op| almide_wasm::host_ops::WAIT_LIMIT.contains(op));
+    let limited_stdin = limited && host_ops.contains(&35);
+    let shift: u32 = services.extra_imports() + u32::from(limited_stdin) + fs.as_ref().map_or(0, fs_service::FsSplice::fresh_imports);
     let imports_count: u32 = 5 + shift + foreign_imports.len() as u32;
     let shim_base = imports_count + func_types.len() as u32;
     let g_plen = global_count;
@@ -424,7 +429,7 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let t_fs = type_index(&mut types, &[ValType::I32; 5], &[ValType::I64]);
     let t_read = type_index(&mut types, &[ValType::I32], &[]);
     let t_proc = services.proc.then(|| type_index(&mut types, &[ValType::I32; 6], &[]));
-    let t_realloc = services.realloc().then(|| type_index(&mut types, &[ValType::I32; 4], &[ValType::I32]));
+    let t_realloc = (services.realloc() || limited_stdin).then(|| type_index(&mut types, &[ValType::I32; 4], &[ValType::I32]));
     let fs_types = fs.as_ref().map(|f| f.register_types(&mut types));
 
     let mut type_sec = TypeSection::new();
@@ -455,6 +460,11 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let fs_import_at = fs.as_ref().zip(fs_types.as_ref()).map(|(f, t)| f.import(&mut imports, t, &mut next_import, environ_imports));
     let proc_import = t_proc.map(|t_call| {
         imports.import("almide:process/spawn", "call", EntityType::Function(t_call));
+        next_import += 1;
+        next_import - 1
+    });
+    let poll_import = limited_stdin.then(|| {
+        imports.import(W, "poll_oneoff", EntityType::Function(t_fd_rw));
         next_import += 1;
         next_import - 1
     });
@@ -525,7 +535,16 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
             globals.global(GlobalType { val_type: ValType::I32, mutable: true, shared: false }, &ConstExpr::i32_const(init));
         }
     }
-    let fs_first_global = global_count + 1 + u32::from(g_ppos.is_some()) + 3 * u32::from(g_ovl.is_some());
+    let g_limit = global_count + 1 + u32::from(g_ppos.is_some()) + 3 * u32::from(g_ovl.is_some());
+    let limit = limited.then(|| Limit {
+        g_limit,
+        back: poll_import.zip(f_realloc).map(|(i_poll, f_alloc)| limit::Back {
+            g_limit, g_buf: g_limit + 1, g_cap: g_limit + 2, g_len: g_limit + 3, g_at: g_limit + 4, g_mark: g_limit + 5, f_alloc, i_poll,
+        }),
+        proc: proc_import.map(|i_call| (i_call, proc_service::LIMIT_CASE)),
+    });
+    let fs_first_global = g_limit + limit.map_or(0, |l| 1 + l.back.map_or(0, |_| Limit::BACK_GLOBALS));
+    limit.iter().for_each(|l| l.emit_globals(&mut globals));
     fs.iter().for_each(|f| f.emit_globals(&mut globals));
 
     let mut exports = ExportSection::new();
@@ -534,7 +553,7 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         exports.export(name, *kind, idx);
     }
     exports.export(almide_wasm::host_exports::START_EXPORT, ExportKind::Func, main_index + shift);
-    f_realloc.into_iter().for_each(|f| {
+    f_realloc.filter(|_| services.realloc()).into_iter().for_each(|f| {
         exports.export(almide_wasm::host_exports::REALLOC_EXPORT, ExportKind::Func, f);
     });
 
@@ -553,7 +572,7 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         code.function(&stub);
         code.function(&stub);
     } else {
-        code.function(&shim_fs_call(park, (g_plen, g_ppos, heap_global), &forward, host_ops));
+        code.function(&shim_fs_call(park, (g_plen, g_ppos, heap_global), &forward, host_ops, limit));
         code.function(&shim_host_read(park, g_plen, g_ppos));
     }
     if f_env_get.is_some() {
