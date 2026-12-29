@@ -79,6 +79,109 @@ fn the_fastest_arm_wins_wherever_it_is_written() {
     assert_eq!(on_both_native_routes(&format!("{WAIT}{FASTEST}"), &[]), expected);
 }
 
+const FASTEST_IN_ONE_THREAD: &str = r#"import fs
+import datetime
+effect fn writes(path: String) -> Result[String, String] = {
+  fs.write_text(path, "x")!
+  env.sleep_ms(20000)
+  fs.write_text(path + ".late", "x")!
+  ok("writes")
+}
+effect fn spins(name: String, ms: Int) -> Result[String, String] = {
+  let _ = wait(name, ms)!
+  var x = 0
+  while x >= 0 { x = (x + 1) % 1000003 }
+  ok("${x}")
+}
+effect fn retries(name: String) -> Result[String, String] = {
+  var left = 3
+  while left > 0 {
+    env.sleep_ms(20)
+    left = left - 1
+    println("${name} ${left}")
+  }
+  ok(name)
+}
+effect fn fails(ms: Int) -> Result[Int, String] = {
+  env.sleep_ms(ms)
+  err("down")
+}
+effect fn main() -> Unit = {
+  let at = datetime.now_ms()
+  println(fan.min(duration.s(60)) { wait("a", 20000), wait("b", 50) } ?? "none")
+  println(fan.min(duration.s(60)) { writes("kept.txt"), wait("c", 100) } ?? "none")
+  println(fan.min(duration.s(60), [20000, 20001, 60, 20002], (m) => wait("m${m}", m)) ?? "none")
+  println(fan.min(duration.s(60)) { spins("s", 20000), retries("r") } ?? "none")
+  println(fan.min(duration.ms(400)) { spins("t", 10), wait("u", 20000) } ?? "none")
+  let seven = fan.min(duration.s(60)) { fails(10), { env.sleep_ms(50)
+    7 }, fails(20000) } ?? 0
+  let nobody = fan.min(duration.s(60)) { fails(10), fails(20) } ?? 0
+  println("${seven}\n${nobody}")
+  println(fan.timeout(duration.ms(100)) { fan.min(duration.s(50)) { wait("v", 20000), wait("w", 20001) } ?? "never" } ?? "outer")
+  env.sleep_ms(50)
+  println("${fs.exists("kept.txt")} ${fs.exists("kept.txt.late")}")
+  println(if datetime.now_ms() - at < 15000 then "in time" else "late")
+}
+"#;
+
+#[test]
+fn waits_overlap_on_wasm_too() {
+    let source = format!("{WAIT}{FASTEST_IN_ONE_THREAD}");
+    let expected = "b starts\nb is back\nb\nc starts\nc is back\nc\nm60 starts\nm60 is back\nm60\nr 2\nr 1\nr 0\nr\n\
+                    none\n7\n0\nouter\ntrue false\nin time\n";
+    assert_eq!(run(&source, true, &[]), expected);
+    assert_eq!(run(&source, false, &[STANDARD_CODEGEN]), expected, "native");
+}
+
+const ASKED: &str = r#"import http
+effect fn trimmed(url: String) -> Result[String, String] = ok(string.trim(http.get(url)!))
+effect fn main() -> Unit = {
+  let (quiet, answers, nobody) = (env.get("QUIET") ?? "", env.get("ANSWERS") ?? "", env.get("NOBODY") ?? "")
+  println(fan.min(duration.s(60)) { http.get(quiet), http.get(nobody), trimmed(answers) } ?? "none")
+  println(fan.min(duration.s(60), [nobody, quiet, answers], (u) => http.get(u)) ?? "none")
+  println(fan.min(duration.s(60)) { trimmed(quiet), wait("sleep", 100) } ?? "none")
+  println(fan.min(duration.ms(300)) { http.get(quiet), trimmed(quiet) } ?? "none")
+  println("over")
+  env.sleep_ms(20000)
+}
+"#;
+
+#[test]
+fn the_requests_of_the_losers_are_closed_when_the_form_returns() {
+    use std::io::{BufRead as _, Read as _, Write as _};
+    use std::time::Duration;
+    let listen = || std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = |l: &std::net::TcpListener| format!("http://{}/", l.local_addr().expect("address"));
+    for wasm in [true, false] {
+        let (quiet, answers) = (listen(), listen());
+        let nobody = url(&listen());
+        let urls = [("QUIET", url(&quiet)), ("ANSWERS", url(&answers)), ("NOBODY", nobody), (STANDARD_CODEGEN.0, STANDARD_CODEGEN.1.to_string())];
+        std::thread::spawn(move || {
+            for s in answers.incoming() {
+                let mut s = s.expect("a request");
+                std::thread::sleep(Duration::from_millis(100));
+                let mut asked = [0; 1024];
+                let _ = s.read(&mut asked);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhi\n");
+            }
+        });
+        let dir = in_a_folder(&format!("{WAIT}{ASKED}"));
+        let args: &[&str] = if wasm { &["run", "--target", "wasm", "main.almd"] } else { &["run", "main.almd"] };
+        let mut app = Command::new(env!("CARGO_BIN_EXE_almide")).args(args).current_dir(dir.path()).envs(urls)
+            .stdout(std::process::Stdio::piped()).spawn().expect("almide");
+        let shown: Vec<String> = std::io::BufReader::new(app.stdout.take().expect("stdout")).lines().map(|l| l.expect("a line")).take_while(|l| l != "over").collect();
+        for k in 0..5 {
+            let (mut s, _) = quiet.accept().expect("a loser");
+            s.set_read_timeout(Some(Duration::from_secs(10))).expect("timeout");
+            let mut rest = Vec::new();
+            assert!(s.read_to_end(&mut rest).is_ok(), "wasm {wasm}: the request of loser {k} is still open");
+        }
+        let _ = app.kill();
+        let _ = app.wait();
+        assert_eq!(shown, ["hi", "hi", "", "sleep starts", "sleep is back", "sleep", "none"], "wasm {wasm}");
+    }
+}
+
 const LIST_INSIDE: &str = r#"import datetime
 effect fn all() -> Result[String, String] = {
   let xs = fan.map([1, 2, 3], (i) => wait("e${i}", 20000))!
@@ -181,11 +284,12 @@ effect fn main() -> Unit = {
 "#;
 
 #[test]
-fn arms_tried_in_order_share_one_deadline() {
+fn one_deadline_covers_arms_at_once_and_in_order() {
     let source = format!("{WAIT}{SHARED}");
     assert_eq!(on_both_native_routes(&source, &[]), "b starts\nb is back\nb\n", "at once");
     assert_eq!(on_both_native_routes(&source, &[("ALMIDE_FAN_SEQUENTIAL", "1")]), "none\n", "in order");
-    assert_eq!(run(&source, true, &[]), "none\n", "wasm, in order");
+    assert_eq!(run(&source, true, &[]), "b starts\nb is back\nb\n", "wasm, at once");
+    assert_eq!(run(&source, true, &[("ALMIDE_FAN_SEQUENTIAL", "1")]), "none\n", "wasm, in order");
 }
 
 const REPLAYED: &str = r#"
@@ -245,6 +349,7 @@ fn an_arm_that_ends_the_program_first_ends_it() {
 fn an_arm_that_would_end_the_program_after_the_winner_does_not() {
     let main = "effect fn main() -> Unit = {\n  println(fan.min(duration.s(60)) { traps(3000), leaves(3000), wait(\"b\", 50) } ?? \"none\")\n}\n";
     assert_eq!(on_both_native_routes(&format!("{WAIT}{ENDS}{main}"), &[]), "b starts\nb is back\nb\n");
+    assert_eq!(run(&format!("{WAIT}{ENDS}{main}"), true, &[]), "b starts\nb is back\nb\n", "wasm");
 }
 
 const ABORTS_IN_A_LIST: &str = r#"

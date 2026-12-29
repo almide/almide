@@ -45,6 +45,13 @@ impl Emitter<'_> {
                 self.release_i64();
                 self.release_i64();
             }
+            ("turn", [arm]) => {
+                self.lower(arm, Some(INT))?;
+                let ha = self.hold_i64()?;
+                self.f.instructions().local_set(ha);
+                self.race_call(RaceStep::Turn, Some((ha, ha)));
+                self.release_i64();
+            }
             ("close", [_]) => {
                 self.race_step(RaceStep::Close);
                 let won = self.hold_i64()?;

@@ -1623,6 +1623,13 @@ selfhost = 1
 total    = 1
 [[hole]]
 module   = "http"
+name     = "__overlap_ready"
+native   = 0
+emitter  = 0
+selfhost = 1
+total    = 1
+[[hole]]
+module   = "http"
 name     = "__request"
 native   = 1
 emitter  = 0
