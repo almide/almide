@@ -230,12 +230,17 @@ impl Known {
         read.used.is_disjoint(&own.bound).then_some(tests).filter(|t| t.is_empty() || own.assigned.is_empty())
     }
 
+    fn only_reads_files(&self, module: &str, func: &str) -> bool {
+        use almide_ir::runtime_use::{starts_within_a_deadline, waits_on_the_outside};
+        starts_within_a_deadline(module, func) && !waits_on_the_outside(module, func) && !(self.orders_a_fan)(module, func)
+    }
+
     fn total_call(&self, module: Option<Sym>, target: &CallTarget) -> bool {
         match target {
             CallTarget::Named { name } => self.ctors.contains(name) || self.total.contains(&(module, *name)),
             CallTarget::Module { module, func, .. } => {
                 almide_types::stdlib_info::is_total_stdlib_fn(module.as_str(), func.as_str())
-                    || almide_ir::effect::only_reads_files(module.as_str(), func.as_str())
+                    || self.only_reads_files(module.as_str(), func.as_str())
                     || self.total.contains(&(Some(*module), *func))
             }
             _ => false,
