@@ -232,10 +232,16 @@ impl Builder<'_> {
         self.whole(body, t)
     }
 
-    pub(crate) fn step(&mut self, mut body: IrExpr, t: &Ty) -> IrExpr {
-        if matches!(body.kind, IrExprKind::Break | IrExprKind::Continue) {
-            body = self.turned(matches!(body.kind, IrExprKind::Continue));
+    fn leapt(&mut self, body: IrExpr) -> IrExpr {
+        match body.kind {
+            IrExprKind::Break => self.turned(false),
+            IrExprKind::Continue => self.turned(true),
+            _ => body,
         }
+    }
+
+    pub(crate) fn step(&mut self, body: IrExpr, t: &Ty) -> IrExpr {
+        let mut body = self.leapt(body);
         let on = self.goes_on(&body);
         let open = on || self.then.is_some() || self.known.mentions_wait(self.module, &body);
         if let IrExprKind::Block { stmts, expr } = &mut body.kind && open {
