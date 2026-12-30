@@ -99,6 +99,10 @@ struct Rewriter<'a> {
 
 impl IrMutVisitor for Rewriter<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
+        if let Some(new) = self.try_arms(e) {
+            *e = new;
+            return;
+        }
         if let IrExprKind::Fan { exprs } = &mut e.kind {
             for arm in exprs.iter_mut() {
                 if let Some(new) = self.try_site(arm, "list") {
@@ -115,6 +119,18 @@ impl IrMutVisitor for Rewriter<'_> {
 }
 
 impl Rewriter<'_> {
+    fn try_arms(&mut self, e: &IrExpr) -> Option<IrExpr> {
+        let IrExprKind::Fan { exprs } = &e.kind else { return None };
+        let is_map = |a: &IrExpr| crate::fan_requests::is_module_call(a, "list", "map") || crate::fan_requests::is_module_call(a, "fan", "map");
+        if exprs.iter().any(is_map) {
+            return None;
+        }
+        let (ir, space) = (self.ir, self.space);
+        let numbered = crate::fan_arms::number(exprs, self.vt, |t| calls_program(ir, space, t))?;
+        let served = self.try_site(&numbered.map, "list")?;
+        Some(numbered.block(exprs, &e.ty, served, self.vt))
+    }
+
     fn try_site(&mut self, arm: &IrExpr, home: &str) -> Option<IrExpr> {
         let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &arm.kind else {
             return None;
@@ -213,6 +229,17 @@ impl Rewriter<'_> {
             },
             arm.ty.clone(),
         ))
+    }
+}
+
+fn calls_program(ir: &IrProgram, space: Option<usize>, target: &CallTarget) -> bool {
+    let has = |fns: &[IrFunction], name| fns.iter().any(|f| f.name == name);
+    match target {
+        CallTarget::Named { name } => has(space.map_or(&ir.functions, |m| &ir.modules[m].functions), *name),
+        CallTarget::Module { module, func, .. } => {
+            !PURE_MODULES.contains(&module.as_str()) && ir.modules.iter().any(|m| m.name == *module && has(&m.functions, *func))
+        }
+        _ => false,
     }
 }
 

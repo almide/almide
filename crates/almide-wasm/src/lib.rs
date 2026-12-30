@@ -109,6 +109,7 @@ mod list_take;
 mod match_take;
 mod runtime_grow;
 mod arm_rc;
+mod fan_arms;
 mod fan_par;
 pub mod fan_shape;
 pub mod fan_requests;

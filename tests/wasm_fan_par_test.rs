@@ -562,3 +562,46 @@ effect fn main() -> Unit = {
     assert!(route.contains("__fan_site_0: served on separate instances (12 elements"), "{route}");
     assert!(route.contains("__fan_site_1: served on separate instances (12 elements"), "{route}");
 }
+
+#[test]
+fn independent_arms_are_served_on_separate_instances() {
+    let src = r#"fn sum(xs: List[Int], k: Int) -> Int = list.fold(xs, 0, (a, x) => (a * k + x) % 1000003)
+
+fn names(n: Int) -> List[String] = list.map(list.range(0, n), (i) => "n${i}")
+
+fn half(n: Int) -> Result[Int, String] = if n % 2 == 0 then ok(n / 2) else err("odd ${n}")
+
+effect fn halves(a: Int, b: Int, c: Int) -> (Int, Int, Int) = fan { half(a)!, half(b)!, half(c)! }
+
+effect fn main() -> Unit = {
+  let xs = list.range(0, 500)
+  let (a, b, c) = fan { sum(xs, 7), names(4), float.from(sum(xs, 3)) / 2.0 }
+  println("${a} ${b} ${c}")
+  println("${halves(8, 10, 12)!}")
+  match halves(8, 7, 5) {
+    ok(t) => println("ok ${t}"),
+    err(e) => println("err ${e}"),
+  }
+  let r = fan { left: sum(xs, 5), right: names(2) }
+  println("${r.left} ${r.right}")
+}
+"#;
+    let route = same_on_every_leg(src);
+    assert_eq!(route.matches("served on separate instances (3 elements").count(), 3, "{route}");
+    assert_eq!(route.matches("served on separate instances (2 elements").count(), 1, "{route}");
+}
+
+#[test]
+fn an_arm_that_aborts_ends_like_native() {
+    let src = r#"fn pick(xs: List[Int], i: Int) -> Int = xs[i]
+
+effect fn main() -> Unit = {
+  let xs = [1, 2, 3]
+  println("start")
+  let (a, b) = fan { pick(xs, 1), pick(xs, 7) }
+  println("${a} ${b}")
+}
+"#;
+    let route = same_on_every_leg(src);
+    assert!(route.contains("not served (a chunk failed), sequential"), "{route}");
+}
