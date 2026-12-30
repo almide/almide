@@ -34,13 +34,17 @@ jobs:
       - name: Direct text input control and bitcode alternative
         run: |
           if "$BIN/rust-lld" -flavor wasm --no-entry --export=WYVProgram_main raw.ll -o direct.wasm; then echo accepted; else echo 'text rejected'; fi
-          { echo 'target triple = "wasm32-unknown-unknown"'; cat raw.ll; } > target.ll
+          rustup target add wasm32-unknown-unknown
+          echo '#![no_std]' > layout.rs
+          rustc --crate-type lib --target wasm32-unknown-unknown --emit=llvm-ir layout.rs
+          grep '^target ' layout.ll > target.ll
+          head target.ll
+          cat raw.ll >> target.ll
           PATH="$BIN"
           llvm-as target.ll -o test.bc
           rust-lld -flavor wasm --no-entry --export=WYVProgram_main --strip-all test.bc -o bitcode.wasm
       - name: Link a Rust caller as well
         run: |
-          rustup target add wasm32-unknown-unknown
           cat > caller.rs <<'RS'
           #![no_std]
           extern "C" { fn WYVProgram_main() -> i32; }
