@@ -157,35 +157,6 @@ pub fn almide_rt_fan_race<T>(
     __almide_r.map_err(Into::into)
 }
 
-pub fn almide_rt_fan_any<T>(
-    thunks: std::vec::Vec<impl Fn() -> Result<T, AlmideString>>,
-) -> Result<T, AlmideString> {
-    let __almide_r: Result<T, AlmideString> = (|| {
-        for thunk in &thunks {
-            if let Ok(val) = thunk() {
-                return Ok(val);
-            }
-        }
-        Err(AlmideString::from("fan.any: all candidates failed"))
-    })();
-    __almide_r.map_err(Into::into)
-}
-
-pub fn almide_rt_fan_any_map<A: Clone, B>(
-    items: AlmideList<A>,
-    f: std::rc::Rc<dyn Fn(A) -> Result<B, AlmideString>>,
-) -> Result<B, AlmideString> {
-    let __almide_r: Result<B, AlmideString> = (|| {
-        for item in items {
-            if let Ok(v) = f(item) {
-                return Ok(v);
-            }
-        }
-        Err(AlmideString::from("fan.any: all candidates failed"))
-    })();
-    __almide_r.map_err(Into::into)
-}
-
 pub fn almide_rt_fan_settle<T: Send + 'static + Clone>(
     thunks: std::vec::Vec<impl Fn() -> Result<T, AlmideString> + Send + Sync>,
 ) -> AlmideList<Result<T, AlmideString>> {

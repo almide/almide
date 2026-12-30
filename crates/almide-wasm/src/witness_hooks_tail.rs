@@ -33,8 +33,8 @@ impl Emitter<'_> {
         Some(self.witness.as_mut()?.temp_born())
     }
 
-    pub(crate) fn witness_fan_step(&mut self, c: Option<u32>, first_ok_wins: bool, payload: SliceTy) {
-        let payload_moves = !first_ok_wins && self.rc_droppable(payload);
+    pub(crate) fn witness_fan_step(&mut self, c: Option<u32>, payload: SliceTy) {
+        let payload_moves = self.rc_droppable(payload);
         let (Some(w), Some(o)) = (self.witness.as_mut(), c) else { return };
         w.branch_open();
         w.branch_arm();
@@ -44,10 +44,8 @@ impl Emitter<'_> {
         if payload_moves {
             w.temp_move();
         }
-        if !first_ok_wins {
-            w.branch_arm();
-            w.temp_ops(o, "d");
-        }
+        w.branch_arm();
+        w.temp_ops(o, "d");
         w.branch_close();
     }
 

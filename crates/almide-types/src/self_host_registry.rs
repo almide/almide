@@ -378,7 +378,6 @@ pub fn self_host_runtime() -> &'static [SelfHostRow] {
             ],
         ),
         (crate::embedded::SRC_FAN_MAP, &[("fan_map", "fan.map"), ("fan_map_is", "fan.map_is"), ("fan_map_ss", "fan.map_ss"), ("fan_map_si", "fan.map_si"), ("fan_map_if", "fan.map_if"), ("fan_map_fi", "fan.map_fi"), ("fan_map_ff", "fan.map_ff"), ("fan_map_fs", "fan.map_fs"), ("fan_map_sf", "fan.map_sf")]),
-        (crate::embedded::SRC_FAN_ANY, &[("fan_any", "fan.any_map"), ("fan_any_is", "fan.any_map_is"), ("fan_any_ss", "fan.any_map_ss"), ("fan_any_si", "fan.any_map_si"), ("fan_any_if", "fan.any_map_if"), ("fan_any_fi", "fan.any_map_fi"), ("fan_any_ff", "fan.any_map_ff"), ("fan_any_fs", "fan.any_map_fs"), ("fan_any_sf", "fan.any_map_sf")]),
         (crate::embedded::SRC_REGEX_ENGINE, &[("regex_check", "regex.__check"), ("regex_new", "regex.__new"), ("regex_is_match", "regex.__is_match"), ("regex_full_match", "regex.__full_match"), ("regex_find", "regex.__find"), ("regex_find_all", "regex.__find_all"), ("regex_index_of", "regex.__index_of"), ("regex_replace", "regex.__replace"), ("regex_replace_first", "regex.__replace_first"), ("regex_split", "regex.__split"), ("regex_captures", "regex.__captures"), ("regex_scan", "regex.__scan")]),
         (crate::embedded::SRC_LIST_TO_STRING, &[("list_to_string", "list.to_string")]),
         (crate::embedded::SRC_LIST_TO_STRING_LL, &[("list_to_string_ll", "list.to_string_ll"), ("list_to_string_llf", "list.to_string_llf")]),

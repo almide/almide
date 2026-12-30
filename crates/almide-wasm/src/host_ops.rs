@@ -83,7 +83,7 @@ pub fn caps_of(op: i32) -> Option<&'static [u32]> {
 
 op_families! {
     FS_CORE = 1..=39 => OpCaps::PerOp(fs_core_caps);
-    FAN_PREFETCH = 40..=42 => OpCaps::All(&[FS_READ]);
+    FAN_PREFETCH = 40..=41 => OpCaps::All(&[FS_READ]);
     HTTP_STRING = 43..=50 => OpCaps::PerOp(http_string_caps);
     FS_LINES = 51..=52 => OpCaps::All(&[FS_READ]);
     HTTP_CALL = 53..=59 => OpCaps::PerOp(http_call_caps);

@@ -209,8 +209,6 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_errtext_escape" => &[false],
         "almide_rt_errtext_is_escaped" => &[false],
         "almide_rt_errtext_quote" => &[false],
-        "almide_rt_fan_any" => &[false],
-        "almide_rt_fan_any_map" => &[false, false],
         "almide_rt_fan_map" => &[false, false],
         "almide_rt_fan_map_par" => &[false, false],
         "almide_rt_fan_map_wait" => &[false, false],

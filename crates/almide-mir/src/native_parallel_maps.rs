@@ -281,7 +281,7 @@ effect fn main() -> Unit = {{
         render("loud", "rows").expect("the scalar pairing renders");
         assert!(crate::native_hof::sites().values().all(|s| !s.starts_with("almide_rt_fan_map")));
         assert!(crate::native_hof::sequential_map_call("fan.map_x"));
-        for other in ["fan.map", "fan.map_is", "fan.any_map_x", "list.map_x"] {
+        for other in ["fan.map", "fan.map_is", "list.map_x"] {
             assert!(!crate::native_hof::sequential_map_call(other), "{other}");
         }
     }
