@@ -405,10 +405,6 @@ pub(crate) fn read_guest<T>(caller: &wasmtime::Caller<'_, T>, mem: wasmtime::Mem
     }
 }
 
-pub(crate) fn guest_span_fits<T>(caller: &wasmtime::Caller<'_, T>, mem: wasmtime::Memory, ptr: i32, len: usize) -> bool {
-    (ptr as u32 as usize).checked_add(len).is_some_and(|end| end <= mem.data_size(caller))
-}
-
 fn append_line(caller: &mut wasmtime::Caller<'_, Host>, to_err: bool, ptr: i32, len: i32) -> wasmtime::Result<()> {
     let mem = guest_memory(caller)?;
     let mut line = read_guest(caller, mem, ptr, len)?;
