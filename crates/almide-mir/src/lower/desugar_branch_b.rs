@@ -350,7 +350,6 @@ pub(crate) fn desugar_let_bound_heap_branch(body: &IrExpr) -> Option<IrExpr> {
         IrStmtKind::Bind { var, ty, value, .. }
             if (is_heap_ty(ty) || arm_has_error_op(value))
                 && matches!(&value.kind, IrExprKind::If { .. } | IrExprKind::Match { .. })
-                && !is_first_ok_chain(value)
                 && !(crate::lower::owned_tco_slots() && crate::native_propagation::joins_owned_carrier(value)) =>
         {
             Some((i, *var, ty.clone(), value))
@@ -365,7 +364,6 @@ pub(crate) fn desugar_let_bound_heap_branch(body: &IrExpr) -> Option<IrExpr> {
                 IrStmtKind::Bind { ty, value, .. }
                     if is_heap_ty(ty)
                         && matches!(&value.kind, IrExprKind::If { .. } | IrExprKind::Match { .. })
-                        && !is_first_ok_chain(value)
             )
         })
         .count();

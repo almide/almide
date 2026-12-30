@@ -22,7 +22,6 @@ pub const PURE_MODULES: &[&str] = &[
     "datetime_format",
     "datetime_parse_iso",
     "env_os",
-    "fan_any",
     "fan_map",
     "ffi_bridge",
     "float64_convert",

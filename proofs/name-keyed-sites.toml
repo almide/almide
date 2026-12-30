@@ -833,11 +833,6 @@ class = "legacy"
 names = 5
 
 [[site]]
-id = "crates/almide-wasm/src/fan.rs::lower_fan_call::or-pattern"
-class = "legacy"
-names = 2
-
-[[site]]
 id = "crates/almide-wasm/src/fan_par.rs::PURE_MODULES::table"
 class = "legacy"
 names = 10

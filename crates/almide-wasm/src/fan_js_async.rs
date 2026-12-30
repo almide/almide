@@ -91,13 +91,12 @@ impl Emitter<'_> {
     }
 
     fn lower_fan_overlap_call(&mut self, func: &str, args: &[IrExpr]) -> Result<Option<SliceTy>, EmitError> {
-        let ("map" | "any" | "any_map", [xs, cb]) = (func, args) else { return Ok(None) };
+        let ("map", [xs, cb]) = (func, args) else { return Ok(None) };
         let Some(call) = self.fan_overlap_elem(cb) else { return Ok(None) };
         if almide_base::env::flag("ALMIDE_DBG_FAN") {
             eprintln!("[fan-dbg] fan.{func}: js-host overlap lowering engaged");
         }
-        let t = if func == "map" { self.lower_fan_map_overlap(xs, cb, &call)? } else { self.lower_fan_any_overlap(xs, cb, &call)? };
-        Ok(Some(t))
+        Ok(Some(self.lower_fan_map_overlap(xs, cb, &call)?))
     }
 
     fn async_hook(&self, target: &CallTarget) -> Option<usize> {
@@ -317,66 +316,6 @@ impl Emitter<'_> {
         }
         let lb = self.types.intern(SliceTy::List(self.types.intern(b)));
         Ok(SliceTy::Result(lb, self.types.intern(STR)))
-    }
-
-    pub(crate) fn lower_fan_any_overlap(&mut self, xs: &IrExpr, cb: &IrExpr, call: &HookCall<'_>) -> Result<SliceTy, EmitError> {
-        self.witness_prefetch_open(cb);
-        let (b, res) = self.elem_types(call)?;
-        let lp = self.hof_loop_open(xs)?;
-        let (_, _, ch, ih) = lp;
-        let hs = self.fan_overlap_phase_a(call, cb, lp)?;
-        let slots_obj = self.witness.as_mut().map(|w| w.temp_born());
-        let hr = self.hold_i32()?;
-        {
-            let mut i = self.f.instructions();
-            i.i32_const(0).local_set(hr);
-            i.block(BlockType::Empty).loop_(BlockType::Empty);
-        }
-        self.witness_loop_open();
-        self.fan_overlap_take_at(call, hs, ch, ih)?;
-        if call.wrap_ok {
-            let hv = self.hold_val(b)?;
-            self.f.instructions().local_set(hv);
-            self.f.instructions().i32_const(16).call(F_ALLOC).local_tee(hr).i32_const(0).i32_store(slot_memarg(almide_layout::SUM_TAG));
-            self.f.instructions().local_get(hr).local_get(hv);
-            self.store_ty_slot(b, almide_layout::SUM_FIELD);
-            self.witness_overlap_moved(b);
-            self.f.instructions().br(1);
-            self.witness_loop_jump();
-            self.release_val(b);
-        } else {
-            let res_dec = self.dec_fn_of(res);
-            let hp = self.hold_i32()?;
-            {
-                let mut i = self.f.instructions();
-                i.local_set(hp);
-                i.local_get(hp).i32_load(slot_memarg(almide_layout::SUM_TAG)).i32_eqz();
-                i.if_(BlockType::Empty);
-                i.local_get(hp).local_set(hr).br(2);
-                i.end();
-                i.local_get(hp).call(res_dec);
-            }
-            let c = self.witness_overlap_carrier();
-            self.witness_temp_ops(c, "d");
-            self.release_i32();
-        }
-        self.hof_step(ih);
-        self.witness_loop_close();
-        let msg = self.pool.intern("fan.any: all candidates failed");
-        {
-            let mut i = self.f.instructions();
-            i.local_get(hs).call(F_DEC_FLAT);
-            i.local_get(hr).i32_eqz().if_(BlockType::Empty);
-            i.i32_const(16).call(F_ALLOC).local_tee(hr).i32_const(1).i32_store(slot_memarg(almide_layout::SUM_TAG));
-            i.local_get(hr).i32_const(msg as i32).i32_store(slot_memarg(almide_layout::SUM_FIELD));
-            i.end();
-            i.local_get(hr);
-        }
-        self.witness_temp_ops(slots_obj, "d");
-        for _ in 0..5 {
-            self.release_i32();
-        }
-        Ok(res)
     }
 
     fn witness_overlap_carrier(&mut self) -> Option<u32> {

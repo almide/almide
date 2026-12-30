@@ -175,23 +175,6 @@ fn fan_pair_suffix(a: Option<&Ty>, b: Option<&Ty>) -> &'static str {
     }
 }
 
-fn fan_any_call_name(arg_tys: &[Ty], result_ty: &Ty) -> String {
-    use almide_lang::types::constructor::TypeConstructorId;
-    fn elem_of(t: Option<&Ty>) -> Option<&Ty> {
-        match t {
-            Some(Ty::Applied(TypeConstructorId::List, e)) if e.len() == 1 => Some(&e[0]),
-            _ => None,
-        }
-    }
-    let a = elem_of(arg_tys.first());
-    let b = match result_ty {
-        Ty::Applied(TypeConstructorId::Result, r) if r.len() == 2 => Some(&r[0]),
-        _ => None,
-    };
-    let sfx = fan_pair_suffix(a, b);
-    format!("fan.any_map{sfx}")
-}
-
 fn heap_fold_call_name(module: &str, arg_tys: &[Ty], result_ty: &Ty) -> String {
     if let Some(name) = heap_fold_call_name_ols(module, arg_tys, result_ty) {
         return name;

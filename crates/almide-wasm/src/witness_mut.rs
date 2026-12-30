@@ -85,28 +85,6 @@ impl Emitter<'_> {
         }
     }
 
-    pub(crate) fn witness_any_arm(&mut self, c: Option<u32>) -> bool {
-        let (Some(w), Some(o)) = (self.witness.as_mut(), c) else { return false };
-        w.branch_open();
-        w.branch_arm();
-        w.temp_ops(o, "m");
-        w.branch_arm();
-        w.temp_ops(o, "d");
-        true
-    }
-
-    pub(crate) fn witness_any_pure_arm(&mut self, e: &almide_ir::IrExpr, t: SliceTy, last: bool) {
-        let moves = self.rc_droppable(t);
-        let owned = self.rc_owned_result(e);
-        let Some(w) = self.witness.as_mut() else { return };
-        match (last, moves, owned) {
-            (false, _, _) => w.decline("fan:any-after-pure-arm"),
-            (true, true, true) => w.temp_move(),
-            (true, true, false) => w.decline("fan:any-borrowed-pure-arm"),
-            (true, false, _) => {}
-        }
-    }
-
     pub(crate) fn witness_field_value(&mut self, value: &almide_ir::IrExpr, t: SliceTy, moved: Option<u32>, spends: bool) {
         if self.witness.is_none() || !self.rc_droppable(t) {
             return;

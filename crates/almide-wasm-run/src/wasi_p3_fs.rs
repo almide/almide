@@ -453,36 +453,4 @@ fn fan_prefetch_arms(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, ab
     i.local_get(total).global_set(g_plen);
     i.local_get(total).i64_extend_i32_u().return_();
     i.end();
-
-    i.local_get(op).i32_const(42).i32_eq();
-    i.if_(BlockType::Empty);
-    i.global_get(g_slots).i32_eqz();
-    i.local_get(b_len).i32_const(SLOT_CAP).i32_ge_u().i32_or();
-    i.if_(BlockType::Empty);
-    i.i64_const(0).return_();
-    i.end();
-    i.global_get(g_slots).local_get(b_len).i32_const(SLOT_STRIDE).i32_mul().i32_add();
-    i.local_set(sl);
-    i.local_get(sl).i32_load(mem(48)).i32_const(1).i32_eq();
-    i.if_(BlockType::Empty);
-    i.local_get(sl).i32_load(mem(52)).call(I_SUBTASK_CANCEL).local_set(n);
-    i.local_get(n).i32_const(15).i32_and().i32_const(2).i32_eq();
-    i.if_(BlockType::Empty);
-    i.local_get(sl).i32_load8_u(mem8(24)).i32_eqz();
-    i.if_(BlockType::Empty);
-    i.local_get(sl).i32_load(mem(24 + abi.open_payload)).call(I_FS_RESDROP);
-    i.end();
-    i.end();
-    i.local_get(sl).i32_load(mem(52)).call(I_SUBTASK_DROP);
-    i.end();
-    i.local_get(sl).i32_load(mem(48)).i32_const(2).i32_eq();
-    i.if_(BlockType::Empty);
-    i.local_get(sl).i32_load8_u(mem8(24)).i32_eqz();
-    i.if_(BlockType::Empty);
-    i.local_get(sl).i32_load(mem(24 + abi.open_payload)).call(I_FS_RESDROP);
-    i.end();
-    i.end();
-    i.local_get(sl).i32_const(0).i32_store(mem(48));
-    i.i64_const(0).return_();
-    i.end();
 }

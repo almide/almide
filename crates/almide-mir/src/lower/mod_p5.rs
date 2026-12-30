@@ -15,7 +15,6 @@ pub(crate) fn is_self_host_result_module_fn(module: &str, func: &str) -> bool {
             | ("value", "as_int")
             | ("value", "as_bool")
             | ("value", "as_float")
-            | ("fan", "any_map")
             | ("datetime", "parse_iso")
     )
 }

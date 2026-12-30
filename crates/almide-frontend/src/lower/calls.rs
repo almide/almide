@@ -41,9 +41,7 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
     let mut settles = false;
     if let CallTarget::Module { module, func, .. } = &mut target {
         if module.as_str() == "fan" {
-            if func.as_str() == "__any_block" {
-                *func = sym("any");
-            } else if func.as_str() == "__settle_block" {
+            if func.as_str() == "__settle_block" {
                 *func = sym("settle");
             } else if func.as_str() == "settle" && ir_args.len() == 2 {
                 *module = sym("list");
