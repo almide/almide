@@ -40,34 +40,35 @@
 # ab_band is the A/B tolerance in percent (a policy line, not a measurement);
 # a fan row overrides it with `ab_band=NN` at the end of its row.
 # fan=… on a fan row names the wasm route (#3003, ADR-0011 §D2a):
-#   fan=instance    — a pure scalar chunk map (`fan { list.map(xs, f) }`,
-#                     scalar or scalar-tuple results, scalar captures): the
+#   fan=instance    — a pure chunk map (`fan { list.map(xs, f) }` or
+#                     `fan.map(xs, f)`) over values that can be copied: the
 #                     embedded host runs the chunks on pooled instances of
-#                     the module, one per OS thread. Every other host — stock wasmtime, any WASI
-#                     runtime, the `to_wasi` / p2 / p3 artifacts — runs the
-#                     same artifact sequentially, byte-identical (C-321).
-#   fan=sequential  — a shape stage 1 does not offer (heap elements, results
-#                     or captures; `fan.map`): sequential on every wasm host
-#                     until #3331 (copy-in/out with a measured break-even).
-#                     binarytrees' and mandelbrot's `fan.map` callbacks are
-#                     sequential on the native leg too (#2044 threads only
-#                     the `fan { list.map }` shape fannkuchredux uses).
-version = almide 0.68.0 (dev)
-date    = 2026-10-19
+#                     the module, one per OS thread, copying heap elements,
+#                     captures and results across (#3331). Every other host
+#                     — stock wasmtime, any WASI runtime, the `to_wasi` / p2
+#                     / p3 artifacts — runs the same source sequentially,
+#                     byte-identical (C-321).
+#   fan=sequential  — a chunk the wasm leg does not offer: mandelbrot's
+#                     callback builds its row with `bytes.*`, which the
+#                     emitter does not count as pure. The native leg runs it
+#                     on threads, so this row prices one thread against many.
+version = almide 0.72.0 (dev)
+date    = 2026-12-30
 machine = x86_64 Linux, INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz [GCE c4-standard-8]
 ab_band = 30
 
-nbody                 | measured         | 20.29 | 24.50 | 1.21 | 20.76 | 29.27 | 1.41 args=500000
-spectralnorm          | measured         | 39.30 | 46.23 | 1.18 | 39.73 | 50.33 | 1.27 args=1000
-binarytrees           | measured         | 23.65 | 28.40 | 1.20 | 24.25 | 32.39 | 1.34 args=15 ab_band=100 fan=sequential
-treealloc             | measured         | 54.94 | 59.45 | 1.08 | 55.95 | 63.47 | 1.13
-fasta                 | measured         | 31.20 | 28.12 | 0.90 | 31.72 | 31.76 | 1.00 args=150000
-fannkuchredux         | measured         | 41.96 | 57.52 | 1.37 | 42.58 | 62.86 | 1.48 args=10 ab_band=100 fan=instance
-mandelbrot            | measured         | 29.47 | 35.70 | 1.21 | 29.94 | 39.04 | 1.30 args=800 ab_band=100 fan=sequential
-onebrc                | measured         | 6.10  | 11.62 | 1.90 | 6.63  | 16.97 | 2.56 args=30000
-fft                   | measured         | 53.61 | 75.90 | 1.42 | 54.14 | 82.13 | 1.52
-strchurn              | measured         | 91.44 | 83.68 | 0.92 | 94.68 | 89.66 | 0.95
-listbuild_append      | measured         | 29.84 | 52.88 | 1.77 | 30.31 | 59.97 | 1.98
-listbuild_combinator  | measured         | 28.65 | 44.38 | 1.55 | 29.15 | 50.79 | 1.74
-listbuild_prealloc    | measured         | 29.44 | 40.01 | 1.36 | 29.94 | 45.88 | 1.53
-mapbuild              | measured         | 22.68 | 20.91 | 0.92 | 23.33 | 25.09 | 1.08 args=100000
+nbody                 | measured         | 27.04 | 27.10 | 1.00 | 27.62 | 34.00 | 1.23 args=500000
+spectralnorm          | measured         | 40.13 | 64.40 | 1.60 | 40.67 | 69.98 | 1.72 args=1000
+binarytrees           | measured         | 27.61 | 10.77 | 0.39 | 28.95 | 16.57 | 0.57 args=15 ab_band=100 fan=instance
+treealloc             | measured         | 65.86 | 74.07 | 1.12 | 67.14 | 78.79 | 1.17
+fasta                 | measured         | 35.06 | 33.99 | 0.97 | 35.75 | 42.30 | 1.18 args=150000
+fannkuchredux         | measured         | 48.41 | 64.71 | 1.34 | 49.29 | 71.93 | 1.46 args=10 ab_band=100 fan=instance
+mandelbrot            | measured         | 7.90  | 41.75 | 5.28 | 8.46  | 46.52 | 5.50 args=800 ab_band=100 fan=sequential
+onebrc                | measured         | 6.30  | 13.64 | 2.17 | 6.88  | 22.81 | 3.32 args=30000
+fft                   | measured         | 77.46 | 94.76 | 1.22 | 78.52 | 102.90| 1.31
+strchurn              | measured         | 58.39 | 70.97 | 1.22 | 60.75 | 77.26 | 1.27
+listbuild_append      | measured         | 39.96 | 70.26 | 1.76 | 41.16 | 80.14 | 1.95
+listbuild_combinator  | measured         | 39.83 | 58.86 | 1.48 | 40.82 | 67.79 | 1.66
+listbuild_prealloc    | measured         | 40.84 | 52.19 | 1.28 | 42.12 | 60.72 | 1.44
+mapbuild              | measured         | 27.21 | 25.14 | 0.92 | 28.18 | 32.27 | 1.15 args=100000
+fanwords              | measured         | 48.38 | 19.86 | 0.41 | 49.18 | 27.68 | 0.56 args=200 ab_band=100 fan=instance

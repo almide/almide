@@ -34,7 +34,7 @@ args_of() {
   case "$1" in
     nbody) echo 500000 ;; spectralnorm) echo 1000 ;; binarytrees) echo 15 ;;
     fasta) echo 150000 ;; fannkuchredux) echo 10 ;; mandelbrot) echo 800 ;;
-    onebrc) echo 30000 ;; mapbuild) echo 100000 ;; *) echo "" ;;
+    onebrc) echo 30000 ;; mapbuild) echo 100000 ;; fanwords) echo 200 ;; *) echo "" ;;
   esac
 }
 row_args() { grep -oE 'args=[0-9]+' <<<"$1" | cut -d= -f2; }
@@ -102,25 +102,25 @@ if [ "${1:-}" = "--measure" ]; then
 # ab_band is the A/B tolerance in percent (a policy line, not a measurement);
 # a fan row overrides it with `ab_band=NN` at the end of its row.
 # fan=… on a fan row names the wasm route (#3003, ADR-0011 §D2a):
-#   fan=instance    — a pure scalar chunk map (`fan { list.map(xs, f) }`,
-#                     scalar or scalar-tuple results, scalar captures): the
+#   fan=instance    — a pure chunk map (`fan { list.map(xs, f) }` or
+#                     `fan.map(xs, f)`) over values that can be copied: the
 #                     embedded host runs the chunks on pooled instances of
-#                     the module, one per OS thread. Every other host — stock wasmtime, any WASI
-#                     runtime, the `to_wasi` / p2 / p3 artifacts — runs the
-#                     same artifact sequentially, byte-identical (C-321).
-#   fan=sequential  — a shape stage 1 does not offer (heap elements, results
-#                     or captures; `fan.map`): sequential on every wasm host
-#                     until #3331 (copy-in/out with a measured break-even).
-#                     binarytrees' and mandelbrot's `fan.map` callbacks are
-#                     sequential on the native leg too (#2044 threads only
-#                     the `fan { list.map }` shape fannkuchredux uses).
+#                     the module, one per OS thread, copying heap elements,
+#                     captures and results across (#3331). Every other host
+#                     — stock wasmtime, any WASI runtime, the `to_wasi` / p2
+#                     / p3 artifacts — runs the same source sequentially,
+#                     byte-identical (C-321).
+#   fan=sequential  — a chunk the wasm leg does not offer: mandelbrot's
+#                     callback builds its row with `bytes.*`, which the
+#                     emitter does not count as pure. The native leg runs it
+#                     on threads, so this row prices one thread against many.
 HDR
     echo "version = $ver"
     echo "date    = $(date +%F)"
     echo "machine = $(bash scripts/lib/machine-class.sh)"
     echo "ab_band = ${ab_band_keep:-$AB_BAND_DEFAULT}"
     echo
-    for name in nbody spectralnorm binarytrees treealloc fasta fannkuchredux mandelbrot onebrc fft strchurn listbuild_append listbuild_combinator listbuild_prealloc mapbuild; do
+    for name in nbody spectralnorm binarytrees treealloc fasta fannkuchredux mandelbrot onebrc fft strchurn listbuild_append listbuild_combinator listbuild_prealloc mapbuild fanwords; do
       a=$(args_of "$name")
       n=""; w=""; nc=""; wc=""; w_out=""
       for _round in 1 2; do
@@ -129,8 +129,8 @@ HDR
         w=$(pymin "$w" "$(min_of "$w_out")"); wc=$(pymin "$wc" "$(cold_min_of "$w_out")")
       done
       suffix="${a:+ args=$a}"
-      case "$name" in binarytrees|mandelbrot|fannkuchredux) suffix="$suffix ab_band=100" ;; esac
-      case "$name" in fannkuchredux) suffix="$suffix fan=instance" ;; binarytrees|mandelbrot) suffix="$suffix fan=sequential" ;; esac
+      case "$name" in binarytrees|mandelbrot|fannkuchredux|fanwords) suffix="$suffix ab_band=100" ;; esac
+      case "$name" in fannkuchredux|binarytrees|fanwords) suffix="$suffix fan=instance" ;; mandelbrot) suffix="$suffix fan=sequential" ;; esac
       if [ -n "$w" ] && [ -n "$n" ] && [ -n "$wc" ] && [ -n "$nc" ]; then
         fmt=$(python3 -c "
 n,w,nc,wc=$n,$w,$nc,$wc
