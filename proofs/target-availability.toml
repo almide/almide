@@ -23,24 +23,17 @@
 #                 service measured by execution (an answered runtime err
 #                 counts as service; a refusal before the program's first
 #                 line, or an unknown-op host reply, does not).
-#   p3-component  ALMIDE_COMPONENT_P3 — the sweep joins with the
-#                 wasi:http@0.3 port (#1710, ADR-0023 step 9); no rows
-#                 declare it yet. Until then its served op set is
-#                 `component_availability::check` (p3): stdio, clocks,
-#                 entropy, the fs family, http ops 43..=50 and — since
-#                 ADR-0023 step 3 — env.get / env.args / process.args /
-#                 env.sleep_ms (ops 26 / 29 / 36, over wasi:cli/environment
-#                 and monotonic-clock.wait-for). Since #3140 the fs family is
-#                 the p1 fs service itself over a wasi:filesystem@0.3
-#                 adapter: every op P1_SERVED_OPS names, with env.os /
-#                 env.temp_dir / env.cwd (27 / 28 / 33); since #3223 env.set
-#                 (37) too, through the p1 shim's guest-side overlay log,
-#                 so component_availability.rs declares no exclusion; since
-#                 #4306 UDP and name lookup (140..=145) over wasi:sockets@0.3.
-#                 The artifact runs on a stock wasmtime 46+ with no feature
-#                 flag (step 1); a udp program needs the network grant
-#                 (`-S inherit-network`, `-S allow-ip-name-lookup` for a
-#                 name).
+#   p3-component  ALMIDE_COMPONENT_P3=1 `build --target wasm --component`,
+#                 the WASI 0.3 component (#1710): a wall means its shim
+#                 imports nothing that serves the fn
+#                 (`component_availability::check`). A program that serves
+#                 is built as the wasi:http/handler export, which carries
+#                 `http.serve` alone: another fn of the server family that
+#                 only that shape accepts is a wall, not service. The
+#                 artifact runs on a stock wasmtime 46+; a socket program
+#                 needs the network grant (`-S inherit-network`,
+#                 `-S allow-ip-name-lookup` for a name), an http client
+#                 `-S http`.
 #   rustc-wasip1  `almide build --target wasi` (and `wasm32`): the program
 #                 rendered to Rust and compiled by rustc for wasm32-wasip1,
 #                 the native runtime carried whole (#4913). A runtime fn
@@ -407,125 +400,141 @@ pending_port_ceiling = 11
 unprobed_ceiling_structural = 0
 unprobed_ceiling_stock_p1 = 0
 unprobed_ceiling_embedded = 0
+unprobed_ceiling_p3_component = 0
 
 [[unavailable]]
 fn = "unix.shm_create"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "unix.shm_read"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "unix.shm_resize"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "unix.shm_write"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "unix.accept"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "unix.select"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "unix.connect"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "unix.listen"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "unix.write_fds"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "unix.take_fds"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "native-only-forever"
 justification = "WASI (preview 1, 0.2 and 0.3) has neither Unix-domain sockets nor shared memory, so no stock artifact can serve it on any runtime; native and the embedded host (`almide run --target wasm`, interim ops 104..=116 over native's own core, #3620) serve it"
 reason-stock-p1 = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
+reason-p3-component = "WASI has neither Unix-domain sockets nor shared memory, so a stock artifact cannot serve it — `almide run --target wasm` (the embedded host, interim ops 104..=116) and the native target do"
 issue = "#3620"
 
 [[unavailable]]
 fn = "process.exec"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host), and its stock artifact carries that import, which a stock runtime refuses at load (#2589, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#2589"
 
 [[unavailable]]
 fn = "process.run"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host), and its stock artifact carries that import, which a stock runtime refuses at load (#2589, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#2589"
 
 [[unavailable]]
 fn = "process.run_code"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host), and its stock artifact carries that import, which a stock runtime refuses at load (#2589, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#5096"
 
 [[unavailable]]
 fn = "process.kill"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host), and its stock artifact carries that import, which a stock runtime refuses at load (#2589, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#2589"
 
 [[unavailable]]
 fn = "process.pid"
-legs = ["stock-p1", "rustc-wasip1"]
+legs = ["stock-p1", "rustc-wasip1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host), and its stock artifact carries that import, which a stock runtime refuses at load (#2589, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 class-rustc-wasip1 = "native-only-forever"
 reason-rustc-wasip1 = "a wasm32-wasip1 module has no process id: WASI defines no getpid, so the native runtime's std::process::id aborts the program there (no pids on this platform)"
 alt-rustc-wasip1 = "run it natively (`almide build` / `almide run`), or with `almide run --target wasm`, whose embedded host answers it; drop the call from a program meant for a wasip1 runtime"
@@ -533,207 +542,234 @@ issue = "#2589"
 
 [[unavailable]]
 fn = "testing.assert_aborts"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "the closure runs in a fresh instance of the same module (ADR-0029 D3), which the embedded host starts for the test lane and a stock runtime has no way to start; native runs it in a re-executed test binary"
 reason-stock-p1 = "under ALMIDE_TEST_WASM_RUNNER=wasmtime the test file runs on native: testing.assert_aborts needs the embedded host to start a fresh instance (host-capability, ADR-0029)"
+reason-p3-component = "under ALMIDE_TEST_WASM_RUNNER=wasmtime the test file runs on native: testing.assert_aborts needs the embedded host to start a fresh instance (host-capability, ADR-0029)"
 
 [[unavailable]]
 fn = "process.output"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host), and its stock artifact carries that import, which a stock runtime refuses at load (#2589, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#2589"
 
 [[unavailable]]
 fn = "process.start"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#4308"
 
 [[unavailable]]
 fn = "process.poll"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#4308"
 
 [[unavailable]]
 fn = "process.wait"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#4308"
 
 [[unavailable]]
 fn = "process.stop"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#4308"
 
 [[unavailable]]
 fn = "process.read_new_stdout"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#4308"
 
 [[unavailable]]
 fn = "process.read_new_stderr"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#4308"
 
 [[unavailable]]
 fn = "kv.get"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.set"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.delete"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.take"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.update"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.incr"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.get_secret"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.set_secret"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.delete_secret"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.take_secret"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "kv.update_secret"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-port"
 reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+reason-p3-component = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
 issue = "#2702"
 
 [[unavailable]]
 fn = "http.serve_with_limits"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "pending-self-host"
 reason-stock-p1 = "the stock wasm artifact of a server is a wasi:http handler whose host owns the address, the admission and the timeout, and the build takes that shape from `http.serve(port, app)` alone (C-375): it does not carry a `ServeLimits` yet — write `http.serve(port, app)` for the stock build, or run natively or with `almide run --target wasm`, where the limits hold (C-475)"
+reason-p3-component = "the stock wasm artifact of a server is a wasi:http handler whose host owns the address, the admission and the timeout, and the build takes that shape from `http.serve(port, app)` alone (C-375): it does not carry a `ServeLimits` yet — write `http.serve(port, app)` for the stock build, or run natively or with `almide run --target wasm`, where the limits hold (C-475)"
 issue = "#4997"
 
 [[unavailable]]
 fn = "http.serve_keep_alive"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "keeping a client's connection is the act of whoever owns the socket: the stock wasm artifact of a server is a wasi:http handler that sees one request at a time, and its host keeps or closes the connection by its own configuration, whatever the guest asks. The fn runs where the program is the socket host (native, the embedded host)"
 reason-stock-p1 = "http.serve_keep_alive is declared @targets(native, embedded), so --target wasm refuses it at check time (E081): the stock wasm artifact of a server is a wasi:http handler whose host owns the connections and decides how long each is kept — write `main` as one `http.serve(port, app)` call and configure the host, or run natively or with `almide run --target wasm`"
+reason-p3-component = "http.serve_keep_alive is declared @targets(native, embedded), so --target wasm refuses it at check time (E081): the stock wasm artifact of a server is a wasi:http handler whose host owns the connections and decides how long each is kept — write `main` as one `http.serve(port, app)` call and configure the host, or run natively or with `almide run --target wasm`"
 issue = "#5139"
 
 [[unavailable]]
 fn = "http.receive"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "reading a request's body when the handler asks is the act of whoever owns the socket: the stock wasm artifact of a server is a wasi:http handler that is given the whole request, and its host reads the body by its own configuration. The fn runs where the program is the socket host (native, the embedded host)"
 reason-stock-p1 = "http.receive is declared @targets(native, embedded), so --target wasm refuses it at check time (E081): the stock wasm artifact of a server is a wasi:http handler whose host reads each request's body before the handler runs — read the body with http.body or http.body_bytes there, or run natively or with `almide run --target wasm`"
+reason-p3-component = "http.receive is declared @targets(native, embedded), so --target wasm refuses it at check time (E081): the stock wasm artifact of a server is a wasi:http handler whose host reads each request's body before the handler runs — read the body with http.body or http.body_bytes there, or run natively or with `almide run --target wasm`"
 issue = "#5605"
 
 [[unavailable]]
 fn = "process.child_pid"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+reason-p3-component = "no component world can declare the private almide:process/spawn capability, so the WASI 0.3 component build refuses it (E081) — run natively or with `almide run --target wasm` (host-capability, ADR-0025)"
 issue = "#4308"
 
 [[unavailable]]
 fn = "fs.append_text_private"
-legs = ["structural", "stock-p1", "embedded"]
+legs = ["structural", "stock-p1", "embedded", "p3-component"]
 class = "native-only-forever"
 justification = "WASI gives a file no mode (path_open and open-at take none), so a wasm module cannot make a file only its owner can read, and a weaker file under the same name would break the promise; declared @targets(native) (#5200)"
 reason-stock-p1 = "fs.append_text_private is declared @targets(native): WASI gives a file no mode, so --target wasm refuses it at check time (E081)"
+reason-p3-component = "fs.append_text_private is declared @targets(native): WASI gives a file no mode, so --target wasm refuses it at check time (E081)"
 reason-embedded = "fs.append_text_private is declared @targets(native): WASI gives a file no mode, so `almide run --target wasm` refuses it at check time (E081)"
 reason-structural = "fs.append_text_private is declared @targets(native): WASI gives a file no mode, so the structural build refuses it at check time (E081) as every wasm build does"
 issue = "#5200"
 
 [[unavailable]]
 fn = "process.current_exe"
-legs = ["structural", "stock-p1", "embedded"]
+legs = ["structural", "stock-p1", "embedded", "p3-component"]
 class = "native-only-forever"
 justification = "a wasm module has no executable file of its own: the program runs as a module inside a host, so there is no path to answer on any wasm target; declared @targets(native) (#5127)"
 reason-stock-p1 = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so --target wasm refuses it at check time (E081)"
+reason-p3-component = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so --target wasm refuses it at check time (E081)"
 reason-embedded = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so `almide run --target wasm` refuses it at check time (E081)"
 reason-structural = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so the structural build refuses it at check time (E081) as every wasm build does"
 issue = "#5127"
 
 [[unavailable]]
 fn = "process.output_bytes"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants a child process (native, and the embedded host through host op 162 on process_core's own body), declared @targets(native, embedded) (#5129)"
 reason-stock-p1 = "process.output_bytes is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
+reason-p3-component = "process.output_bytes is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
 issue = "#5129"
 
 [[unavailable]]
 fn = "process.spawn_detached"
-legs = ["stock-p1"]
+legs = ["stock-p1", "p3-component"]
 class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants a child process (native, and the embedded host through host op 163 on process_core's own detached start), declared @targets(native, embedded) (#5128)"
 reason-stock-p1 = "process.spawn_detached is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
+reason-p3-component = "process.spawn_detached is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
 issue = "#5128"
