@@ -115,7 +115,28 @@ impl IrMutVisitor for Rewriter<'_> {
             return;
         }
         walk_expr_mut(self, e);
+        lift_binding(e);
     }
+}
+
+/// `{ let __fan_xs = xs; offer }!` as `{ let __fan_xs = xs; offer! }`: an
+/// unwrap reads its operand first either way, and the witness follows it only
+/// around a call.
+fn lift_binding(e: &mut IrExpr) {
+    let (IrExprKind::Try { expr } | IrExprKind::Unwrap { expr } | IrExprKind::UnwrapOr { expr, .. } | IrExprKind::ToOption { expr }) = &mut e.kind
+    else {
+        return;
+    };
+    let IrExprKind::Block { stmts, expr: Some(offer) } = &mut expr.kind else { return };
+    let offers = |t: &CallTarget| matches!(t, CallTarget::Module { module, func, .. } if module.as_str() == "fan" && func.as_str().starts_with(PAR_PREFIX));
+    if !matches!(&offer.kind, IrExprKind::Call { target, .. } if offers(target)) {
+        return;
+    }
+    let stmts = std::mem::take(stmts);
+    **expr = std::mem::take(&mut **offer);
+    let (ty, span) = (e.ty.clone(), e.span);
+    let inner = std::mem::take(e);
+    *e = IrExpr { kind: IrExprKind::Block { stmts, expr: Some(Box::new(inner)) }, ty, span, def_id: None };
 }
 
 impl Rewriter<'_> {

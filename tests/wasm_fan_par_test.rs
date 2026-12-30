@@ -605,3 +605,24 @@ effect fn main() -> Unit = {
     let route = same_on_every_leg(src);
     assert!(route.contains("not served (a chunk failed), sequential"), "{route}");
 }
+
+#[test]
+fn an_offer_under_every_unwrap_is_certified_and_served() {
+    let src = r#"fn step(i: Int) -> Result[Int, String] = if i > 90 then err("big ${i}") else ok(i * i)
+
+effect fn tail(n: Int) -> List[Int] = fan.map(list.range(0, n), (i) => step(i))!
+
+effect fn main() -> Unit = {
+  println("${tail(4)!}")
+  let bound = fan.map(list.range(0, 5), (i) => step(i))!
+  let or_else = fan.map(list.range(88, 94), (i) => step(i)) ?? [7]
+  let as_option = fan.map(list.range(0, 7), (i) => step(i))?
+  println("${bound} ${or_else} ${as_option ?? []}")
+  println("${tail(95)!}")
+}
+"#;
+    let route = same_on_every_leg(src);
+    for n in [4, 5, 6, 7, 95] {
+        assert!(route.contains(&format!("served on separate instances ({n} elements")), "{n}: {route}");
+    }
+}
