@@ -33,7 +33,11 @@ impl Emitter<'_> {
         };
         let hb = self.hold_i32()?;
         self.f.instructions().local_set(hb);
-        let Some(out_ty @ SliceTy::List(rh)) = slice_ty_of(&fallback.ty, self.types) else {
+        let Some(out_ty) = slice_ty_of(&fallback.ty, self.types) else {
+            return unsup("fan-par-ret");
+        };
+        let ok = if let SliceTy::Result(ok, _) = out_ty { self.types.el(ok) } else { out_ty };
+        let SliceTy::List(rh) = ok else {
             return unsup("fan-par-ret");
         };
         let mut roots = vec![xs_ty, out_ty];

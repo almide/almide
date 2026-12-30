@@ -72,7 +72,7 @@ fn has_fan(ir: &IrProgram) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
         fn visit_expr(&mut self, e: &IrExpr) {
-            if matches!(e.kind, IrExprKind::Fan { .. }) {
+            if matches!(e.kind, IrExprKind::Fan { .. }) || crate::fan_requests::is_module_call(e, "fan", "map") {
                 self.0 = true;
             } else if !self.0 {
                 walk_expr(self, e);
@@ -101,28 +101,30 @@ impl IrMutVisitor for Rewriter<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         if let IrExprKind::Fan { exprs } = &mut e.kind {
             for arm in exprs.iter_mut() {
-                if let Some(new) = self.try_site(arm) {
+                if let Some(new) = self.try_site(arm, "list") {
                     *arm = new;
                 }
             }
+        }
+        if let Some(new) = self.try_site(e, "fan") {
+            *e = new;
+            return;
         }
         walk_expr_mut(self, e);
     }
 }
 
 impl Rewriter<'_> {
-    fn try_site(&mut self, arm: &IrExpr) -> Option<IrExpr> {
+    fn try_site(&mut self, arm: &IrExpr, home: &str) -> Option<IrExpr> {
         let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &arm.kind else {
             return None;
         };
-        if module.as_str() != "list" || func.as_str() != "map" || args.len() != 2 {
+        if module.as_str() != home || func.as_str() != "map" || args.len() != 2 {
             return None;
         }
-        let Ty::Applied(TC::List, rargs) = &arm.ty else { return None };
-        let ret = rargs.first()?;
         let IrExprKind::Lambda { params, body, .. } = &args[1].kind else { return None };
         let [(p, pty)] = params.as_slice() else { return None };
-        if !crosses(pty, self.types) || !crosses(ret, self.types) || body.ty != *ret {
+        if !crosses(pty, self.types) || !crosses(&arm.ty, self.types) || !maps_to(&arm.ty, &body.ty, home) {
             return None;
         }
         let bound: HashSet<VarId> = [*p].into_iter().collect();
@@ -153,13 +155,12 @@ impl Rewriter<'_> {
             lambda_body = almide_ir::substitute::substitute_var_in_expr(&lambda_body, *c, &mk(IrExprKind::Var { id: pv }, info.ty.clone()));
             site_params.push(param(pv, info.ty, info.name));
         }
-        let lambda_ty = Ty::Fn { params: vec![pty.clone()], ret: Box::new(ret.clone()), is_effect: false };
         let site_body = mk(
             IrExprKind::Call {
-                target: CallTarget::Module { module: sym("list"), func: sym("map"), def_id: None },
+                target: CallTarget::Module { module: *module, func: *func, def_id: None },
                 args: vec![
                     mk(IrExprKind::Var { id: site_xs }, xs.ty.clone()),
-                    mk(IrExprKind::Lambda { params: vec![(*p, pty.clone())], body: Box::new(lambda_body), lambda_id: None }, lambda_ty),
+                    mk(IrExprKind::Lambda { params: vec![(*p, pty.clone())], body: Box::new(lambda_body), lambda_id: None }, args[1].ty.clone()),
                 ],
                 type_args: vec![],
             },
@@ -212,6 +213,16 @@ impl Rewriter<'_> {
             },
             arm.ty.clone(),
         ))
+    }
+}
+
+/// `list.map` answers the callback's values as they are; `fan.map` answers one
+/// Result over the ok values, whose callback may hold a `!` of its own.
+fn maps_to(out: &Ty, body: &Ty, home: &str) -> bool {
+    match out {
+        Ty::Applied(TC::List, ts) => home == "list" && ts.first() == Some(body),
+        Ty::Applied(TC::Result, ts) => home == "fan" && matches!(ts.first(), Some(Ty::Applied(TC::List, _))),
+        _ => false,
     }
 }
 

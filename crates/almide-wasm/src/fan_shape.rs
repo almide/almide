@@ -15,6 +15,7 @@ pub const FLAT: u32 = 0;
 pub const LIST: u32 = 1;
 pub const RECORD: u32 = 2;
 pub const TAGGED: u32 = 3;
+pub const ENTRIES: u32 = 4;
 pub const RAW: u32 = u32::MAX;
 
 type Slots = Vec<(u32, SliceTy)>;
@@ -24,6 +25,7 @@ enum Node {
     List(SliceTy),
     Record(Slots),
     Tagged(Vec<(u32, Slots)>),
+    Entries(u32, Slots),
 }
 
 pub(crate) fn crosses(t: &Ty, types: &TypeTable) -> bool {
@@ -57,6 +59,10 @@ pub(crate) fn table(roots: &[SliceTy], types: &TypeTable) -> Option<Vec<u32>> {
                 }
                 words
             }
+            Node::Entries(stride, slots) => match w.slots(&slots)? {
+                none if none.len() == 1 => vec![FLAT],
+                some => [ENTRIES, stride].into_iter().chain(some).collect(),
+            },
         };
         nodes.push(words);
     }
@@ -111,6 +117,12 @@ fn node(t: SliceTy, types: &TypeTable) -> Option<Node> {
     Some(match t {
         SliceTy::Scalar(Scalar::Str | Scalar::Bytes) => Node::Flat,
         SliceTy::List(e) => Node::List(types.el(e)),
+        SliceTy::Set(e) => Node::List(types.el(e)),
+        SliceTy::Map(k, v) => {
+            let (k, v) = (types.el(k), types.el(v));
+            let (koff, voff, stride) = crate::collections::entry_layout(k, v);
+            Node::Entries(stride, vec![(koff, k), (voff, v)])
+        }
         SliceTy::Option(e) => Node::Record(vec![(almide_layout::OPTION_FIELD, types.el(e))]),
         SliceTy::Result(a, b) => Node::Tagged(vec![(0, vec![(tag, types.el(a))]), (1, vec![(tag, types.el(b))])]),
         SliceTy::Tuple(i) => Node::Record(types.tuple_def(i).fields.iter().map(|&(t, off)| (off, t)).collect()),
@@ -122,7 +134,7 @@ fn node(t: SliceTy, types: &TypeTable) -> Option<Node> {
             }
             NamedDef::Excluded => return None,
         },
-        SliceTy::Scalar(_) | SliceTy::Unit | SliceTy::Map(..) | SliceTy::Set(_) | SliceTy::Fn(_) | SliceTy::Value | SliceTy::Matrix => {
+        SliceTy::Scalar(_) | SliceTy::Unit | SliceTy::Fn(_) | SliceTy::Value | SliceTy::Matrix => {
             return None;
         }
     })

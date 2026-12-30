@@ -125,9 +125,12 @@ struct Worker {
     memory: wasmtime::Memory,
 }
 
+/// One block of elements' results: the list's slots, or (`fan.map`) the
+/// first err carrier among them as the image's first block.
 struct Answer {
     slots: Vec<u8>,
     handles: bool,
+    failed: bool,
     image: Image,
 }
 
@@ -259,6 +262,7 @@ pub(super) fn serve(
     let t0 = cpu_ns();
     let Some(req) = parse(mem.data(&*caller), &a) else { return Ok(0) };
     let (site, n, rstride, copies) = (req.site.clone(), req.n, req.rstride, req.copies());
+    let carried = req.shape.carried(RESULTS).is_some_and(|(c, _)| c);
     let dbg = almide_base::env::flag("ALMIDE_DBG_FAN");
     let served = match run_all(&ctx, req, mem.data(&*caller)) {
         Ran::Done(parts, workers) => Some((parts, workers)),
@@ -283,20 +287,30 @@ pub(super) fn serve(
             eprintln!("[fan-dbg] {site}: served on one instance, the cost model kept it sequential ({n} elements)");
         }
     }
-    let list = land(caller, mem, n * rstride, &parts)?;
+    let out = land(caller, mem, n * rstride, &parts, carried)?;
     if copies {
         ctx.note_copy(&site, cpu_ns().wrapping_sub(t0));
     }
-    mem.write(&mut *caller, b_ptr as u32 as usize, &i64::from(list).to_le_bytes())?;
+    mem.write(&mut *caller, b_ptr as u32 as usize, &i64::from(out).to_le_bytes())?;
     Ok(1)
 }
 
-fn land(caller: &mut wasmtime::Caller<'_, Host>, mem: wasmtime::Memory, len: usize, parts: &[(usize, Answer)]) -> wasmtime::Result<u32> {
+fn land(
+    caller: &mut wasmtime::Caller<'_, Host>,
+    mem: wasmtime::Memory,
+    len: usize,
+    parts: &[(usize, Answer)],
+    carried: bool,
+) -> wasmtime::Result<u32> {
     let alloc = caller
         .get_export("__alloc")
         .and_then(wasmtime::Extern::into_func)
         .ok_or_else(|| wasmtime::Error::msg("fan: the module exports no __alloc"))?
         .typed::<i32, i32>(&*caller)?;
+    if let Some((_, first)) = parts.iter().filter(|(_, a)| a.failed).min_by_key(|(at, _)| *at) {
+        let handles = first.image.land(caller, mem, &alloc)?;
+        return Ok(handles.first().copied().unwrap_or(0));
+    }
     let list = alloc.call(&mut *caller, i32::try_from(len)?)? as u32;
     for (at, answer) in parts {
         let mut slots = answer.slots.clone();
@@ -306,8 +320,18 @@ fn land(caller: &mut wasmtime::Caller<'_, Host>, mem: wasmtime::Memory, len: usi
         }
         mem.write(&mut *caller, list as usize + almide_layout::PAYLOAD as usize + at, &slots)?;
     }
-    Ok(list)
+    if !carried {
+        return Ok(list);
+    }
+    let ok = alloc.call(&mut *caller, OK_CARRIER_BYTES)? as u32;
+    let at = |field: u32| ok as usize + (almide_layout::PAYLOAD + field) as usize;
+    mem.write(&mut *caller, at(almide_layout::SUM_TAG), &0u32.to_le_bytes())?;
+    mem.write(&mut *caller, at(almide_layout::SUM_FIELD), &list.to_le_bytes())?;
+    Ok(ok)
 }
+
+/// What the emitter allocates for a Result carrier.
+const OK_CARRIER_BYTES: i32 = 16;
 
 fn worker_count(n: usize) -> usize {
     let cap = almide_base::env::var("ALMIDE_FAN_THREADS").and_then(|v| v.parse::<usize>().ok()).filter(|&c| c > 0);
@@ -498,7 +522,18 @@ impl Deal {
             return None;
         }
         let data = w.memory.data(&w.store);
-        let slots = image::payload(data, ret[0].i32()? as u32 as usize)?;
+        let mut out = ret[0].i32()? as u32;
+        if let Some((true, _)) = self.req.shape.carried(RESULTS) {
+            let carrier = image::payload(data, out as usize)?;
+            if image::word(carrier, almide_layout::SUM_TAG as usize)? != 0 {
+                let mut image = Image::default();
+                image.block(data, out, self.req.shape.root(RESULTS)?)?;
+                image.finish(data, &self.req.shape)?;
+                return Some(Answer { slots: Vec::new(), handles: false, failed: true, image });
+            }
+            out = image::word(carrier, almide_layout::SUM_FIELD as usize)?;
+        }
+        let slots = image::payload(data, out as usize)?;
         if slots.len() != len * self.req.rstride {
             return None;
         }
@@ -509,7 +544,7 @@ impl Deal {
             image.intern_slots(data, &mut slots, node)?;
             image.finish(data, &self.req.shape)?;
         }
-        Some(Answer { slots, handles: node.is_some(), image })
+        Some(Answer { slots, handles: node.is_some(), failed: false, image })
     }
 
     fn drain(&self, mut w: Worker, func: wasmtime::Func, caps: &[i64]) -> Part {

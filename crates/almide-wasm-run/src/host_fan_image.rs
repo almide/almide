@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 
 use almide_layout::{LEN, PAYLOAD, RC};
-use almide_wasm::fan_shape::{LIST, RAW, RECORD, TAGGED};
+use almide_wasm::fan_shape::{ENTRIES, LIST, RAW, RECORD, TAGGED};
 
 const PINNED_RC: u32 = 1 << 30;
 
 /// The allocator's own granularity, so a placed block sits as it would there.
 const ALIGN: usize = 16;
 
-fn word(data: &[u8], at: usize) -> Option<u32> {
+pub(super) fn word(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
@@ -69,9 +69,18 @@ impl Shape {
 
     /// The node of a root list's elements, when they are handles.
     pub(super) fn elem_node(&self, i: usize) -> Option<u32> {
-        match self.at(self.root(i)?)? {
+        match self.at(self.carried(i)?.1)? {
             [LIST, e, ..] => Some(*e),
             _ => None,
+        }
+    }
+
+    /// Whether a root is a Result, and the node of its ok (else its own) block.
+    pub(super) fn carried(&self, i: usize) -> Option<(bool, u32)> {
+        let root = self.root(i)?;
+        match self.at(root)? {
+            [TAGGED, 2, 0, 1, _, ok, ..] => Some((true, *ok)),
+            _ => Some((false, root)),
         }
     }
 
@@ -84,6 +93,11 @@ impl Shape {
         match self.at(node)? {
             [LIST, e, ..] => Some((0..bytes.len() / 4).map(|j| (4 * j, *e)).collect()),
             [RECORD, rest @ ..] => pairs(rest),
+            [ENTRIES, stride, rest @ ..] if *stride > 0 => {
+                let slots = pairs(rest)?;
+                let entries = (0..bytes.len()).step_by(*stride as usize);
+                Some(entries.flat_map(|e| slots.iter().map(move |&(off, n)| (e + off, n))).collect())
+            }
             [TAGGED, cases, rest @ ..] => {
                 let tag = word(bytes, almide_layout::SUM_TAG as usize)?;
                 let mut rest = rest;

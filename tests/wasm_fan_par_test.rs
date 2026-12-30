@@ -474,3 +474,91 @@ fn a_heap_chunk_offered_many_times_keeps_the_same_answer() {
     let route = same_on_every_leg(src);
     assert_eq!(route.matches("served on separate instances").count(), 200, "{route}");
 }
+
+const MAP_SRC: &str = r#"fn step(s: String, k: String) -> Result[String, String] =
+  if string.len(s) == 3 then err("three ${s}") else ok(string.to_upper(s) + k)
+
+fn count(s: String, k: Int) -> Result[Int, String] =
+  if string.len(s) > k then err("long ${s}") else ok(string.len(s))
+
+fn show(r: Result[List[String], String]) -> String = match r {
+  ok(xs) => "ok ${xs}",
+  err(e) => "err ${e}",
+}
+
+fn show_int(r: Result[List[Int], String]) -> String = match r {
+  ok(xs) => "ok ${xs}",
+  err(e) => "err ${e}",
+}
+
+effect fn main() -> Unit = {
+  let k = "!"
+  let fine = ["a", "bb", "dddd", "", "eeeee"]
+  let bad = ["a", "bb", "ccc", "dddd", "fff"]
+  println(show(fan.map(fine, (s) => step(s, k))))
+  println(show(fan.map(bad, (s) => step(s, k))))
+  println(show(fan.map(bad, (s) => ok(step(s, k)! + "?"))))
+  println(show_int(fan.map(bad, (s) => count(s, 9))))
+  println(show_int(fan.map(bad, (s) => count(s, 2))))
+}
+"#;
+
+#[test]
+fn fan_map_is_served_and_answers_its_first_err_in_list_order() {
+    let route = same_on_every_leg(MAP_SRC);
+    assert_eq!(route.matches("served on separate instances (5 elements").count(), 5, "{route}");
+}
+
+#[test]
+fn a_fan_map_chunk_that_aborts_past_an_err_ends_like_native() {
+    let src = r#"fn pick(i: Int) -> Result[Int, String] = {
+  let xs = [1, 2, 3]
+  if i == 1 then err("one") else ok(xs[i])
+}
+
+effect fn main() -> Unit = {
+  println("start")
+  let rs = fan.map(list.range(0, 6), (i) => pick(i))!
+  println("${rs}")
+}
+"#;
+    let route = same_on_every_leg(src);
+    assert!(route.contains("not served (a chunk failed), sequential"), "{route}");
+}
+
+#[test]
+fn maps_and_sets_cross_in_and_out() {
+    let src = r#"fn index(i: Int, names: Map[Int, String], seen: Set[String]) -> Map[String, List[Int]] = {
+  var out: Map[String, List[Int]] = [:]
+  for j in 0..<(i * 7) {
+    let key = names[j % 40] ?? "none"
+    if set.contains(seen, key) then { out[key] = (out[key] ?? []) + [j] }
+  }
+  map.remove(out, "n3")
+}
+
+fn tags(m: Map[String, List[Int]]) -> (Set[String], Set[Int], Map[Int, Bool]) = {
+  let keys = map.keys(m)
+  let sizes = list.map(map.values(m), (v) => list.len(v))
+  (set.from_list(keys), set.from_list(sizes), map.from_list(list.map(sizes, (n) => (n, n > 1))))
+}
+
+effect fn main() -> Unit = {
+  var names: Map[Int, String] = [:]
+  for i in 0..<40 { names[i] = "n${i}" }
+  names = map.remove(names, 5)
+  let table = names
+  let seen = set.from_list(["n1", "n2", "n3", "n5", "n21", "n33"])
+  let ms = fan { list.map(list.range(0, 12), (i) => index(i, table, seen)) }
+  let ts = fan { list.map(ms, (m) => tags(m)) }
+  println("${ms}")
+  println("${ts}")
+  var last = ms[11]
+  last["extra"] = [1]
+  println("${map.len(last)} ${map.len(ms[11])} ${last["n21"] ?? []}")
+}
+"#;
+    let route = same_on_every_leg(src);
+    assert!(route.contains("__fan_site_0: served on separate instances (12 elements"), "{route}");
+    assert!(route.contains("__fan_site_1: served on separate instances (12 elements"), "{route}");
+}
