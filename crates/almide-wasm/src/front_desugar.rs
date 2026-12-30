@@ -282,11 +282,5 @@ impl Rewriter<'_> {
 }
 
 fn settles(arm: &IrExpr) -> bool {
-    match &arm.kind {
-        IrExprKind::Tuple { elements } => elements.iter().all(|a| a.ty.is_result()),
-        IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } =>
-            module.as_str() == "list" && func.as_str() == "map"
-                && matches!(&arm.ty, Ty::Applied(TypeConstructorId::List, a) if a.len() == 1 && a[0].is_result()),
-        _ => false,
-    }
+    matches!(&arm.kind, IrExprKind::Tuple { elements } if elements.iter().all(|a| a.ty.is_result()))
 }

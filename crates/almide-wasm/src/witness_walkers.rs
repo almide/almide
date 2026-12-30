@@ -208,15 +208,10 @@ impl Emitter<'_> {
         self.witness.as_mut().map(|w| w.temp_born())
     }
 
-    pub(crate) fn witness_par_served(&mut self, tuple: bool) {
+    pub(crate) fn witness_par_served(&mut self) {
         let Some(w) = self.witness.as_mut() else { return };
         w.branch_open();
         w.branch_arm();
-        w.loop_open();
-        if tuple {
-            w.temp_move();
-        }
-        w.loop_close();
     }
 
     pub(crate) fn witness_par_fallback(&mut self, fallback: &almide_ir::IrExpr) {

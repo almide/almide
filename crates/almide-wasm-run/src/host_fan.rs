@@ -1,13 +1,20 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
+use almide_wasm::fan_shape::{HEAD, MAGIC};
+
 use super::{Host, StdinSource};
+
+#[path = "host_fan_image.rs"]
+mod image;
+use image::{Image, Shape};
+
+const ELEMS: usize = 0;
+const RESULTS: usize = 1;
 
 pub(super) const OP_FAN_PAR: i32 = 74;
 
 const RESET_BYTES: usize = 64 << 20;
-
-const PINNED_RC: u32 = 1 << 30;
 
 const FAN_OFFER_NS: u128 = 30_000;
 const FAN_WORKER_NS: u128 = 5_000;
@@ -23,19 +30,31 @@ fn cpu_ns() -> u64 {
     T0.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
 }
 
-fn plan(n: usize, measured: Option<u128>) -> (usize, Option<u128>) {
-    let off = almide_base::env::flag("ALMIDE_FAN_COST_OFF");
-    let injected = almide_base::env::var("ALMIDE_DBG_FAN_ESTIMATE_NS").and_then(|v| v.trim().replace('_', "").parse::<u128>().ok());
-    let estimate = measured.map(|m| injected.unwrap_or(m));
-    (decide(n, estimate.filter(|_| !off), worker_count(n)), estimate)
+/// What a site's last offers cost: ns of compute per element, ns the calling
+/// thread spent copying, and how many offers to keep before measuring again.
+#[derive(Clone, Copy, Default)]
+struct Past {
+    per_elem: Option<u128>,
+    copy: u128,
+    keep: u32,
+    kept: u32,
 }
 
-fn decide(n: usize, per_elem: Option<u128>, max: usize) -> usize {
+const KEEP_MAX: u32 = 64;
+
+fn plan(n: usize, past: Past) -> (usize, Option<u128>) {
+    let off = almide_base::env::flag("ALMIDE_FAN_COST_OFF");
+    let injected = almide_base::env::var("ALMIDE_DBG_FAN_ESTIMATE_NS").and_then(|v| v.trim().replace('_', "").parse::<u128>().ok());
+    let estimate = past.per_elem.map(|m| injected.unwrap_or(m));
+    (decide(n, estimate.filter(|_| !off), past.copy, worker_count(n)), estimate)
+}
+
+fn decide(n: usize, per_elem: Option<u128>, copy: u128, max: usize) -> usize {
     let Some(t) = per_elem else { return max };
     let mut best = (1usize, 0u128);
     for w in 2..=max {
         let saved = t.saturating_mul((n - n.div_ceil(w)) as u128);
-        let cost = FAN_OFFER_NS + FAN_WORKER_NS * w as u128;
+        let cost = FAN_OFFER_NS + FAN_WORKER_NS * w as u128 + copy;
         if saved > cost && saved - cost > best.1 {
             best = (w, saved - cost);
         }
@@ -53,7 +72,7 @@ pub(super) struct ParCtx {
     allowed_ops: super::AllowedOps,
     pool: Mutex<Vec<Worker>>,
     crew: Mutex<Crew>,
-    history: Mutex<std::collections::HashMap<String, u128>>,
+    history: Mutex<std::collections::HashMap<String, Past>>,
 }
 
 impl ParCtx {
@@ -71,6 +90,26 @@ impl ParCtx {
         (&self.engine, &self.module, Arc::clone(&self.budget), &self.args, &self.allowed_ops)
     }
 
+    fn note_copy(&self, site: &str, ns: u64) {
+        if let Ok(mut h) = self.history.lock() {
+            h.entry(site.to_string()).or_default().copy = u128::from(ns);
+        }
+    }
+
+    /// A copying site the model keeps answers 0 without running, so nothing
+    /// measures it: every `keep`-th offer goes out again, `keep` doubling.
+    fn keeps(&self, site: &str) -> bool {
+        let Ok(mut h) = self.history.lock() else { return false };
+        let past = h.entry(site.to_string()).or_default();
+        if past.kept < past.keep.max(1) {
+            past.kept += 1;
+            return true;
+        }
+        past.kept = 0;
+        past.keep = (past.keep.max(1) * 2).min(KEEP_MAX);
+        false
+    }
+
     pub(super) fn release_pool(&self) {
         let idle = match self.pool.lock() {
             Ok(mut pool) => std::mem::take(&mut *pool),
@@ -86,7 +125,19 @@ struct Worker {
     memory: wasmtime::Memory,
 }
 
-type Part = Option<(Worker, Vec<(usize, Vec<i64>)>)>;
+struct Answer {
+    slots: Vec<u8>,
+    handles: bool,
+    image: Image,
+}
+
+type Part = Option<(Worker, Vec<(usize, Answer)>)>;
+
+enum Ran {
+    Done(Vec<(usize, Answer)>, usize),
+    Kept,
+    Failed,
+}
 
 type Job = (Arc<Deal>, Option<Worker>, mpsc::Sender<Part>);
 
@@ -146,51 +197,49 @@ fn hand(rx: &mpsc::Receiver<Job>) {
     }
 }
 
-const FAN_MAGIC: i64 = 0x4641_4e32;
-
 struct Request {
     site: String,
     n: usize,
     estride: usize,
-    rkind: i64,
     rstride: usize,
-    fields: Vec<(i64, u32)>,
+    shape: Shape,
     caps: Vec<i64>,
+    cap_image: Image,
     elems: Vec<u8>,
-    lists: Vec<(usize, Vec<u8>)>,
 }
 
-fn parse(a: &[u8]) -> Option<Request> {
+impl Request {
+    fn copies(&self) -> bool {
+        self.shape.elem_node(ELEMS).is_some() || self.shape.elem_node(RESULTS).is_some() || !self.cap_image.is_empty()
+    }
+}
+
+fn parse(data: &[u8], a: &[u8]) -> Option<Request> {
     let slot = |j: usize| -> Option<i64> { Some(i64::from_le_bytes(a.get(8 * j..8 * j + 8)?.try_into().ok()?)) };
     let size = |j: usize| -> Option<usize> { usize::try_from(slot(j)?).ok() };
-    if slot(0)? != FAN_MAGIC {
+    if slot(0)? != MAGIC {
         return None;
     }
-    let (k, n, m, r) = (slot(1)?, size(2)?, size(3)?, size(4)?);
-    let (estride, rkind, rstride) = (size(6)?, slot(7)?, size(8)?);
-    if !matches!(estride, 4 | 8) || !matches!((rkind, rstride), (0 | 1, 8) | (2 | 3, 4)) || (rkind == 3) != (r > 0) {
+    let (k, m, estride, rstride) = (slot(1)?, size(2)?, size(5)?, size(6)?);
+    if !matches!((estride, rstride), (4 | 8, 4 | 8)) || a.len() != 8 * HEAD.checked_add(m)? {
         return None;
     }
-    let fields = (0..r).map(|j| Some((slot(9 + 2 * j)?, u32::try_from(slot(10 + 2 * j)?).ok()?))).collect::<Option<Vec<_>>>()?;
-    let pairs = (0..m).map(|j| Some((slot(9 + 2 * r + 2 * j)?, slot(10 + 2 * r + 2 * j)?))).collect::<Option<Vec<_>>>()?;
-    let mut at = 8 * (9 + 2 * r + 2 * m);
-    let mut blob = |len: usize| -> Option<Vec<u8>> {
-        let bytes = a.get(at..at + len)?.to_vec();
-        at += len.div_ceil(8) * 8;
-        Some(bytes)
-    };
-    let elems = blob(n.checked_mul(estride)?)?;
+    let shape = Shape::parse(image::payload(data, size(3)?)?)?;
+    if shape.roots() != 2 + m {
+        return None;
+    }
+    let elems = image::payload(data, size(4)?)?;
+    let mut cap_image = Image::default();
     let mut caps = Vec::with_capacity(m);
-    let mut lists = Vec::new();
-    for (j, (kind, cap)) in pairs.into_iter().enumerate() {
-        match kind {
-            0 => {}
-            1 => lists.push((j, blob(usize::try_from(cap).ok()?)?)),
-            _ => return None,
-        }
-        caps.push(cap);
+    for j in 0..m {
+        let bits = slot(HEAD + j)?;
+        caps.push(match shape.root(2 + j) {
+            Some(node) => i64::from(cap_image.block(data, u32::try_from(bits).ok()?, node)?),
+            None => bits,
+        });
     }
-    (at == a.len()).then_some(Request { site: format!("__fan_site_{k}"), n, estride, rkind, rstride, fields, caps, elems, lists })
+    cap_image.finish(data, &shape)?;
+    Some(Request { site: format!("__fan_site_{k}"), n: elems.len() / estride, estride, rstride, caps, cap_image, elems: elems.to_vec(), shape })
 }
 
 pub(super) fn serve(
@@ -201,36 +250,63 @@ pub(super) fn serve(
     let Some(ctx) = caller.data().par.clone() else { return Ok(0) };
     let mem = super::guest_memory(caller)?;
     let a = super::read_guest(caller, mem, a_ptr, a_len)?;
-    let Some(req) = parse(&a) else { return Ok(0) };
-    let width = req.fields.len().max(1);
-    let room = 8usize.checked_mul(width).and_then(|w| w.checked_mul(req.n));
-    if room != Some(b_len as u32 as usize) {
+    if b_len != 8 {
         return Ok(0);
     }
-    if !super::guest_span_fits(caller, mem, b_ptr, b_len as u32 as usize) {
+    if !super::guest_span_fits(caller, mem, b_ptr, 8) {
         return Err(wasmtime::Trap::MemoryOutOfBounds.into());
     }
-    let site = req.site.clone();
-    let n = req.n;
-    let Some((results, workers)) = run_all(&ctx, req) else {
-        if almide_base::env::flag("ALMIDE_DBG_FAN") {
+    let t0 = cpu_ns();
+    let Some(req) = parse(mem.data(&*caller), &a) else { return Ok(0) };
+    let (site, n, rstride, copies) = (req.site.clone(), req.n, req.rstride, req.copies());
+    let dbg = almide_base::env::flag("ALMIDE_DBG_FAN");
+    let served = match run_all(&ctx, req, mem.data(&*caller)) {
+        Ran::Done(parts, workers) => Some((parts, workers)),
+        Ran::Kept => {
+            if dbg {
+                eprintln!("[fan-dbg] {site}: the cost model kept it on the calling instance ({n} elements)");
+            }
+            return Ok(0);
+        }
+        Ran::Failed => None,
+    };
+    let Some((parts, workers)) = served else {
+        if dbg {
             eprintln!("[fan-dbg] {site}: not served (a chunk failed), sequential");
         }
         return Ok(0);
     };
-    if almide_base::env::flag("ALMIDE_DBG_FAN") {
+    if dbg {
         if workers >= 2 {
             eprintln!("[fan-dbg] {site}: served on separate instances ({n} elements, {workers} workers)");
         } else {
             eprintln!("[fan-dbg] {site}: served on one instance, the cost model kept it sequential ({n} elements)");
         }
     }
-    let mut b = Vec::with_capacity(b_len as u32 as usize);
-    for v in results {
-        b.extend_from_slice(&v.to_le_bytes());
+    let list = land(caller, mem, n * rstride, &parts)?;
+    if copies {
+        ctx.note_copy(&site, cpu_ns().wrapping_sub(t0));
     }
-    mem.write(&mut *caller, b_ptr as u32 as usize, &b)?;
+    mem.write(&mut *caller, b_ptr as u32 as usize, &i64::from(list).to_le_bytes())?;
     Ok(1)
+}
+
+fn land(caller: &mut wasmtime::Caller<'_, Host>, mem: wasmtime::Memory, len: usize, parts: &[(usize, Answer)]) -> wasmtime::Result<u32> {
+    let alloc = caller
+        .get_export("__alloc")
+        .and_then(wasmtime::Extern::into_func)
+        .ok_or_else(|| wasmtime::Error::msg("fan: the module exports no __alloc"))?
+        .typed::<i32, i32>(&*caller)?;
+    let list = alloc.call(&mut *caller, i32::try_from(len)?)? as u32;
+    for (at, answer) in parts {
+        let mut slots = answer.slots.clone();
+        let handles = answer.image.land(caller, mem, &alloc)?;
+        if answer.handles {
+            image::link(&mut slots, &handles);
+        }
+        mem.write(&mut *caller, list as usize + almide_layout::PAYLOAD as usize + at, &slots)?;
+    }
+    Ok(list)
 }
 
 fn worker_count(n: usize) -> usize {
@@ -240,26 +316,47 @@ fn worker_count(n: usize) -> usize {
     cpus.min(cap.unwrap_or(usize::MAX)).min(n).max(1)
 }
 
-fn run_all(ctx: &Arc<ParCtx>, req: Request) -> Option<(Vec<i64>, usize)> {
+fn run_all(ctx: &Arc<ParCtx>, req: Request, data: &[u8]) -> Ran {
     let n = req.n;
-    let width = req.fields.len().max(1);
-    let mut out = vec![0i64; n * width];
     if n == 0 {
-        return Some((out, 0));
+        return Ran::Done(Vec::new(), 0);
     }
-    let measured = ctx.history.lock().ok().and_then(|h| h.get(&req.site).copied());
-    let (workers, estimate) = plan(n, measured);
+    let past = ctx.history.lock().ok().and_then(|h| h.get(&req.site).copied()).unwrap_or_default();
+    let (mut workers, estimate) = plan(n, past);
     if almide_base::env::flag("ALMIDE_DBG_FAN") {
         match estimate {
             Some(t) => eprintln!("[fan-dbg] {}: planned {workers} workers from an estimate of {t} ns per element", req.site),
             None => eprintln!("[fan-dbg] {}: planned {workers} workers with no estimate", req.site),
         }
     }
+    if req.copies() && workers < 2 && estimate.is_some() {
+        if ctx.keeps(&req.site) {
+            return Ran::Kept;
+        }
+        workers = worker_count(n);
+    }
     let block = if workers < 2 { n } else { n.div_ceil(workers * 4).max(1) };
+    let Some(blocks) = elem_blocks(&req, block, data) else { return Ran::Failed };
+    run_blocks(ctx, req, blocks, workers).map_or(Ran::Failed, |parts| Ran::Done(parts, workers))
+}
+
+fn elem_blocks(req: &Request, block: usize, data: &[u8]) -> Option<Vec<Image>> {
+    req.elems
+        .chunks(block * req.estride)
+        .map(|slots| {
+            let mut image = Image::default();
+            image.list(data, slots, req.shape.elem_node(ELEMS))?;
+            image.finish(data, &req.shape)?;
+            Some(image)
+        })
+        .collect()
+}
+
+fn run_blocks(ctx: &Arc<ParCtx>, req: Request, blocks: Vec<Image>, workers: usize) -> Option<Vec<(usize, Answer)>> {
     let deal = Arc::new(Deal {
         ctx: Arc::clone(ctx),
         req,
-        block,
+        blocks,
         next: AtomicUsize::new(0),
         failed: AtomicBool::new(false),
         warm: [AtomicU64::new(0), AtomicU64::new(0)],
@@ -285,15 +382,13 @@ fn run_all(ctx: &Arc<ParCtx>, req: Request) -> Option<(Vec<i64>, usize)> {
     }
     let Deal { failed, warm, cold, req, .. } = Arc::into_inner(deal)?;
     let mut ok = !failed.into_inner();
-    let mut back = Vec::new();
+    let (mut out, mut back) = (Vec::new(), Vec::new());
     for part in parts {
         let Some((w, done)) = part else {
             ok = false;
             continue;
         };
-        for (i, vals) in done {
-            out[i * width..i * width + width].copy_from_slice(&vals);
-        }
+        out.extend(done);
         if reusable(&w) {
             back.push(w);
         }
@@ -308,9 +403,9 @@ fn run_all(ctx: &Arc<ParCtx>, req: Request) -> Option<(Vec<i64>, usize)> {
         eprintln!("[fan-dbg] {}: {workers} workers, measured {} ns per element (warm {w} ns / {wn}, warm-up {c} ns / {cn})", req.site, ns / k.max(1));
     }
     if ok && k > 0 && let Ok(mut h) = ctx.history.lock() {
-        h.insert(req.site, u128::from(ns) / u128::from(k));
+        h.entry(req.site).or_default().per_elem = Some(u128::from(ns) / u128::from(k));
     }
-    ok.then_some((out, workers))
+    ok.then_some(out)
 }
 
 fn take(ctx: &ParCtx, k: usize) -> Vec<Worker> {
@@ -329,7 +424,7 @@ fn reusable(w: &Worker) -> bool {
 struct Deal {
     ctx: Arc<ParCtx>,
     req: Request,
-    block: usize,
+    blocks: Vec<Image>,
     next: AtomicUsize,
     failed: AtomicBool,
     warm: [AtomicU64; 2],
@@ -344,7 +439,7 @@ impl Deal {
         }
         .and_then(|mut w| {
             let func = self.arm(&mut w)?;
-            let caps = self.place_lists(&mut w)?;
+            let caps = self.place_caps(&mut w)?;
             self.drain(w, func, &caps)
         });
         if got.is_none() {
@@ -368,87 +463,71 @@ impl Deal {
         shape.then_some(func)
     }
 
-    fn place(w: &mut Worker, alloc: &wasmtime::TypedFunc<i32, i32>, bytes: &[u8]) -> Option<i32> {
-        let block = alloc.call(&mut w.store, i32::try_from(bytes.len()).ok()?).ok()?;
-        let at = block as u32 as usize;
-        let data = w.memory.data_mut(&mut w.store);
-        let payload = at + almide_layout::PAYLOAD as usize;
-        data.get_mut(payload..payload + bytes.len())?.copy_from_slice(bytes);
-        let rc = at + almide_layout::RC.offset as usize;
-        data.get_mut(rc..rc + 4)?.copy_from_slice(&PINNED_RC.to_le_bytes());
-        Some(block)
-    }
-
     fn alloc(w: &mut Worker) -> Option<wasmtime::TypedFunc<i32, i32>> {
         w.instance.get_typed_func::<i32, i32>(&mut w.store, "__alloc").ok()
     }
 
-    fn place_lists(&self, w: &mut Worker) -> Option<Vec<i64>> {
+    fn place(w: &mut Worker, image: &Image) -> Option<Vec<u32>> {
+        let alloc = Self::alloc(w)?;
+        let room = alloc.call(&mut w.store, i32::try_from(image.room()).ok()?).ok()? as u32;
+        image.place(w.memory.data_mut(&mut w.store), room)
+    }
+
+    fn place_caps(&self, w: &mut Worker) -> Option<Vec<i64>> {
         let mut caps = self.req.caps.clone();
-        if self.req.lists.is_empty() {
+        if self.req.cap_image.is_empty() {
             return Some(caps);
         }
-        let alloc = Self::alloc(w)?;
-        for (j, bytes) in &self.req.lists {
-            caps[*j] = i64::from(Self::place(w, &alloc, bytes)? as u32);
+        let handles = Self::place(w, &self.req.cap_image)?;
+        for (j, c) in caps.iter_mut().enumerate() {
+            if self.req.shape.root(2 + j).is_some() {
+                *c = i64::from(image::handle(&handles, u32::try_from(*c).ok()?)?);
+            }
         }
         Some(caps)
     }
 
-    fn block_call(&self, w: &mut Worker, func: wasmtime::Func, caps: &[i64], (lo, hi): (usize, usize)) -> Option<Vec<Vec<i64>>> {
-        let alloc = Self::alloc(w)?;
-        let xs = Self::place(w, &alloc, self.req.elems.get(lo * self.req.estride..hi * self.req.estride)?)?;
+    fn block_call(&self, w: &mut Worker, func: wasmtime::Func, caps: &[i64], b: usize, len: usize) -> Option<Answer> {
+        let xs = *Self::place(w, &self.blocks[b])?.first()?;
         let ty = func.ty(&w.store);
         let args: Vec<wasmtime::Val> =
-            std::iter::once(wasmtime::Val::I32(xs)).chain(ty.params().skip(1).zip(caps).map(|(p, &b)| to_val(&p, b))).collect();
+            std::iter::once(wasmtime::Val::I32(xs as i32)).chain(ty.params().skip(1).zip(caps).map(|(p, &b)| to_val(&p, b))).collect();
         let mut ret = [wasmtime::Val::I32(0)];
         func.call(&mut w.store, &args, &mut ret).ok()?;
         if w.store.data().exit.lock().map_or(true, |e| e.is_some()) {
             return None;
         }
-        let list = ret[0].i32()? as u32 as usize;
         let data = w.memory.data(&w.store);
-        let word = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?)) };
-        let len = word(list + almide_layout::LEN.offset as usize)? as usize;
-        if len != (hi - lo) * self.req.rstride {
+        let slots = image::payload(data, ret[0].i32()? as u32 as usize)?;
+        if slots.len() != len * self.req.rstride {
             return None;
         }
-        let payload = list + almide_layout::PAYLOAD as usize;
-        (0..hi - lo).map(|e| self.read_result(data, payload + e * self.req.rstride)).collect()
+        let mut slots = slots.to_vec();
+        let mut image = Image::default();
+        let node = self.req.shape.elem_node(RESULTS);
+        if let Some(node) = node {
+            image.intern_slots(data, &mut slots, node)?;
+            image.finish(data, &self.req.shape)?;
+        }
+        Some(Answer { slots, handles: node.is_some(), image })
     }
 
     fn drain(&self, mut w: Worker, func: wasmtime::Func, caps: &[i64]) -> Part {
         let mut done = Vec::new();
-        let mut first = true;
+        let per_block = self.blocks.first().map_or(1, |b| b.list_len(self.req.estride));
         loop {
             if self.failed.load(Ordering::SeqCst) {
                 return None;
             }
-            let lo = self.next.fetch_add(self.block, Ordering::SeqCst);
-            if lo >= self.req.n {
-                break;
-            }
-            let hi = (lo + self.block).min(self.req.n);
+            let b = self.next.fetch_add(1, Ordering::SeqCst);
+            let Some(image) = self.blocks.get(b) else { break };
+            let len = image.list_len(self.req.estride);
             let t0 = cpu_ns();
-            let vals = self.block_call(&mut w, func, caps, (lo, hi))?;
-            add(if first { &self.cold } else { &self.warm }, cpu_ns().wrapping_sub(t0), (hi - lo) as u64);
-            first = false;
-            done.extend((lo..hi).zip(vals));
+            let answer = self.block_call(&mut w, func, caps, b, len)?;
+            add(if done.is_empty() { &self.cold } else { &self.warm }, cpu_ns().wrapping_sub(t0), len as u64);
+            done.push((b * per_block * self.req.rstride, answer));
         }
         Some((w, done))
-    }
-
-    fn read_result(&self, data: &[u8], at: usize) -> Option<Vec<i64>> {
-        let word = |at: usize| -> Option<i64> { Some(i64::from(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))) };
-        let dword = |at: usize| -> Option<i64> { Some(i64::from_le_bytes(data.get(at..at + 8)?.try_into().ok()?)) };
-        match self.req.rkind {
-            0 | 1 => Some(vec![dword(at)?]),
-            2 => Some(vec![word(at)?]),
-            _ => {
-                let base = word(at)? as usize;
-                self.req.fields.iter().map(|&(kind, off)| if kind == 2 { word(base + off as usize) } else { dword(base + off as usize) }).collect()
-            }
-        }
     }
 }
 
@@ -509,54 +588,61 @@ mod tests {
     fn a_cheap_estimate_keeps_the_offer_sequential_at_every_worker_count() {
         for max in 1..=64 {
             for t in [0, 1, 500, 1_803, 2_350, 8_333] {
-                assert_eq!(decide(8, Some(t), max), 1, "t={t} max={max}");
+                assert_eq!(decide(8, Some(t), 0, max), 1, "t={t} max={max}");
             }
         }
     }
 
     #[test]
     fn an_estimate_past_the_break_even_goes_parallel() {
-        assert_eq!(decide(8, Some(8_334), 4), 4);
-        assert_eq!(decide(8, Some(8_334), 2), 1, "2 workers break even only above 10_000");
-        assert_eq!(decide(8, Some(10_001), 2), 2);
-        assert_eq!(decide(8, Some(3_000_000), 8), 8);
-        assert_eq!(decide(8, Some(3_000_000), 1), 1, "one worker is sequential");
+        assert_eq!(decide(8, Some(8_334), 0, 4), 4);
+        assert_eq!(decide(8, Some(8_334), 0, 2), 1, "2 workers break even only above 10_000");
+        assert_eq!(decide(8, Some(10_001), 0, 2), 2);
+        assert_eq!(decide(8, Some(3_000_000), 0, 8), 8);
+        assert_eq!(decide(8, Some(3_000_000), 0, 1), 1, "one worker is sequential");
     }
 
     #[test]
     fn no_estimate_offers_every_worker() {
         for max in 1..=16 {
-            assert_eq!(decide(8, None, max), max);
+            assert_eq!(decide(8, None, 0, max), max);
         }
     }
 
-    fn request(n: i64, caps: &[(i64, i64)], blobs: &[u8]) -> Vec<u8> {
-        let mut a = slots(&[FAN_MAGIC, 7, n, caps.len() as i64, 0, 0, 8, 1, 8]);
-        for &(k, c) in caps {
-            a.extend(slots(&[k, c]));
+    /// Guest memory holding a shape block at 0 and the given blocks after it.
+    fn memory(shape: &[u32], blocks: &[&[u8]]) -> (Vec<u8>, Vec<i64>) {
+        let words: Vec<u8> = shape.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let (mut data, mut at) = (vec![0u8; 16], Vec::new());
+        for payload in std::iter::once(words.as_slice()).chain(blocks.iter().copied()) {
+            at.push(data.len() as i64);
+            let len = payload.len() as u32;
+            data.extend([1, len, len].iter().flat_map(|w| w.to_le_bytes()));
+            data.extend_from_slice(payload);
         }
-        a.extend_from_slice(blobs);
-        a
+        (data, at)
     }
+
+    const RAW: u32 = almide_wasm::fan_shape::RAW;
 
     #[test]
-    fn the_elements_and_a_list_capture_ride_as_blobs_padded_to_8() {
-        let mut blobs = slots(&[10, 20]);
-        blobs.extend((1..=12).collect::<Vec<u8>>());
-        blobs.extend([0u8; 4]);
-        let req = parse(&request(2, &[(0, 9), (1, 12)], &blobs)).expect("parses");
-        assert_eq!((req.site.as_str(), req.n, req.caps.clone()), ("__fan_site_7", 2, vec![9, 12]));
+    fn the_elements_and_a_list_capture_are_read_from_the_callers_memory() {
+        let shape = [4, 0, 0, RAW, 0, 1, 0, 0];
+        let (data, at) = memory(&shape, &[&slots(&[10, 20]), &[1, 2, 3]]);
+        let req = parse(&data, &slots(&[MAGIC, 7, 2, at[0], at[1], 8, 8, 9, at[2]])).expect("parses");
+        assert_eq!((req.site.as_str(), req.n, req.caps.clone()), ("__fan_site_7", 2, vec![9, 1]));
         assert_eq!(req.elems, slots(&[10, 20]));
-        assert_eq!(req.lists, vec![(1, (1..=12).collect::<Vec<u8>>())]);
+        assert!(!req.cap_image.is_empty() && req.copies());
     }
 
     #[test]
-    fn a_request_that_does_not_account_for_every_byte_is_not_served() {
-        assert!(parse(&request(2, &[], &slots(&[10]))).is_none(), "short elements");
-        assert!(parse(&request(2, &[], &slots(&[10, 20, 30]))).is_none(), "extra bytes");
-        assert!(parse(&request(1, &[(2, 0)], &slots(&[10]))).is_none(), "unknown capture kind");
-        let mut stale = request(1, &[], &slots(&[10]));
-        stale[0..8].copy_from_slice(&3i64.to_le_bytes());
-        assert!(parse(&stale).is_none(), "the per-element form (no magic)");
+    fn a_request_the_shape_does_not_describe_is_not_served() {
+        let shape = [2, 0, 0, 1, 0, 0];
+        let (data, at) = memory(&shape, &[&slots(&[10])]);
+        let ask = |a: &[i64]| parse(&data, &slots(a)).is_some();
+        assert!(ask(&[MAGIC, 7, 0, at[0], at[1], 8, 8]));
+        assert!(!ask(&[3, 7, 0, at[0], at[1], 8, 8]), "another request form");
+        assert!(!ask(&[MAGIC, 7, 0, at[0], at[1], 8, 8, 1]), "extra slots");
+        assert!(!ask(&[MAGIC, 7, 1, at[0], at[1], 8, 8, 1]), "a capture with no shape");
+        assert!(!ask(&[MAGIC, 7, 0, at[0], 1 << 20, 8, 8]), "a list outside the memory");
     }
 }

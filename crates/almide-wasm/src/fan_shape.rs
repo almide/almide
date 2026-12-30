@@ -1,0 +1,129 @@
+use std::collections::HashMap;
+
+use almide_types::types::Ty;
+
+use crate::ty::slice_ty_of;
+use crate::types_table::{NamedDef, TypeTable};
+use crate::{Scalar, SliceTy};
+
+pub const MAGIC: i64 = 0x4641_4e33;
+/// Request slots before the captures: magic, site, capture count, shape
+/// block, element list, element stride, result stride.
+pub const HEAD: usize = 7;
+
+pub const FLAT: u32 = 0;
+pub const LIST: u32 = 1;
+pub const RECORD: u32 = 2;
+pub const TAGGED: u32 = 3;
+pub const RAW: u32 = u32::MAX;
+
+type Slots = Vec<(u32, SliceTy)>;
+
+enum Node {
+    Flat,
+    List(SliceTy),
+    Record(Slots),
+    Tagged(Vec<(u32, Slots)>),
+}
+
+pub(crate) fn crosses(t: &Ty, types: &TypeTable) -> bool {
+    match slice_ty_of(t, types) {
+        Some(SliceTy::Scalar(_)) => true,
+        Some(s) => table(&[s], types).is_some(),
+        None => false,
+    }
+}
+
+/// `[root count, root id.., node offset.., node words..]`, offsets counted
+/// from the first node word; a root that is a plain scalar reads [`RAW`].
+pub(crate) fn table(roots: &[SliceTy], types: &TypeTable) -> Option<Vec<u32>> {
+    let mut w = Walk { types, ids: HashMap::new(), todo: Vec::new() };
+    let ids: Vec<u32> = roots.iter().map(|&t| w.id(t)).collect::<Option<_>>()?;
+    let mut nodes: Vec<Vec<u32>> = Vec::new();
+    while nodes.len() < w.todo.len() {
+        let t = w.todo[nodes.len()];
+        let words = match node(t, types)? {
+            Node::Flat => vec![FLAT],
+            Node::List(e) => match w.id(e)? {
+                RAW => vec![FLAT],
+                id => vec![LIST, id],
+            },
+            Node::Record(slots) => std::iter::once(RECORD).chain(w.slots(&slots)?).collect(),
+            Node::Tagged(cases) => {
+                let mut words = vec![TAGGED, cases.len() as u32];
+                for (tag, slots) in &cases {
+                    words.push(*tag);
+                    words.extend(w.slots(slots)?);
+                }
+                words
+            }
+        };
+        nodes.push(words);
+    }
+    let mut out = vec![ids.len() as u32];
+    out.extend(ids);
+    out.push(nodes.len() as u32);
+    let mut at = 0;
+    for n in &nodes {
+        out.push(at);
+        at += n.len() as u32;
+    }
+    out.extend(nodes.into_iter().flatten());
+    Some(out)
+}
+
+struct Walk<'a> {
+    types: &'a TypeTable,
+    ids: HashMap<SliceTy, u32>,
+    todo: Vec<SliceTy>,
+}
+
+impl Walk<'_> {
+    fn id(&mut self, t: SliceTy) -> Option<u32> {
+        if matches!(t, SliceTy::Unit) || matches!(t, SliceTy::Scalar(s) if !matches!(s, Scalar::Str | Scalar::Bytes)) {
+            return Some(RAW);
+        }
+        if let Some(&id) = self.ids.get(&t) {
+            return Some(id);
+        }
+        node(t, self.types)?;
+        let id = self.todo.len() as u32;
+        self.ids.insert(t, id);
+        self.todo.push(t);
+        Some(id)
+    }
+
+    fn slots(&mut self, slots: &Slots) -> Option<Vec<u32>> {
+        let mut out = vec![0];
+        for &(off, t) in slots {
+            let id = self.id(t)?;
+            if id != RAW {
+                out[0] += 1;
+                out.extend([off, id]);
+            }
+        }
+        Some(out)
+    }
+}
+
+fn node(t: SliceTy, types: &TypeTable) -> Option<Node> {
+    let tag = almide_layout::SUM_FIELD;
+    Some(match t {
+        SliceTy::Scalar(Scalar::Str | Scalar::Bytes) => Node::Flat,
+        SliceTy::List(e) => Node::List(types.el(e)),
+        SliceTy::Option(e) => Node::Record(vec![(almide_layout::OPTION_FIELD, types.el(e))]),
+        SliceTy::Result(a, b) => Node::Tagged(vec![(0, vec![(tag, types.el(a))]), (1, vec![(tag, types.el(b))])]),
+        SliceTy::Tuple(i) => Node::Record(types.tuple_def(i).fields.iter().map(|&(t, off)| (off, t)).collect()),
+        SliceTy::Named(i) => match types.def(i) {
+            NamedDef::Record(r) if r.fields.iter().any(|f| f.name == crate::ty::HTTP_CALL_FIELD) => return None,
+            NamedDef::Record(r) => Node::Record(r.fields.iter().map(|f| (f.offset, f.ty)).collect()),
+            NamedDef::Variant(v) => {
+                Node::Tagged(v.cases.iter().map(|c| (c.tag, c.fields.iter().map(|f| (f.offset, f.ty)).collect())).collect())
+            }
+            NamedDef::Excluded => return None,
+        },
+        SliceTy::Scalar(_) | SliceTy::Unit | SliceTy::Map(..) | SliceTy::Set(_) | SliceTy::Fn(_) | SliceTy::Value | SliceTy::Matrix => {
+            return None;
+        }
+    })
+}

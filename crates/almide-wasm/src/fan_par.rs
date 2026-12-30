@@ -10,31 +10,19 @@ use almide_ir::*;
 use almide_types::types::constructor::TypeConstructorId as TC;
 use almide_types::types::Ty;
 
+use crate::fan_shape::crosses;
+use crate::types_table::TypeTable;
+
 pub(crate) const SITE_PREFIX: &str = "__fan_site_";
 pub(crate) const PAR_PREFIX: &str = "__par_";
 
 const PURE_MODULES: &[&str] = &["list", "int", "float", "math", "string", "option", "result", "bool", "map", "set"];
 
-fn scalar(t: &Ty) -> bool {
-    matches!(t, Ty::Int | Ty::Float | Ty::Bool)
-}
-
-pub(crate) fn capture_ok(t: &Ty) -> bool {
-    scalar(t) || scalar_list(t)
-}
-
-pub(crate) fn scalar_list(t: &Ty) -> bool {
-    matches!(t, Ty::Applied(TC::List, args) if matches!(args.as_slice(), [e] if scalar(e)))
-}
-
-fn result_ok(t: &Ty) -> bool {
-    scalar(t) || matches!(t, Ty::Tuple(ts) if !ts.is_empty() && ts.iter().all(scalar))
-}
-
 pub(crate) fn route(ir: &IrProgram) -> Option<IrProgram> {
     if almide_base::env::flag("ALMIDE_FAN_PAR_OFF") || !has_fan(ir) || crate::fuel::program_has_regions(ir) {
         return None;
     }
+    let types = &TypeTable::build(ir);
     let mut out = ir.clone();
     let mut next = 0usize;
     {
@@ -42,7 +30,7 @@ pub(crate) fn route(ir: &IrProgram) -> Option<IrProgram> {
         let mut fns = std::mem::take(&mut out.functions);
         let mut sites = Vec::new();
         for f in fns.iter_mut().filter(|f| !f.is_test) {
-            let mut rw = Rewriter { ir, space: None, vt: &mut out.var_table, tl: &tl, next: &mut next, sites: &mut sites };
+            let mut rw = Rewriter { ir, types, space: None, vt: &mut out.var_table, tl: &tl, next: &mut next, sites: &mut sites };
             rw.visit_expr_mut(&mut f.body);
         }
         fns.extend(sites);
@@ -54,7 +42,7 @@ pub(crate) fn route(ir: &IrProgram) -> Option<IrProgram> {
         let mut fns = std::mem::take(&mut m.functions);
         let mut sites = Vec::new();
         for f in fns.iter_mut().filter(|f| !f.is_test) {
-            let mut rw = Rewriter { ir, space: Some(mi), vt: &mut m.var_table, tl: &tl, next: &mut next, sites: &mut sites };
+            let mut rw = Rewriter { ir, types, space: Some(mi), vt: &mut m.var_table, tl: &tl, next: &mut next, sites: &mut sites };
             rw.visit_expr_mut(&mut f.body);
         }
         fns.extend(sites);
@@ -101,6 +89,7 @@ fn has_fan(ir: &IrProgram) -> bool {
 
 struct Rewriter<'a> {
     ir: &'a IrProgram,
+    types: &'a TypeTable,
     space: Option<usize>,
     vt: &'a mut VarTable,
     tl: &'a HashSet<VarId>,
@@ -133,14 +122,14 @@ impl Rewriter<'_> {
         let ret = rargs.first()?;
         let IrExprKind::Lambda { params, body, .. } = &args[1].kind else { return None };
         let [(p, pty)] = params.as_slice() else { return None };
-        if !scalar(pty) || !result_ok(ret) || body.ty != *ret {
+        if !crosses(pty, self.types) || !crosses(ret, self.types) || body.ty != *ret {
             return None;
         }
         let bound: HashSet<VarId> = [*p].into_iter().collect();
         let caps = almide_ir::free_vars::free_vars(body, &bound);
         for c in &caps {
             let info = self.vt.get(*c);
-            if self.tl.contains(c) || info.module_origin.is_some() || info.mutability != Mutability::Let || !capture_ok(&info.ty) {
+            if self.tl.contains(c) || info.module_origin.is_some() || info.mutability != Mutability::Let || !crosses(&info.ty, self.types) {
                 return None;
             }
         }

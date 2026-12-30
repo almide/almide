@@ -378,3 +378,99 @@ effect fn main() -> Unit = {
     let route = same_on_every_leg(src);
     assert!(route.contains("__fan_site_0: served on separate instances (16 elements"), "{route}");
 }
+
+#[test]
+fn strings_and_nested_lists_cross_in_and_out() {
+    let src = r#"fn shout(s: String, table: List[String], i: Int) -> List[String] =
+  [string.to_upper(s), table[i % list.len(table)], ""]
+
+effect fn main() -> Unit = {
+  let table = ["alpha", "", "ガンマ"]
+  let words = list.map(list.range(0, 21), (i) => string.repeat("w${i}é", i % 4))
+  let rs = fan { list.map(words, (s) => shout(s, table, string.len(s))) }
+  let rows = list.map(list.range(0, 9), (i) => list.range(0, i))
+  let sums = fan { list.map(rows, (r) => list.fold(r, 0, (a, b) => a + b)) }
+  println("${rs}")
+  println("${sums} ${words} ${table}")
+}
+"#;
+    let route = same_on_every_leg(src);
+    assert!(route.contains("__fan_site_0: served on separate instances (21 elements"), "{route}");
+    assert!(route.contains("__fan_site_1: served on separate instances (9 elements"), "{route}");
+}
+
+#[test]
+fn records_variants_options_and_results_cross_in_and_out() {
+    let src = r#"type Tree =
+  | Leaf
+  | Node(Tree, Int, Tree)
+  | Tagged { name: String, sub: Tree }
+
+type Job = { id: Int, label: Option[String], tree: Tree, pair: (Bool, String) }
+
+fn grow(n: Int) -> Tree = if n <= 0 then Leaf else Node(grow(n - 1), n, grow(n - 2))
+
+fn total(t: Tree) -> Int = match t {
+  Leaf => 0,
+  Node(a, n, b) => total(a) + n + total(b),
+  Tagged { name, sub } => string.len(name) + total(sub),
+}
+
+fn step(j: Job, base: Tree) -> Result[Job, String] =
+  if j.id % 5 == 4 then err("job ${j.id}: ${j.label ?? "no label"}")
+  else ok({ ...j, id: j.id + total(base), tree: Tagged { name: j.pair.1, sub: j.tree } })
+
+fn show(r: Result[Job, String]) -> String = match r {
+  ok(j) => "${j.id} ${j.label ?? "-"} ${total(j.tree)} ${j.pair.0} ${j.pair.1}",
+  err(e) => "err ${e}",
+}
+
+effect fn main() -> Unit = {
+  let base = grow(4)
+  let jobs = list.map(list.range(0, 14), (i) => {
+    let label = if i % 3 == 0 then none else some("j${i}")
+    { id: i, label: label, tree: grow(i % 6), pair: (i % 2 == 0, "p${i}") }
+  })
+  let rs = fan { list.map(jobs, (j) => step(j, base)) }
+  for r in rs { println(show(r)) }
+  println("${total(base)} ${list.len(jobs)}")
+}
+"#;
+    let route = same_on_every_leg(src);
+    assert!(route.contains("__fan_site_0: served on separate instances (14 elements"), "{route}");
+}
+
+#[test]
+fn a_shared_result_block_stays_whole_when_one_holder_changes_it() {
+    let src = r#"fn twice(i: Int) -> List[List[Int]] = {
+  let a = [i, i + 1]
+  [a, a, a]
+}
+
+effect fn main() -> Unit = {
+  let rs = fan { list.map(list.range(0, 8), (i) => twice(i)) }
+  var first = rs[3]
+  var inner = first[0]
+  inner[0] = 99
+  first[1] = inner
+  println("${first} ${rs}")
+}
+"#;
+    let route = same_on_every_leg(src);
+    assert!(route.contains("served on separate instances (8 elements"), "{route}");
+}
+
+#[test]
+fn a_heap_chunk_offered_many_times_keeps_the_same_answer() {
+    let src = r#"effect fn main() -> Unit = {
+  var words = list.map(list.range(0, 12), (i) => "w${i}")
+  for k in 0..<200 {
+    let now = words
+    words = fan { list.map(now, (s) => string.slice("${k}${s}", 0, 12)) }
+  }
+  println("${words}")
+}
+"#;
+    let route = same_on_every_leg(src);
+    assert_eq!(route.matches("served on separate instances").count(), 200, "{route}");
+}
