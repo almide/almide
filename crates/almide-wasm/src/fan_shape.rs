@@ -12,8 +12,12 @@ use crate::{Scalar, SliceTy};
 pub const MAGIC: u32 = 0x4641_4e33;
 /// The export name of a site's chunk function, before its number.
 pub const SITE_PREFIX: &str = "__fan_site_";
-/// Words before the shape: magic, site, element stride, result stride.
-pub const HEAD: usize = 4;
+/// Words before the shape: magic, site, element stride, result stride, and
+/// whether a value holds a Map or a Set, whose lookups the guest indexes by
+/// block address.
+pub const HEAD: usize = 5;
+/// The guest's flat release, for the blocks of a result the host has read.
+pub const RELEASE_EXPORT: &str = "__fan_release";
 
 pub const FLAT: u32 = 0;
 pub const LIST: u32 = 1;
@@ -30,6 +34,27 @@ enum Node {
     Record(Slots),
     Tagged(Vec<(u32, Slots)>),
     Entries(u32, Slots),
+}
+
+pub(crate) fn indexed(roots: &[SliceTy], types: &TypeTable) -> bool {
+    let mut w = Walk { types, ids: HashMap::new(), todo: Vec::new() };
+    roots.iter().for_each(|&t| {
+        w.id(t);
+    });
+    let mut k = 0;
+    while let Some(&t) = w.todo.get(k) {
+        k += 1;
+        let children: Slots = match node(t, types) {
+            Some(Node::List(e)) => vec![(0, e)],
+            Some(Node::Record(s) | Node::Entries(_, s)) => s,
+            Some(Node::Tagged(cases)) => cases.into_iter().flat_map(|(_, s)| s).collect(),
+            Some(Node::Flat) | None => Vec::new(),
+        };
+        children.iter().for_each(|&(_, c)| {
+            w.id(c);
+        });
+    }
+    w.todo.iter().any(|t| matches!(t, SliceTy::Map(..) | SliceTy::Set(_)))
 }
 
 pub(crate) fn crosses(t: &Ty, types: &TypeTable) -> bool {

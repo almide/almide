@@ -54,7 +54,7 @@ impl Emitter<'_> {
             return unsup("fan-par-shape");
         };
         let stride = |t: ETy| self.types.el(t).slot_size();
-        let head: [u32; HEAD] = [MAGIC, k, stride(eh), stride(rh)];
+        let head: [u32; HEAD] = [MAGIC, k, stride(eh), stride(rh), u32::from(shape::indexed(&roots, self.types))];
         let fixed: Vec<u8> = head.iter().chain(&table).flat_map(|w| w.to_le_bytes()).collect();
         let fixed_at = self.pool.intern_block(&fixed);
         self.note_host_op(OP_FAN_PAR);

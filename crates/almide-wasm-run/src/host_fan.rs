@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-use almide_wasm::fan_shape::{HEAD, MAGIC, SITE_PREFIX};
+use almide_wasm::fan_shape::{HEAD, MAGIC, RELEASE_EXPORT, SITE_PREFIX};
 
 use super::{Host, StdinSource};
 
@@ -30,31 +30,41 @@ fn cpu_ns() -> u64 {
     T0.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
 }
 
-/// What a site's last offers cost: ns of compute per element, ns the calling
-/// thread spent copying, and how many offers to keep before measuring again.
+/// What carrying a site's values cost its last offer: ns on the calling
+/// thread, and ns the workers shared.
+#[derive(Clone, Copy, Default)]
+struct Carry {
+    caller: u128,
+    workers: u128,
+}
+
+/// What a site's last offers cost: ns of compute per element, ns of carrying,
+/// and how many offers to keep before measuring again.
 #[derive(Clone, Copy, Default)]
 struct Past {
     per_elem: Option<u128>,
-    copy: u128,
+    carry: Carry,
     keep: u32,
     kept: u32,
 }
 
+const KEEP_FIRST: u32 = 16;
 const KEEP_MAX: u32 = 64;
 
 fn plan(n: usize, past: Past) -> (usize, Option<u128>) {
     let off = almide_base::env::flag("ALMIDE_FAN_COST_OFF");
     let injected = almide_base::env::var("ALMIDE_DBG_FAN_ESTIMATE_NS").and_then(|v| v.trim().replace('_', "").parse::<u128>().ok());
     let estimate = past.per_elem.map(|m| injected.unwrap_or(m));
-    (decide(n, estimate.filter(|_| !off), past.copy, worker_count(n)), estimate)
+    (decide(n, estimate.filter(|_| !off), past.carry, worker_count(n)), estimate)
 }
 
-fn decide(n: usize, per_elem: Option<u128>, copy: u128, max: usize) -> usize {
+fn decide(n: usize, per_elem: Option<u128>, carry: Carry, max: usize) -> usize {
     let Some(t) = per_elem else { return max };
     let mut best = (1usize, 0u128);
     for w in 2..=max {
         let saved = t.saturating_mul((n - n.div_ceil(w)) as u128);
-        let cost = FAN_OFFER_NS + FAN_WORKER_NS * w as u128 + copy;
+        let cost = FAN_OFFER_NS + FAN_WORKER_NS * w as u128;
+        let Some(saved) = saved.checked_sub(carry.caller + carry.workers / w as u128) else { continue };
         if saved > cost && saved - cost > best.1 {
             best = (w, saved - cost);
         }
@@ -92,7 +102,7 @@ impl ParCtx {
 
     fn note_copy(&self, site: &str, ns: u64) {
         if let Ok(mut h) = self.history.lock() {
-            h.entry(site.to_string()).or_default().copy = u128::from(ns);
+            h.entry(site.to_string()).or_default().carry.caller = u128::from(ns);
         }
     }
 
@@ -101,12 +111,12 @@ impl ParCtx {
     fn keeps(&self, site: &str) -> bool {
         let Ok(mut h) = self.history.lock() else { return false };
         let past = h.entry(site.to_string()).or_default();
-        if past.kept < past.keep.max(1) {
+        if past.kept < past.keep.max(KEEP_FIRST) {
             past.kept += 1;
             return true;
         }
         past.kept = 0;
-        past.keep = (past.keep.max(1) * 2).min(KEEP_MAX);
+        past.keep = (past.keep.max(KEEP_FIRST) * 2).min(KEEP_MAX);
         false
     }
 
@@ -123,7 +133,15 @@ struct Worker {
     store: wasmtime::Store<Host>,
     instance: wasmtime::Instance,
     memory: wasmtime::Memory,
+    /// Where the module's own data ends: a block below is static.
+    floor: u32,
+    /// Blocks held for the captures and for a chunk's elements, with the
+    /// payload each has room for; refilled in place.
+    rooms: [(u32, usize); 2],
 }
+
+const CAPS_ROOM: usize = 0;
+const ELEMS_ROOM: usize = 1;
 
 /// One block of elements' results: the list's slots, or (`fan.map`) the
 /// first err carrier among them as the image's first block.
@@ -205,6 +223,9 @@ struct Request {
     n: usize,
     estride: usize,
     rstride: usize,
+    /// A Map or a Set crosses: the guest may index its block by address, so
+    /// no block is reused or released behind the guest's back.
+    indexed: bool,
     shape: Shape,
     caps: Vec<i64>,
     cap_image: Image,
@@ -224,6 +245,7 @@ fn parse(data: &[u8], fixed: &[u8], room: &[u8]) -> Option<Request> {
         return None;
     }
     let (k, estride, rstride) = (word(1)?, word(2)? as usize, word(3)? as usize);
+    let indexed = word(4)? != 0;
     let shape = Shape::parse(fixed.get(4 * HEAD..)?)?;
     let m = shape.roots().checked_sub(2)?;
     if !matches!((estride, rstride), (4 | 8, 4 | 8)) || room.len() != 8 * (1 + m) {
@@ -240,7 +262,7 @@ fn parse(data: &[u8], fixed: &[u8], room: &[u8]) -> Option<Request> {
         });
     }
     cap_image.finish(data, &shape)?;
-    Some(Request { site: format!("{SITE_PREFIX}{k}"), n: elems.len() / estride, estride, rstride, caps, cap_image, elems: elems.to_vec(), shape })
+    Some(Request { site: format!("{SITE_PREFIX}{k}"), n: elems.len() / estride, estride, rstride, indexed, caps, cap_image, elems: elems.to_vec(), shape })
 }
 
 pub(super) fn serve(
@@ -378,6 +400,7 @@ fn run_blocks(ctx: &Arc<ParCtx>, req: Request, blocks: Vec<Image>, workers: usiz
         failed: AtomicBool::new(false),
         warm: [AtomicU64::new(0), AtomicU64::new(0)],
         cold: [AtomicU64::new(0), AtomicU64::new(0)],
+        carried: AtomicU64::new(0),
     });
     let mut taken = take(ctx, workers);
     let mut parts: Vec<Part> = Vec::with_capacity(workers);
@@ -397,7 +420,7 @@ fn run_blocks(ctx: &Arc<ParCtx>, req: Request, blocks: Vec<Image>, workers: usiz
             deal.failed.store(true, Ordering::SeqCst);
         }
     }
-    let Deal { failed, warm, cold, req, .. } = Arc::into_inner(deal)?;
+    let Deal { failed, warm, cold, carried, req, .. } = Arc::into_inner(deal)?;
     let mut ok = !failed.into_inner();
     let (mut out, mut back) = (Vec::new(), Vec::new());
     for part in parts {
@@ -420,7 +443,9 @@ fn run_blocks(ctx: &Arc<ParCtx>, req: Request, blocks: Vec<Image>, workers: usiz
         eprintln!("[fan-dbg] {}: {workers} workers, measured {} ns per element (warm {w} ns / {wn}, warm-up {c} ns / {cn})", req.site, ns / k.max(1));
     }
     if ok && k > 0 && let Ok(mut h) = ctx.history.lock() {
-        h.entry(req.site).or_default().per_elem = Some(u128::from(ns) / u128::from(k));
+        let past = h.entry(req.site).or_default();
+        past.per_elem = Some(u128::from(ns) / u128::from(k));
+        past.carry.workers = u128::from(carried.into_inner());
     }
     ok.then_some(out)
 }
@@ -446,6 +471,7 @@ struct Deal {
     failed: AtomicBool,
     warm: [AtomicU64; 2],
     cold: [AtomicU64; 2],
+    carried: AtomicU64,
 }
 
 impl Deal {
@@ -456,7 +482,9 @@ impl Deal {
         }
         .and_then(|mut w| {
             let func = self.arm(&mut w)?;
+            let t0 = cpu_ns();
             let caps = self.place_caps(&mut w)?;
+            self.carried.fetch_add(cpu_ns().wrapping_sub(t0), Ordering::Relaxed);
             self.drain(w, func, &caps)
         });
         if got.is_none() {
@@ -484,10 +512,35 @@ impl Deal {
         w.instance.get_typed_func::<i32, i32>(&mut w.store, "__alloc").ok()
     }
 
-    fn place(w: &mut Worker, image: &Image) -> Option<Vec<u32>> {
-        let alloc = Self::alloc(w)?;
-        let room = alloc.call(&mut w.store, i32::try_from(image.room()).ok()?).ok()? as u32;
+    fn place(&self, w: &mut Worker, image: &Image, which: usize) -> Option<Vec<u32>> {
+        let want = image.room();
+        if self.req.indexed || w.rooms[which].1 < want {
+            let size = if self.req.indexed { want } else { want.checked_next_power_of_two()? };
+            let alloc = Self::alloc(w)?;
+            w.rooms[which] = (alloc.call(&mut w.store, i32::try_from(size).ok()?).ok()? as u32, size);
+        }
+        let room = w.rooms[which].0;
+        if self.req.indexed {
+            w.rooms[which] = (0, 0);
+        }
         image.place(w.memory.data_mut(&mut w.store), room)
+    }
+
+    /// Hand a chunk's result back to the guest's allocator once it is read.
+    fn release(&self, w: &mut Worker, answer: &Answer, top: &[u32]) -> Option<()> {
+        if self.req.indexed {
+            return Some(());
+        }
+        let release = w.instance.get_typed_func::<i32, ()>(&mut w.store, RELEASE_EXPORT).ok()?;
+        let data = w.memory.data(&w.store);
+        let own = |&b: &u32| b >= w.floor && image::word(data, (b + almide_layout::RC.offset) as usize) == Some(1);
+        let spent: Vec<(u32, u32)> = top.iter().copied().filter(own).map(|b| (b, 1)).chain(answer.image.spent(w.floor)).collect();
+        for (block, refs) in spent {
+            for _ in 0..refs {
+                release.call(&mut w.store, block as i32).ok()?;
+            }
+        }
+        Some(())
     }
 
     fn place_caps(&self, w: &mut Worker) -> Option<Vec<i64>> {
@@ -495,7 +548,7 @@ impl Deal {
         if self.req.cap_image.is_empty() {
             return Some(caps);
         }
-        let handles = Self::place(w, &self.req.cap_image)?;
+        let handles = self.place(w, &self.req.cap_image, CAPS_ROOM)?;
         for (j, c) in caps.iter_mut().enumerate() {
             if self.req.shape.root(2 + j).is_some() {
                 *c = i64::from(image::handle(&handles, u32::try_from(*c).ok()?)?);
@@ -504,27 +557,31 @@ impl Deal {
         Some(caps)
     }
 
-    fn block_call(&self, w: &mut Worker, func: wasmtime::Func, caps: &[i64], b: usize, len: usize) -> Option<Answer> {
-        let xs = *Self::place(w, &self.blocks[b])?.first()?;
+    fn block_call(&self, w: &mut Worker, func: wasmtime::Func, caps: &[i64], b: usize, len: usize) -> Option<(Answer, u64)> {
+        let xs = *self.place(w, &self.blocks[b], ELEMS_ROOM)?.first()?;
         let ty = func.ty(&w.store);
         let args: Vec<wasmtime::Val> =
             std::iter::once(wasmtime::Val::I32(xs as i32)).chain(ty.params().skip(1).zip(caps).map(|(p, &b)| to_val(&p, b))).collect();
         let mut ret = [wasmtime::Val::I32(0)];
+        let t0 = cpu_ns();
         func.call(&mut w.store, &args, &mut ret).ok()?;
+        let ran = cpu_ns().wrapping_sub(t0);
         if w.store.data().exit.lock().map_or(true, |e| e.is_some()) {
             return None;
         }
         let data = w.memory.data(&w.store);
         let mut out = ret[0].i32()? as u32;
+        let mut top = vec![out];
         if let Some((true, _)) = self.req.shape.carried(RESULTS) {
             let carrier = image::payload(data, out as usize)?;
             if image::word(carrier, almide_layout::SUM_TAG as usize)? != 0 {
                 let mut image = Image::default();
                 image.block(data, out, self.req.shape.root(RESULTS)?)?;
                 image.finish(data, &self.req.shape)?;
-                return Some(Answer { slots: Vec::new(), handles: false, failed: true, image });
+                return Some((Answer { slots: Vec::new(), handles: false, failed: true, image }, ran));
             }
             out = image::word(carrier, almide_layout::SUM_FIELD as usize)?;
+            top.push(out);
         }
         let slots = image::payload(data, out as usize)?;
         if slots.len() != len * self.req.rstride {
@@ -537,7 +594,9 @@ impl Deal {
             image.intern_slots(data, &mut slots, node)?;
             image.finish(data, &self.req.shape)?;
         }
-        Some(Answer { slots, handles: node.is_some(), failed: false, image })
+        let answer = Answer { slots, handles: node.is_some(), failed: false, image };
+        self.release(w, &answer, &top)?;
+        Some((answer, ran))
     }
 
     fn drain(&self, mut w: Worker, func: wasmtime::Func, caps: &[i64]) -> Part {
@@ -551,8 +610,9 @@ impl Deal {
             let Some(image) = self.blocks.get(b) else { break };
             let len = image.list_len(self.req.estride);
             let t0 = cpu_ns();
-            let answer = self.block_call(&mut w, func, caps, b, len)?;
-            add(if done.is_empty() { &self.cold } else { &self.warm }, cpu_ns().wrapping_sub(t0), len as u64);
+            let (answer, ran) = self.block_call(&mut w, func, caps, b, len)?;
+            add(if done.is_empty() { &self.cold } else { &self.warm }, ran, len as u64);
+            self.carried.fetch_add(cpu_ns().wrapping_sub(t0).saturating_sub(ran), Ordering::Relaxed);
             done.push((b * per_block * self.req.rstride, answer));
         }
         Some((w, done))
@@ -593,7 +653,11 @@ fn instantiate(ctx: &ParCtx) -> anyhow::Result<Worker> {
     }
     let instance = ctx.linker.instantiate(&mut store, &ctx.module)?;
     let memory = instance.get_memory(&mut store, "memory").ok_or_else(|| anyhow::anyhow!("no memory"))?;
-    Ok(Worker { store, instance, memory })
+    let floor = instance
+        .get_global(&mut store, "__heap")
+        .and_then(|g| g.get(&mut store).i32())
+        .ok_or_else(|| anyhow::anyhow!("no __heap"))? as u32;
+    Ok(Worker { store, instance, memory, floor, rooms: [(0, 0); 2] })
 }
 
 fn to_val(ty: &wasmtime::ValType, bits: i64) -> wasmtime::Val {
@@ -616,24 +680,33 @@ mod tests {
     fn a_cheap_estimate_keeps_the_offer_sequential_at_every_worker_count() {
         for max in 1..=64 {
             for t in [0, 1, 500, 1_803, 2_350, 8_333] {
-                assert_eq!(decide(8, Some(t), 0, max), 1, "t={t} max={max}");
+                assert_eq!(decide(8, Some(t), Carry::default(), max), 1, "t={t} max={max}");
             }
         }
     }
 
     #[test]
     fn an_estimate_past_the_break_even_goes_parallel() {
-        assert_eq!(decide(8, Some(8_334), 0, 4), 4);
-        assert_eq!(decide(8, Some(8_334), 0, 2), 1, "2 workers break even only above 10_000");
-        assert_eq!(decide(8, Some(10_001), 0, 2), 2);
-        assert_eq!(decide(8, Some(3_000_000), 0, 8), 8);
-        assert_eq!(decide(8, Some(3_000_000), 0, 1), 1, "one worker is sequential");
+        assert_eq!(decide(8, Some(8_334), Carry::default(), 4), 4);
+        assert_eq!(decide(8, Some(8_334), Carry::default(), 2), 1, "2 workers break even only above 10_000");
+        assert_eq!(decide(8, Some(10_001), Carry::default(), 2), 2);
+        assert_eq!(decide(8, Some(3_000_000), Carry::default(), 8), 8);
+        assert_eq!(decide(8, Some(3_000_000), Carry::default(), 1), 1, "one worker is sequential");
+    }
+
+    #[test]
+    fn what_the_values_cost_to_carry_counts_against_the_offer() {
+        let carry = |caller, workers| Carry { caller, workers };
+        assert_eq!(decide(8, Some(20_000), carry(0, 0), 4), 4);
+        assert_eq!(decide(8, Some(20_000), carry(80_000, 0), 4), 1, "120 us saved, 130 us spent");
+        assert_eq!(decide(8, Some(20_000), carry(0, 200_000), 4), 4, "the workers share what they carry");
+        assert_eq!(decide(8, Some(20_000), carry(0, 400_000), 4), 1);
     }
 
     #[test]
     fn no_estimate_offers_every_worker() {
         for max in 1..=16 {
-            assert_eq!(decide(8, None, 0, max), max);
+            assert_eq!(decide(8, None, Carry::default(), max), max);
         }
     }
 
@@ -657,7 +730,7 @@ mod tests {
     #[test]
     fn the_elements_and_a_list_capture_are_read_from_the_callers_memory() {
         let (data, at) = memory(&[&slots(&[10, 20]), &[1, 2, 3]]);
-        let ask = fixed([MAGIC, 7, 8, 8], &[4, 0, 0, RAW, 0, 1, 0, 0]);
+        let ask = fixed([MAGIC, 7, 8, 8, 0], &[4, 0, 0, RAW, 0, 1, 0, 0]);
         let req = parse(&data, &ask, &slots(&[at[0], 9, at[1]])).expect("parses");
         assert_eq!((req.site.as_str(), req.n, req.caps.clone()), ("__fan_site_7", 2, vec![9, 1]));
         assert_eq!(req.elems, slots(&[10, 20]));
@@ -669,9 +742,9 @@ mod tests {
         let (data, at) = memory(&[&slots(&[10])]);
         let shape = [2, 0, 0, 1, 0, 0];
         let ask = |head, room: &[i64]| parse(&data, &fixed(head, &shape), &slots(room)).is_some();
-        assert!(ask([MAGIC, 7, 8, 8], &[at[0]]));
-        assert!(!ask([3, 7, 8, 8], &[at[0]]), "another request form");
-        assert!(!ask([MAGIC, 7, 8, 8], &[at[0], 1]), "a capture with no shape");
-        assert!(!ask([MAGIC, 7, 8, 8], &[1 << 20]), "a list outside the memory");
+        assert!(ask([MAGIC, 7, 8, 8, 0], &[at[0]]));
+        assert!(!ask([3, 7, 8, 8, 0], &[at[0]]), "another request form");
+        assert!(!ask([MAGIC, 7, 8, 8, 0], &[at[0], 1]), "a capture with no shape");
+        assert!(!ask([MAGIC, 7, 8, 8, 0], &[1 << 20]), "a list outside the memory");
     }
 }

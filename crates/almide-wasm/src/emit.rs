@@ -610,8 +610,11 @@ fn emit_program_pass(
     }
 
     export_fns.extend(crate::fan_par::site_exports(&program_fns, &visited, &table));
-    if crate::fan_par::needs_alloc_export(&program_fns, &visited) && !crate::host_exports::string_abi() {
-        export_fns.push((crate::host_exports::ALLOC_EXPORT.to_string(), F_ALLOC));
+    if crate::fan_par::needs_alloc_export(&program_fns, &visited) {
+        export_fns.push((crate::fan_shape::RELEASE_EXPORT.to_string(), F_DEC_FLAT));
+        if !crate::host_exports::string_abi() {
+            export_fns.push((crate::host_exports::ALLOC_EXPORT.to_string(), F_ALLOC));
+        }
     }
 
     let (mut extra_fns, entry_fn_indices) = resolve_extras(&table, &work, &lifted_fns);

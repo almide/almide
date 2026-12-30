@@ -120,6 +120,8 @@ struct Block {
     len: usize,
     refs: u32,
     node: Option<u32>,
+    from: u32,
+    rc: u32,
 }
 
 /// Blocks copied out of one memory, their handles rewritten as block numbers,
@@ -128,7 +130,8 @@ struct Block {
 pub(super) struct Image {
     bytes: Vec<u8>,
     blocks: Vec<Block>,
-    relocs: Vec<usize>,
+    /// Handle slots: the block holding one and its payload offset.
+    relocs: Vec<(usize, usize)>,
     seen: HashMap<u32, u32>,
     scanned: usize,
 }
@@ -138,11 +141,11 @@ impl Image {
         self.blocks.is_empty()
     }
 
-    fn push(&mut self, bytes: &[u8], node: Option<u32>) -> Option<u32> {
+    fn push(&mut self, bytes: &[u8], node: Option<u32>, (from, rc): (u32, u32)) -> Option<u32> {
         let at = self.bytes.len();
         self.bytes.extend_from_slice(bytes);
         self.bytes.resize(self.bytes.len().next_multiple_of(4), 0);
-        self.blocks.push(Block { at, len: bytes.len(), refs: 1, node });
+        self.blocks.push(Block { at, len: bytes.len(), refs: 1, node, from, rc });
         u32::try_from(self.blocks.len()).ok()
     }
 
@@ -155,8 +158,9 @@ impl Image {
             self.blocks[w as usize - 1].refs += 1;
             return Some(w);
         }
-        let w = self.push(payload(data, ptr as usize)?, Some(node))?;
-        if word(data, ptr as usize + RC.offset as usize)? > 1 {
+        let rc = word(data, ptr as usize + RC.offset as usize)?;
+        let w = self.push(payload(data, ptr as usize)?, Some(node), (ptr, rc))?;
+        if rc > 1 {
             self.seen.insert(ptr, w);
         }
         Some(w)
@@ -164,12 +168,12 @@ impl Image {
 
     /// Make a list of `slots` the first block.
     pub(super) fn list(&mut self, data: &[u8], slots: &[u8], elem: Option<u32>) -> Option<()> {
-        self.push(slots, None)?;
+        self.push(slots, None, (almide_layout::NULL_ADDR, 0))?;
         if let Some(elem) = elem {
             let mut linked = slots.to_vec();
             self.intern_slots(data, &mut linked, elem)?;
             self.bytes[..linked.len()].copy_from_slice(&linked);
-            self.relocs.extend((0..linked.len()).step_by(4));
+            self.relocs.extend((0..linked.len()).step_by(4).map(|off| (0, off)));
         }
         Some(())
     }
@@ -189,26 +193,31 @@ impl Image {
     /// Copy everything the blocks taken so far reach.
     pub(super) fn finish(&mut self, data: &[u8], shape: &Shape) -> Option<()> {
         while let Some(b) = self.blocks.get(self.scanned) {
+            let here = self.scanned;
             self.scanned += 1;
             let (at, len) = (b.at, b.len);
             let Some(node) = b.node else { continue };
             for (off, child) in shape.slots(node, self.bytes.get(at..at + len)?)? {
                 let w = self.block(data, word(&self.bytes[at..at + len], off)?, child)?;
                 put(&mut self.bytes, at + off, w)?;
-                self.relocs.push(at + off);
+                self.relocs.push((here, off));
             }
         }
         self.seen.clear();
         Some(())
     }
 
-    fn linked(&self, handles: &[u32]) -> Option<Vec<u8>> {
-        let mut bytes = self.bytes.clone();
-        for &at in &self.relocs {
-            let w = word(&bytes, at)?;
-            put(&mut bytes, at, handle(handles, w)?)?;
-        }
-        Some(bytes)
+    /// Every handle slot with what it holds once the blocks sit at `handles`.
+    fn links<'a>(&'a self, handles: &'a [u32]) -> impl Iterator<Item = Option<(u32, u32)>> + 'a {
+        self.relocs.iter().map(|&(b, off)| {
+            let w = word(&self.bytes, self.blocks.get(b)?.at + off)?;
+            Some((handles.get(b)? + PAYLOAD + off as u32, handle(handles, w)?))
+        })
+    }
+
+    /// Where the blocks nothing but this image's own slots held came from.
+    pub(super) fn spent(&self, floor: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.blocks.iter().filter(move |b| b.from >= floor && b.rc == b.refs).map(|b| (b.from, b.refs))
     }
 
     fn span(b: &Block) -> usize {
@@ -228,13 +237,16 @@ impl Image {
             handles.push(u32::try_from(at).ok()?);
             at += Self::span(b);
         }
-        let bytes = self.linked(&handles)?;
         for (b, &h) in self.blocks.iter().zip(&handles) {
             let h = h as usize;
             put(data, h + RC.offset as usize, PINNED_RC)?;
             put(data, h + LEN.offset as usize, u32::try_from(b.len).ok()?)?;
             put(data, h + almide_layout::CAP.offset as usize, u32::try_from(b.len).ok()?)?;
-            data.get_mut(h + PAYLOAD as usize..h + PAYLOAD as usize + b.len)?.copy_from_slice(&bytes[b.at..b.at + b.len]);
+            data.get_mut(h + PAYLOAD as usize..h + PAYLOAD as usize + b.len)?.copy_from_slice(&self.bytes[b.at..b.at + b.len]);
+        }
+        for link in self.links(&handles) {
+            let (at, h) = link?;
+            put(data, at as usize, h)?;
         }
         Some(handles)
     }
@@ -250,12 +262,15 @@ impl Image {
         for b in &self.blocks {
             handles.push(alloc.call(&mut *caller, i32::try_from(b.len)?)? as u32);
         }
-        let bytes = self.linked(&handles).ok_or_else(|| wasmtime::Error::msg("fan: a result names no block"))?;
         for (b, &h) in self.blocks.iter().zip(&handles) {
             if b.refs > 1 {
                 mem.write(&mut *caller, h as usize + RC.offset as usize, &b.refs.to_le_bytes())?;
             }
-            mem.write(&mut *caller, h as usize + PAYLOAD as usize, &bytes[b.at..b.at + b.len])?;
+            mem.write(&mut *caller, h as usize + PAYLOAD as usize, &self.bytes[b.at..b.at + b.len])?;
+        }
+        for link in self.links(&handles) {
+            let (at, h) = link.ok_or_else(|| wasmtime::Error::msg("fan: a result names no block"))?;
+            mem.write(&mut *caller, at as usize, &h.to_le_bytes())?;
         }
         Ok(handles)
     }

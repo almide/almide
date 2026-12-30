@@ -565,7 +565,7 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let mut exports = ExportSection::new();
     // The chunk functions and their allocator are called by the embedded host
     // alone (op 74 answers 0 here), so neither is a name of this artifact.
-    let site = |name: &str| name.starts_with(almide_wasm::fan_shape::SITE_PREFIX);
+    let site = |name: &str| name.starts_with(almide_wasm::fan_shape::SITE_PREFIX) || name == almide_wasm::fan_shape::RELEASE_EXPORT;
     let lent = export_rows.iter().any(|(n, ..)| site(n)) && !export_rows.iter().any(|(n, ..)| n == almide_wasm::host_exports::RELEASE_EXPORT);
     for (name, kind, idx) in export_rows.iter().filter(|(n, ..)| !site(n) && !(lent && n == almide_wasm::host_exports::ALLOC_EXPORT)) {
         let idx = if *kind == ExportKind::Func { *idx + shift } else { *idx };
