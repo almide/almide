@@ -253,7 +253,7 @@ fn calls_program(ir: &IrProgram, space: Option<usize>, target: &CallTarget) -> b
     match target {
         CallTarget::Named { name } => has(space.map_or(&ir.functions, |m| &ir.modules[m].functions), *name),
         CallTarget::Module { module, func, .. } => {
-            !PURE_MODULES.contains(&module.as_str()) && ir.modules.iter().any(|m| m.name == *module && has(&m.functions, *func))
+            !almide_ir::meter_plan::is_library_module(module.as_str()) && ir.modules.iter().any(|m| m.name == *module && has(&m.functions, *func))
         }
         _ => false,
     }
