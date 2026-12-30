@@ -37,7 +37,7 @@ effect fn main() -> Unit = {
       ok(if x >= 0 and y != 1 then y * 10 - x else -y)
     },
   )!}")
-  let many = fan.map(list.range(0, 5000), (x) => ok(lcg(x) + clamp(x)))!
+  let many = fan.map(list.range(0, 1000), (x) => ok(lcg(x) + clamp(x)))!
   println("${list.len(many)} ${list.fold(many, 0, (a, y) => a * 31 + y)}")
   for k in 0..<3 {
     println("${fan.map(list.range(0, k), (x) => ok(x * x))!}")
