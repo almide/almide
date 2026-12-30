@@ -71,6 +71,7 @@ pub(crate) struct FnPlan {
     pub(crate) cur_module: Option<String>,
     pub(crate) effect_raw: Option<SliceTy>,
     pub(crate) metered: bool,
+    pub(crate) charges: bool,
     pub(crate) charge_entry: bool,
     pub(crate) in_main: bool,
     pub(crate) env_captures: Option<Vec<(VarId, SliceTy, u32, bool)>>,
@@ -104,6 +105,7 @@ pub(crate) fn lower_fn(
         env_captures,
         cur_module,
         metered,
+        charges,
         charge_entry,
         var_space,
         witness_name,
@@ -266,6 +268,7 @@ pub(crate) fn lower_fn(
             global_constants: ctx.global_constants,
             deferred_ranges: &deferred_ranges,
             metered,
+            charges,
             cells: &cell_vars,
             tomb_vars: &tomb_vars,
             raw_map_read: false,
@@ -285,6 +288,7 @@ pub(crate) fn lower_fn(
                 let saved = locals.get(&v)?.0;
                 Some(match region_depth_entry {
                     Some(depth) => crate::fuel::RegionRepair::Budget { saved, depth },
+                    None if opens_a_race_arm(body) => crate::fuel::RegionRepair::RaceArm { saved },
                     None => crate::fuel::RegionRepair::Deadline { saved },
                 })
             }),
@@ -490,6 +494,14 @@ pub(crate) fn fn_signature(f: &IrFunction, types: &TypeTable) -> Result<(Vec<Sli
     Ok((params, ret))
 }
 
+fn opens_a_race_arm(body: &IrExpr) -> bool {
+    let IrExprKind::Block { stmts, .. } = &body.kind else { return false };
+    stmts.iter().any(|st| {
+        matches!(&st.kind, almide_ir::IrStmtKind::Bind { value, .. }
+            if matches!(&value.kind, IrExprKind::RuntimeCall { symbol, .. } if symbol.as_str() == almide_ir::runtime_use::race_prim("enter")))
+    })
+}
+
 fn body_region_enter_var(body: &IrExpr) -> Option<(VarId, bool)> {
     let IrExprKind::Block { stmts, .. } = &body.kind else {
         return None;
@@ -498,7 +510,7 @@ fn body_region_enter_var(body: &IrExpr) -> Option<(VarId, bool)> {
         if let almide_ir::IrStmtKind::Bind { var, value, .. } = &st.kind
             && let IrExprKind::RuntimeCall { symbol, .. } = &value.kind
             && let budget = symbol.as_str() == "almide_rt_prim_budget_enter"
-            && (budget || symbol.as_str() == "almide_rt_prim_timeout_enter")
+            && (budget || almide_ir::runtime_use::sets_a_deadline(symbol.as_str()))
         {
             return Some((*var, budget));
         }

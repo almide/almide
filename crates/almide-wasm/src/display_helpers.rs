@@ -176,6 +176,7 @@ pub(crate) fn build_helper_body(
             global_constants: &empty_constants,
             deferred_ranges: &empty_ranges,
             metered: false,
+            charges: false,
             cells: &empty_cells,
             tomb_vars: &empty_cells,
             raw_map_read: false,

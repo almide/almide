@@ -20,6 +20,13 @@ pub struct Closure {
     /// too — see `try_step`. `None` where no lambda node was involved (a
     /// top-level fn resolved into a closure), which keeps that path unchanged.
     pub ret_ty: Option<almide_lang::types::Ty>,
+    /// Whether a call of it is a hop the meter charges. A callback written as
+    /// a library call's argument is that call's loop body, not a hop
+    /// (`almide_ir::meter_plan::INLINED_CALLBACK_MODULES`).
+    pub hop: bool,
+    /// Whether the program wrote it, so the loops in its body charge wherever
+    /// it is called from.
+    pub in_user: bool,
 }
 
 pub(crate) fn range_last(start: i64, end: i64, inclusive: bool) -> Option<i64> {

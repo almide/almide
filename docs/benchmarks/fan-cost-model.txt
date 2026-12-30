@@ -280,3 +280,67 @@ wasm_worker_ns   = 5_000
 #   - a sequential site turns parallel only on two measurements in a row: one
 #     interrupted offer read above the crossover sent 0.42 us elements (0.58
 #     us crossover) parallel at ~9 us a time on the AMD VM.
+
+# ── Values that are copied, 2026-12-30 (#3331) ────────────────────────────
+# A wasm chunk map now carries strings, lists, records, variants, maps and
+# sets into the worker instances and the results back. Carrying is priced
+# apart from compute: t times only the guest call, and a site that carries
+# values subtracts from what an offer saves
+#   caller_ns               the calling thread's copying, once per offer, and
+#   workers_ns / W          what the workers copied, which they share.
+# Both are thread CPU time from the site's last offer. Such a site
+#   - decides from its second offer (the first pays for the workers' rooms
+#     and pages, and read 64 KiB elements as not worth offering when W = 8
+#     finished them in 0.56x the sequential time);
+#   - runs a kept offer in place, before anything is copied, and sends one in
+#     17, then 33, then 65 out again to be measured.
+#
+# GCE c4-standard-8 (Intel 8581C), 300 offers (6 at 300000 iterations or
+# 1 MiB), min of 3 runs, us per offer after 3 warm-up offers. Each element is
+# a string of `bytes`, each chunk reads a captured list of 8 such strings, and
+# the result is the string again. seq = ALMIDE_FAN_PAR_OFF, par =
+# ALMIDE_FAN_COST_OFF, model = the default.
+#
+#     bytes    n    iters |       seq       par     model
+#         8    4       10 |         0        27         1
+#         8    4     1000 |        15        29        17
+#         8    4     3000 |        47        41        48
+#         8    4    10000 |       159        69        67
+#         8   16       10 |         0        59         2
+#         8   16     1000 |        64        68        65
+#         8   16     3000 |       190        89        89
+#         8   16    10000 |       635       179       175
+#         8   64       10 |         2        92         4
+#         8   64     1000 |       255       131       130
+#         8   64     3000 |       763       216       226
+#         8   64    10000 |      2539       492       545
+#      1024    4       10 |         2        32         4
+#      1024    4     1000 |        18        38        20
+#      1024    4     3000 |        50        44        51
+#      1024    4    10000 |       161        72        72
+#      1024   16       10 |        10        74        12
+#      1024   16     1000 |        73        83        75
+#      1024   16     3000 |       200       107       107
+#      1024   16    10000 |       649       193       193
+#      1024   64       10 |        40       130        43
+#      1024   64     1000 |       296       168       169
+#      1024   64     3000 |       802       261       255
+#      1024   64    10000 |      2586       581       586
+#     65536    4       10 |       157       265       164
+#     65536    4     1000 |       174       267       180
+#     65536    4     3000 |       206       272       214
+#     65536    4    10000 |       317       302       306
+#     65536   16       10 |       637       570       571
+#     65536   16     1000 |       699       586       588
+#     65536   16     3000 |       828       612       613
+#     65536   16    10000 |      1276       701       704
+#     65536   64       10 |      2542      1937      1921
+#     65536   64     1000 |      2811      1873      2078
+#     65536   64     3000 |      3319      2193      2157
+#     65536   64    10000 |      5112      2784      2755
+#   1048576   16       10 |     10285     16309     10290
+#   1048576   16    10000 |     10853     15300     10771
+#   1048576   16   300000 |     29356     18973     18534
+#
+# Where parallel loses, the model stays within 5% of sequential from 40 us an
+# offer up; below that it costs 1 to 3 us, the request to the host.

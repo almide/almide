@@ -13,7 +13,7 @@ use block::{FanCarrier, FanVal};
 
 impl Emitter<'_> {
     fn note_fan_ops(&self) {
-        for op in [40, 41, 42] {
+        for op in [40, 41] {
             self.note_host_op(op);
         }
     }
@@ -37,17 +37,10 @@ impl Emitter<'_> {
                 }
                 Some(Lowered::owned(self.lower_fan_map_fs_prefetch(xs, cb)?))
             }
-            ("any" | "any_map", [xs, cb]) if body_is_fs_read_text(cb) => {
-                if dbg {
-                    eprintln!("[fan-dbg] fan.{func}: prefetch-any lowering engaged");
-                }
-                Some(Lowered::owned(self.lower_fan_any_fs_prefetch(xs, cb)?))
-            }
-            ("map" | "any" | "any_map", [xs, cb]) => {
+            ("map", [xs, cb]) => {
                 if dbg {
                     eprintln!("[fan-dbg] fan.{func}: sequential accumulator");
                 }
-                let first_ok_wins = func != "map";
                 let IrExprKind::Lambda { body: raw_body, .. } = &cb.kind else {
                     return unsup("list-hof-nonlambda");
                 };
@@ -83,17 +76,15 @@ impl Emitter<'_> {
                 };
                 let hr = self.hold_i32()?;
                 let hacc = self.hold_i32()?;
-                let herr = if first_ok_wins { None } else { Some(self.hold_i32()?) };
+                let herr = self.hold_i32()?;
                 {
                     let mut i = self.f.instructions();
                     i.i32_const(0).local_set(hr);
-                    if let Some(herr) = herr {
-                        i.i32_const(0).call(F_ALLOC).local_set(hacc);
-                        i.i32_const(0).local_set(herr);
-                    }
+                    i.i32_const(0).call(F_ALLOC).local_set(hacc);
+                    i.i32_const(0).local_set(herr);
                     i.block(BlockType::Empty).loop_(BlockType::Empty);
                 }
-                let acc_obj = if herr.is_some() { self.witness.as_mut().map(|w| w.temp_born()) } else { None };
+                let acc_obj = self.witness.as_mut().map(|w| w.temp_born());
                 self.hof_elem_into(elem, bh, ch, ih, param);
                 self.witness_callback_open(cb, None);
                 if closure.is_some() && self.rc_droppable(elem) {
@@ -131,91 +122,62 @@ impl Emitter<'_> {
                     let mut i = self.f.instructions();
                     i.local_set(hr);
                     i.local_get(hr).i32_load(slot_memarg(almide_layout::SUM_TAG));
-                    match herr {
-                        None => {
-                            i.i32_eqz().br_if(1);
-                            i.local_get(hr).call(carrier_dec);
-                            i.i32_const(0).local_set(hr);
-                        }
-                        Some(herr) => {
-                            i.if_(BlockType::Empty);
-                            i.local_get(herr).i32_eqz().if_(BlockType::Empty);
-                            i.local_get(hr).local_set(herr);
-                            i.else_();
-                            i.local_get(hr).call(carrier_dec);
-                            i.end();
-                            i.else_();
-                        }
-                    }
-                }
-                if herr.is_some() {
-                    self.f.instructions().local_get(hacc).local_get(hr);
-                    self.load_ty_slot(b, almide_layout::SUM_FIELD);
-                    if b.val_type() == ValType::F64 {
-                        self.f.instructions().i64_reinterpret_f64();
-                    }
-                    let push = match b.slot_size() {
-                        8 => F_LIST_PUSH_8,
-                        _ => F_LIST_PUSH_4,
-                    };
-                    self.f.instructions().call(push).local_set(hacc);
-                    self.f.instructions().local_get(hr).call(F_DEC_FLAT);
-                    let mut i = self.f.instructions();
+                    i.if_(BlockType::Empty);
+                    i.local_get(herr).i32_eqz().if_(BlockType::Empty);
+                    i.local_get(hr).local_set(herr);
+                    i.else_();
+                    i.local_get(hr).call(carrier_dec);
                     i.end();
-                    i.i32_const(0).local_set(hr);
+                    i.else_();
                 }
-                self.witness_fan_step(wc, first_ok_wins, b);
+                self.f.instructions().local_get(hacc).local_get(hr);
+                self.load_ty_slot(b, almide_layout::SUM_FIELD);
+                if b.val_type() == ValType::F64 {
+                    self.f.instructions().i64_reinterpret_f64();
+                }
+                let push = match b.slot_size() {
+                    8 => F_LIST_PUSH_8,
+                    _ => F_LIST_PUSH_4,
+                };
+                self.f.instructions().call(push).local_set(hacc);
+                self.f.instructions().local_get(hr).call(F_DEC_FLAT);
+                let mut i = self.f.instructions();
+                i.end();
+                i.i32_const(0).local_set(hr);
+                self.witness_fan_step(wc, b);
                 self.hof_step(ih);
                 self.witness_loop_close();
                 {
                     let mut i = self.f.instructions();
-                    if let Some(herr) = herr {
-                        i.local_get(herr).local_set(hr);
-                    }
+                    i.local_get(herr).local_set(hr);
                     i.local_get(hr).i32_eqz().if_(BlockType::Empty);
-                    if first_ok_wins {
-                        let msg = self.pool.intern("fan.any: all candidates failed");
-                        i.i32_const(16)
-                            .call(F_ALLOC)
-                            .local_tee(hr)
-                            .i32_const(1)
-                            .i32_store(slot_memarg(almide_layout::SUM_TAG));
-                        i.local_get(hr)
-                            .i32_const(msg as i32)
-                            .i32_store(slot_memarg(almide_layout::SUM_FIELD));
-                    } else {
-                        i.i32_const(16)
-                            .call(F_ALLOC)
-                            .local_tee(hr)
-                            .i32_const(0)
-                            .i32_store(slot_memarg(almide_layout::SUM_TAG));
-                        i.local_get(hr)
-                            .local_get(hacc)
-                            .i32_store(slot_memarg(almide_layout::SUM_FIELD));
-                    }
+                    i.i32_const(16)
+                        .call(F_ALLOC)
+                        .local_tee(hr)
+                        .i32_const(0)
+                        .i32_store(slot_memarg(almide_layout::SUM_TAG));
+                    i.local_get(hr)
+                        .local_get(hacc)
+                        .i32_store(slot_memarg(almide_layout::SUM_FIELD));
                 }
-                if !first_ok_wins {
-                    let acc_dec = self.dec_fn_of(SliceTy::List(self.types.intern(b)));
-                    self.f.instructions().else_().local_get(hacc).call(acc_dec);
-                    if let (Some(o), Some(w)) = (acc_obj, self.witness.as_mut()) {
-                        w.branch_open();
-                        w.branch_arm();
-                        w.temp_ops(o, "m");
-                        w.branch_arm();
-                        w.temp_ops(o, "d");
-                        w.branch_close();
-                    }
+                let acc_dec = self.dec_fn_of(SliceTy::List(self.types.intern(b)));
+                self.f.instructions().else_().local_get(hacc).call(acc_dec);
+                if let (Some(o), Some(w)) = (acc_obj, self.witness.as_mut()) {
+                    w.branch_open();
+                    w.branch_arm();
+                    w.temp_ops(o, "m");
+                    w.branch_arm();
+                    w.temp_ops(o, "d");
+                    w.branch_close();
                 }
                 {
                     let mut i = self.f.instructions();
                     i.end();
                     i.local_get(hr);
                 }
-                if herr.is_some() {
+                for _ in 0..3 {
                     self.release_i32();
                 }
-                self.release_i32();
-                self.release_i32();
                 if closure.is_some() {
                     self.release_for(elem);
                 }
@@ -225,14 +187,9 @@ impl Emitter<'_> {
                 if closure.is_some() {
                     self.release_i32();
                 }
-                Some(Lowered::owned(if first_ok_wins {
-                    SliceTy::Result(o, er)
-                } else {
-                    let lb = self.types.intern(SliceTy::List(self.types.intern(b)));
-                    SliceTy::Result(lb, er)
-                }))
+                let lb = self.types.intern(SliceTy::List(self.types.intern(b)));
+                Some(Lowered::owned(SliceTy::Result(lb, er)))
             }
-            ("any", [thunks]) => Some(self.lower_fan_any_thunks(thunks)?),
             _ => return Ok(None),
         };
         Ok(Some(out))
@@ -276,100 +233,6 @@ impl Emitter<'_> {
             self.fan_abort_release(a);
         }
         Ok(out)
-    }
-
-    fn lower_fan_any_fs_prefetch(
-        &mut self,
-        xs: &IrExpr,
-        cb: &IrExpr,
-    ) -> Result<SliceTy, EmitError> {
-        self.note_fan_ops();
-        self.witness_prefetch_open(cb);
-        let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
-        if elem != STR {
-            return unsup(&format!("fan-prefetch-any-elem:{elem:?}"));
-        }
-        let hp = self.hold_i32()?;
-        self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
-        self.hof_elem_into(elem, bh, ch, ih, hp);
-        {
-            let mut i = self.f.instructions();
-            i.i32_const(40);
-            i.local_get(hp).i32_const(almide_layout::PAYLOAD as i32).i32_add();
-            i.local_get(hp).i32_load(len_memarg());
-            i.i32_const(0).local_get(ih);
-            i.call(F_FS_CALL).drop();
-        }
-        self.hof_step(ih);
-        let hr = self.hold_i32()?;
-        let h64 = self.hold_i64()?;
-        {
-            let mut i = self.f.instructions();
-            i.i32_const(0).local_set(hr);
-            i.i32_const(0).local_set(ih);
-            i.block(BlockType::Empty).loop_(BlockType::Empty);
-        }
-        self.witness_loop_open();
-        self.hof_elem_into(elem, bh, ch, ih, hp);
-        {
-            let mut i = self.f.instructions();
-            i.i32_const(41);
-            i.local_get(hp).i32_const(almide_layout::PAYLOAD as i32).i32_add();
-            i.local_get(hp).i32_load(len_memarg());
-            i.i32_const(0).local_get(ih);
-            i.call(F_FS_CALL).local_set(h64);
-            i.local_get(h64);
-        }
-        let got = self.fs_result_string()?;
-        debug_assert!(matches!(got, SliceTy::Result(..)));
-        let res_dec = self.dec_fn_of(got);
-        {
-            let mut i = self.f.instructions();
-            i.local_set(hp);
-            i.local_get(hp).i32_load(slot_memarg(almide_layout::SUM_TAG));
-            i.i32_eqz().if_(BlockType::Empty);
-            i.local_get(hp).local_set(hr);
-            i.else_();
-            i.local_get(hp).call(res_dec);
-            i.end();
-            i.local_get(hr).i32_const(0).i32_ne().br_if(1);
-        }
-        self.witness_prefetch_any_step();
-        self.hof_step(ih);
-        self.witness_loop_close();
-        {
-            let mut i = self.f.instructions();
-            i.local_get(ih).i32_const(1).i32_add().local_set(ih);
-            i.block(BlockType::Empty).loop_(BlockType::Empty);
-            i.local_get(ih).local_get(ch).i32_ge_u().br_if(1);
-            i.i32_const(42);
-            i.i32_const(0).i32_const(0);
-            i.i32_const(0).local_get(ih);
-            i.call(F_FS_CALL).drop();
-            i.local_get(ih).i32_const(1).i32_add().local_set(ih);
-            i.br(0).end().end();
-            i.local_get(hr).i32_eqz().if_(BlockType::Empty);
-        }
-        let msg = self.pool.intern("fan.any: all candidates failed");
-        {
-            let mut i = self.f.instructions();
-            i.i32_const(16)
-                .call(F_ALLOC)
-                .local_tee(hr)
-                .i32_const(1)
-                .i32_store(slot_memarg(almide_layout::SUM_TAG));
-            i.local_get(hr)
-                .i32_const(msg as i32)
-                .i32_store(slot_memarg(almide_layout::SUM_FIELD));
-            i.end();
-            i.local_get(hr);
-        }
-        for _ in 0..5 {
-            self.release_i32();
-        }
-        self.release_i64();
-        let sh = self.types.intern(STR);
-        Ok(SliceTy::Result(sh, sh))
     }
 
     fn lower_fan_map_fs_prefetch(
@@ -497,83 +360,4 @@ pub(crate) fn body_is_fs_read_text(cb: &IrExpr) -> bool {
         && func.as_str() == "read_text"
         && matches!(args.as_slice(),
                     [IrExpr { kind: IrExprKind::Var { id }, .. }] if id == param)
-}
-
-impl Emitter<'_> {
-    fn lower_fan_any_thunks(&mut self, thunks: &IrExpr) -> Result<Lowered, EmitError> {
-        let IrExprKind::List { elements } = &thunks.kind else {
-            return unsup("fan-any-nonliteral-thunks");
-        };
-        let hr = self.hold_i32()?;
-        self.f.instructions().block(BlockType::Empty);
-        let mut result_ty: Option<SliceTy> = None;
-        self.witness_inline_arg(thunks);
-        let mut sites = 0;
-        for (k, arm) in elements.iter().enumerate() {
-            let (_p, body) = self.hof_lambda(arm, 0)?;
-            let body = strip_callback_try(body);
-            let got = self.lower(body, None)?;
-            match got {
-                SliceTy::Result(..) => {
-                    let owned = self.rc_owned_result(body);
-                    if !owned {
-                        self.rc_inc_top();
-                    }
-                    let wc = self.witness_fan_carrier(owned);
-                    sites += u32::from(self.witness_any_arm(wc));
-                    let dec = self.dec_fn_of(got);
-                    let mut i = self.f.instructions();
-                    i.local_set(hr);
-                    i.local_get(hr)
-                        .i32_load(slot_memarg(almide_layout::SUM_TAG))
-                        .i32_eqz()
-                        .br_if(0);
-                    i.local_get(hr).call(dec);
-                    result_ty.get_or_insert(got);
-                }
-                pure => {
-                    self.witness_any_pure_arm(body, pure, k + 1 == elements.len());
-                    let hv = self.hold_val(pure)?;
-                    self.f.instructions().local_set(hv);
-                    self.f
-                        .instructions()
-                        .i32_const(16)
-                        .call(F_ALLOC)
-                        .local_tee(hr)
-                        .i32_const(0)
-                        .i32_store(slot_memarg(almide_layout::SUM_TAG));
-                    self.f.instructions().local_get(hr).local_get(hv);
-                    self.store_ty_slot(pure, almide_layout::SUM_FIELD);
-                    self.release_val(pure);
-                    self.f.instructions().br(0);
-                    result_ty
-                        .get_or_insert(SliceTy::Result(self.types.intern(pure), {
-                            self.types.intern(STR)
-                        }));
-                }
-            }
-        }
-        {
-            let msg = self.pool.intern("fan.any: all candidates failed");
-            let mut i = self.f.instructions();
-            i.i32_const(16)
-                .call(F_ALLOC)
-                .local_tee(hr)
-                .i32_const(1)
-                .i32_store(slot_memarg(almide_layout::SUM_TAG));
-            i.local_get(hr)
-                .i32_const(msg as i32)
-                .i32_store(slot_memarg(almide_layout::SUM_FIELD));
-            i.end();
-            i.local_get(hr);
-        }
-        for _ in 0..sites {
-            self.witness_branch_close();
-        }
-        self.release_i32();
-        let Some(t) = result_ty else {
-            return unsup("fan-any-armless");
-        };
-        Ok(Lowered::owned(t))
-    }
 }

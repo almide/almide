@@ -545,6 +545,13 @@ impl Checker {
 
     pub(crate) fn report_effect_isolation(&mut self, name: &str, via: Option<&str>) {
         let (msg, hint) = match self.env.metered_region {
+            Some("fan.min") => (
+                format!("cannot call effect function '{name}' inside a fan.min region"),
+                "fan.min over compute.ms(...) picks the arm that computes least, so its arms are PURE. \
+                 Run the effect before the region and pass the value in. To take the first arm to succeed in real time, give it duration.ms(...): \
+                 those arms may call effect functions"
+                    .to_string(),
+            ),
             Some(region) => (
                 format!("cannot call effect function '{}' inside a {} region", name, region),
                 format!(
@@ -864,7 +871,7 @@ impl Checker {
             .unwrap_or(false);
         let bundled_sibling = !name.contains('.')
             && self.in_bundled_module
-            && self.current_module_prefix.as_deref().is_some_and(|m| crate::bundled_sigs::bundled_effect_fn_is_template(m, name));
+            && self.current_module_prefix.as_deref().is_some_and(|m| crate::bundled_sigs::bundled_effect_fn_is_template(m, name) == Some(true));
         if sig.is_effect {
             if !ret.is_result() {
                 if self.env.functions.contains_key(&sym(name)) {
@@ -1272,7 +1279,7 @@ fn strip_ty_module(ty: &Ty) -> Ty {
 
 fn bundled_call_is_lifted(name: &str) -> bool {
     name.split_once('.')
-        .is_some_and(|(m, f)| crate::bundled_sigs::bundled_effect_fn_has_body(m, f))
+        .is_some_and(|(m, f)| crate::bundled_sigs::bundled_effect_fn_is_template(m, f) == Some(false))
 }
 
 fn argv_reader_hint(name: &str) -> Option<String> {

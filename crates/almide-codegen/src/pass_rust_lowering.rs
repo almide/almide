@@ -372,10 +372,7 @@ fn try_box_fan_thunks(expr: &mut IrExpr) -> Option<bool> {
         "race" | "settle" => args.first_mut()
             .map(|a| box_fan_thunk_list(a, FnBox::BoxSendSync))
             .unwrap_or(false),
-        "any" => args.first_mut()
-            .map(|a| box_fan_thunk_list(a, FnBox::Box))
-            .unwrap_or(false),
-        "map" | "any_map" => args.get_mut(1)
+        "map" => args.get_mut(1)
             .map(|f| box_fan_thunk(f, FnBox::Rc))
             .unwrap_or(false),
         "map_par" | "map_wait" => args.get_mut(1)

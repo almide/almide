@@ -68,8 +68,8 @@ fn probed_run(fixture: &Path, wasm: bool) -> (bool, String, Option<String>) {
 }
 
 const COMPARABLE: &[&str] =
-    &["loop", "recursion", "branch", "strings", "mutual", "switch", "fusion", "nested", "bce"];
-const NATIVE_WALLED: &[&str] = &["list"];
+    &["loop", "recursion", "branch", "strings", "mutual", "switch", "fusion", "nested", "bce", "list"];
+const NATIVE_WALLED: &[&str] = &["region_callback"];
 
 #[test]
 fn charge_probe_gate() {
@@ -85,6 +85,8 @@ fn charge_probe_gate() {
     race_deterministic_across_targets();
     time_ctor_guard_cross_target();
     time_report_prints_dual_time();
+    time_report_keeps_the_programs_answer();
+    library_callbacks_charge_alike_on_every_leg();
     interp_third_vote_on_metered_fixtures();
     metered_clones_keep_nonregion_paths_charge_free();
     timeout_deterministic_ends_and_replay();
@@ -205,6 +207,81 @@ fn lower_for_interp(source: &str) -> almide_ir::IrProgram {
     let mut ir = almide_frontend::lower::lower_program(&prog, &checker.env, &checker.type_map);
     almide_driver::link_ir(&mut ir);
     ir
+}
+
+const PROGRAMS_OWN_METER: &[(&str, &str)] = &[("ALMIDE_FORCE_METER_CODEGEN", "1")];
+
+fn run_text(source: &str, flags: &[&str], envs: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("p.almd");
+    std::fs::write(&file, source).expect("write program");
+    let out = Command::new(almide_bin())
+        .arg("run")
+        .args(flags)
+        .arg(&file)
+        .env_remove("ALMIDE_FUEL_PROBE")
+        .envs(envs.iter().copied())
+        .output()
+        .expect("spawn almide");
+    let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+fn library_callbacks_charge_alike_on_every_leg() {
+    let source = "fn twice(x: Int) -> Int = x * 2
+fn folded(n: Int) -> Int = list.fold(list.range(0, n), 0, (s, x) => s + x)
+fn named(n: Int) -> Int = list.sum(list.map(list.range(0, n), twice))
+fn sorted(n: Int) -> Int = list.len(list.sort_by(list.range(0, n), (x) => 0 - x))
+fn sum(n: Int) -> Result[Int, String] = ok(folded(n))
+fn walked(n: Int) -> Int = {
+  var total = 0
+  for x in list.range(0, n) { total = total + x }
+  total
+}
+fn inside(n: Int) -> Int = list.sum(list.map([1, 2], (x) => x * walked(n)))
+effect fn main() -> Unit = {
+  println(int.to_string(fan.bounded(compute.ns(0)) { folded(500) } ?? -1))
+  println(int.to_string(fan.bounded(compute.ns(0)) { named(500) } ?? -1))
+  println(int.to_string(fan.bounded(compute.ns(0)) { sorted(500) } ?? -1))
+  println(int.to_string(fan.min(compute.ms(500)) { sum(500), sum(3) } ?? -1))
+  println(int.to_string(fan.bounded(compute.ns(71)) { inside(10) } ?? -1))
+  println(int.to_string(fan.bounded(compute.ns(72)) { inside(10) } ?? -1))
+}
+";
+    let want = "124750\n249500\n500\n124750\n-1\n135";
+    for (flags, envs) in [(&[][..], PROGRAMS_OWN_METER), (&["--target", "wasm"][..], &[][..])] {
+        let (code, out, err) = run_text(source, flags, envs);
+        assert_eq!((code, out.as_str()), (Some(0), want), "{flags:?}: {err}");
+    }
+    let ir = lower_for_interp(source);
+    let outcome = almide_interp::Interpreter::new(&ir).run_main();
+    assert!(matches!(outcome.status, almide_interp::RunStatus::Ok), "interp: {:?}", outcome.status);
+    assert_eq!(outcome.stdout.trim(), want, "interp");
+}
+
+fn time_report_keeps_the_programs_answer() {
+    let race = |body: &str| {
+        format!(
+            "fn sum(n: Int) -> Result[Int, String] = {{\n  let xs = list.range(0, n)\n  ok({body})\n}}\n\neffect fn main() -> Unit = {{\n  let v = fan.min(compute.ms(500)) {{ sum(500), sum(3) }} ?? -1\n  println(\"${{v}}\")\n}}\n"
+        )
+    };
+    for (body, want) in [
+        ("list.fold(xs, 0, (s, x) => s + x)", "124750"),
+        ("list.len(xs)", "500"),
+        ("list.len(list.map(xs, (x) => x + n))", "500"),
+        ("list.sum(xs |> list.filter((x) => x > 1))", "124749"),
+    ] {
+        let source = race(body);
+        let (code, plain, err) = run_text(&source, &[], PROGRAMS_OWN_METER);
+        assert_eq!((code, plain.as_str()), (Some(0), want), "{body}: {err}");
+        let (code, measured, err) = run_text(&source, &["--time-report"], &[]);
+        assert_eq!((code, measured.as_str()), (Some(0), want), "{body} under --time-report: {err}");
+        assert!(err.contains("deterministic (≈"), "{body}: no report: {err}");
+    }
+    let refused = std::fs::read_to_string(fixture_path("region_callback")).expect("fixture");
+    let (code, out, err) = run_text(&refused, &["--time-report"], &[]);
+    assert_eq!((code, out.as_str()), (Some(1), ""), "a callback the probe would charge must be refused: {err}");
+    assert!(err.contains("calls a function value"), "the refusal names the cause: {err}");
 }
 
 fn time_report_prints_dual_time() {

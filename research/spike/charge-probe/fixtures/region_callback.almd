@@ -1,0 +1,8 @@
+fn ordered(n: Int) -> Int = {
+  let xs = list.range(0, n)
+  list.len(list.sort_by(xs, (x) => 0 - x))
+}
+
+effect fn main() -> Unit = {
+  println(int.to_string(fan.bounded(compute.ms(1)) { ordered(40) } ?? -1))
+}

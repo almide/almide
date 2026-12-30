@@ -150,7 +150,21 @@ fn shim_net(g: P3Globals, a: &NetAbi, t: &NetTexts, parts: NetParts) -> Function
     net_answer(&mut i, g, ng, l, 1);
     i.end();
     i.i32_const(NET_RECV_RESERVE).call(g.f_reserve);
-    i.local_get(l.s).i32_const(ret).call(imp.at(NI_RECEIVE));
+    match g.limit.and_then(|lim| lim.net.map(|n| (lim, n))) {
+        Some((lim, nl)) => {
+            lim.is_set(&mut i);
+            i.if_(BlockType::Empty);
+            i.local_get(l.s).i32_const(ret).call(nl.receive).call(lim.f_sub).i32_eqz().if_(BlockType::Empty);
+            net_answer(&mut i, g, ng, l, 1);
+            i.end();
+            i.else_();
+            i.local_get(l.s).i32_const(ret).call(imp.at(NI_RECEIVE));
+            i.end();
+        }
+        None => {
+            i.local_get(l.s).i32_const(ret).call(imp.at(NI_RECEIVE));
+        }
+    }
     i.i32_const(ret).i32_load8_u(net_m8(0)).if_(BlockType::Empty);
     net_put(&mut i, l.w, t.recv_head);
     net_put(&mut i, l.w, t.class_sep);

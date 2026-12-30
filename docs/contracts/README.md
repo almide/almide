@@ -239,11 +239,11 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-201 | An Option combinator's tuple result is materializable as an owned element for every element-type combination | 0.44.0 | active | fixture | 1 |
 | C-202 | Time constructors guard their domain: negative aborts, overflow saturates | 0.47.0 | active | fixture | 3 |
 | C-203 | The time-type operator algebra is unit-exact and saturating on both targets | 0.47.0 | active | fixture | 1 |
-| C-204 | A fan.bounded verdict is a function of the program and its inputs alone | 0.47.0 | active | fixture | 10 |
+| C-204 | A fan.bounded verdict is a function of the program and its inputs alone | 0.47.0 | active | fixture | 11 |
 | C-205 | The fan.min winner is the (spend, index) lexicographic minimum among admitted arms | 0.47.0 | active | fixture | 8 |
 | C-206 | A settle block settles every arm into its own tuple slot, in arm order | 0.47.0 | active | fixture | 1 |
 | C-207 | CM-1 is a versioned constant with a ratio-only wall-clock claim | 0.47.0 | active | fixture | 1 |
-| C-208 | fan.timeout is omega-relative: fixed ends everywhere, fixed omega replays byte-identically | 0.47.0 | active | fixture | 1 |
+| C-208 | fan.timeout is omega-relative: fixed ends everywhere, fixed omega replays byte-identically | 0.47.0 | active | fixture | 2 |
 | C-209 | Codec encode omits none; decode folds missing/null to none; Value passes through verbatim | 0.52.0 | active | fixture | 2 |
 | C-210 | NaN observation is canonical — the deterministic-profile conformance law | 0.53.0 | active | fixture | 3 |
 | C-211 | ! propagates in pure Result/Option-returning fns, byte-identical across targets | 0.53.5 | active | fixture | 1 |
@@ -536,4 +536,6 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-498 | wasmhost.listen and wasmhost.serve are not standard-library functions — a served guest component lives in a package | 0.72.0 | active | fixture | 0 |
 | C-499 | fs.append_text_private appends to a file made for its owner alone and never through a symbolic link at its name, on the native target only | 0.72.0 | active | fixture | 0 |
 | C-500 | a `!` in the body of a fan form ends that body, not the function around it | 0.72.0 | active | fixture | 2 |
+| C-501 | fan.min on the duration clock takes the first arm to succeed, and only its output appears | 0.72.0 | active | fixture | 0 |
+| C-502 | --gpu never changes what a fan.map answers | 0.72.0 | active | fixture | 1 |
 

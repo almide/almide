@@ -1,0 +1,8 @@
+import http
+
+effect fn site(port: Int) -> Unit = http.serve(port, (req) => http.response(200, "hi"))
+
+effect fn main() -> Unit = fan.min(duration.s(5)) {
+  site(8080)
+  site(8081)
+} ?? ()

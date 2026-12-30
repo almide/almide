@@ -1,3 +1,4 @@
+use crate::fan_known::both;
 use crate::fan_requests::{at, module_call};
 use crate::fan_steps::{boxed_message, Builder};
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
@@ -274,6 +275,9 @@ impl Builder<'_> {
                 if let Some(asked) = self.ask(value, t) {
                     return asked.finish(self, prepend(first, rest), t);
                 }
+                if let Some(given) = self.argument(value, t) {
+                    return self.step_first(given, prepend(first, rest), t);
+                }
                 return self.through(first, rest, t);
             }
         }
@@ -417,8 +421,14 @@ impl Builder<'_> {
         self.when(calm, on)
     }
 
-    fn when(&self, calm: bool, on: IrExpr) -> IrExpr {
-        if calm { on } else { self.held(on) }
+    fn when(&mut self, calm: Option<Vec<IrExpr>>, on: IrExpr) -> IrExpr {
+        let Some(tests) = calm else { return self.held(on) };
+        let Some(safe) = tests.into_iter().reduce(|all, one| both(BinOp::And, all, one, Ty::Bool)) else { return on };
+        let ((go, ty), bound) = self.closure("__fan_go", Vec::new(), on);
+        let now = self.go(&(go, ty.clone()), Vec::new());
+        let later = self.stepper("__step_held", vec![self.var(go, &ty)]);
+        let either = at(IrExprKind::If { cond: Box::new(safe), then: Box::new(now), else_: Box::new(later) }, self.step_ty(), None);
+        block(vec![bound], either)
     }
 
     fn closure(&mut self, name: &str, params: Vec<(VarId, Ty)>, body: IrExpr) -> ((VarId, Ty), IrStmt) {

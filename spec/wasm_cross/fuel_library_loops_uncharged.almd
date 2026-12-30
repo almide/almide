@@ -1,0 +1,55 @@
+// @contract: C-204
+// A standard library call charges nothing for its own work, whatever helper
+// runs the loop and on whatever leg: only a fn entry, a loop head and a `+`
+// the program wrote are charge sites. The wasm leg charged the helpers beside
+// a library body, so `list.range(0, 10)` cost 11 units there and none on
+// native, and fan.min picked another arm (#5648, #5656).
+fn ranged(n: Int) -> Int = list.len(list.range(0, n))
+
+fn trimmed(s: String) -> Int = string.len(string.trim(s))
+
+fn upper(s: String) -> Int = string.len(string.to_upper(s))
+
+fn parsed(s: String) -> Int = match int.parse(s) {
+  ok(n) => n,
+  err(_) => 0 - 1,
+}
+
+fn sum(n: Int) -> Result[Int, String] = {
+  let xs = list.range(0, n)
+  ok(list.len(xs))
+}
+
+fn walked(n: Int) -> Int = {
+  var total = 0
+  for x in list.range(0, n) {
+    total = total + x
+  }
+  total
+}
+
+effect fn first_budget(n: Int) -> Int = {
+  var ns = 0
+  while ns < 300 {
+    let r = fan.bounded(compute.ns(ns)) { walked(n) } ?? -1
+    if r >= 0 then break
+    else ()
+    ns = ns + 1
+  }
+  ns
+}
+
+effect fn main() -> Unit = {
+  println("range ${fan.bounded(compute.ns(0)) { ranged(500) } ?? -1}")
+  println("trim ${fan.bounded(compute.ns(0)) { trimmed("   hello   ") } ?? -1}")
+  println("upper ${fan.bounded(compute.ns(0)) { upper("hello world") } ?? -1}")
+  println("parse ${fan.bounded(compute.ns(0)) { parsed("12345") } ?? -1}")
+  // Both arms spend nothing, so the tie goes to the first one written.
+  let tie = fan.min(compute.ms(500)) {
+    sum(500)
+    sum(3)
+  } ?? -1
+  println("tie ${tie}")
+  // The loop the program wrote over a library list is still charged.
+  println("written ${first_budget(10)!}")
+}

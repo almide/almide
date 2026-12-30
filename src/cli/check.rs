@@ -201,6 +201,7 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
         Vec::new()
     };
     let diagnostics: Vec<diagnostic::Diagnostic> = diagnostics.into_iter().chain(effect_value_errors).collect();
+    super::gpu::survey(file, whole_ir.as_ref());
 
     let shebang_warning = almide::lint_shebang::split_string_warning(file, &source_text);
 

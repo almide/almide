@@ -1,5 +1,5 @@
 use almide_base::intern::sym;
-use almide_ir::meter_plan::{meter_plan, program_has_regions, MeterPlan, INLINED_CALLBACK_MODULES};
+use almide_ir::meter_plan::{is_library_module, meter_plan, program_has_regions, MeterPlan, INLINED_CALLBACK_MODULES};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::*;
 use almide_lang::types::Ty;
@@ -33,7 +33,7 @@ impl NanoPass for MeterChargePass {
             meter_fn(f, &plan, &mut loops);
         }
         land_cuts(functions, var_table);
-        for m in modules.iter_mut() {
+        for m in modules.iter_mut().filter(|m| !is_library_module(m.name.as_str())) {
             for f in m.functions.iter_mut().filter(|f| plan.user.contains(f.name.as_str())) {
                 meter_fn(f, &plan, &mut loops);
             }
@@ -55,8 +55,9 @@ fn meter_fn(f: &mut IrFunction, plan: &MeterPlan, loops: &mut HashSet<VarId>) {
     if !f.extern_attrs.is_empty() || matches!(f.body.kind, IrExprKind::Hole) {
         return;
     }
-    let active = !f.is_effect;
-    Metering { active, loops }.visit_expr_mut(&mut f.body);
+    let io = plan.inside_io.contains(f.name.as_str());
+    let active = !f.is_effect || io;
+    Metering { active, io: !plan.inside_io.is_empty(), loops }.visit_expr_mut(&mut f.body);
     let name = f.name.as_str();
     if active && plan.user.contains(name) && !plan.exempt.contains(name) {
         prepend(&mut f.body, tick());
@@ -68,8 +69,14 @@ fn tick() -> IrStmt {
     stmt_of(IrExpr { kind, ty: Ty::Unit, span: None, def_id: None })
 }
 
+fn before_a_wait() -> IrStmt {
+    let kind = IrExprKind::InlineRust { template: "__almd_wait_before()".to_string(), args: Vec::new() };
+    stmt_of(IrExpr { kind, ty: Ty::Unit, span: None, def_id: None })
+}
+
 struct Metering<'a> {
     active: bool,
+    io: bool,
     loops: &'a mut HashSet<VarId>,
 }
 
@@ -85,9 +92,9 @@ impl IrMutVisitor for Metering<'_> {
                     _ => self.visit_expr_mut(a),
                 }
             }
-            return;
+        } else {
+            walk_expr_mut(self, e);
         }
-        walk_expr_mut(self, e);
         if self.active {
             self.charge_site(e);
         }
@@ -107,7 +114,7 @@ impl Metering<'_> {
         let Ty::Fn { is_effect, .. } = &e.ty else {
             return walk_expr_mut(self, e);
         };
-        let outer = std::mem::replace(&mut self.active, !*is_effect);
+        let outer = std::mem::replace(&mut self.active, !*is_effect || self.io);
         walk_expr_mut(self, e);
         if let (true, false, IrExprKind::Lambda { body, .. }) = (self.active, inline, &mut e.kind) {
             prepend(&mut **body, tick());
@@ -120,6 +127,17 @@ impl Metering<'_> {
             IrExprKind::While { cond, .. } => prepend(&mut **cond, tick()),
             IrExprKind::ForIn { var, .. } => {
                 self.loops.insert(*var);
+            }
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
+                if self.io && runtime_use::starts_within_a_deadline(module.as_str(), func.as_str()) =>
+            {
+                if e.ty == Ty::Never {
+                    return prepend(e, before_a_wait());
+                }
+                let call = std::mem::take(e);
+                let (ty, span) = (call.ty.clone(), call.span);
+                let template = "{ __almd_wait_before(); let __almd_r = {e}; __almd_wait_after(); __almd_r }".to_string();
+                *e = IrExpr { kind: IrExprKind::InlineRust { template, args: vec![(sym("e"), call)] }, ty, span, def_id: None };
             }
             IrExprKind::BinOp { op: BinOp::ConcatStr, .. } => {
                 let concat = std::mem::take(e);

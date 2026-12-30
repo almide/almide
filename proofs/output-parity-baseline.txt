@@ -9,6 +9,7 @@ spec/churn/tco_deep_recursion_churn.almd
 spec/churn/tco_loop_churn.almd
 spec/cli/shebang.almd
 spec/embedded_cross/env_non_utf8_host_text.almd
+spec/embedded_cross/fan_min_waits.almd
 spec/embedded_cross/io_write_raw_bytes.almd
 spec/embedded_cross/random_entropy_streams.almd
 spec/gauntlet/cells/c1_cross_module_method/src/main.almd
@@ -386,6 +387,7 @@ spec/wasm_cross/fan_region_own_bang.almd
 spec/wasm_cross/fan_settle_own_bang.almd
 spec/wasm_cross/fan_settle_tuple.almd
 spec/wasm_cross/fan_sibling_trap.almd
+spec/wasm_cross/fan_timeout_waits.almd
 spec/wasm_cross/fan_trap_waits_for_elements_below.almd
 spec/wasm_cross/fan_trap_waits_for_slow_element_below.almd
 spec/wasm_cross/fan_var_thunk_list.almd
@@ -432,6 +434,7 @@ spec/wasm_cross/fuel_cut_releases_frame.almd
 spec/wasm_cross/fuel_divergence_cut.almd
 spec/wasm_cross/fuel_dyn_charge.almd
 spec/wasm_cross/fuel_interp_uncharged.almd
+spec/wasm_cross/fuel_library_loops_uncharged.almd
 spec/wasm_cross/fuel_race_boundary.almd
 spec/wasm_cross/fuel_race_err_skip.almd
 spec/wasm_cross/fuel_single_call_args.almd
@@ -469,6 +472,7 @@ spec/wasm_cross/gleam_records_tuples.almd
 spec/wasm_cross/gleam_toplet_consts.almd
 spec/wasm_cross/global_in_both_arms.almd
 spec/wasm_cross/global_in_shortcircuit_operand.almd
+spec/wasm_cross/gpu_fan_map.almd
 spec/wasm_cross/grain_functions.almd
 spec/wasm_cross/grain_gc_shapes.almd
 spec/wasm_cross/grain_pattern_destructure.almd

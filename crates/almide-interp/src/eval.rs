@@ -57,7 +57,10 @@ impl<'a> Interpreter<'a> {
                     self.var_name(*id)
                 )),
             },
-            IrExprKind::FnRef { name } => self.fn_ref_value(*name, scope),
+            IrExprKind::FnRef { name } => {
+                let hop = !self.take_library_callback(expr) || !self.det_entry_exempt(*name);
+                self.fn_ref_value(*name, hop)
+            }
             _ => return None,
         })
     }
@@ -254,6 +257,8 @@ impl<'a> Interpreter<'a> {
                         Ty::Fn { ret, .. } => Some((**ret).clone()),
                         _ => None,
                     },
+                    hop: !self.take_library_callback(expr),
+                    in_user: self.det_in_user.get(),
                 };
                 Flow::val(Value::Closure(Rc::new(clo)))
             }
@@ -334,7 +339,8 @@ impl<'a> Interpreter<'a> {
             )),
             IrExprKind::RuntimeCall { symbol, args }
                 if symbol.as_str().starts_with("almide_rt_prim_budget_")
-                    || symbol.as_str().starts_with("almide_rt_prim_timeout_") =>
+                    || symbol.as_str().starts_with("almide_rt_prim_timeout_")
+                    || symbol.as_str().starts_with(&almide_ir::runtime_use::race_prim("")) =>
             {
                 let mut vals = Vec::with_capacity(args.len());
                 for a in args {

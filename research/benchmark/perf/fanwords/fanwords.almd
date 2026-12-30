@@ -1,0 +1,31 @@
+// fanwords — a chunk map over heap values (#3331): each element is a String,
+// every chunk reads a captured List[String] and a captured Map, and the
+// results are records holding a String and a List. On wasm the embedded host
+// copies the values into pooled instances and the results back out, so the
+// row prices the copy as well as the work.
+import env
+
+type Tally = { word: String, score: Int, hits: List[Int] }
+
+fn tally(word: String, board: List[String], weight: Map[String, Int], rounds: Int) -> Tally = {
+  var score = 0
+  var hits: List[Int] = []
+  for r in 0..<rounds {
+    for (i, w) in list.enumerate(board) {
+      let joined = string.replace(w, "a", word)
+      score = (score * 31 + string.len(joined) + (weight[w] ?? 0) + r) % 1000003
+      if score % 997 == 0 then { hits = hits + [i] }
+    }
+  }
+  { word: word, score: score, hits: hits }
+}
+
+effect fn main() -> Unit = {
+  let rounds = int.parse(list.get(env.args(), 0) ?? "200") ?? 200
+  let board = list.map(list.range(0, 60), (i) => "bar${i}a")
+  let weight = map.from_list(list.map(board, (w) => (w, string.len(w) * 7)))
+  let words = list.map(list.range(0, 64), (i) => "w${i}")
+  let rows = fan { list.map(words, (w) => tally(w, board, weight, rounds)) }
+  let total = list.fold(rows, 0, (a, t) => (a * 31 + t.score + list.len(t.hits) + string.len(t.word)) % 1000003)
+  println("${list.len(rows)} ${total} ${rows[63]}")
+}

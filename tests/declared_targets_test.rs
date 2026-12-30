@@ -156,7 +156,7 @@ fn the_declaration_is_the_stdlibs_and_reads_only_its_words() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-const SWEPT: &[&str] = &["stock-p1", "embedded"];
+const SWEPT: &[&str] = &["stock-p1", "p3-component", "embedded"];
 
 const OUTSIDE: &[&str] = &["native-only-forever", "host-capability"];
 
@@ -225,11 +225,11 @@ fn the_agreement_refuses_its_negative_controls() {
     let native = Targets::parse_args("native").unwrap();
     let row = |legs: &str, class: &str| format!("schema = 3\n\n[[unavailable]]\nfn = \"m.f\"\nlegs = [{legs}]\nclass = \"{class}\"\n\n[ratchet]\nclass = \"x\"\n");
     let decl = |t: Targets| vec![("m.f".to_string(), t)];
-    assert!(agreement_problems(&decl(host), &row("\"stock-p1\"", "host-capability")).is_empty());
-    assert!(agreement_problems(&decl(native), &row("\"stock-p1\", \"embedded\"", "native-only-forever")).is_empty());
+    assert!(agreement_problems(&decl(host), &row("\"stock-p1\", \"p3-component\"", "host-capability")).is_empty());
+    assert!(agreement_problems(&decl(native), &row("\"stock-p1\", \"p3-component\", \"embedded\"", "native-only-forever")).is_empty());
     assert!(agreement_problems(&decl(Targets::ALL), "schema = 3\n").is_empty());
-    assert_eq!(agreement_problems(&decl(host), "schema = 3\n").len(), 1);
-    assert_eq!(agreement_problems(&decl(native), &row("\"stock-p1\"", "native-only-forever")).len(), 1);
-    assert_eq!(agreement_problems(&decl(host), &row("\"stock-p1\"", "pending-port")).len(), 1);
-    assert_eq!(agreement_problems(&decl(host), &row("\"stock-p1\", \"embedded\"", "native-only-forever")).len(), 1);
+    assert_eq!(agreement_problems(&decl(host), "schema = 3\n").len(), 2);
+    assert_eq!(agreement_problems(&decl(native), &row("\"stock-p1\", \"p3-component\"", "native-only-forever")).len(), 1);
+    assert_eq!(agreement_problems(&decl(host), &row("\"stock-p1\", \"p3-component\"", "pending-port")).len(), 2);
+    assert_eq!(agreement_problems(&decl(host), &row("\"stock-p1\", \"p3-component\", \"embedded\"", "native-only-forever")).len(), 1);
 }

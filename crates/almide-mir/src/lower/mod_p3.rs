@@ -1,4 +1,11 @@
 impl LowerCtx {
+    pub(crate) fn open_library_loop(&mut self) {
+        self.ops.push(Op::LoopStart);
+        if crate::charge_probe::probe_enabled() {
+            self.ops.push(crate::charge_probe::FREE_LOOP);
+        }
+    }
+
     pub(crate) fn fresh_value(&mut self) -> ValueId {
         let id = ValueId(self.next_value);
         self.next_value += 1;

@@ -28,6 +28,7 @@ mod hofs;
 mod inplace;
 mod kv_bridge;
 mod protocol_order;
+mod race;
 mod stdlib_pool;
 mod surface;
 mod surface_regex;
@@ -285,6 +286,9 @@ pub struct Interpreter<'a> {
     /// stdlib pool bodies are unmetered on every leg (both backends meter
     /// user functions only), so a pool fn's internal loops must not charge.
     pub(crate) det_in_user: Cell<bool>,
+    /// The callbacks written as arguments of the library call being evaluated,
+    /// by node address: each is taken out when its closure is made.
+    pub(crate) library_callbacks: std::cell::RefCell<HashSet<usize>>,
     /// The running callable's failure channel is `String` (ADR-0021 D2,
     /// #2725): a `!` whose operand fails with a typed error converts it to
     /// its repr text there, as native's `map_err` does.
@@ -331,9 +335,9 @@ pub struct Interpreter<'a> {
     /// wall-check ordinal (the ω of T5-2). Replay/record ride the same env
     /// contract as the backends (`ALMIDE_OMEGA` / `ALMIDE_OMEGA_RECORD`).
     pub(crate) t_deadline: Cell<i64>,
-    pub(crate) t_saved: Cell<i64>,
     pub(crate) t_hit: Cell<bool>,
     pub(crate) t_verdict: Cell<i64>,
+    pub(crate) race: crate::race::Race,
     pub(crate) t_ord: Cell<i64>,
     pub(crate) t_start: std::time::Instant,
 }
@@ -562,6 +566,7 @@ impl<'a> Interpreter<'a> {
             det_verdict: Cell::new(0),
             det_spend: Cell::new(0),
             det_in_user: Cell::new(false),
+            library_callbacks: std::cell::RefCell::new(HashSet::new()),
             chan_str: Cell::new(false),
             err_tys: std::cell::RefCell::new(Vec::new()),
             det_region_depth: Cell::new(0),
@@ -572,9 +577,9 @@ impl<'a> Interpreter<'a> {
             bridge_fallbacks: std::cell::RefCell::new(Vec::new()),
             panicked: Cell::new(false),
             t_deadline: Cell::new(i64::MAX),
-            t_saved: Cell::new(i64::MAX),
             t_hit: Cell::new(false),
             t_verdict: Cell::new(0),
+            race: crate::race::Race::default(),
             t_ord: Cell::new(0),
             t_start: std::time::Instant::now(),
         }
@@ -614,6 +619,10 @@ impl<'a> Interpreter<'a> {
         if self.det_in_user.get() {
             self.det_fuel.set(self.det_fuel.get().wrapping_sub(1));
         }
+    }
+
+    pub(crate) fn take_library_callback(&self, e: &IrExpr) -> bool {
+        self.library_callbacks.borrow_mut().remove(&(e as *const IrExpr as usize))
     }
 
     pub(crate) fn is_user_fn(&self, f: &IrFunction) -> bool {

@@ -397,13 +397,12 @@ fn fmt_expr_call(out: &mut String, expr: &Expr, depth: usize) {
 fn try_fmt_fan_block_resugar(out: &mut String, callee: &Expr, args: &[Expr], depth: usize) -> bool {
     let ExprKind::Member { object, field } = &callee.kind else { return false };
     let ExprKind::Ident { name, .. } = &object.kind else { return false };
-    if name.as_str() != "fan" || !matches!(field.as_str(), "__any_block" | "__settle_block") {
+    if name.as_str() != "fan" || field.as_str() != "__settle_block" {
         return false;
     }
     let [arg] = args else { return false };
     let ExprKind::List { elements } = &arg.kind else { return false };
-    let head = if field.as_str() == "__settle_block" { "settle" } else { "any" };
-    w!(out, "fan.{head} {{\n");
+    out.push_str("fan.settle {\n");
     for el in elements {
         let body: &Expr = match &el.kind {
             ExprKind::Lambda { params, body } if params.is_empty() => body,

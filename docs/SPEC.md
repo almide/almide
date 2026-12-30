@@ -1243,17 +1243,27 @@ let n = fan.min(compute.us(50), xs, (x) => ok(solve(x))) ?? fallback  // mapper 
   the same law as the block form. The mapper must return a `Result` (the
   mapper-form contract): `ok(v)` competes, `err(_)` self-disqualifies the
   element. An empty list is the no-admitted-arm `Err`.
-- `Duration` clock (oracle tier) — DECIDED (ADR-0028, 2026-10-18), lands in a
-  follow-up (#3788); today it is a type error. The rule it will
-  have: the arms start together and the first to FINISH with `Ok` wins; the
-  arms may do I/O; one deadline is shared from entry (not per arm); the losers
-  are cancelled at their next charge site or I/O boundary and `fan.min` waits
-  for them before returning (structured, as Haskell `race`, Python `TaskGroup`,
-  Kotlin and Swift do; never JS's leave-it-running); a loser's performed
-  effects remain, its stdout is discarded, only the winner's value is
-  returned. Native runs the arms in parallel; wasm runs them in order until it
-  has async (arm 0 wins when it succeeds, a legal schedule); ω record/replay
-  pins the winning index.
+- `Duration` clock (oracle tier; ADR-0028, C-501): `fan.min(duration.s(2)) { a(), b() }`
+  and `fan.min(duration.s(2), xs, f)` take the first arm to SUCCEED in real
+  time. The arms may do I/O; one deadline is shared from entry (not per arm);
+  a winner or the deadline cuts the other arms by the rules of `fan.timeout`
+  (a wait in progress ends, nothing inside the arm catches the cut), and
+  `fan.min` returns after every arm has stopped (structured, as Haskell
+  `race`, Python `TaskGroup`, Kotlin and Swift do; never JS's leave-it-running).
+  A loser's performed effects remain; what it printed, to either stream, does
+  not appear, and when nobody wins no arm's output does. An arm that aborts or
+  exits before there is a winner ends the program. Native runs the arms at
+  once, one thread each, also when they write files or start processes
+  (ADR-0024 D3 orders results that an order can decide; here time decides).
+  Arms that hold a function value run in source order, with the note E143.
+  `almide run --target wasm` overlaps the waits on one thread: an arm runs until
+  it waits on `http.get`, `http.request` or `env.sleep_ms`, and goes on when
+  that wait ends, so a long computation in one arm holds the others back. The
+  arms run in source order when one of them waits on anything else (a socket, a
+  child, stdin, another http call), opens a `fan` or a time limit that waits,
+  calls a function value, or has no wait and may loop without end. An
+  artifact of `almide build --target wasm` does the same: the module keeps what
+  an arm prints until the arm is decided. ω record/replay pins the winning index.
 - History: an earlier spec revision promised both "results are identical on
   every target" (§13.1) and "the first arm to COMPLETE wins" (then-§13.2) —
   incompatible, since the second makes wall-clock scheduling observable. The
@@ -1274,6 +1284,21 @@ let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
 - The deadline is a `Duration` (wall clock); it is checked COOPERATIVELY at
   charge sites — never mid-operation (the Go-context cancellation model) —
   and nested deadlines min-cap on the absolute deadline.
+- The body may do I/O (C-208). Past the deadline no operation on the outside
+  starts, and a wait in progress ends: a sleep wakes, a connection being read or
+  written is closed (a listener stays open), a child process is killed and
+  awaited, a read of stdin returns without losing what it read. A file
+  operation finishes.
+- The cut leaves the region at once: no `??`, `match` or `!` inside catches it.
+  What the body did and printed before the cut stays, and nothing of it runs
+  after the form returns.
+- A body that reaches `http.serve`, `http.serve_with_limits` or
+  `http.serve_keep_alive` is E144.
+- Native, `almide run --target wasm`, the interpreter and the artifacts of
+  `almide build --target wasm` end every wait above. A host that runs a child
+  process for an artifact is told the deadline (`almide:process/spawn`, the
+  case `limit`) and ends the child. The WASI 0.2 component of `--component`
+  has none of this and refuses such a region (E081).
 - A body that returns a `Result` gives that `Result`, not one inside another:
   `fan.timeout(d) { parse(s) }` is `Result[T, String]`.
 - The verdict is ω-RELATIVE: which check the deadline fires at is a host
@@ -1295,7 +1320,7 @@ let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
   `fan.min` is out of the running, an arm of `fan.settle` keeps it in its slot
   (C-500). The err is a `String`; a typed error arrives as its `"${e}"` text
 - All `fan` forms only inside `effect fn` — pure functions cannot fork
-  (`fan.bounded` / `fan.timeout` bodies and `fan.min(compute…)` arms are themselves checked PURE)
+  (`fan.bounded` bodies and `fan.min(compute…)` arms are themselves checked PURE; a `fan.timeout` body may do I/O)
 - No `var` capture — only `let` bindings from outer scope (prevents data races)
 - No unstructured `spawn` — all concurrency is scoped
 - A `fan { }` whose arm reaches an `@ordered` stdlib fn (`env.set`, an `fs`
@@ -1304,11 +1329,10 @@ let t = fan.timeout(duration.ms(5000)) { work(input) } ?? fallback
   observation is the sequential one either way
 - No cancellation of siblings, by design — a cancelled sibling's side effects would depend on
   when the cancellation landed, which is exactly the scheduling dependence the model excludes.
-  The block joins every sibling and reports the first `Err` in list order. (The only cut is of a
-  PURE body at a charge site: `fan.bounded`, `fan.timeout` and `fan.min(compute…)` arms. The
-  planned `Duration` clock of `fan.min` (#3788) has a separate loser-cancellation
-  contract; it is not implemented today. `fan.timeout` has one pure body, not
-  competing loser arms.)
+  The block joins every sibling and reports the first `Err` in list order. (A budget cuts a
+  PURE body at a charge site: `fan.bounded` and `fan.min(compute…)` arms.
+  `fan.min(duration…)` is the one form that stops its other arms, and its
+  contract says so; `fan.timeout` has one body, not competing arms.)
 - Budgets are `Compute`, never `Duration` and never a bare `Int` — wall-clock
   limits belong to the oracle tier (`fan.timeout`), not the
   deterministic tier

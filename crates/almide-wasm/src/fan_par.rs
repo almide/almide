@@ -10,31 +10,19 @@ use almide_ir::*;
 use almide_types::types::constructor::TypeConstructorId as TC;
 use almide_types::types::Ty;
 
-pub(crate) const SITE_PREFIX: &str = "__fan_site_";
+use crate::fan_shape::crosses;
+use crate::types_table::TypeTable;
+
+pub(crate) use crate::fan_shape::SITE_PREFIX;
 pub(crate) const PAR_PREFIX: &str = "__par_";
 
 const PURE_MODULES: &[&str] = &["list", "int", "float", "math", "string", "option", "result", "bool", "map", "set"];
-
-fn scalar(t: &Ty) -> bool {
-    matches!(t, Ty::Int | Ty::Float | Ty::Bool)
-}
-
-pub(crate) fn capture_ok(t: &Ty) -> bool {
-    scalar(t) || scalar_list(t)
-}
-
-pub(crate) fn scalar_list(t: &Ty) -> bool {
-    matches!(t, Ty::Applied(TC::List, args) if matches!(args.as_slice(), [e] if scalar(e)))
-}
-
-fn result_ok(t: &Ty) -> bool {
-    scalar(t) || matches!(t, Ty::Tuple(ts) if !ts.is_empty() && ts.iter().all(scalar))
-}
 
 pub(crate) fn route(ir: &IrProgram) -> Option<IrProgram> {
     if almide_base::env::flag("ALMIDE_FAN_PAR_OFF") || !has_fan(ir) || crate::fuel::program_has_regions(ir) {
         return None;
     }
+    let types = &TypeTable::build(ir);
     let mut out = ir.clone();
     let mut next = 0usize;
     {
@@ -42,7 +30,7 @@ pub(crate) fn route(ir: &IrProgram) -> Option<IrProgram> {
         let mut fns = std::mem::take(&mut out.functions);
         let mut sites = Vec::new();
         for f in fns.iter_mut().filter(|f| !f.is_test) {
-            let mut rw = Rewriter { ir, space: None, vt: &mut out.var_table, tl: &tl, next: &mut next, sites: &mut sites };
+            let mut rw = Rewriter { ir, types, space: None, vt: &mut out.var_table, tl: &tl, next: &mut next, sites: &mut sites };
             rw.visit_expr_mut(&mut f.body);
         }
         fns.extend(sites);
@@ -54,7 +42,7 @@ pub(crate) fn route(ir: &IrProgram) -> Option<IrProgram> {
         let mut fns = std::mem::take(&mut m.functions);
         let mut sites = Vec::new();
         for f in fns.iter_mut().filter(|f| !f.is_test) {
-            let mut rw = Rewriter { ir, space: Some(mi), vt: &mut m.var_table, tl: &tl, next: &mut next, sites: &mut sites };
+            let mut rw = Rewriter { ir, types, space: Some(mi), vt: &mut m.var_table, tl: &tl, next: &mut next, sites: &mut sites };
             rw.visit_expr_mut(&mut f.body);
         }
         fns.extend(sites);
@@ -84,7 +72,7 @@ fn has_fan(ir: &IrProgram) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
         fn visit_expr(&mut self, e: &IrExpr) {
-            if matches!(e.kind, IrExprKind::Fan { .. }) {
+            if matches!(e.kind, IrExprKind::Fan { .. }) || crate::fan_requests::is_module_call(e, "fan", "map") {
                 self.0 = true;
             } else if !self.0 {
                 walk_expr(self, e);
@@ -101,6 +89,7 @@ fn has_fan(ir: &IrProgram) -> bool {
 
 struct Rewriter<'a> {
     ir: &'a IrProgram,
+    types: &'a TypeTable,
     space: Option<usize>,
     vt: &'a mut VarTable,
     tl: &'a HashSet<VarId>,
@@ -110,37 +99,73 @@ struct Rewriter<'a> {
 
 impl IrMutVisitor for Rewriter<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
+        if let Some(new) = self.try_arms(e) {
+            *e = new;
+            return;
+        }
         if let IrExprKind::Fan { exprs } = &mut e.kind {
             for arm in exprs.iter_mut() {
-                if let Some(new) = self.try_site(arm) {
+                if let Some(new) = self.try_site(arm, "list", None) {
                     *arm = new;
                 }
             }
         }
+        if let Some(new) = self.try_site(e, "fan", None) {
+            *e = new;
+            return;
+        }
         walk_expr_mut(self, e);
+        lift_binding(e);
     }
 }
 
+fn lift_binding(e: &mut IrExpr) {
+    let (IrExprKind::Try { expr } | IrExprKind::Unwrap { expr } | IrExprKind::UnwrapOr { expr, .. } | IrExprKind::ToOption { expr }) = &mut e.kind
+    else {
+        return;
+    };
+    let IrExprKind::Block { stmts, expr: Some(offer) } = &mut expr.kind else { return };
+    let offers = |t: &CallTarget| matches!(t, CallTarget::Module { module, func, .. } if module.as_str() == "fan" && func.as_str().starts_with(PAR_PREFIX));
+    if !matches!(&offer.kind, IrExprKind::Call { target, .. } if offers(target)) {
+        return;
+    }
+    let stmts = std::mem::take(stmts);
+    **expr = std::mem::take(&mut **offer);
+    let (ty, span) = (e.ty.clone(), e.span);
+    let inner = std::mem::take(e);
+    *e = IrExpr { kind: IrExprKind::Block { stmts, expr: Some(Box::new(inner)) }, ty, span, def_id: None };
+}
+
 impl Rewriter<'_> {
-    fn try_site(&mut self, arm: &IrExpr) -> Option<IrExpr> {
+    fn try_arms(&mut self, e: &IrExpr) -> Option<IrExpr> {
+        let IrExprKind::Fan { exprs } = &e.kind else { return None };
+        let is_map = |a: &IrExpr| crate::fan_requests::is_module_call(a, "list", "map") || crate::fan_requests::is_module_call(a, "fan", "map");
+        if exprs.iter().any(is_map) {
+            return None;
+        }
+        let (ir, space) = (self.ir, self.space);
+        let numbered = crate::fan_arms::number(exprs, self.vt, |t| calls_program(ir, space, t))?;
+        let served = self.try_site(&numbered.map, "list", Some(&numbered.unserved))?;
+        Some(numbered.block(exprs, &e.ty, served, self.vt))
+    }
+
+    fn try_site(&mut self, arm: &IrExpr, home: &str, unserved: Option<&IrExpr>) -> Option<IrExpr> {
         let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &arm.kind else {
             return None;
         };
-        if module.as_str() != "list" || func.as_str() != "map" || args.len() != 2 {
+        if module.as_str() != home || func.as_str() != "map" || args.len() != 2 {
             return None;
         }
-        let Ty::Applied(TC::List, rargs) = &arm.ty else { return None };
-        let ret = rargs.first()?;
         let IrExprKind::Lambda { params, body, .. } = &args[1].kind else { return None };
         let [(p, pty)] = params.as_slice() else { return None };
-        if !scalar(pty) || !result_ok(ret) || body.ty != *ret {
+        if !crosses(pty, self.types) || !crosses(&arm.ty, self.types) || !maps_to(&arm.ty, &body.ty, home) {
             return None;
         }
         let bound: HashSet<VarId> = [*p].into_iter().collect();
         let caps = almide_ir::free_vars::free_vars(body, &bound);
         for c in &caps {
             let info = self.vt.get(*c);
-            if self.tl.contains(c) || info.module_origin.is_some() || info.mutability != Mutability::Let || !capture_ok(&info.ty) {
+            if self.tl.contains(c) || info.module_origin.is_some() || info.mutability != Mutability::Let || !crosses(&info.ty, self.types) {
                 return None;
             }
         }
@@ -164,13 +189,12 @@ impl Rewriter<'_> {
             lambda_body = almide_ir::substitute::substitute_var_in_expr(&lambda_body, *c, &mk(IrExprKind::Var { id: pv }, info.ty.clone()));
             site_params.push(param(pv, info.ty, info.name));
         }
-        let lambda_ty = Ty::Fn { params: vec![pty.clone()], ret: Box::new(ret.clone()), is_effect: false };
         let site_body = mk(
             IrExprKind::Call {
-                target: CallTarget::Module { module: sym("list"), func: sym("map"), def_id: None },
+                target: CallTarget::Module { module: *module, func: *func, def_id: None },
                 args: vec![
                     mk(IrExprKind::Var { id: site_xs }, xs.ty.clone()),
-                    mk(IrExprKind::Lambda { params: vec![(*p, pty.clone())], body: Box::new(lambda_body), lambda_id: None }, lambda_ty),
+                    mk(IrExprKind::Lambda { params: vec![(*p, pty.clone())], body: Box::new(lambda_body), lambda_id: None }, args[1].ty.clone()),
                 ],
                 type_args: vec![],
             },
@@ -199,10 +223,8 @@ impl Rewriter<'_> {
         let cap_args: Vec<IrExpr> = caps.iter().map(|c| mk(IrExprKind::Var { id: *c }, self.vt.get(*c).ty.clone())).collect();
         let mut site_args = vec![mk(IrExprKind::Var { id: xs_var }, xs.ty.clone())];
         site_args.extend(cap_args.iter().cloned());
-        let fallback = mk(
-            IrExprKind::Call { target: CallTarget::Named { name: sym(&site_name) }, args: site_args, type_args: vec![] },
-            arm.ty.clone(),
-        );
+        let in_place = IrExprKind::Call { target: CallTarget::Named { name: sym(&site_name) }, args: site_args, type_args: vec![] };
+        let fallback = unserved.cloned().unwrap_or_else(|| mk(in_place, arm.ty.clone()));
         let mut par_args = vec![mk(IrExprKind::Var { id: xs_var }, xs.ty.clone()), fallback];
         par_args.extend(cap_args);
         let par = mk(
@@ -223,6 +245,25 @@ impl Rewriter<'_> {
             },
             arm.ty.clone(),
         ))
+    }
+}
+
+fn calls_program(ir: &IrProgram, space: Option<usize>, target: &CallTarget) -> bool {
+    let has = |fns: &[IrFunction], name| fns.iter().any(|f| f.name == name);
+    match target {
+        CallTarget::Named { name } => has(space.map_or(&ir.functions, |m| &ir.modules[m].functions), *name),
+        CallTarget::Module { module, func, .. } => {
+            !almide_ir::meter_plan::is_library_module(module.as_str()) && ir.modules.iter().any(|m| m.name == *module && has(&m.functions, *func))
+        }
+        _ => false,
+    }
+}
+
+fn maps_to(out: &Ty, body: &Ty, home: &str) -> bool {
+    match out {
+        Ty::Applied(TC::List, ts) => home == "list" && ts.first() == Some(body),
+        Ty::Applied(TC::Result, ts) => home == "fan" && matches!(ts.first(), Some(Ty::Applied(TC::List, _))),
+        _ => false,
     }
 }
 

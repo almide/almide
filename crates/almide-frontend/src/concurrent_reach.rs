@@ -14,10 +14,7 @@ mod escape;
 pub(crate) use escape::EscapeFinding;
 
 fn fan_surface(op: &str) -> String {
-    match op {
-        "__any_block" => "fan.any".to_string(),
-        o => format!("fan.{o}"),
-    }
+    format!("fan.{op}")
 }
 
 /// What kind of concurrent slot a site sits in; decides the diagnostic's

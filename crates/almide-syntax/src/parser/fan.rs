@@ -31,7 +31,7 @@ impl Parser {
         }
         if head_is(self, "any") && head_then(self, TokenType::LBrace) {
             self.reject_renamed_fan_head("any");
-            return self.parse_fan_any_block_head();
+            return self.skip_retired_any_block();
         }
         if self.peek_at(1).is_some_and(|t| t.token_type == TokenType::Dot) {
             let span = Some(self.current_span());
@@ -279,35 +279,10 @@ impl Parser {
         Ok(Expr::new(self.next_id(), span, ExprKind::FanSettle { arms }))
     }
 
-    fn parse_fan_any_block_head(&mut self) -> Result<Expr, String> {
-        let span = Some(self.current_span());
-        self.advance();
-        self.advance();
-        let head = self.current().value.clone();
-        self.advance();
-        let arms = self.parse_fan_arm_block(&format!("fan.{head}"), "arms are expressions")?;
-        let thunks: Vec<Expr> = arms
-            .into_iter()
-            .map(|arm| {
-                let arm_span = arm.span.clone();
-                Expr::new(self.next_id(), arm_span, ExprKind::Lambda {
-                    params: Vec::new(),
-                    body: Box::new(arm),
-                })
-            })
-            .collect();
-        let list = Expr::new(self.next_id(), span, ExprKind::List { elements: thunks });
-        let fan_ident = Expr::new(self.next_id(), span, ExprKind::Ident { name: sym("fan") });
-        let member = Expr::new(self.next_id(), span, ExprKind::Member {
-            object: Box::new(fan_ident),
-            field: sym(&format!("__{head}_block")),
-        });
-        Ok(Expr::new(self.next_id(), span, ExprKind::Call {
-            callee: Box::new(member),
-            args: vec![list],
-            named_args: Vec::new(),
-            type_args: None,
-        }))
+    fn skip_retired_any_block(&mut self) -> Result<Expr, String> {
+        let span = self.eat_fan_head();
+        self.parse_fan_arm_block("fan.any", "arms are expressions")?;
+        Ok(Expr::new(self.next_id(), span, ExprKind::Error))
     }
 
     fn extra_head_args_end_in_mapper(&mut self) -> Result<bool, String> {

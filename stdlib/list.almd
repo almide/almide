@@ -45,19 +45,23 @@ fn swap[A](xs: List[A], i: Int, j: Int) -> List[A] = _
 fn sort[A](xs: List[A]) -> List[A] = _
 
 /// Elements in reverse order.
+@total
 @intrinsic("almide_rt_list_reverse")
 fn reverse[A](xs: List[A]) -> List[A] = _
 
 /// true if some element == x; NaN never matches.
+@total
 @intrinsic("almide_rt_list_contains")
 fn contains[A](xs: List[A], x: A) -> Bool = _
 
 /// (index, element) pairs, index from 0.
+@total
 @intrinsic("almide_rt_list_enumerate")
 @consume(xs)
 fn enumerate[A](xs: List[A]) -> List[(Int, A)] = _
 
 /// Pairs by position; stops at the shorter list.
+@total
 @intrinsic("almide_rt_list_zip")
 @consume(xs, ys)
 fn zip[A, B](xs: List[A], ys: List[B]) -> List[(A, B)] = _
@@ -68,6 +72,7 @@ fn zip[A, B](xs: List[A], ys: List[B]) -> List[(A, B)] = _
 // `flatten` while `get` borrowed it — `check` accepted, rustc rejected with
 // E0505 (differential fuzz).
 /// Inner lists concatenated in order.
+@total
 @intrinsic("almide_rt_list_flatten")
 fn flatten[A](xs: List[List[A]]) -> List[A] = _
 
@@ -77,22 +82,26 @@ fn flatten[A](xs: List[List[A]]) -> List[A] = _
 // again, O(n) per `take(xs, 2)` (#3397). Gated by
 // tests/list_read_only_source_borrow_test.rs.
 /// First n elements; all if n >= len, [] if n < 0.
+@total
 @intrinsic("almide_rt_list_take")
 @reuse(xs)
 @sized_by(xs)
 fn take[A](xs: List[A], n: Int) -> List[A] = _
 
 /// All but the first n; [] if n >= len, all if n < 0.
+@total
 @intrinsic("almide_rt_list_drop")
 @reuse(xs)
 @sized_by(xs)
 fn drop[A](xs: List[A], n: Int) -> List[A] = _
 
 /// Duplicates removed; first occurrences kept.
+@total
 @intrinsic("almide_rt_list_unique")
 fn unique[A](xs: List[A]) -> List[A] = _
 
 /// Index of the first x, or none.
+@total
 @intrinsic("almide_rt_list_index_of")
 fn index_of[A](xs: List[A], x: A) -> Int? = _
 
@@ -191,6 +200,7 @@ fn min[A](xs: List[A]) -> A? = _
 fn max[A](xs: List[A]) -> A? = _
 
 /// The parts joined by sep (R-L0-42): Strings or Bytes; empty for [].
+@total
 fn join[T: Text](xs: List[T], sep: T) -> T = T.__join(xs, sep)
 
 // The String join `string.__join` answers `list.join` with.
@@ -202,43 +212,52 @@ fn __join_string(xs: List[String], sep: String) -> String = _
 //    intercept in `pass_stdlib_lowering` fires before the `@inline_rust`
 //    dispatch below and produces a fused iterator chain) ──
 /// f applied to each element, in order.
+@total
 @intrinsic("almide_rt_list_map")
 @consume(xs)
 fn map[A, B](xs: List[A], f: (A) -> B) -> List[B] = _
 
 /// Elements where f is true, order kept.
+@total
 @intrinsic("almide_rt_list_filter")
 @consume(xs)
 fn filter[A](xs: List[A], f: (A) -> Bool) -> List[A] = _
 
 /// First element where f holds, or none.
+@total
 @intrinsic("almide_rt_list_find")
 @reuse(xs)
 fn find[A](xs: List[A], f: (A) -> Bool) -> A? = _
 
 /// true if f holds for some x; false when empty.
+@total
 @intrinsic("almide_rt_list_any")
 fn any[A](xs: List[A], f: (A) -> Bool) -> Bool = _
 
 /// true if f holds for every x; true when empty.
+@total
 @intrinsic("almide_rt_list_all")
 fn all[A](xs: List[A], f: (A) -> Bool) -> Bool = _
 
 /// Number of elements where f holds.
+@total
 @intrinsic("almide_rt_list_count")
 fn count[A](xs: List[A], f: (A) -> Bool) -> Int = _
 
 /// f(x) lists concatenated in order.
+@total
 @intrinsic("almide_rt_list_flat_map")
 @consume(xs)
 fn flat_map[A, B](xs: List[A], f: (A) -> List[B]) -> List[B] = _
 
 /// The some values of f(x), in order.
+@total
 @intrinsic("almide_rt_list_filter_map")
 @consume(xs)
 fn filter_map[A, B](xs: List[A], f: (A) -> B?) -> List[B] = _
 
 /// Left fold from init; init when empty.
+@total
 @intrinsic("almide_rt_list_fold")
 @consume(xs)
 fn fold[A, B](xs: List[A], init: B, f: (B, A) -> B) -> B = _
@@ -275,6 +294,7 @@ fn take_while[A](xs: List[A], f: (A) -> Bool) -> List[A] = _
 fn drop_while[A](xs: List[A], f: (A) -> Bool) -> List[A] = _
 
 /// (where f holds, the rest), order kept.
+@total
 @intrinsic("almide_rt_list_partition")
 @consume(xs)
 fn partition[A](xs: List[A], f: (A) -> Bool) -> (List[A], List[A]) = _
@@ -297,6 +317,7 @@ fn group_by[A, B](xs: List[A], f: (A) -> B) -> Map[B, List[A]] = _
 fn __group_count[A, B](xs: List[A], f: (A) -> B) -> Map[B, Int] = _
 
 /// Index of the first x where f holds, or none.
+@total
 @intrinsic("almide_rt_list_find_index")
 fn find_index[A](xs: List[A], f: (A) -> Bool) -> Int? = _
 
@@ -328,6 +349,7 @@ fn unique_by[A, K](xs: List[A], f: (A) -> K) -> List[A] = _
 fn range(start: Int, end: Int) -> List[Int] = _
 
 /// Indices start..<end, each clamped to 0..len; [] if start >= end.
+@total
 @intrinsic("almide_rt_list_slice")
 @reuse(xs)
 @sized_by(xs)
@@ -360,6 +382,7 @@ fn intersperse[A](xs: List[A], sep: A) -> List[A] = _
 fn dedup[A](xs: List[A]) -> List[A] = _
 
 /// Last n elements; all if n >= len, [] if n < 0.
+@total
 @intrinsic("almide_rt_list_take_end")
 @reuse(xs)
 @sized_by(xs)

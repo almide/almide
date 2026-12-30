@@ -1,0 +1,15 @@
+[package]
+name = "almide-gpu-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The GPU leg's compiler half (#1331): a strict IR → WGSL kernel emitter for pure Int → Int maps, and the pass that offers a program's fan.map sites to it"
+
+[lints]
+workspace = true
+
+[dependencies]
+almide-base = { path = "../almide-base" }
+almide-ir = { path = "../almide-ir" }
+almide-lang = { path = "../almide-lang" }

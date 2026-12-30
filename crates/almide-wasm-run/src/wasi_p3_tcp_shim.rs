@@ -25,7 +25,8 @@ fn tcp_fn_await(g: P3Globals, t: &NetTexts, imp: NetImports) -> Function {
     let (end, rc, ms, write) = (0u32, 1u32, 2u32, 3u32);
     let (st, sub, ws, word) = (4u32, 5u32, 6u32, 7u32);
     let ev = t.scratch(NET_SCR_EV);
-    let mut f = Function::new([(4, ValType::I32)]);
+    let (ns, left) = (8u32, 9u32);
+    let mut f = Function::new([(4, ValType::I32), (2, ValType::I64)]);
     let mut i = f.instructions();
     let cancel = |i: &mut Sink<'_>| {
         i.local_get(write).if_(BlockType::Result(ValType::I32));
@@ -35,11 +36,22 @@ fn tcp_fn_await(g: P3Globals, t: &NetTexts, imp: NetImports) -> Function {
         i.end();
     };
     i.local_get(rc).i32_const(-1).i32_ne().if_(BlockType::Empty).local_get(rc).return_().end();
-    i.local_get(ms).i64_const(0).i64_le_s().if_(BlockType::Empty);
+    i.i64_const(i64::MAX).local_set(ns);
+    i.local_get(ms).i64_const(0).i64_gt_s().if_(BlockType::Empty);
+    i.local_get(ms).i64_const(9_223_372_036_854).local_get(ms).i64_const(9_223_372_036_854).i64_lt_s().select();
+    i.i64_const(1_000_000).i64_mul().local_set(ns);
+    i.end();
+    if let Some(l) = g.limit {
+        l.is_set(&mut i);
+        i.if_(BlockType::Empty);
+        l.left(&mut i, left);
+        i.local_get(left).local_get(ns).local_get(left).local_get(ns).i64_lt_s().select().local_set(ns);
+        i.end();
+    }
+    i.local_get(ns).i64_const(i64::MAX).i64_eq().if_(BlockType::Empty);
     i.local_get(end).local_get(rc).call(g.f_await).return_();
     i.end();
-    i.local_get(ms).i64_const(9_223_372_036_854).local_get(ms).i64_const(9_223_372_036_854).i64_lt_s().select();
-    i.i64_const(1_000_000).i64_mul().call(imp.at(NI_T_WAIT)).local_set(st);
+    i.local_get(ns).call(imp.at(NI_T_WAIT)).local_set(st);
     i.local_get(st).i32_const(15).i32_and().i32_const(2).i32_eq().if_(BlockType::Empty);
     cancel(&mut i);
     i.i32_const(COPY_TIMER).i32_or().return_();
@@ -250,6 +262,7 @@ fn shim_tcp(g: P3Globals, a: &NetAbi, t: &NetTexts, parts: NetParts) -> Function
         invalid: t.tcp.invalid_listener, closed: t.tcp.closed_listener,
     };
     let ret = (g.park + STATRET) as i32;
+    let limit = g.limit.and_then(|lim| lim.net.map(|n| (lim, n)));
     let tmo = MemArg { offset: TS_TMO, align: 3, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
     let mut f = Function::new([(17, ValType::I32), (5, ValType::I64)]);
     let mut i = f.instructions();
@@ -290,11 +303,25 @@ fn shim_tcp(g: P3Globals, a: &NetAbi, t: &NetTexts, parts: NetParts) -> Function
             let steps: &[u32] = if op == OP_TCP_CONNECT { &[NI_T_CONNECT] } else { &[NI_T_BIND, NI_T_LISTEN] };
             for &step in steps {
                 i.i32_const(NET_RESERVE).call(g.f_reserve);
+                if let Some((lim, nl)) = limit.filter(|_| step == NI_T_CONNECT) {
+                    let args = t.scratch(NET_SCR_ARGS);
+                    lim.is_set(i);
+                    i.if_(BlockType::Empty);
+                    net_store_target(i, a, args, (l.s, l.el, l.port));
+                    i.i32_const(args).i32_const(ret).call(nl.connect).call(lim.f_sub).i32_eqz().if_(BlockType::Empty);
+                    i.local_get(l.s).call(imp.at(NI_T_DROP));
+                    net_answer(i, g, ng, l, 1);
+                    i.end();
+                    i.else_();
+                }
                 i.local_get(l.s);
                 if step != NI_T_LISTEN {
                     net_push_sa(i, a, t);
                 }
                 i.i32_const(ret).call(imp.at(step));
+                if limit.is_some() && step == NI_T_CONNECT {
+                    i.end();
+                }
                 i.i32_const(ret).i32_load8_u(net_m8(0)).if_(BlockType::Empty);
                 let at = if step == NI_T_LISTEN { a.tcp_listen_payload } else { a.tcp_unit_payload };
                 i.i32_const(ret).i32_load8_u(net_m8(at)).local_set(l.last);
@@ -330,7 +357,17 @@ fn shim_tcp(g: P3Globals, a: &NetAbi, t: &NetTexts, parts: NetParts) -> Function
         i.i32_const(NET_RESERVE).call(g.f_reserve);
         i.local_get(tl.p).i32_load(net_m32(TL_STREAM));
         i.local_get(tl.p).i32_load(net_m32(TL_STREAM)).i32_const(t.scratch(NET_SCR_ACCEPT)).i32_const(1).call(imp.at(NI_T_LREAD));
-        i.call(g.f_await).i32_const(4).i32_shr_u().i32_eqz().if_(BlockType::Empty);
+        i.call(g.limit.map_or(g.f_await, |lim| lim.f_await));
+        if let Some((_, nl)) = limit {
+            i.local_tee(tl.word).i32_const(-1).i32_eq().if_(BlockType::Empty);
+            i.local_get(tl.p).i32_load(net_m32(TL_STREAM)).call(nl.accept_cancel).i32_const(4).i32_shr_u().if_(BlockType::Empty);
+            i.i32_const(t.scratch(NET_SCR_ACCEPT)).i32_load(net_m32(0)).call(imp.at(NI_T_DROP));
+            i.end();
+            net_answer(i, g, ng, l, 1);
+            i.end();
+            i.local_get(tl.word);
+        }
+        i.i32_const(4).i32_shr_u().i32_eqz().if_(BlockType::Empty);
         tcp_err_const(i, cx, l, t.tcp.accept_head, t.tcp.ec_other);
         i.end();
         i.i32_const(t.scratch(NET_SCR_ACCEPT)).i32_load(net_m32(0)).local_set(l.s);

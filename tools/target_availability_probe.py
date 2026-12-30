@@ -31,6 +31,11 @@ The sweep is per-LEG (--leg, #1710 increment 2's vocabulary):
                answered (even with a runtime err like a missing file) is
                service; a build wall or an `unknown ... op` host reply is
                not.
+  p3-component ALMIDE_COMPONENT_P3=1 `build --target wasm --component` —
+               the WASI 0.3 component; a wall means its shim serves no
+               import for the fn. A program built as the wasi:http/handler
+               export is service for `http.serve` alone: that shape drops
+               `main`, so another fn that led to it was not carried.
 
 Output (stdout): one line per fn — `status<TAB>module.fn<TAB>detail`.
   ok        lowered and emitted (embedded: executed and answered)
@@ -65,7 +70,7 @@ REGISTRY = [os.path.join(ROOT, "crates/almide-types/src", p) for p in ("generate
 def _registry_source() -> str:
     return "\n".join(open(p, encoding="utf-8").read() for p in REGISTRY)
 
-LEGS = ("structural", "stock-p1", "embedded")
+LEGS = ("structural", "stock-p1", "embedded", "p3-component")
 
 def _registry_list(const: str) -> list:
     """The names of a `pub const <const>: &[&str]` in the registry, re-read
@@ -686,8 +691,9 @@ def run_probe(prog: str, leg: str, tmp: str, env: dict):
             stdin=subprocess.DEVNULL, timeout=120,
         )
     out = os.path.join(tmp, "probe.wasm")
+    shape = ["--component"] if leg == "p3-component" else []
     r = subprocess.run(
-        [ALMIDE, "build", src, "--target", "wasm", "-o", out],
+        [ALMIDE, "build", src, "--target", "wasm", *shape, "-o", out],
         capture_output=True, text=True, env=env, cwd=tmp,
     )
     # A host capability (#2589, ADR-0025): the build succeeds, but the stock
@@ -782,7 +788,7 @@ def measure_test_only(prog: str, leg: str, tmp: str, env: dict):
     with open(src, "w") as fh:
         fh.write(prog)
     run_env = dict(env)
-    if leg == "stock-p1":
+    if leg in ("stock-p1", "p3-component"):
         run_env["ALMIDE_TEST_WASM_RUNNER"] = "wasmtime"
     r = subprocess.run(
         [ALMIDE, "test", src, "--target", "wasm"],
@@ -829,6 +835,11 @@ def measure(mod, f, types, leg, tmp, env):
             first = next((l for l in combined.splitlines() if "unknown" in l), "?")
             if verdict is None or verdict[0] != "wall":
                 verdict = ("wall", first[:200])
+            continue
+        if (leg == "p3-component" and r.returncode == 0
+                and "wasi:http/handler export" in combined and f"{mod}.{f['name']}" != "http.serve"):
+            if verdict is None or verdict[0] != "wall":
+                verdict = ("wall", "built as the wasi:http/handler export, which carries http.serve alone")
             continue
         if r.returncode == 0 or (leg == "embedded" and "pre" in r.stdout.splitlines()):
             # Embedded service includes an answered runtime err (a probe
@@ -900,6 +911,9 @@ def main():
     else:
         env = dict(os.environ)
         env.pop("ALMIDE_WASM_SKIP_STOCK_AUDIT", None)
+    env.pop("ALMIDE_COMPONENT_P3", None)
+    if leg == "p3-component":
+        env["ALMIDE_COMPONENT_P3"] = "1"
     # Measure the ground truth, not our own declaration (see
     # check_wasm_availability's escape).
     env["ALMIDE_NO_AVAIL_CHECK"] = "1"

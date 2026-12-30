@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use crate::host_race::Stream;
 
 #[path = "host_fan.rs"]
 mod fan;
@@ -107,6 +108,7 @@ struct Host {
     abort_site: i64,
     allowed_ops: AllowedOps,
     contain: Arc<Mutex<Contain>>,
+    race: Arc<Mutex<crate::host_race::Race>>,
 }
 
 #[derive(Default)]
@@ -206,7 +208,29 @@ impl wasmtime::ResourceLimiter for Host {
     }
 }
 
+fn kept_for_an_arm(host: &Host, stream: Stream, bytes: &[u8]) -> bool {
+    host.race.lock().expect("race").keep(stream, bytes)
+}
+
+fn show(host: &Host, printed: crate::host_race::Printed) {
+    for (stream, bytes) in printed {
+        match stream {
+            Stream::Out => emit_out(host, &bytes),
+            Stream::ErrLine => emit_err_line_now(host, &bytes),
+            Stream::ErrRaw => emit_err_raw_now(host, &bytes),
+        }
+    }
+}
+
+fn show_open_arms(host: &Host) {
+    let printed = host.race.lock().expect("race").end();
+    show(host, printed);
+}
+
 fn emit_out(host: &Host, bytes: &[u8]) {
+    if kept_for_an_arm(host, Stream::Out, bytes) {
+        return;
+    }
     match &host.live_out {
         Some(w) => {
             use std::io::Write as _;
@@ -258,6 +282,9 @@ fn release_held(host: &Host) {
 
 fn emit_err_line_now(host: &Host, line: &[u8]) {
     *host.err_last.lock().expect("err last") = String::from_utf8_lossy(line).into_owned();
+    if kept_for_an_arm(host, Stream::ErrLine, line) {
+        return;
+    }
     if host.live_out.is_some() {
         stderr_write(&[line, b"\n"]);
     } else {
@@ -276,6 +303,9 @@ fn emit_err_raw(host: &Host, bytes: &[u8]) {
 
 fn emit_err_raw_now(host: &Host, bytes: &[u8]) {
     *host.err_last.lock().expect("err last") = String::from_utf8_lossy(bytes).into_owned();
+    if kept_for_an_arm(host, Stream::ErrRaw, bytes) {
+        return;
+    }
     if host.live_out.is_some() {
         stderr_write(&[bytes]);
     } else {
@@ -291,6 +321,25 @@ pub enum StdinSource {
     RealOnce,
 }
 
+static STDIN_BACK: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+thread_local! {
+    static STDIN_TAKEN: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn stdin_given_back(n: usize) -> Vec<u8> {
+    let mut back = STDIN_BACK.lock().expect("stdin given back");
+    let k = n.min(back.len());
+    back.drain(..k).collect()
+}
+
+fn settle_stdin(over: bool) {
+    let taken = STDIN_TAKEN.take();
+    if over {
+        STDIN_BACK.lock().expect("stdin given back").splice(0..0, taken);
+    }
+}
+
 impl StdinSource {
     fn take(&mut self, n: usize) -> Vec<u8> {
         if n == 0 {
@@ -301,10 +350,26 @@ impl StdinSource {
                 let k = n.min(b.len());
                 b.drain(..k).collect()
             }
+            StdinSource::RealOnce if almide_rt_core::wait_core::almide_rt_wait_until().is_some() => {
+                use std::io::BufRead;
+                let mut out = stdin_given_back(n);
+                while out.len() < n {
+                    let ready = almide_rt_core::wait_core::almide_rt_wait_off_thread(|| {}, || std::io::stdin().lock().fill_buf().map(<[u8]>::len));
+                    if !matches!(ready, Some(Ok(1..))) {
+                        break;
+                    }
+                    let mut stdin = std::io::stdin().lock();
+                    let got = stdin.fill_buf().map(|b| b[..b.len().min(n - out.len())].to_vec()).unwrap_or_default();
+                    stdin.consume(got.len());
+                    out.extend(got);
+                }
+                STDIN_TAKEN.with_borrow_mut(|t| t.extend_from_slice(&out));
+                out
+            }
             StdinSource::RealOnce => {
                 use std::io::Read;
                 const CHUNK: usize = 64 * 1024;
-                let mut out = Vec::new();
+                let mut out = stdin_given_back(n);
                 let mut stdin = std::io::stdin().lock();
                 while out.len() < n {
                     let want = (n - out.len()).min(CHUNK);
@@ -338,10 +403,6 @@ pub(crate) fn read_guest<T>(caller: &wasmtime::Caller<'_, T>, mem: wasmtime::Mem
         Some(end) if end <= data.len() => Ok(data[start..end].to_vec()),
         _ => Err(wasmtime::Trap::MemoryOutOfBounds.into()),
     }
-}
-
-pub(crate) fn guest_span_fits<T>(caller: &wasmtime::Caller<'_, T>, mem: wasmtime::Memory, ptr: i32, len: usize) -> bool {
-    (ptr as u32 as usize).checked_add(len).is_some_and(|end| end <= mem.data_size(caller))
 }
 
 fn append_line(caller: &mut wasmtime::Caller<'_, Host>, to_err: bool, ptr: i32, len: i32) -> wasmtime::Result<()> {
@@ -560,6 +621,7 @@ fn run_compiled(engine: &wasmtime::Engine, module: &wasmtime::Module, launch: La
             abort_site,
             allowed_ops: allowed_ops.clone(),
             contain: Arc::default(),
+            race: Arc::default(),
         },
     );
     store.limiter(|h| h as &mut dyn wasmtime::ResourceLimiter);
@@ -589,6 +651,7 @@ fn run_compiled(engine: &wasmtime::Engine, module: &wasmtime::Module, launch: La
     let main_started = std::time::Instant::now();
     let call = main.call(&mut store, ());
     let main_secs = main_started.elapsed().as_secs_f64();
+    show_open_arms(store.data());
     let recorded = exit.lock().expect("test harness invariant").take();
     let main_returned = call.is_ok() && recorded.is_none();
     let exit_code = match (&call, recorded) {
@@ -711,9 +774,25 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
                 return Ok(0);
             }
             if op == 60 {
-                static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-                let start = ORIGIN.get_or_init(std::time::Instant::now);
-                return Ok(start.elapsed().as_nanos() as i64);
+                return Ok(monotonic_origin().elapsed().as_nanos() as i64);
+            }
+            if almide_wasm::host_ops::WAIT_LIMIT.contains(&op) {
+                let ns = i64::from(a_ptr as u32) | (i64::from(a_len) << 32);
+                let until = (ns != i64::MAX).then(|| monotonic_origin().checked_add(std::time::Duration::from_nanos(ns.max(0) as u64))).flatten();
+                if b_ptr != 0 {
+                    almide_rt_core::wait_core::almide_rt_wait_set(until);
+                    return Ok(0);
+                }
+                let over = until.is_some_and(|t| std::time::Instant::now() >= t);
+                almide_rt_core::wait_core::almide_rt_wait_set(None);
+                settle_stdin(over);
+                return Ok(i64::from(over));
+            }
+            if almide_wasm::host_ops::RACE.contains(&op) {
+                let took = caller.data().race.lock().expect("race").step(a_ptr, a_len, b_ptr != 0);
+                let Some((answer, shown)) = took else { return Err(wasmtime::Error::msg("almide.fs_call: an unknown step of fan.min")) };
+                show(caller.data(), shown);
+                return Ok(answer);
             }
             if (54..=59).contains(&op) {
                 let calls = caller.data().calls.clone();
@@ -823,6 +902,11 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
     Ok(linker)
 }
 
+fn monotonic_origin() -> std::time::Instant {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *ORIGIN.get_or_init(std::time::Instant::now)
+}
+
 fn abort_site_op(caller: &wasmtime::Caller<'_, Host>, op: i32, a_len: i32) -> i64 {
     if op == 118 {
         return caller.data().abort_site;
@@ -894,6 +978,9 @@ fn serve_contained(caller: &mut wasmtime::Caller<'_, Host>, env: i32) -> wasmtim
             c.oom = false;
         }
         let ran = func.call(&mut *caller, &[wasmtime::Val::I32(env)], &mut results);
+        if ran.is_err() {
+            show_open_arms(caller.data());
+        }
         let (held, exit_marked, oom) = {
             let mut c = caller.data().contain.lock().expect("contain");
             c.active = false;

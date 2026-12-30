@@ -323,14 +323,17 @@ fn emit_program_pass(
             } else {
                 None
             };
+            let metered = charging.contains(f.name.as_str());
+            let charges = metered && !cur_module.is_some_and(almide_ir::meter_plan::is_library_module);
             let plan = FnPlan {
                 ret: table.infos[i].ret,
                 cur_module: cur_module.map(str::to_string),
                 effect_raw,
                 in_main: false,
                 env_captures: None,
-                metered: charging.contains(f.name.as_str()),
-                charge_entry: charging.contains(f.name.as_str())
+                metered,
+                charges,
+                charge_entry: charges
                     && !meter.exempt.contains(f.name.as_str())
                     && !crate::cut_callbacks::is_outlined_callback(f.name.as_str()),
                 var_space: *space,
@@ -401,6 +404,7 @@ fn emit_program_pass(
         in_main: true,
         env_captures: None,
         metered: charging.contains("main"),
+        charges: true,
         charge_entry: false,
         self_index: None,
         param_owned: None,
@@ -432,6 +436,7 @@ fn emit_program_pass(
             break;
         }
         for ll in pending {
+            let charges = !meter.user.is_empty() && !ll.cur_module.as_deref().is_some_and(almide_ir::meter_plan::is_library_module);
             let lambda_name = format!("<lambda#{}>", lifted_fns.len());
             let plan = FnPlan {
                 ret: ll.ret,
@@ -443,7 +448,8 @@ fn emit_program_pass(
                 in_main: false,
                 env_captures: Some(ll.captures.clone()),
                 metered: !meter.user.is_empty(),
-                charge_entry: !meter.user.is_empty() && ll.charge_hop,
+                charges,
+                charge_entry: charges && ll.charge_hop,
                 self_index: None,
         param_owned: None,
             };
@@ -604,8 +610,11 @@ fn emit_program_pass(
     }
 
     export_fns.extend(crate::fan_par::site_exports(&program_fns, &visited, &table));
-    if crate::fan_par::needs_alloc_export(&program_fns, &visited) && !crate::host_exports::string_abi() {
-        export_fns.push((crate::host_exports::ALLOC_EXPORT.to_string(), F_ALLOC));
+    if crate::fan_par::needs_alloc_export(&program_fns, &visited) {
+        export_fns.push((crate::fan_shape::RELEASE_EXPORT.to_string(), F_DEC_FLAT));
+        if !crate::host_exports::string_abi() {
+            export_fns.push((crate::host_exports::ALLOC_EXPORT.to_string(), F_ALLOC));
+        }
     }
 
     let (mut extra_fns, entry_fn_indices) = resolve_extras(&table, &work, &lifted_fns);

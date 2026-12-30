@@ -109,16 +109,7 @@ fn kinds_of(mark: &str, module: &str, func: &str) -> Vec<PlaceKind> {
         "env_name" => vec![PlaceKind::Env],
         "net_host" | "net_url" => vec![PlaceKind::Net],
         "spawns_process" => vec![PlaceKind::Proc],
-        _ => {
-            let effects = almide::ir::effect::stdlib_call_effect(module, func);
-            let mut kinds: Vec<PlaceKind> = Vec::new();
-            for kind in [PlaceKind::FsRead, PlaceKind::FsWrite] {
-                if effects.iter().any(|e| PlaceKind::of(*e) == Some(kind)) {
-                    kinds.push(kind);
-                }
-            }
-            kinds
-        }
+        _ => super::place_guard::fs_kinds(module, func),
     }
 }
 

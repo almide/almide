@@ -70,6 +70,7 @@ crates/almide-ir/src/effect.rs	runtime_symbol_is_effect	safety	@module effects a
 crates/almide-ir/src/effect.rs	runtime_symbol_module	safety	@module effects and declarations read only from bundled source
 crates/almide-ir/src/effect.rs	stdlib_module_effects	safety	@module effects, @category, @halts, @place_judge read only from bundled source (MODULE_EFFECTS). Open: same readers over package sources + D3 review record
 crates/almide-ir/src/effect.rs	uncharged_fns_reaching_a_category	safety	@module effects and declarations read only from bundled source
+crates/almide-ir/src/runtime_use.rs	starts_within_a_deadline	safety	the calls a passed deadline keeps from starting: a stdlib callee's effects come from its declaration, a package's call reaches the outside through the stdlib calls it makes
 crates/almide-ir/src/host_reach.rs	serving_bodies	safety	host reach judged over bundled bodies only
 crates/almide-mir/src/host_ops.rs	is_uncounted_host_call	safety	capability witness: CAP_MODULES and stdlib host reach
 crates/almide-mir/src/purity.rs	is_pure	safety	empty capability witness granted by stdlib module-name lists (PURE_MODULES twice, HOST_CALL_MODULES)
@@ -80,7 +81,6 @@ crates/almide-types/src/stdlib_info.rs	marked_stdlib_fns	safety	@ordered/@memory
 crates/almide-wasm/src/fan_par.rs	Purity::judge_target	safety	parallel fan admitted only for a hard-coded pure stdlib module list (race freedom)
 crates/almide-wasm/src/region.rs	stdlib_call_by_signature	safety	lending refused for ordered/memory_unsafe/signals stdlib fns
 src/cli/place_gate.rs	Uses::record	safety	proc/kv place uses known only for @signals_process/@store_name stdlib fns
-src/cli/place_gate.rs	kinds_of	safety	proc/kv place kinds from stdlib effect declarations
 src/cli/place_guard.rs	calls	safety	place judges and fs kinds read from stdlib declarations only
 src/cli/place_guard.rs	file_reaching_fns	safety	place judges and fs kinds read from stdlib declarations only
 src/cli/place_guard.rs	fs_calls	safety	place judges and fs kinds read from stdlib declarations only
@@ -97,7 +97,6 @@ crates/almide-frontend/src/check/intrinsic_authority.rs	grant_stdlib_authority	p
 crates/almide-frontend/src/check/intrinsic_authority.rs	under_granted_dir	privilege gate	a path under a directory granted stdlib authority
 crates/almide-frontend/src/stdlib.rs	is_user_nameable_module	privilege gate	prim not importable (the E085 boundary)
 src/dispatch.rs	dispatch	privilege gate	CLI flag grants stdlib authority to a directory (invoker only)
-crates/almide-frontend/src/bundled_sigs.rs	bundled_effect_fn_has_body	other	typing of template-dispatched bundled effect fns
 crates/almide-frontend/src/bundled_sigs.rs	bundled_effect_fn_is_template	other	typing of template-dispatched bundled effect fns
 crates/almide-frontend/src/bundled_sigs.rs	lookup_deprecation	other	deprecation warnings only from stdlib sources
 crates/almide-frontend/src/canonicalize/registration.rs	register_derive_sigs	other	type identity; bundled types registered as opaque records
@@ -142,6 +141,7 @@ crates/almide-frontend/src/type_env.rs	TypeEnv::ctor_owner_visible	other	type na
 crates/almide-frontend/src/type_env.rs	TypeEnv::entry_owns_stdlib_type	other	type naming/visibility: stdlib types keep bare keys; bundled ctors visible without import
 crates/almide-frontend/src/type_env.rs	TypeEnv::owner_qualified	other	type naming/visibility: stdlib types keep bare keys; bundled ctors visible without import
 crates/almide-ir/src/call_writes.rs	runs_no_program_code	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
+crates/almide-ir/src/meter_plan.rs	is_library_module	other	compute budgets: a standard library call charges nothing (C-204), a package's fns charge as the program's do
 crates/almide-ir/src/mut_args.rs	MutParamTable::of	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
 crates/almide-ir/src/mut_args.rs	MutParamTable::writes	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
 crates/almide-ir/src/mut_args.rs	is_bundled_intrinsic_symbol	other	value-semantics write analysis: stdlib positions declared

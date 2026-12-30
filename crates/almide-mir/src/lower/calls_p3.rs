@@ -74,7 +74,9 @@ impl LowerCtx {
         let ptr = crate::Repr::Ptr { layout: crate::PLACEHOLDER_LAYOUT };
         match &callee.kind {
             IrExprKind::UnwrapOr { .. } | IrExprKind::If { .. } | IrExprKind::Match { .. }
-            | IrExprKind::Block { .. } | IrExprKind::Lambda { .. } if owned_tco_slots() => {
+            | IrExprKind::Block { .. } | IrExprKind::Lambda { .. }
+                if owned_tco_slots() || matches!(callee.kind, IrExprKind::Lambda { .. }) =>
+            {
                 let v = self.lower_owned_binding(callee)?;
                 self.closure_values.insert(v);
                 Some(v)

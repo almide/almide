@@ -38,7 +38,7 @@
 - 言える: 選択代数の Lean 定理と、指定 fixture のクロスターゲット検査がある。
   前者は実装全体の証明ではなく、後者は全プログラムの証明ではない。
 - 現行実装: Compute clock の `fan.min`、`fan.bounded` と Duration body 形の
-  `fan.timeout` がある。Duration clock の `fan.min` は決定済みだが未実装（#3788）。
+  `fan.timeout` がある。Duration clock の `fan.min` も入った（C-501。wasm では `http.get`、`http.request`、`env.sleep_ms` の待ちが重なり、ほかの待ちを含むと書いた順に試す）。
 - timeout-ω replay は `tests/fan_timeout_replay_test.rs` (#3781) が複数の cut で
   native/Wasm の出力一致と cut の差を検査する。これは限定された replay fixture
   の根拠で、任意の fs/http/random/process/env 応答の記録・再生証明ではない。
