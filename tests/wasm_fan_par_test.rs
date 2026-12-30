@@ -381,8 +381,11 @@ effect fn main() -> Unit = {
 
 #[test]
 fn strings_and_nested_lists_cross_in_and_out() {
-    let src = r#"fn shout(s: String, table: List[String], i: Int) -> List[String] =
-  [string.to_upper(s), table[i % list.len(table)], ""]
+    let src = r#"fn shout(s: String, table: List[String], i: Int) -> List[String] = {
+  let loud = string.to_upper(s)
+  let entry = table[i % list.len(table)]
+  [loud, entry, ""]
+}
 
 effect fn main() -> Unit = {
   let table = ["alpha", "", "ガンマ"]
