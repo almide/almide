@@ -75,6 +75,25 @@ fn a_machine_with_no_adapter_says_so_once_and_answers_the_same() {
     assert!(!none.stderr.contains("elements on "), "{}", none.stderr);
 }
 
+#[test]
+fn a_list_longer_than_one_dispatch_is_sent_in_parts() {
+    if !asked() {
+        return;
+    }
+    let src = r#"effect fn main() -> Unit = {
+  let ys = fan.map(list.range(-7, 4194240), (x) => ok(x * 6364136223846793005 + 11))!
+  println("${list.len(ys)} ${list.fold(ys, 0, (a, y) => a * 31 + y)} ${list.get(ys, 4194239)} ${list.get(ys, 4194240)}")
+}
+"#;
+    let cpu = almide(src, &["run", "m.almd"], &[]);
+    let gpu = almide(src, &["run", "m.almd", "--gpu"], &[("ALMIDE_DBG_FAN", "1")]);
+    assert_eq!((gpu.code, &gpu.stdout), (Some(0), &cpu.stdout), "{}", gpu.stderr);
+    assert!(cpu.stdout.starts_with("4194247 "), "{}{}", cpu.stdout, cpu.stderr);
+    for part in ["4194240", "7"] {
+        assert!(gpu.stderr.contains(&format!("[fan-dbg] fan.map: {part} elements on ")), "{part}: {}", gpu.stderr);
+    }
+}
+
 const REFUSED: &str = r#"fn half(x: Int) -> Int = x / 2
 
 fn down(x: Int) -> Int = if x <= 0 then 0 else down(x - 1)

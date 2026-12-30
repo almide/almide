@@ -366,6 +366,7 @@
 3526	spec/wasm_cross/gleam_toplet_consts.almd
 1296	spec/wasm_cross/global_in_both_arms.almd
 1342	spec/wasm_cross/global_in_shortcircuit_operand.almd
+5812	spec/wasm_cross/gpu_fan_map.almd
 2854	spec/wasm_cross/grain_functions.almd
 2643	spec/wasm_cross/grain_gc_shapes.almd
 2367	spec/wasm_cross/grain_pattern_destructure.almd
