@@ -139,6 +139,9 @@ fn lower_expr_control(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option
             region_result(ctx, call, verdict, form, ty, span)
         }
         ast::ExprKind::FanSettle { arms } => lower_fan_settle(ctx, arms, ty, span),
+        ast::ExprKind::FanRace { budget: Some(b), .. } | ast::ExprKind::FanRaceMap { budget: Some(b), .. } if is_real_time(ctx, b) => {
+            lower_first_to_succeed(ctx, expr, ty, span)
+        }
         ast::ExprKind::FanRaceMap { .. } => {
             let fold = lower_fan_race_map_fold(ctx, expr, span);
             min_result(ctx, fold, 2, ty, span)
@@ -308,7 +311,7 @@ fn lower_expr_variant(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option
             ctx.mk(IrExprKind::Unwrap { expr: Box::new(inner) }, ty, span)
         }
         ast::ExprKind::UnwrapOr { expr, fallback, .. }
-            if matches!(expr.kind, ast::ExprKind::FanRaceMap { .. }) =>
+            if matches!(&expr.kind, ast::ExprKind::FanRaceMap { budget, .. } if !budget.as_ref().is_some_and(|b| is_real_time(ctx, b))) =>
         {
             let (stmts, ok_var, val_var, arm_ty, slotted) = lower_fan_race_map_fold(ctx, expr, span);
             let fb_ir = lower_expr(ctx, fallback);
@@ -346,7 +349,7 @@ fn lower_expr_variant(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option
             ctx.mk(IrExprKind::Block { stmts, expr: Some(Box::new(tail)) }, arm_ty, span)
         }
         ast::ExprKind::UnwrapOr { expr, fallback, .. }
-            if matches!(expr.kind, ast::ExprKind::FanRace { .. }) =>
+            if matches!(&expr.kind, ast::ExprKind::FanRace { budget, .. } if !budget.as_ref().is_some_and(|b| is_real_time(ctx, b))) =>
         {
             let (stmts, ok_var, val_var, arm_ty, slotted) = lower_fan_race_fold(ctx, expr, span);
             let fb_ir = lower_expr(ctx, fallback);
@@ -440,6 +443,8 @@ include!("expressions_fan.rs");
 include!("expressions_fan_arms.rs");
 
 include!("expressions_fan_region.rs");
+
+include!("expressions_fan_first.rs");
 
 fn unwrapped_ok(e: IrExpr) -> Result<IrExpr, IrExpr> {
     match e.kind {

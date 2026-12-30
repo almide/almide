@@ -308,7 +308,7 @@ fn extraction_or_rt_subset(e: &IrExpr) -> Option<Why> {
             }
             _ => Some(Why::Here(tag(&e.kind))),
         },
-        IrExprKind::RuntimeCall { symbol, args } if METER_PRIMS.contains(&symbol.as_str()) => {
+        IrExprKind::RuntimeCall { symbol, args } if METER_PRIMS.contains(&symbol.as_str()) || symbol.as_str().starts_with(&almide_ir::runtime_use::race_prim("")) => {
             match args.iter().find(|a| !scalar_ty(&a.ty)) {
                 Some(a) => Some(Why::Here(format!("RuntimeCall:{symbol}:heap-arg:{}", tag(&a.kind)))),
                 None => args.iter().find_map(|a| value_subset(a).map(|w| w.inside("rt-arg"))),

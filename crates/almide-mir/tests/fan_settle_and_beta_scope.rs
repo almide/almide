@@ -24,11 +24,9 @@ fn beta_reduce_declines_a_lambda_that_propagates() {
         "{CHECK}effect fn run() -> Int = {{\n  let m = match ((x) => check(x)!)(5) {{\n    ok(v) => v,\n    err(_) => 7,\n  }}\n  println(\"after lambda m=${{m}}\")\n  ok(m)\n}}\n\
          effect fn main() -> Unit = {{\n  match run() {{\n    ok(v) => println(\"v=${{v}}\"),\n    err(e) => println(\"run failed: ${{e}}\"),\n  }}\n}}\n"
     );
-    let funcs = lowered(&src);
-    assert!(
-        !funcs.iter().any(|f| f.name.as_str() == "run"),
-        "`run` lowered with the lambda's `!` inlined into it; it must wall"
-    );
+    let ops = ops_of(&lowered(&src), "run");
+    assert!(ops.iter().any(|o| o.starts_with("CallIndirect")), "the lambda is not called as one:\n{ops:#?}");
+    assert!(!ops.iter().any(|o| o.contains("name: \"check\"") || o.contains("kind: Die")), "`run` lowered with the lambda's `!` inlined into it:\n{ops:#?}");
 }
 
 #[test]

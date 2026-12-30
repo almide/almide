@@ -161,14 +161,14 @@ logical-time-async.md には 1–3 を訂正マーク付きで反映済み。
 | フォールバック連鎖 | `??` / `list.find_map`（旧 `fan.any` は削除） | ADR-0028 |
 | 計算の投機・ポートフォリオ | `fan.min(compute.ms(n))`（clock 必須） | T2–T5 の選択モデル。実装適合は別 |
 | 計算量上限・全域化 | `fan.bounded(compute.ms(n))` | T1 / T8 のモデル範囲 |
-| I/O レース（最初に応答した方） | `fan.min(duration.ms(n))` は設計決定のみ（#3788、未実装） | T9 の境界。詳細は ADR-0028 / SPEC |
+| I/O レース（最初に応答した方） | `fan.min(duration.ms(n))`（C-501） | T9 の境界。詳細は ADR-0028 / SPEC |
 | タイムアウト | `fan.timeout(duration.ms(n)) { body }` | oracle 層、body 形。T9 は実装証明ではない |
 | streaming / backpressure | `Flow[T]`（flow-design.md）の領分 | 範囲外を明示 |
 | fire-and-forget | 恒久却下（rush / spawn — fan-v2 の却下表） | stance |
 
 誠実な要約: 非同期の中核ユース（並行 I/O の fan-out・全収集・フォールバック）は
 決定層に整理できる。選択的 I/O レースとタイムアウトは oracle 層の契約であり、
-timeout body は実装済みだが、Duration min は未実装（#3788）。層の決定と実装状態を分ける。T9 はこの層の区別を論じるもので、
+timeout body も Duration min も実装済み（C-208、C-501）。層の決定と実装状態を分ける。T9 はこの層の区別を論じるもので、
 現行ランタイムの全機能を証明するものではない。
 
 ## 小スコープの但し書き

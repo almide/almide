@@ -12,20 +12,20 @@ pub fn effect_value_diagnostics(ir: &IrProgram, file: &str) -> Vec<Diagnostic> {
     out
 }
 
-/// E144 (#3788): the body of a `fan.timeout` reaches a server.
+/// E144 (#3788): the body of a `fan.timeout`, or an arm of a `fan.min` over a duration, reaches a server.
 pub fn timeout_serves_diagnostics(ir: &IrProgram, file: &str) -> Vec<Diagnostic> {
     almide_ir::timeout_serves::timeout_serves(ir)
         .into_iter()
         .map(|v| {
             let serve = format!("http.{}", v.serve);
             let mut d = Diagnostic::error(
-                format!("{serve} cannot run inside a fan.timeout region"),
+                format!("{serve} cannot run inside a {} region", v.surface),
                 format!(
                     "A server answers until it is told to stop, so a deadline would drop the requests it is answering. \
                      Call `{serve}` outside the region. To stop a server cleanly, send the process SIGTERM; to limit one \
                      request, use `fan.timeout` inside its handler"
                 ),
-                "fan.timeout",
+                v.surface,
             )
             .with_code("E144");
             if !v.path.is_empty() {

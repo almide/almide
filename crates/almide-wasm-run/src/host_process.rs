@@ -335,6 +335,11 @@ fn spawn_call<T: SpawnHost>(caller: &mut wasmtime::Caller<'_, T>, [op, a_ptr, a_
     };
     let a = read(caller, a_ptr, a_len)?;
     let b = read(caller, b_ptr, b_len)?;
+    if op == crate::wasi::LIMIT_CASE {
+        let until = a.parse().ok().and_then(|ns| std::time::Instant::now().checked_add(std::time::Duration::from_nanos(ns)));
+        almide_rt_core::wait_core::almide_rt_wait_set(until);
+        return mem.write(&mut *caller, ret as u32 as usize, &[0u8; 12]).map_err(Into::into);
+    }
     let (disc, text) = match call(crate::wasi::proc_op_of_case(op), &a, &b, &|| {}, caller.data().spawn_children()) {
         Ok(t) => (0u8, t),
         Err(m) => (1u8, m),

@@ -169,14 +169,9 @@ impl Emitter<'_> {
         self.witness_branch_open();
         self.witness_branch_arm();
         let c = self.witness.as_mut().map(|w| w.temp_born());
-        self.witness_fan_step(c, false, crate::STR);
+        self.witness_fan_step(c, crate::STR);
         self.witness_branch_arm();
         self.witness_branch_close();
-    }
-
-    pub(crate) fn witness_prefetch_any_step(&mut self) {
-        let c = self.witness.as_mut().map(|w| w.temp_born());
-        self.witness_fan_step(c, true, crate::STR);
     }
 
     pub(crate) fn witness_fan_block_arm(&mut self, carrier: bool, owned: bool) {
@@ -208,15 +203,10 @@ impl Emitter<'_> {
         self.witness.as_mut().map(|w| w.temp_born())
     }
 
-    pub(crate) fn witness_par_served(&mut self, tuple: bool) {
+    pub(crate) fn witness_par_served(&mut self) {
         let Some(w) = self.witness.as_mut() else { return };
         w.branch_open();
         w.branch_arm();
-        w.loop_open();
-        if tuple {
-            w.temp_move();
-        }
-        w.loop_close();
     }
 
     pub(crate) fn witness_par_fallback(&mut self, fallback: &almide_ir::IrExpr) {
@@ -225,10 +215,10 @@ impl Emitter<'_> {
         w.branch_arm();
     }
 
-    pub(crate) fn witness_par_close(&mut self, rooms: [Option<u32>; 2]) {
+    pub(crate) fn witness_par_close(&mut self, room: Option<u32>) {
         let Some(w) = self.witness.as_mut() else { return };
         w.branch_close();
-        for o in rooms.into_iter().flatten() {
+        if let Some(o) = room {
             w.temp_ops(o, "d");
         }
     }

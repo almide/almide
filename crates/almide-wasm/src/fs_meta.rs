@@ -31,6 +31,7 @@ pub(crate) const OP_MONO_NOW: i32 = 60;
 pub(crate) const OP_METER_CLOCK: i32 = OP_MONO_NOW;
 pub(crate) const OP_SLEEP_MS: i32 = 36;
 pub(crate) const OP_WAIT_LIMIT: i32 = crate::host_ops::nth(crate::host_ops::WAIT_LIMIT, 0);
+pub(crate) const OP_RACE: i32 = crate::host_ops::nth(crate::host_ops::RACE, 0);
 pub(crate) const OP_ENV_SET: i32 = 37;
 pub(crate) const OP_ENV_VARS: i32 = 77;
 pub(crate) const OP_HTTP_GET: i32 = 43;

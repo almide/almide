@@ -66,7 +66,7 @@ fn p3_service_ops(host_ops: &[i32]) -> Vec<i32> {
 }
 
 fn p3_forwarded_ops(ops: &[i32]) -> Vec<i32> {
-    ops.iter().copied().filter(|op| !(40..=42).contains(op)).collect()
+    ops.iter().copied().filter(|op| !(40..=41).contains(op)).collect()
 }
 
 fn field_offsets(
@@ -249,7 +249,7 @@ impl P3Fs {
         if ops.is_empty() {
             return Ok(None);
         }
-        let prefetch = ops.iter().any(|op| (40..=42).contains(op));
+        let prefetch = ops.iter().any(|op| (40..=41).contains(op));
         let wat = p3_service_wat(fsp, &ops, &adapter_funcs(resolve, world, abi)?, prefetch)?;
         let shared = |module: &str, name: &str| {
             (module == "shim" && matches!(name, "fs_call" | "await" | "alloc" | "reserve")) || has(module, name)

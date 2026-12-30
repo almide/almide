@@ -103,6 +103,11 @@ registry); it builds the cells and decodes `exec_status`'s answer
   (`crates/almide-wasi/src/proc_service.rs`). A program that names no process
   op gets none of this. The selection is the one the environ pair gets from
   op 26 and the one `wants_http` makes for the p3 world.
+  Amended 2026-12-29 (#5703): inside a `fan.timeout` or a `fan.min` over a
+  duration, the module first calls the case `limit` with the nanoseconds left,
+  and with an empty text once the operation has answered. A host that serves it
+  ends the child it waits for when they pass; one that does not know the case
+  answers an error, which the module ignores, and the wait ends with the child.
 - **A component build** (`--component`, p2 or p3) is refused at build time
   with E081 naming `almide:process/spawn`. No component world declares the
   interface yet (§5).

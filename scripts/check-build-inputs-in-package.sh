@@ -14,6 +14,9 @@ COPIES=(
   "crates/almide-types/buildscript/in_checkout.rs crates/almide-rt-core/buildscript/in_checkout.rs"
   "crates/almide-types/buildscript/in_checkout.rs crates/almide-anchor-check/buildscript/in_checkout.rs"
   "crates/almide-codegen/buildscript/fusion_parse.rs crates/almide-egg-lab/buildscript/fusion_parse.rs"
+  "crates/almide-gpu-run/src/device.rs src/cli/gpu_runner/device.rs.txt"
+  "crates/almide-gpu-run/src/program.rs src/cli/gpu_runner/program.rs.txt"
+  "crates/almide-gpu-run/Cargo.toml src/cli/gpu_runner/Cargo.toml.txt"
 )
 for pair in "${COPIES[@]}"; do
   read -r canon copy <<<"$pair"

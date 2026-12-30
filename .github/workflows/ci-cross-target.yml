@@ -269,3 +269,15 @@ jobs:
 
       - name: Differential fuzz, region trap armed
         run: bash scripts/check-memory-traps.sh fuzz
+
+      # Two crates outside the workspace follow the compiler's sources and
+      # tables, and only nightlies built or tested them, so a change that broke
+      # one was found after it merged (#5733; the fan gate model on
+      # 2026-12-29). The probe test runs every in-domain program and stays in
+      # fuzz-nightly.yml; the Loom models stay in miri-nightly.yml.
+      - name: Fuzzer unit tests
+        working-directory: tools/xtarget-fuzz
+        run: cargo test --release -- --skip every_in_domain_probe_takes_the_success_path
+
+      - name: The fan gate model still builds from the runtime's source
+        run: cargo test --release --locked --no-run --manifest-path tools/loom-fan-gate/Cargo.toml

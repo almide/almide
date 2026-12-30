@@ -1,0 +1,3 @@
+expects_code = "E144"
+expects_error = "http.serve cannot run inside a fan.min region"
+hint_substring = "http.serve"

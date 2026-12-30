@@ -48,12 +48,22 @@ impl WasiHttpHooks for RtCoreTransport {
     ) -> Box<dyn Future<Output = SendResult> + Send> {
         Box::new(async move {
             let exchange = Exchange::collect(request).await?;
-            let answered = tokio::task::spawn_blocking(move || exchange.send())
+            let line = std::sync::Arc::new(client::HttpLine::default());
+            let _open = ClosedWhenDropped(line.clone());
+            let answered = tokio::task::spawn_blocking(move || exchange.send(line))
                 .await
                 .map_err(|e| HttpError::InternalError(Some(format!("http transport thread: {e}"))))?;
             let response = response_of(answered?)?;
             Ok((response, Box::new(async { Ok(()) }) as Box<dyn Future<Output = Result<(), HttpError>> + Send>))
         })
+    }
+}
+
+struct ClosedWhenDropped(std::sync::Arc<client::HttpLine>);
+
+impl Drop for ClosedWhenDropped {
+    fn drop(&mut self) {
+        self.0.close();
     }
 }
 
@@ -82,8 +92,10 @@ impl Exchange {
         })
     }
 
-    fn send(self) -> Result<client::HttpRawResponse, HttpError> {
-        client::request_response_bytes(&self.method, &self.url, &self.body, &self.headers).map_err(|text| classify(&text))
+    fn send(self, line: std::sync::Arc<client::HttpLine>) -> Result<client::HttpRawResponse, HttpError> {
+        client::request_on_line(line, &self.method, &self.url, &self.body, &self.headers)
+            .map(|(code, headers, body)| (code, client::http_response_fields(headers), body))
+            .map_err(|text| classify(&text))
     }
 }
 
@@ -152,12 +164,14 @@ fn run_component_here(bytes: &[u8], args: &[String]) -> anyhow::Result<i32> {
     }
     let state = State { wasi: wasi.build(), http: WasiHttpCtx::new(), table: ResourceTable::new(), transport: RtCoreTransport };
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    runtime.block_on(async {
+    let ended = runtime.block_on(async {
         let mut store = Store::new(&engine, state);
         let command = Command::instantiate_async(&mut store, &component, &linker).await?;
         let ran = store.run_concurrent(async move |store| command.wasi_cli_run().call_run(store).await).await;
         exit_code(ran.and_then(|r| r))
-    })
+    });
+    runtime.shutdown_background();
+    ended
 }
 
 fn exit_code(ran: wasmtime::Result<Result<(), ()>>) -> anyhow::Result<i32> {

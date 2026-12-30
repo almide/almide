@@ -190,25 +190,6 @@ fn a_replayed_cut_falls_before_the_same_operation_on_every_route() {
     }
 }
 
-const FILES: &str = r#"import fs
-effect fn main() -> Unit = {
-  println(fan.timeout(duration.s(20)) {
-    fs.write_text("note.txt", "kept")!
-    fs.read_text("note.txt")!
-  } ?? "no file")
-}
-"#;
-
-#[test]
-fn a_stock_module_refuses_only_the_waits_it_cannot_end() {
-    let dir = tempfile::tempdir().expect("scratch");
-    for (name, source, ships) in [("files", FILES, true), ("typed", TYPED_SLOWLY, false), ("outside", OUTSIDE, false)] {
-        std::fs::write(dir.path().join(format!("{name}.almd")), source).expect("source");
-        let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(["build", &format!("{name}.almd"), "--target", "wasm"]).current_dir(dir.path()).output().expect("almide");
-        assert_eq!(out.status.success(), ships, "{name}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-}
-
 #[test]
 fn a_server_inside_a_deadline_is_refused_and_a_deadline_inside_a_server_is_not() {
     let handler = r#"(req) => http.response(200, "hi")"#;
@@ -249,4 +230,22 @@ effect fn main() -> Unit = {
 #[test]
 fn a_cut_read_hangs_up_and_a_cut_accept_does_not_stop_the_listener() {
     on_every_route(HANGS_UP, &[], "cut\ntheir side reads 0\nthe listener goes on\n");
+}
+
+const LEAVES: &str = r#"import process
+effect fn leaves() -> Result[String, String] = {
+  println("leaving")
+  process.exit(7)
+}
+effect fn main() -> Unit = println(fan.timeout(duration.s(60)) { leaves() } ?? "cut")
+"#;
+
+#[test]
+fn a_body_inside_a_deadline_may_exit_the_program() {
+    let dir = tempfile::tempdir().expect("scratch");
+    std::fs::write(dir.path().join("main.almd"), LEAVES).expect("source");
+    for args in [&["run", "main.almd"][..], &["run", "--target", "wasm", "main.almd"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_almide")).args(args).current_dir(dir.path()).output().expect("almide");
+        assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stdout).as_ref()), (Some(7), "leaving\n"), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
 }

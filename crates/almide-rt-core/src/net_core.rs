@@ -353,7 +353,7 @@ impl AlmideNetTables {
     pub fn udp_recv_from(&mut self, h: i64, max: i64) -> Result<(AlmideList<u8>, String, i64), String> {
         let n = almide_net_len("udp_recv_from", max)?;
         let u = self.udp(h)?;
-        let _limit = AlmideNetLimit::on(u.try_clone().ok(), |u| u.read_timeout(), |u, d| u.set_read_timeout(d), |_| {});
+        let limit = AlmideNetLimit::on(u.try_clone().ok(), |u| u.read_timeout(), |u, d| u.set_read_timeout(d), |_| {});
         let mut buf = almide_list![0u8; n.min(65535)];
         loop {
             match u.recv_from(&mut buf) {
@@ -361,7 +361,7 @@ impl AlmideNetTables {
                     buf.truncate(k);
                     return Ok((buf, from.ip().to_string(), from.port() as i64));
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted || limit.again(&e) => {}
                 Err(e) => return Err(net_io_error_text("udp_recv_from", &e)),
             }
         }
@@ -406,6 +406,7 @@ const ALMIDE_NET_READ_CHUNK: usize = 64 * 1024;
 
 struct AlmideNetLimit<S> {
     held: Option<(S, Option<std::time::Duration>)>,
+    since: std::time::Instant,
     set: fn(&S, Option<std::time::Duration>) -> std::io::Result<()>,
     end: fn(&S),
 }
@@ -427,7 +428,14 @@ impl<S> AlmideNetLimit<S> {
             set(&s, Some(before.map_or(left, |b| b.min(left)))).ok()?;
             Some((s, before))
         });
-        AlmideNetLimit { held, set, end }
+        AlmideNetLimit { held, since: std::time::Instant::now(), set, end }
+    }
+
+    fn again(&self, e: &std::io::Error) -> bool {
+        let Some((_, own)) = &self.held else { return false };
+        matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+            && !almide_rt_wait_over()
+            && own.is_none_or(|own| self.since.elapsed() < own)
     }
 }
 
@@ -443,10 +451,11 @@ impl<S> Drop for AlmideNetLimit<S> {
 }
 
 pub fn almide_net_dial(a: &std::net::SocketAddr) -> std::io::Result<std::net::TcpStream> {
-    match almide_rt_wait_left() {
-        Some(left) => std::net::TcpStream::connect_timeout(a, left),
-        None => std::net::TcpStream::connect(a),
-    }
+    let Some(until) = almide_rt_wait_until() else { return std::net::TcpStream::connect(a) };
+    let left = until.saturating_duration_since(std::time::Instant::now()).max(std::time::Duration::from_millis(1));
+    let a = *a;
+    almide_rt_wait_off_thread(|| {}, move || std::net::TcpStream::connect_timeout(&a, left))
+        .unwrap_or_else(|| Err(std::io::ErrorKind::TimedOut.into()))
 }
 
 pub fn almide_net_accept(l: &std::net::TcpListener) -> std::io::Result<std::net::TcpStream> {
@@ -469,15 +478,27 @@ pub fn almide_net_accept(l: &std::net::TcpListener) -> std::io::Result<std::net:
 }
 
 fn almide_net_write_all(s: &mut std::net::TcpStream, data: &[u8]) -> std::io::Result<()> {
-    let _limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.write_timeout(), |s, d| s.set_write_timeout(d), almide_net_hang_up);
-    std::io::Write::write_all(s, data)
+    let limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.write_timeout(), |s, d| s.set_write_timeout(d), almide_net_hang_up);
+    if limit.held.is_none() {
+        return std::io::Write::write_all(s, data);
+    }
+    let mut sent = 0;
+    while sent < data.len() {
+        match std::io::Write::write(s, &data[sent..]) {
+            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+            Ok(n) => sent += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted || limit.again(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 fn almide_net_read_once(s: &mut std::net::TcpStream, n: usize, f: &'static str) -> Result<AlmideList<u8>, String> {
     if n == 0 {
         return Ok(AlmideList::new());
     }
-    let _limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.read_timeout(), |s, d| s.set_read_timeout(d), almide_net_hang_up);
+    let limit = AlmideNetLimit::on(s.try_clone().ok(), |s| s.read_timeout(), |s, d| s.set_read_timeout(d), almide_net_hang_up);
     let mut buf = almide_list![0u8; n.min(ALMIDE_NET_READ_CHUNK)];
     loop {
         match std::io::Read::read(s, &mut buf) {
@@ -485,7 +506,7 @@ fn almide_net_read_once(s: &mut std::net::TcpStream, n: usize, f: &'static str) 
                 buf.truncate(k);
                 return Ok(buf);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted || limit.again(&e) => {}
             Err(e) => return Err(net_io_error_text(f, &e)),
         }
     }

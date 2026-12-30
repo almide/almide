@@ -312,7 +312,7 @@ fn the_net_block_validates_against_its_derived_imports() {
     m.section(&gs);
     let g = P3Globals {
         park: 0, f_alloc, g_plen: 0, g_ppos: 1, g_in_rx: 0, g_in_fut: 0, g_out_tx: 0, g_out_fut: 0, g_err_tx: 0,
-        g_err_fut: 0, g_wset: 0, g_slots: 0, g_slotn: 0, f_reserve, f_await, g_env: 0, g_envn: 0, heap: 2,
+        g_err_fut: 0, g_wset: 0, g_slots: 0, g_slotn: 0, f_reserve, f_await, g_env: 0, g_envn: 0, heap: 2, limit: None, race: None,
     };
     let mut code = CodeSection::new();
     let mut alloc = Function::new([]);

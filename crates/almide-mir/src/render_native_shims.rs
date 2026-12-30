@@ -130,7 +130,7 @@ fn __almd_timeout_enter(d_ns: i64) -> i64 {
     let now = if __ALMD_OMEGA >= 0 { 0 } else { __almd_now_ns() };
     let dl = now.saturating_add(d_ns);
     if dl < saved {
-        __almd_deadline_set(dl);
+        __almd_deadline_set(dl, almide_wait_race());
     }
     saved
 }
@@ -141,15 +141,15 @@ fn __almd_timeout_exit(saved: i64) -> i64 {
         eprintln!(\"__ALMD_OMEGA {}\", __ALMD_T_ORD.with(|o| o.get()));
     }
     __ALMD_T_HIT.with(|h| h.set(false));
-    __almd_deadline_set(saved);
+    __almd_deadline_set(saved, almide_wait_race());
     0
 }
-fn __almd_deadline_set(dl: i64) {
+fn __almd_deadline_set(dl: i64, race: Option<&'static AlmideRace>) {
     __ALMD_T_DEADLINE.with(|d| d.set(dl));
     let until = if __ALMD_OMEGA >= 0 { None } else {
         __ALMD_T0.get().and_then(|t| t.checked_add(std::time::Duration::from_nanos(dl.max(0) as u64))) // sanctioned: the emitted program's, never the compiler's
     };
-    let wait = AlmideWait { until, deadline: dl, begin: __almd_wait_check, cut: __almd_wall_leave, adopt: __almd_deadline_adopt };
+    let wait = AlmideWait { until, deadline: dl, begin: __almd_wait_check, cut: __almd_wall_leave, adopt: __almd_deadline_adopt, race };
     almide_wait_set(if dl == i64::MAX { None } else { Some(wait) });
 }
 fn __almd_deadline_adopt(dl: i64) {
@@ -163,7 +163,7 @@ fn __almd_wait_check() {
 }
 pub(crate) fn __almd_wait_after() {
     let dl = __ALMD_T_DEADLINE.with(|d| d.get());
-    if __ALMD_OMEGA < 0 && dl != i64::MAX && __almd_now_ns() >= dl {
+    if __ALMD_OMEGA < 0 && dl != i64::MAX && (__almd_now_ns() >= dl || almide_wait_lost()) {
         __almd_wall_leave();
     }
 }
@@ -179,15 +179,20 @@ fn __almd_wall_landed<T>(saved: i64, ran: std::thread::Result<T>) -> Option<T> {
         Err(p) => p,
     };
     if !p.downcast_ref::<__AlmdCut>().is_some_and(|c| c.wall) {
+        __almd_timeout_exit(saved);
         std::panic::resume_unwind(p);
     }
     let dl = __ALMD_T_DEADLINE.with(|d| d.get());
     __ALMD_T_HIT.with(|h| h.set(true));
     __almd_timeout_exit(saved);
-    if saved != i64::MAX && (dl == saved || (__ALMD_OMEGA < 0 && __almd_now_ns() >= saved)) {
+    if __almd_outer_over(dl, saved) {
         __almd_wall_leave();
     }
     None
+}
+fn __almd_outer_over(dl: i64, saved: i64) -> bool {
+    let passed = if __ALMD_OMEGA >= 0 { dl == saved } else { __almd_now_ns() >= saved };
+    saved != i64::MAX && passed || almide_wait_lost()
 }
 fn __almd_wall_passed<T>(ran: std::thread::Result<T>, close: fn() -> i64) -> Option<T> {
     match ran {
@@ -215,10 +220,73 @@ fn __almd_wall_hit() -> bool {
         }
         return __ALMD_T_HIT.with(|h| h.get());
     }
-    if __almd_now_ns() >= __ALMD_T_DEADLINE.with(|d| d.get()) {
+    if __almd_now_ns() >= __ALMD_T_DEADLINE.with(|d| d.get()) || almide_wait_lost() {
         __ALMD_T_HIT.with(|h| h.set(true));
     }
     __ALMD_T_HIT.with(|h| h.get())
+}";
+
+pub(crate) const RACE_SHIM: &str = "fn __almd_race_open(d_ns: i64) -> i64 {
+    almide_race_open(__almd_now_ns().saturating_add(d_ns).min(i64::MAX - 1))
+}
+fn __almd_race_go(race: i64, arm: i64) -> i64 {
+    if __ALMD_OMEGA >= 0 {
+        return (arm == __ALMD_OMEGA) as i64;
+    }
+    let r = almide_race_at(race);
+    let limit = r.deadline.load(std::sync::atomic::Ordering::Acquire).min(__ALMD_T_DEADLINE.with(|d| d.get())); // sanctioned: the emitted program's, never the compiler's
+    (!almide_race_over(Some(r)) && __almd_now_ns() < limit) as i64
+}
+fn __almd_race_enter(race: i64) -> i64 {
+    let saved = __ALMD_T_DEADLINE.with(|d| d.get());
+    let r = almide_race_at(race);
+    almide_race_hold(r);
+    if __ALMD_OMEGA < 0 {
+        __almd_deadline_set(saved.min(r.deadline.load(std::sync::atomic::Ordering::Acquire)), Some(r)); // sanctioned: the emitted program's, never the compiler's
+    }
+    saved
+}
+fn __almd_race_exit(saved: i64) -> i64 {
+    __ALMD_T_VERDICT.with(|v| v.set(__ALMD_T_HIT.with(|h| h.replace(false)) as i64));
+    __almd_deadline_set(saved, almide_wait_race().and_then(almide_race_outer));
+    0
+}
+fn __almd_race_claim(race: i64, arm: i64, ok: i64) -> i64 {
+    let won = ok == 1 && almide_race_claim(almide_race_at(race), arm);
+    almide_race_release(won);
+    won as i64
+}
+fn __almd_race_close(race: i64) -> i64 {
+    let winner = almide_race_close(race);
+    if __ALMD_OMEGA_RECORD {
+        eprintln!(\"__ALMD_OMEGA {}\", if winner < 0 { i64::MAX } else { winner });
+    }
+    if __ALMD_OMEGA < 0 {
+        __almd_wait_check();
+    }
+    winner
+}
+pub(crate) fn __almd_race_region<T>(body: impl FnOnce() -> T) -> Option<T> {
+    let saved = __ALMD_T_DEADLINE.with(|d| d.get());
+    let p = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(v) => return Some(v),
+        Err(p) => p,
+    };
+    if !p.downcast_ref::<__AlmdCut>().is_some_and(|c| c.wall) {
+        if almide_race_abandon(&*p) {
+            __almd_race_exit(saved);
+            std::panic::resume_unwind(p);
+        }
+    } else {
+        almide_race_release(false);
+    }
+    let dl = __ALMD_T_DEADLINE.with(|d| d.get());
+    __ALMD_T_HIT.with(|h| h.set(true));
+    __almd_race_exit(saved);
+    if __ALMD_OMEGA >= 0 && __almd_outer_over(dl, saved) {
+        __almd_wall_leave();
+    }
+    None
 }";
 
 pub(crate) const COUNTER_SHIM: &str = "thread_local! {

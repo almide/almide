@@ -1,4 +1,4 @@
-use super::pass_fan_lowering::{holds_a_function, Ordered, OrderedEnd, OrderedReach};
+use super::pass_fan_lowering::{holds_a_function, races, Ordered, OrderedEnd, OrderedReach};
 use almide_base::diagnostic::Diagnostic;
 use almide_ir::effect::Effect;
 use almide_ir::visit::{walk_expr, IrVisitor};
@@ -30,7 +30,8 @@ struct Fans<'a> {
 
 impl Fans<'_> {
     fn why(&self, element: &IrExpr) -> Option<Why> {
-        self.reach.first_ordered(element, None).map(Why::Ordered).or_else(|| {
+        let ordered = if races(element) { None } else { self.reach.first_ordered(element, None) };
+        ordered.map(Why::Ordered).or_else(|| {
             let mut outside: Vec<VarId> = almide_ir::free_vars::free_vars(element, &Default::default()).into_iter().collect();
             outside.sort_by_key(|v| v.0);
             outside.into_iter().find(|v| holds_a_function(&self.program.var_table.get(*v).ty, &self.decls)).map(Why::Holds)

@@ -36,6 +36,12 @@ pub mod wait_core {
     pub fn almide_rt_wait_set(until: Option<std::time::Instant>) {
         UNTIL.with(|c| c.set(until));
     }
+    fn almide_rt_wait_raced() -> bool {
+        false
+    }
+    fn almide_rt_wait_lost() -> bool {
+        false
+    }
     include!("wait_core.rs");
 }
 /// The http client (#1715) and, through its includes, the URL / request

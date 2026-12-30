@@ -17,6 +17,7 @@
 // `emit_wasm/calls_float.rs`, retired in c71eff7b.)
 // ── Conversions ──
 /// Shortest round-trip digits, no exponent; 2.0 keeps .0.
+@total
 @intrinsic("almide_rt_float_to_string")
 fn to_string(x: Float) -> String = _
 
@@ -35,6 +36,7 @@ fn __to_int(n: Float) -> Int = _
 fn __from_int(n: Int) -> Float = _
 
 /// Finite Float from s trimmed of ASCII space; err on junk, inf, NaN, overflow.
+@total
 @intrinsic("almide_rt_float_parse")
 fn parse(s: String) -> Result[Float, String] = _
 
@@ -48,14 +50,17 @@ fn to_bits(f: Float) -> Int = _
 
 // ── Arithmetic (inlined as native Rust method calls) ──
 /// Magnitude; -0.0 gives 0.0, NaN stays NaN.
+@total
 @intrinsic("almide_rt_float_abs")
 fn abs(x: Float) -> Float = _
 
 /// Round toward -inf; -0.5 gives -1.0.
+@total
 @intrinsic("almide_rt_float_floor")
 fn floor(x: Float) -> Float = _
 
 /// Round toward +inf; -0.5 gives -0.0.
+@total
 @intrinsic("almide_rt_float_ceil")
 fn ceil(x: Float) -> Float = _
 
@@ -63,14 +68,17 @@ fn ceil(x: Float) -> Float = _
 // C-358): round(0.49999999999999994) = 0.0, an odd integer above 2^52 is
 // unchanged. The self-hosted twin is stdlib/float_round.almd.
 /// Nearest whole value; halves round away from zero.
+@total
 @intrinsic("almide_rt_float_round")
 fn round(x: Float) -> Float = _
 
 /// Lesser; a NaN operand is ignored; -0.0 < 0.0.
+@total
 @intrinsic("almide_rt_float_min")
 fn min(a: Float, b: Float) -> Float = _
 
 /// Greater; a NaN operand is ignored; 0.0 > -0.0.
+@total
 @intrinsic("almide_rt_float_max")
 fn max(a: Float, b: Float) -> Float = _
 

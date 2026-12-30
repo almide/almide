@@ -67,6 +67,27 @@ fn one_program(rel: &str, text: &str) -> Outcome {
     }
 }
 
+const TWO_ERRS_IN_SEQUENCE: &str = r#"effect fn step(x: Int) -> Result[Int, String] = {
+  println("element ${x}")
+  if x == 2 or x == 4 then err("element ${x} failed") else ok(x * 100)
+}
+
+effect fn main() -> Unit =
+  match fan.map([1, 2, 3, 4, 5], (x) => step(x)) {
+    ok(ys) => println("unexpected ok ${list.len(ys)}"),
+    err(e) => println("answered ${e}"),
+  }
+"#;
+
+#[test]
+fn a_sequential_fan_map_answers_its_first_err() {
+    let ir = almide_spine::s5::lower_to_ir("two_errs.almd", TWO_ERRS_IN_SEQUENCE).expect("the front end accepts it");
+    let bytes = almide_wasm::emit_program(&ir).expect("the wasm backend accepts it");
+    let ran = run_wasm(&bytes).expect("it runs");
+    let want = "element 1\nelement 2\nelement 3\nelement 4\nelement 5\nanswered element 2 failed\n";
+    assert_eq!((String::from_utf8_lossy(&ran.stdout_bytes).as_ref(), ran.exit), (want, 0));
+}
+
 #[test]
 fn corpus_burn_up() {
     let root = workspace_root();

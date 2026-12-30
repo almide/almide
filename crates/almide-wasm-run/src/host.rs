@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use crate::host_race::Stream;
 
 #[path = "host_fan.rs"]
 mod fan;
@@ -107,6 +108,7 @@ struct Host {
     abort_site: i64,
     allowed_ops: AllowedOps,
     contain: Arc<Mutex<Contain>>,
+    race: Arc<Mutex<crate::host_race::Race>>,
 }
 
 #[derive(Default)]
@@ -206,7 +208,29 @@ impl wasmtime::ResourceLimiter for Host {
     }
 }
 
+fn kept_for_an_arm(host: &Host, stream: Stream, bytes: &[u8]) -> bool {
+    host.race.lock().expect("race").keep(stream, bytes)
+}
+
+fn show(host: &Host, printed: crate::host_race::Printed) {
+    for (stream, bytes) in printed {
+        match stream {
+            Stream::Out => emit_out(host, &bytes),
+            Stream::ErrLine => emit_err_line_now(host, &bytes),
+            Stream::ErrRaw => emit_err_raw_now(host, &bytes),
+        }
+    }
+}
+
+fn show_open_arms(host: &Host) {
+    let printed = host.race.lock().expect("race").end();
+    show(host, printed);
+}
+
 fn emit_out(host: &Host, bytes: &[u8]) {
+    if kept_for_an_arm(host, Stream::Out, bytes) {
+        return;
+    }
     match &host.live_out {
         Some(w) => {
             use std::io::Write as _;
@@ -258,6 +282,9 @@ fn release_held(host: &Host) {
 
 fn emit_err_line_now(host: &Host, line: &[u8]) {
     *host.err_last.lock().expect("err last") = String::from_utf8_lossy(line).into_owned();
+    if kept_for_an_arm(host, Stream::ErrLine, line) {
+        return;
+    }
     if host.live_out.is_some() {
         stderr_write(&[line, b"\n"]);
     } else {
@@ -276,6 +303,9 @@ fn emit_err_raw(host: &Host, bytes: &[u8]) {
 
 fn emit_err_raw_now(host: &Host, bytes: &[u8]) {
     *host.err_last.lock().expect("err last") = String::from_utf8_lossy(bytes).into_owned();
+    if kept_for_an_arm(host, Stream::ErrRaw, bytes) {
+        return;
+    }
     if host.live_out.is_some() {
         stderr_write(&[bytes]);
     } else {
@@ -373,10 +403,6 @@ pub(crate) fn read_guest<T>(caller: &wasmtime::Caller<'_, T>, mem: wasmtime::Mem
         Some(end) if end <= data.len() => Ok(data[start..end].to_vec()),
         _ => Err(wasmtime::Trap::MemoryOutOfBounds.into()),
     }
-}
-
-pub(crate) fn guest_span_fits<T>(caller: &wasmtime::Caller<'_, T>, mem: wasmtime::Memory, ptr: i32, len: usize) -> bool {
-    (ptr as u32 as usize).checked_add(len).is_some_and(|end| end <= mem.data_size(caller))
 }
 
 fn append_line(caller: &mut wasmtime::Caller<'_, Host>, to_err: bool, ptr: i32, len: i32) -> wasmtime::Result<()> {
@@ -595,6 +621,7 @@ fn run_compiled(engine: &wasmtime::Engine, module: &wasmtime::Module, launch: La
             abort_site,
             allowed_ops: allowed_ops.clone(),
             contain: Arc::default(),
+            race: Arc::default(),
         },
     );
     store.limiter(|h| h as &mut dyn wasmtime::ResourceLimiter);
@@ -624,6 +651,7 @@ fn run_compiled(engine: &wasmtime::Engine, module: &wasmtime::Module, launch: La
     let main_started = std::time::Instant::now();
     let call = main.call(&mut store, ());
     let main_secs = main_started.elapsed().as_secs_f64();
+    show_open_arms(store.data());
     let recorded = exit.lock().expect("test harness invariant").take();
     let main_returned = call.is_ok() && recorded.is_none();
     let exit_code = match (&call, recorded) {
@@ -759,6 +787,12 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
                 almide_rt_core::wait_core::almide_rt_wait_set(None);
                 settle_stdin(over);
                 return Ok(i64::from(over));
+            }
+            if almide_wasm::host_ops::RACE.contains(&op) {
+                let took = caller.data().race.lock().expect("race").step(a_ptr, a_len, b_ptr != 0);
+                let Some((answer, shown)) = took else { return Err(wasmtime::Error::msg("almide.fs_call: an unknown step of fan.min")) };
+                show(caller.data(), shown);
+                return Ok(answer);
             }
             if (54..=59).contains(&op) {
                 let calls = caller.data().calls.clone();
@@ -944,6 +978,9 @@ fn serve_contained(caller: &mut wasmtime::Caller<'_, Host>, env: i32) -> wasmtim
             c.oom = false;
         }
         let ran = func.call(&mut *caller, &[wasmtime::Val::I32(env)], &mut results);
+        if ran.is_err() {
+            show_open_arms(caller.data());
+        }
         let (held, exit_marked, oom) = {
             let mut c = caller.data().contain.lock().expect("contain");
             c.active = false;

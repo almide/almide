@@ -6,17 +6,21 @@
 /// #3908) over the same environment and overlay, the http client
 /// (43..=49; op 50 is retired), and — through the spliced p1 fs service over its
 /// wasi:filesystem@0.3 adapter (#3140) — every op the p1 fs service
-/// answers, the fan prefetch triple (40..=42) and env.os / fs.temp_dir /
+/// answers, the fan prefetch pair (40..=41) and env.os / fs.temp_dir /
 /// env.cwd (27 / 28 / 33) among them — and UDP and name lookup (140..=145,
 /// #4306) over wasi:sockets@0.3 `udp-socket` and `ip-name-lookup`
 /// (wasi_p3_net.rs), the tcp family (91..=103 but the body-less
 /// `tcp_read_exact`, #3620) over `tcp-socket` (wasi_p3_tcp.rs), and the
 /// http call handle (53..=59 but the retired streaming step 58, ADR-0023
-/// §4.3) over the same `client.send` (wasi_p3_http_call.rs).
+/// §4.3) over the same `client.send` (wasi_p3_http_call.rs). The deadline of
+/// `fan.timeout` ends each of those waits (wasi_p3_limit.rs, #5703), and what
+/// an arm of `fan.min` prints is kept in the module (almide-wasi's race.rs).
 pub fn serves(op: i32, p3: bool) -> bool {
     let common = matches!(op, 30..=32 | 34..=35 | 60 | 73 | 74 | 76);
     let extra = p3
         && (matches!(op, 26 | 29 | 36 | 37 | 40..=49 | 65 | 77)
+            || almide_wasm::host_ops::WAIT_LIMIT.contains(&op)
+            || almide_wasm::host_ops::RACE.contains(&op)
             || almide_wasm::host_ops::UDP.contains(&op)
             || crate::wasi_p3::tcp_served(op)
             || crate::wasi_p3::http_call_served(op)
@@ -150,10 +154,8 @@ pub fn check(host_ops: &[i32], p3: bool) -> Result<(), String> {
 }
 
 pub(crate) fn serves_service(op: i32) -> bool {
-    let fs = matches!(op, 40..=42) || crate::wasi::FS_SERVICE_OPS.iter().any(|(o, _, _)| *o == op);
-    let net = almide_wasm::host_ops::UDP.contains(&op)
-        || almide_wasm::host_ops::TCP.contains(&op)
-        || almide_wasm::host_ops::HTTP_CALL.contains(&op);
+    let fs = matches!(op, 40..=41) || crate::wasi::FS_SERVICE_OPS.iter().any(|(o, _, _)| *o == op);
+    let net = almide_wasm::host_ops::UDP.contains(&op) || almide_wasm::host_ops::TCP.contains(&op);
     matches!(op, 70..=72 | 75) || (!fs && !net && serves(op, true))
 }
 
@@ -193,7 +195,7 @@ fn operation_name(op: i32) -> &'static str {
     usize::try_from(op).ok().and_then(|index| NAMES.get(index)).copied()
         .unwrap_or(match op {
             38 => "fs.stat", 39 => "fs.glob",
-            40..=42 => "filesystem fan prefetch",
+            40..=41 => "filesystem fan prefetch",
             43 => "http.get", 44 => "http.post", 45 => "http.put",
             46 => "http.patch", 47 => "http.delete",
             48 | 49 | 65 => "the framed http client (http.request, its status shape, the *_response family)",
@@ -210,6 +212,8 @@ fn operation_name(op: i32) -> &'static str {
             104..=116 => "the unix-socket and shared-memory core (net.unix_* / net.shm_*)",
             140..=145 => "the net core's udp and name lookup (net.udp_* / net.lookup_host)",
             171 => almide_wasm::host_ops::WAIT_LIMIT_CALL,
+            172 => almide_wasm::host_ops::RACE_CALL,
+            152..=157 => "the key-value store (kv.*)",
             162 => "process.output_bytes", 163 => "process.spawn_detached",
             _ => "unknown operation",
         })

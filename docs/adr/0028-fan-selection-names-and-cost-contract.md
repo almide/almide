@@ -18,7 +18,7 @@
   `tests/fan_acceptance_test.rs`, issues #3778–#3784.
 - **Lands in**: dialect epoch 14 (`fan-selection-names`,
   `proofs/dialect-epochs.toml`). The real-time clock of `fan.min` and the
-  I/O body of `fan.timeout` are the follow-up #3788.
+  I/O body of `fan.timeout` landed later (#3788).
 
 ## Context
 
@@ -183,8 +183,6 @@ the oracle tier — effects allowed, the verdict a recorded host input.
    `fan.timeout(duration…)` admits an I/O body under the same cancellation
    rule. This partly reverses the first draft's "keep K2 and K3 out": K2 is
    in; K3 stays out, because a failed arm is skipped, never selected.
-   Follow-up: #3788; until it lands the `Duration` clock is a
-   type error on `fan.min`.
    **Settled 2026-12-28 for `fan.timeout` (C-208,
    [design](../design/fan-real-time-clock.ja.md)):** the cut leaves the region
    at once and is never an operation's `Err`, so no `??`, `match` or `!` inside
@@ -193,6 +191,23 @@ the oracle tier — effects allowed, the verdict a recorded host input.
    abandoned (a connection closes, a child is killed and awaited). The value is
    one `Result[T, String]`, and what was printed before the cut stays, since
    the form runs one body and discards no loser. A server inside is E144.
+   **Settled 2026-12-28 for `fan.min` (C-501, the same design):** the losers
+   are cut by those rules, by the winner as by the deadline. An arm's output,
+   stderr included, is held until the arm is decided, so nothing appears when
+   nobody wins. ADR-0024 D3's order does not apply: it exists so that an order
+   decides the result, and here time decides it. Arms holding a function value
+   cannot cross threads on native and run in source order (E143). An abort or
+   an exit before there is a winner ends the program and is never read as a
+   loss, as in every other `fan`; one that comes after the winner is only the
+   end of a cut arm. A stock wasm artifact keeps an arm's output in the module
+   itself (#5703).
+   **Amended 2026-12-29:** wasm no longer waits for async to overlap arms. Its
+   arms take turns on one thread, each until its next `http.get`,
+   `http.request` or `env.sleep_ms`, as `fan.map` does (#5655). An arm that
+   would block the thread on another kind of wait, or that never waits and may
+   loop without end, sends the whole form back to source order. Because: one
+   blocked arm would keep a finished arm from winning, which source order does
+   not do.
 5. **G (2026-10-18, ×): `fan.bounded` stays a separate name from
    `fan.timeout`.** The clock-by-type rule is NOT extended to the cut forms.
    Because: every runtime names a fuel/gas limit and a wall deadline
@@ -302,8 +317,8 @@ first thing to revisit.
 | #3779: trap order in `fan { list.map }` | un-ignore `a_trap_in_a_parallel_list_map_is_the_lowest_index_one`; run it 20 times | native par / seq, wasm | done 2026-10-18 (one timeline per dealt block; `fan_list_map_trap_order.almd`, the acceptance test un-ignored; #3784 closed by the same change) |
 | D / #3780: ordered ops make a fan sequential | un-ignore `fan_arms_that_share_process_state_agree_across_targets`; a codegen test that the block with `env.set` renders sequential and one without it does not | 4 legs | follow-up |
 | E: single-call arguments metered | `fan.bounded(compute.ns(30)) { id(heavy(100000)) }` is Err on every leg; the same for `fan.timeout` and `fan.min` (`tests/fan_acceptance_test.rs` `a_single_call_bodys_arguments_are_inside_the_region`, `spec/wasm_cross/fuel_single_call_args.almd`) | 4 legs | done (#3790) |
-| H: `fan.min(duration…)` | the winner is the first Ok in real time; a loser's println is discarded; the loser's effect (a written file) remains; the form returns only after the loser stopped; `ALMIDE_OMEGA` replays the winner index on both targets; wasm takes arm 0 | native, wasm | #3788 |
-| H: one shared deadline | two arms that each need 60% of the deadline: the second is cut on the sequential leg | native, wasm | #3788 |
+| H: `fan.min(duration…)` | `tests/fan_min_duration_test.rs`: the winner is the first Ok in real time wherever it is written; it ends every kind of wait the losers are in; a loser's output is discarded and its written file remains; `ALMIDE_OMEGA` replays the winner index on both targets; `spec/embedded_cross/fan_min_waits.almd` | native, wasm, the interpreter | done (#3788); wasm overlaps http and sleep, and runs the other arms in source order |
+| H: one shared deadline | two arms that each need 60% of the deadline: the second is cut on the sequential leg (`one_deadline_covers_arms_at_once_and_in_order`) | native, wasm | done (#3788) |
 | H: `fan.timeout(duration…)` with an I/O body | `tests/fan_timeout_io_test.rs`: a wait on a request, a socket, a child process, stdin or a sleep ends at the deadline, nothing inside catches the cut, what ran before it stays; `spec/wasm_cross/fan_timeout_waits.almd` | native, wasm, the interpreter | done (#3788; [design](../design/fan-real-time-clock.ja.md)) |
 | #3783 (empty body), #3781 (wasm ω replay), #3782 (Float winner) | landed in #3786 | 4 legs | done |
 

@@ -2457,14 +2457,6 @@ why = "the file text is validated before it becomes a String: the embedded host 
 evidence = ["tests/utf8_host_boundary_test.rs::file_text_reaches_the_guest_valid"]
 
 [[op]]
-id = 42
-name = "the fan prefetch drop"
-embedded = "none"
-p1 = "none"
-component = "none"
-why = "answers nothing"
-
-[[op]]
 id = 43
 name = "http.get"
 embedded = "validates"
@@ -4265,6 +4257,14 @@ embedded = "message"
 p1 = "unserved"
 component = "unserved"
 why = "the answer is the pid as an eight-byte integer; err texts are Rust Strings over the quoted command and log and the host error (process_core.rs almide_proc_spawn_detached); declared @targets(native, embedded), so no stock artifact carries the op"
+
+[[op]]
+id = 172
+name = "one step of a fan.min over a duration (open, ask, enter, cut, claim, close)"
+embedded = "none"
+p1 = "unserved"
+component = "unserved"
+why = "answers a small integer (whether an arm may run or has won, or the winner's index); the text an arm printed goes from the host's own buffer to the stream it was written to, unread by the program. No stock shim serves it: a stock build refuses the program at check time (E082)"
 
 [[op]]
 id = 171

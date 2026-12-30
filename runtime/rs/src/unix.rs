@@ -2,6 +2,8 @@ include!("../../../crates/almide-rt-core/src/net_unix_core.rs");
 
 static ALMIDE_UNIX: std::sync::Mutex<Option<AlmideUnixTables>> = std::sync::Mutex::new(None);
 
+static ALMIDE_UNIX_LENT: AlmideLent<i64> = AlmideLent::new();
+
 static ALMIDE_UNIX_HOOK: std::sync::Once = std::sync::Once::new();
 
 fn almide_unix_request_sync() {
@@ -15,10 +17,12 @@ fn almide_unix_request(stage: u8) {
     match stage {
         0 => almide_unix_request_begin(),
         1 => {
-            let _ = almide_unix_request_end();
+            let _ = (almide_unix_request_end(), ALMIDE_UNIX_LENT.take());
         }
+        ALMIDE_REQUEST_LENT => ALMIDE_UNIX_LENT.give(almide_unix_request_end()),
         _ => {
-            let held = almide_unix_request_end();
+            let mut held = almide_unix_request_end();
+            held.extend(ALMIDE_UNIX_LENT.take());
             if let Some(t) = ALMIDE_UNIX.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
                 t.close_held(&held);
             }

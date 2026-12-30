@@ -415,4 +415,3 @@ spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_usertwo_ifthe
 spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_usertwo_match  # #4402
 spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_rec_ifthen  # #4402
 spec/wasm_cross/written_argument_before_a_propagation.almd :: bang_rec_match  # #4402
-spec/wasm_cross/fan_settle_own_bang.almd :: main  # #5701

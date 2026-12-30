@@ -1,0 +1,35 @@
+// gpumap — a List[Int] map heavy enough for the device (#1331): 16 rounds of
+// 64-bit multiply-add mixing per element. Run it with and without `--gpu`;
+// stdout is the same (C-502). docs/benchmarks/gpu-map.md records the times.
+import datetime
+import env
+
+fn step(x: Int) -> Int = {
+  let a = x * 6364136223846793005 + 1442695040888963407
+  let b = a * a + x
+  let c = b * b - a
+  if c > b then c * 3 - x else -(c * 5 + a)
+}
+fn four(x: Int) -> Int = {
+  let a = step(x)
+  let b = step(a)
+  let c = step(b)
+  step(c)
+}
+fn work(x: Int) -> Int = {
+  let a = four(x)
+  let b = four(a)
+  let c = four(b)
+  four(c)
+}
+
+effect fn main() -> Unit = {
+  let n = int.parse(list.get(env.args(), 0) ?? "4000000") ?? 4000000
+  let xs = list.range(0, n)
+  for round in 0..<4 {
+    let t = datetime.monotonic_ns()!
+    let ys = fan.map(xs, (x) => ok(work(x + 0)))!
+    println("${list.len(ys)} ${ys[n - 1]}")
+    eprintln("round ${round}: ms ${(datetime.monotonic_ns()! - t) / 1000000}")
+  }
+}

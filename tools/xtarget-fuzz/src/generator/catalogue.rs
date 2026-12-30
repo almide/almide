@@ -570,6 +570,14 @@ fn wasm_unavailable(toml: &str) -> std::collections::HashSet<String> {
     out
 }
 
+fn only_stock_walls(legs: &str) -> bool {
+    legs.trim_matches(['[', ']'])
+        .split(',')
+        .map(|leg| leg.trim().trim_matches('"'))
+        .filter(|leg| *leg != "p3-component")
+        .eq(["stock-p1"])
+}
+
 fn embedded_only() -> &'static std::collections::HashSet<String> {
     static SET: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
     SET.get_or_init(|| {
@@ -578,7 +586,7 @@ fn embedded_only() -> &'static std::collections::HashSet<String> {
         for line in TARGET_AVAILABILITY.lines().map(str::trim) {
             if let Some(v) = line.strip_prefix("fn = ") {
                 current = Some(v.trim_matches('"').to_string());
-            } else if line.starts_with("legs = ") && line == "legs = [\"stock-p1\"]" {
+            } else if line.strip_prefix("legs = ").is_some_and(only_stock_walls) {
                 if let Some(f) = current.take() {
                     out.insert(f);
                 }
@@ -626,6 +634,15 @@ mod availability_tests {
                 .any(|s| s.module == "matrix" && s.func == "dot_row"),
             "a served matrix fn stays"
         );
+    }
+
+    #[test]
+    fn a_component_wall_does_not_take_a_function_off_the_embedded_host() {
+        assert!(only_stock_walls(r#"["stock-p1"]"#));
+        assert!(only_stock_walls(r#"["stock-p1", "p3-component"]"#));
+        assert!(!only_stock_walls(r#"["stock-p1", "embedded", "p3-component"]"#));
+        assert!(!only_stock_walls(r#"["p3-component"]"#));
+        assert!(needs_embedded("let x = process.exec(\"echo\", [])"));
     }
 
     #[test]

@@ -27,24 +27,26 @@ pub(crate) fn land_cuts(functions: &mut [IrFunction], vars: &mut VarTable) {
 fn land(f: &mut IrFunction) -> bool {
     let body = std::mem::take(&mut f.body);
     let span = body.span;
+    let races = calls_runtime(&body, &almide_ir::runtime_use::race_prim("enter"));
     let timed = calls_runtime(&body, "almide_rt_prim_timeout_enter");
+    let lands = if races { "__almd_race_region(".to_string() } else { format!("__almd_meter_region({timed}, ") };
     let mut args = vec![(sym("b"), body)];
     let is_result = matches!(f.ret_ty, Ty::Applied(C::Result, _));
     let template = if is_result {
         args.push((sym("z"), cut_err(&f.ret_ty)));
-        format!("__almd_meter_region({timed}, || {{b}}).unwrap_or_else(|| {{z}})")
+        format!("{lands}|| {{b}}).unwrap_or_else(|| {{z}})")
     } else {
         f.ret_ty = Ty::option(f.ret_ty.clone());
-        format!("__almd_meter_region({timed}, || {{b}})")
+        format!("{lands}|| {{b}})")
     };
     f.body = inline(&template, args, f.ret_ty.clone(), span);
     !is_result
 }
 
-fn calls_runtime(body: &IrExpr, symbol: &'static str) -> bool {
+fn calls_runtime(body: &IrExpr, symbol: &str) -> bool {
     use almide_ir::visit::{walk_expr, IrVisitor};
-    struct Scan(&'static str, bool);
-    impl IrVisitor for Scan {
+    struct Scan<'a>(&'a str, bool);
+    impl IrVisitor for Scan<'_> {
         fn visit_expr(&mut self, e: &IrExpr) {
             self.1 |= matches!(&e.kind, IrExprKind::RuntimeCall { symbol, .. } if symbol.as_str() == self.0);
             walk_expr(self, e);

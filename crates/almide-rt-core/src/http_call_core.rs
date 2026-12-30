@@ -46,6 +46,7 @@ pub struct AlmideHttpCallShared {
     /// A plain `request_stream` call (see the header): `idle_ms` is the
     /// client read timeout, not a limit the program named.
     classic: bool,
+    line: std::sync::Arc<HttpLine>,
 }
 
 fn http_call_total_msg(total_ms: i64) -> String {
@@ -89,18 +90,20 @@ impl AlmideHttpCallShared {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
         drop(st);
+        self.line.close();
         self.cv.notify_all();
     }
 
     fn cancel_at(&self, until: std::time::Instant) {
         let mut st = self.lock();
         while st.outcome.is_none() {
-            let now = std::time::Instant::now();
-            if now >= until || self.past_deadline() {
+            if almide_rt_wait_over() || self.past_deadline() {
                 break;
             }
             let next = self.deadline.map_or(until, |d| d.min(until));
-            st = self.cv.wait_timeout(st, next - now).unwrap_or_else(|p| p.into_inner()).0;
+            let left = next.saturating_duration_since(std::time::Instant::now());
+            let look = almide_rt_wait_left().map_or(left, |l| l.min(left));
+            st = self.cv.wait_timeout(st, look).unwrap_or_else(|p| p.into_inner()).0;
         }
         let over = st.outcome.is_none() && !self.past_deadline();
         drop(st);
@@ -467,6 +470,7 @@ pub fn http_call_spawn_plain(
         total_ms: 0,
         idle_ms: 0,
         classic: true,
+        line: std::sync::Arc::default(),
     });
     let worker = shared.clone();
     let (method, url, body) = (method.to_string(), url.to_string(), body.to_string());
@@ -478,8 +482,11 @@ pub fn http_call_spawn_plain(
         });
         worker.finish(outcome);
     });
-    let theirs = ask.clone();
-    if std::thread::Builder::new().name("almide-http-call".to_string()).spawn(move || theirs()).is_err() {
+    let (theirs, line) = (ask.clone(), shared.line.clone());
+    if std::thread::Builder::new().name("almide-http-call".to_string()).spawn(move || {
+        HTTP_LINE.with(|l| *l.borrow_mut() = Some(line));
+        theirs()
+    }).is_err() {
         ask();
     }
     shared
@@ -508,6 +515,7 @@ fn http_call_spawn_with(
         total_ms,
         idle_ms,
         classic,
+        line: std::sync::Arc::default(),
     });
     let worker = shared.clone();
     let (method, url, body) = (method.to_string(), url.to_string(), body.to_vec());

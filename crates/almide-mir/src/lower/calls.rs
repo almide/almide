@@ -419,7 +419,7 @@ pub(crate) fn is_admitted_effectful_pure_module_call(module: &str, func: &str) -
 
 fn admit_module_call_purity(module: &str, func: &str, args: &[IrExpr]) -> Result<(), LowerError> {
     let admitted_fan_map =
-        module == "fan" && matches!(func, "map" | "any_map") && args.len() == 2;
+        module == "fan" && func == "map" && args.len() == 2;
     if purity::is_pure(module, func)
         || is_admitted_effectful_pure_module_call(module, func)
         || admitted_fan_map

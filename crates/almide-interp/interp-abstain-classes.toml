@@ -126,7 +126,6 @@ patterns = [
   "capability: prim.make_dir",
   "capability: prim.read_text_file",
   "capability: prim.write_text_file",
-  "capability: fan.any",
   "transcendental",
   "float `**`",
   "interp fuel/recursion budget exhausted",
