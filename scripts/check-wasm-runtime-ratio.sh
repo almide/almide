@@ -112,8 +112,8 @@ if [ "${1:-}" = "--measure" ]; then
 #                     byte-identical (C-321).
 #   fan=sequential  — a chunk the wasm leg does not offer: mandelbrot's
 #                     callback builds its row with `bytes.*`, which the
-#                     emitter does not count as pure. It is sequential on
-#                     the native leg too.
+#                     emitter does not count as pure. The native leg runs it
+#                     on threads, so this row prices one thread against many.
 HDR
     echo "version = $ver"
     echo "date    = $(date +%F)"
