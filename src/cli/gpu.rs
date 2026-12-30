@@ -7,9 +7,10 @@ use almide_gpu_kernel::offload::{offload, Site, RUNNER_MODULE};
 static ASKED: AtomicBool = AtomicBool::new(false);
 static LINKED: AtomicBool = AtomicBool::new(false);
 
-const DEVICE: &str = include_str!("../../crates/almide-gpu-run/src/device.rs");
-const PROGRAM: &str = include_str!("../../crates/almide-gpu-run/src/program.rs");
-const RUN_MANIFEST: &str = include_str!("../../crates/almide-gpu-run/Cargo.toml");
+const DEVICE: &str = include_str!("gpu_runner/device.rs.txt");
+const PROGRAM: &str = include_str!("gpu_runner/program.rs.txt");
+const RUN_MANIFEST: &str = include_str!("gpu_runner/Cargo.toml.txt");
+const TRACE_OFF: &str = "const TRACE: bool = false;";
 const KERNEL_IMPORT: &str = "use crate::kernel::{ENTRY_POINT, WORKGROUP_SIZE};\n";
 
 /// `--gpu` (#1331) on `run`, `build` or `check`.
@@ -52,14 +53,15 @@ fn report(file: &str, s: &Site) {
     crate::err(&format!("warning: this fan.map runs on the CPU, not the GPU: {why}\n  --> {at}\n  in {}()\n  note: the result is the same either way", s.function));
 }
 
-/// The runner's source and the crates it needs, when a site was accepted.
 pub(super) fn runner() -> Option<(String, Vec<crate::project::NativeDep>)> {
     LINKED.load(Ordering::Relaxed).then(|| (runner_source(), runner_crates()))
 }
 
 fn runner_source() -> String {
     let device = DEVICE.replace(KERNEL_IMPORT, &format!("const ENTRY_POINT: &str = {ENTRY_POINT:?};\nconst WORKGROUP_SIZE: u32 = {WORKGROUP_SIZE};\n"));
-    let program = PROGRAM.replace("use crate::device::", "use device::");
+    let program = PROGRAM
+        .replace("use crate::device::", "use device::")
+        .replace(TRACE_OFF, &format!("const TRACE: bool = {};", almide_base::env::flag("ALMIDE_DBG_FAN")));
     format!("mod device {{\n{device}}}\n{program}")
 }
 
@@ -81,7 +83,7 @@ mod tests {
     fn the_runner_stands_alone_and_pins_its_crates() {
         let source = runner_source();
         assert!(!source.contains("crate::"), "the generated crate has no such path:\n{source}");
-        assert!(source.contains("pub fn int_map("), "{source}");
+        assert!(source.contains("pub fn int_map(") && PROGRAM.contains(TRACE_OFF), "{source}");
         let crates = runner_crates();
         assert!(crates.iter().all(|c| !c.spec.is_empty()), "{crates:?}");
         assert!(crates[0].spec.starts_with("{ version"), "{crates:?}");

@@ -15,8 +15,6 @@ fn almide(src: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
     Run { code: out.status.code(), stdout: text(&out.stdout), stderr: text(&out.stderr) }
 }
 
-/// A `--gpu` build compiles the wgpu stack, so these run where the CI job (or
-/// a person) asks for the GPU leg.
 fn asked() -> bool {
     let on = almide_base::env::flag("ALMIDE_GPU_REQUIRED");
     if !on {

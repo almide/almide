@@ -1,0 +1,45 @@
+// @contract: C-502
+// The `fan.map` shapes `--gpu` may put on the device: a List[Int] mapped by an
+// `(x) => ok(expr)` of + - *, comparisons, `if`, `let` and calls to such
+// functions, at the edges where a 32-bit device has to carry a 64-bit Int.
+fn lcg(x: Int) -> Int = {
+  let a = x * 6364136223846793005 + 1442695040888963407
+  let b = a * a
+  b - a * 31
+}
+
+fn clamp(x: Int) -> Int = if x < -1000 then -1000
+else if x > 1000 then 1000 else x
+
+effect fn main() -> Unit = {
+  let edges = [
+    0,
+    1,
+    -1,
+    65535,
+    65536,
+    46341,
+    -46341,
+    4294967295,
+    4294967296,
+    -4294967296,
+    3037000500,
+    int.max_value(),
+    int.min_value(),
+    int.max_value() - 1,
+    int.min_value() + 1
+  ]
+  println("${fan.map(edges, (x) => ok(lcg(x)))!}")
+  println("${fan.map(
+    edges,
+    (x) => {
+      let y = clamp(x)
+      ok(if x >= 0 and y != 1 then y * 10 - x else -y)
+    },
+  )!}")
+  let many = fan.map(list.range(0, 5000), (x) => ok(lcg(x) + clamp(x)))!
+  println("${list.len(many)} ${list.fold(many, 0, (a, y) => a * 31 + y)}")
+  for k in 0..<3 {
+    println("${fan.map(list.range(0, k), (x) => ok(x * x))!}")
+  }
+}

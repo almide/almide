@@ -74,7 +74,6 @@ impl IrMutVisitor for Pass<'_> {
 }
 
 impl Pass<'_> {
-    /// `fan.min` and its kin expand to a `fan.map` of the compiler's own.
     fn synthesized(&self, f: &IrExpr) -> bool {
         matches!(&f.kind, IrExprKind::Lambda { params, .. } if params.iter().any(|(p, _)| self.vars.get(*p).name.as_str().starts_with("__")))
     }
@@ -96,8 +95,6 @@ impl Pass<'_> {
         map_kernel(self.known, *p, &value)
     }
 
-    /// `{ let xs = <xs>; let ys = runner(xs, wgsl); if ys is empty then
-    /// fan.map(xs, f) else ok(ys) }`.
     fn offer(&mut self, e: &mut IrExpr, wgsl: String) {
         let (ty, span) = (e.ty.clone(), e.span);
         let mk = |kind, ty| IrExpr { kind, ty, span, def_id: None };
@@ -121,7 +118,6 @@ impl Pass<'_> {
     }
 }
 
-/// The value of a callback body that always answers `ok(value)`.
 fn always_ok(body: &IrExpr) -> Option<IrExpr> {
     match &body.kind {
         IrExprKind::ResultOk { expr } => Some((**expr).clone()),

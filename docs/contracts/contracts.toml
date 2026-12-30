@@ -6746,3 +6746,15 @@ evidence  = [
   { path = "spec/embedded_cross/fan_min_waits.almd", class = "fixture" },
   { path = "tests/diagnostics/e144-serve-in-min-arm/broken.almd", class = "fixture" },
 ]
+
+# ── THE GPU LEG (fan.map under --gpu) ─
+[[contract]]
+id        = "C-502"
+spec      = "ALS-R3"
+title     = "--gpu never changes what a fan.map answers"
+statement = "ALS-R3 (almide/almide#1331): with `--gpu` on `almide run` or `almide build` for a native target, a `fan.map` may be computed on a GPU, and the program's stdout, exit code and values are byte-identical to the same program without the flag: `Int` keeps its 64-bit two's-complement wrap and signed order, and the results are in list order. Only a `List[Int]` mapped by an in-place `(x) => ok(expr)` is taken, where `expr: Int` is built from the element, Int and Bool literals, `let`, `if`, `+ - *`, negation, comparisons, `and` / `or` / `not`, and calls to non-recursive functions of the same module built the same way. Every other `fan.map` the program spells runs on the CPU, and the build and `almide check --gpu` name each one with its position and the reason in a warning on stderr; that is never an error. Where no device answers when the program runs, every `fan.map` runs on the CPU and the program says so in one warning line on stderr, once. The flag changes nothing on `--target wasm`, and says so. How fast either way is, and which device is used, are not promised."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/wasm_cross/gpu_fan_map.almd", class = "fixture" },
+]

@@ -1,6 +1,8 @@
 use crate::device::{Gpu, GpuError, MAX_ELEMENTS};
 use std::sync::OnceLock;
 
+const TRACE: bool = false;
+
 /// What a site compiled with `--gpu` calls: `wgsl` over `xs`, or an empty list
 /// when the device did not run it, and the caller maps on the CPU. The first
 /// failure of the run is said once on stderr; the answer is the same.
@@ -14,7 +16,7 @@ pub fn int_map(xs: &[i64], wgsl: &str) -> Vec<i64> {
     for part in xs.chunks(MAX_ELEMENTS) {
         match gpu.run_int_map(wgsl, part) {
             Ok(ys) => {
-                if std::env::var_os("ALMIDE_DBG_FAN").is_some() {
+                if TRACE {
                     eprintln!("[fan-dbg] fan.map: {} elements on {}", part.len(), gpu.adapter);
                 }
                 out.extend(ys)

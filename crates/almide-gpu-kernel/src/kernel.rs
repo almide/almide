@@ -1,4 +1,4 @@
-use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, IrStmtKind, Mutability, UnOp, VarId};
+use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, IrStmt, IrStmtKind, Mutability, UnOp, VarId};
 use almide_lang::types::Ty;
 use std::collections::BTreeSet;
 
@@ -70,16 +70,13 @@ pub fn int_map_kernel(program: &IrProgram, entry: &str) -> Result<String, Refusa
     Ok(shader(&emitted, &fn_ident(entry)))
 }
 
-/// Emit the kernel of `(x) => value` where `value: Int` reads only `x`, its
-/// own `let`s and the pure functions among `fns`.
-pub fn map_kernel(fns: &[IrFunction], x: VarId, value: &IrExpr) -> Result<String, Refusal> {
+pub(crate) fn map_kernel(fns: &[IrFunction], x: VarId, value: &IrExpr) -> Result<String, Refusal> {
     let mut emitted = Vec::new();
     let body = Body { name: SITE, params: &[(x, "element", &Ty::Int)], ret: &Ty::Int, value };
     emit_body(fns, body, &mut Vec::new(), &mut BTreeSet::new(), &mut emitted)?;
     Ok(shader(&emitted, &fn_ident(SITE)))
 }
 
-/// Not an Almide identifier, so no function of a program shares it.
 const SITE: &str = "0";
 
 fn shader(emitted: &[String], root: &str) -> String {
@@ -234,44 +231,47 @@ impl FnGen<'_> {
                 }
             }
             IrExprKind::If { cond, then, else_ } => self.if_expr(&e.ty, cond, then, else_),
-            IrExprKind::Block { stmts, expr } => {
-                for s in stmts {
-                    match &s.kind {
-                        IrStmtKind::Bind { var, mutability: Mutability::Let, ty, value } => {
-                            if wgsl_type(ty).is_none() {
-                                return refuse(format!("a `let` of type {ty:?}"));
-                            }
-                            let v = self.expr(value)?;
-                            self.push(format!("let {} = {v};", var_ident(*var)));
-                            self.scope.insert(*var);
-                        }
-                        IrStmtKind::Bind { mutability: Mutability::Var, .. } => return refuse("a `var` binding"),
-                        _ => return refuse("a statement other than an immutable `let`"),
-                    }
-                }
-                match expr {
-                    Some(tail) => self.expr(tail),
-                    None => refuse("a block with no value"),
-                }
-            }
-            IrExprKind::Call { target: CallTarget::Named { name }, args, .. } => {
-                let callee = name.as_str();
-                if !self.fns.iter().any(|f| f.name.as_str() == callee) {
-                    return refuse(format!("a call to `{callee}`, which is not a user function of this program"));
-                }
-                let mut vals = Vec::new();
-                for a in args {
-                    vals.push(self.expr(a)?);
-                }
-                if !self.callees.iter().any(|c| c == callee) {
-                    self.callees.push(callee.to_string());
-                }
-                Ok(format!("{}({})", fn_ident(callee), vals.join(", ")))
-            }
+            IrExprKind::Block { stmts, expr } => self.block(stmts, expr.as_deref()),
+            IrExprKind::Call { target: CallTarget::Named { name }, args, .. } => self.call(name.as_str(), args),
             IrExprKind::Call { .. } => refuse("a call that is not to a named user function"),
             IrExprKind::TailCall { .. } => refuse("a tail call (recursion)"),
             other => refuse(format!("the expression form {}", kind_name(other))),
         }
+    }
+
+    fn block(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) -> Result<String, Refusal> {
+        for s in stmts {
+            match &s.kind {
+                IrStmtKind::Bind { var, mutability: Mutability::Let, ty, value } => {
+                    if wgsl_type(ty).is_none() {
+                        return refuse(format!("a `let` of type {ty:?}"));
+                    }
+                    let v = self.expr(value)?;
+                    self.push(format!("let {} = {v};", var_ident(*var)));
+                    self.scope.insert(*var);
+                }
+                IrStmtKind::Bind { mutability: Mutability::Var, .. } => return refuse("a `var` binding"),
+                _ => return refuse("a statement other than an immutable `let`"),
+            }
+        }
+        match tail {
+            Some(t) => self.expr(t),
+            None => refuse("a block with no value"),
+        }
+    }
+
+    fn call(&mut self, callee: &str, args: &[IrExpr]) -> Result<String, Refusal> {
+        if !self.fns.iter().any(|f| f.name.as_str() == callee) {
+            return refuse(format!("a call to `{callee}`, which is not a user function of this program"));
+        }
+        let mut vals = Vec::new();
+        for a in args {
+            vals.push(self.expr(a)?);
+        }
+        if !self.callees.iter().any(|c| c == callee) {
+            self.callees.push(callee.to_string());
+        }
+        Ok(format!("{}({})", fn_ident(callee), vals.join(", ")))
     }
 
     fn binop(&mut self, op: BinOp, left: &IrExpr, right: &IrExpr) -> Result<String, Refusal> {
