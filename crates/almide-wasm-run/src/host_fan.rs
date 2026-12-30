@@ -237,7 +237,18 @@ struct Request {
 
 impl Request {
     fn copies(&self) -> bool {
-        self.shape.elem_node(ELEMS).is_some() || self.shape.elem_node(RESULTS).is_some() || !self.cap_image.is_empty()
+        let caps = (2..self.shape.roots()).any(|i| self.shape.root(i).is_some());
+        caps || self.shape.elem_node(ELEMS).is_some() || self.shape.elem_node(RESULTS).is_some()
+    }
+
+    /// Copy the captures out of the caller, their bits now block numbers.
+    fn load_caps(&mut self, data: &[u8]) -> Option<()> {
+        for (j, c) in self.caps.iter_mut().enumerate() {
+            if let Some(node) = self.shape.root(2 + j) {
+                *c = i64::from(self.cap_image.block(data, u32::try_from(*c).ok()?, node)?);
+            }
+        }
+        self.cap_image.finish(data, &self.shape)
     }
 }
 
@@ -255,17 +266,8 @@ fn parse(data: &[u8], fixed: &[u8], room: &[u8]) -> Option<Request> {
         return None;
     }
     let elems = image::payload(data, usize::try_from(slot(0)?).ok()?)?;
-    let mut cap_image = Image::default();
-    let mut caps = Vec::with_capacity(m);
-    for j in 0..m {
-        let bits = slot(1 + j)?;
-        caps.push(match shape.root(2 + j) {
-            Some(node) => i64::from(cap_image.block(data, u32::try_from(bits).ok()?, node)?),
-            None => bits,
-        });
-    }
-    cap_image.finish(data, &shape)?;
-    Some(Request { site: format!("{SITE_PREFIX}{k}"), n: elems.len() / estride, estride, rstride, indexed, caps, cap_image, elems: elems.to_vec(), shape })
+    let caps = (0..m).map(|j| slot(1 + j)).collect::<Option<Vec<_>>>()?;
+    Some(Request { site: format!("{SITE_PREFIX}{k}"), n: elems.len() / estride, estride, rstride, indexed, caps, cap_image: Image::default(), elems: elems.to_vec(), shape })
 }
 
 pub(super) fn serve(
@@ -358,7 +360,7 @@ fn worker_count(n: usize) -> usize {
     cpus.min(cap.unwrap_or(usize::MAX)).min(n).max(1)
 }
 
-fn run_all(ctx: &Arc<ParCtx>, req: Request, data: &[u8]) -> Ran {
+fn run_all(ctx: &Arc<ParCtx>, mut req: Request, data: &[u8]) -> Ran {
     let n = req.n;
     if n == 0 {
         return Ran::Done(Vec::new(), 0);
@@ -381,6 +383,9 @@ fn run_all(ctx: &Arc<ParCtx>, req: Request, data: &[u8]) -> Ran {
         workers = worker_count(n);
     }
     let block = if workers < 2 { n } else { n.div_ceil(workers * 4).max(1) };
+    if req.load_caps(data).is_none() {
+        return Ran::Failed;
+    }
     let Some(blocks) = elem_blocks(&req, block, data) else { return Ran::Failed };
     run_blocks(ctx, req, blocks, workers).map_or(Ran::Failed, |parts| Ran::Done(parts, workers))
 }
@@ -738,7 +743,8 @@ mod tests {
     fn the_elements_and_a_list_capture_are_read_from_the_callers_memory() {
         let (data, at) = memory(&[&slots(&[10, 20]), &[1, 2, 3]]);
         let ask = fixed([MAGIC, 7, 8, 8, 0], &[4, 0, 0, RAW, 0, 1, 0, 0]);
-        let req = parse(&data, &ask, &slots(&[at[0], 9, at[1]])).expect("parses");
+        let mut req = parse(&data, &ask, &slots(&[at[0], 9, at[1]])).expect("parses");
+        req.load_caps(&data).expect("the capture is in memory");
         assert_eq!((req.site.as_str(), req.n, req.caps.clone()), ("__fan_site_7", 2, vec![9, 1]));
         assert_eq!(req.elems, slots(&[10, 20]));
         assert!(!req.cap_image.is_empty() && req.copies());
