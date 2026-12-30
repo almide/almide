@@ -1,0 +1,46 @@
+name: Wyve Rust wasm probe
+on:
+  push:
+    branches: [probe/rust-only-wasm-20261230]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Inspect Rust and emit Wyve IR
+        run: |
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+          rustup override set stable
+          rustc -vV
+          sys=$(rustc --print sysroot)
+          bin=$sys/lib/rustlib/$(rustc -vV | awk '/host:/{print $2}')/bin
+          ls "$bin" "$sys/lib"
+          echo "BIN=$bin" >> "$GITHUB_ENV"
+          echo "SYS=$sys" >> "$GITHUB_ENV"
+          curl -fsSL --retry 2 -w '%{http_code}\n' https://github.com/wyve-lang/wyve/releases/latest/download/wyvec-linux-x86_64.tar.xz -o w.tar.xz
+          sha256sum w.tar.xz
+          tar -xf w.tar.xz
+          w=$(find . -name wyvec -type f | head -1)
+          "$w" --version
+          echo 'int main(void) { return 6 * 7; }' > test.wyv
+          "$w" build test.wyv --bare -o raw.ll
+          head -40 raw.ll
+          grep '^define' raw.ll | tail
+      - name: Rust tools only
+        if: always()
+        run: |
+          echo '#![no_std]
+          #[no_mangle] pub fn answer() -> i32 {42}' > control.rs
+          rustup target add wasm32-unknown-unknown
+          rustc --crate-type lib --target wasm32-unknown-unknown --emit=llvm-ir,llvm-bc control.rs
+          head control.ll
+          "$BIN/rust-lld" -flavor wasm --no-entry --export=answer control.bc -o control.wasm
+          test -f raw.ll
+          "$BIN/rust-lld" -flavor wasm --no-entry --export-all raw.ll -o direct.wasm || true
+          sed -e '/^target /d' raw.ll > body
+          grep '^target ' control.ll > wasm.ll
+          cat body >> wasm.ll
+          "$BIN/llvm-as" wasm.ll -o test.bc
+          "$BIN/rust-lld" -flavor wasm --no-entry --export-all test.bc -o test.wasm
+          node -e 'let e=new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync("test.wasm"))).exports; console.log(Object.keys(e)); if(e.main()!=42)process.exit(1)'
