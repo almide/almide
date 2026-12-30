@@ -22,10 +22,10 @@ jobs:
           sha256sum w.tar.xz
           tar -xf w.tar.xz
           w=$(find . -name wyvec -type f | head -1)
-          "$w" --version
+          "$w" --version || true
           echo 'int main(void) { return 6 * 7; }' > test.wyv
-          "$w" build test.wyv --bare -o raw.ll
-          head -40 raw.ll
+          "$w" build test.wyv -o raw.ll
+          head -10 raw.ll
           grep '^define' raw.ll | tail
       - name: Rust tools only
         if: always()
@@ -40,7 +40,9 @@ jobs:
           "$BIN/rust-lld" -flavor wasm --no-entry --export-all raw.ll -o direct.wasm || true
           sed -e '/^target /d' raw.ll > body
           grep '^target ' control.ll > wasm.ll
+          sed -i '/^source_filename/d' body
           cat body >> wasm.ll
+          "$BIN/llc" -mtriple=wasm32-unknown-unknown -filetype=obj raw.ll -o raw.o && "$BIN/rust-lld" -flavor wasm --no-entry --export=main raw.o -o raw.wasm || true
           "$BIN/llvm-as" wasm.ll -o test.bc
-          "$BIN/rust-lld" -flavor wasm --no-entry --export-all test.bc -o test.wasm
-          node -e 'let e=new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync("test.wasm"))).exports; console.log(Object.keys(e)); if(e.main()!=42)process.exit(1)'
+          "$BIN/rust-lld" -flavor wasm --no-entry --export=main test.bc -o test.wasm
+          node -e 'let e=new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync("test.wasm"))).exports; console.log(Object.keys(e)); console.log(e.main()); if(e.main()!=42)process.exit(1)'
