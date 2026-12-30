@@ -220,10 +220,10 @@ impl Emitter<'_> {
         w.branch_arm();
     }
 
-    pub(crate) fn witness_par_close(&mut self, rooms: [Option<u32>; 2]) {
+    pub(crate) fn witness_par_close(&mut self, room: Option<u32>) {
         let Some(w) = self.witness.as_mut() else { return };
         w.branch_close();
-        for o in rooms.into_iter().flatten() {
+        if let Some(o) = room {
             w.temp_ops(o, "d");
         }
     }

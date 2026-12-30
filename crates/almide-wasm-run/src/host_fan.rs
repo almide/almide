@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-use almide_wasm::fan_shape::{HEAD, MAGIC};
+use almide_wasm::fan_shape::{HEAD, MAGIC, SITE_PREFIX};
 
 use super::{Host, StdinSource};
 
@@ -217,32 +217,30 @@ impl Request {
     }
 }
 
-fn parse(data: &[u8], a: &[u8]) -> Option<Request> {
-    let slot = |j: usize| -> Option<i64> { Some(i64::from_le_bytes(a.get(8 * j..8 * j + 8)?.try_into().ok()?)) };
-    let size = |j: usize| -> Option<usize> { usize::try_from(slot(j)?).ok() };
-    if slot(0)? != MAGIC {
+fn parse(data: &[u8], fixed: &[u8], room: &[u8]) -> Option<Request> {
+    let word = |j: usize| image::word(fixed, 4 * j);
+    let slot = |j: usize| -> Option<i64> { Some(i64::from_le_bytes(room.get(8 * j..8 * j + 8)?.try_into().ok()?)) };
+    if word(0)? != MAGIC {
         return None;
     }
-    let (k, m, estride, rstride) = (slot(1)?, size(2)?, size(5)?, size(6)?);
-    if !matches!((estride, rstride), (4 | 8, 4 | 8)) || a.len() != 8 * HEAD.checked_add(m)? {
+    let (k, estride, rstride) = (word(1)?, word(2)? as usize, word(3)? as usize);
+    let shape = Shape::parse(fixed.get(4 * HEAD..)?)?;
+    let m = shape.roots().checked_sub(2)?;
+    if !matches!((estride, rstride), (4 | 8, 4 | 8)) || room.len() != 8 * (1 + m) {
         return None;
     }
-    let shape = Shape::parse(image::payload(data, size(3)?)?)?;
-    if shape.roots() != 2 + m {
-        return None;
-    }
-    let elems = image::payload(data, size(4)?)?;
+    let elems = image::payload(data, usize::try_from(slot(0)?).ok()?)?;
     let mut cap_image = Image::default();
     let mut caps = Vec::with_capacity(m);
     for j in 0..m {
-        let bits = slot(HEAD + j)?;
+        let bits = slot(1 + j)?;
         caps.push(match shape.root(2 + j) {
             Some(node) => i64::from(cap_image.block(data, u32::try_from(bits).ok()?, node)?),
             None => bits,
         });
     }
     cap_image.finish(data, &shape)?;
-    Some(Request { site: format!("__fan_site_{k}"), n: elems.len() / estride, estride, rstride, caps, cap_image, elems: elems.to_vec(), shape })
+    Some(Request { site: format!("{SITE_PREFIX}{k}"), n: elems.len() / estride, estride, rstride, caps, cap_image, elems: elems.to_vec(), shape })
 }
 
 pub(super) fn serve(
@@ -253,14 +251,9 @@ pub(super) fn serve(
     let Some(ctx) = caller.data().par.clone() else { return Ok(0) };
     let mem = super::guest_memory(caller)?;
     let a = super::read_guest(caller, mem, a_ptr, a_len)?;
-    if b_len != 8 {
-        return Ok(0);
-    }
-    if !super::guest_span_fits(caller, mem, b_ptr, 8) {
-        return Err(wasmtime::Trap::MemoryOutOfBounds.into());
-    }
+    let b = super::read_guest(caller, mem, b_ptr, b_len)?;
     let t0 = cpu_ns();
-    let Some(req) = parse(mem.data(&*caller), &a) else { return Ok(0) };
+    let Some(req) = parse(mem.data(&*caller), &a, &b) else { return Ok(0) };
     let (site, n, rstride, copies) = (req.site.clone(), req.n, req.rstride, req.copies());
     let carried = req.shape.carried(RESULTS).is_some_and(|(c, _)| c);
     let dbg = almide_base::env::flag("ALMIDE_DBG_FAN");
@@ -644,11 +637,9 @@ mod tests {
         }
     }
 
-    /// Guest memory holding a shape block at 0 and the given blocks after it.
-    fn memory(shape: &[u32], blocks: &[&[u8]]) -> (Vec<u8>, Vec<i64>) {
-        let words: Vec<u8> = shape.iter().flat_map(|w| w.to_le_bytes()).collect();
+    fn memory(blocks: &[&[u8]]) -> (Vec<u8>, Vec<i64>) {
         let (mut data, mut at) = (vec![0u8; 16], Vec::new());
-        for payload in std::iter::once(words.as_slice()).chain(blocks.iter().copied()) {
+        for payload in blocks {
             at.push(data.len() as i64);
             let len = payload.len() as u32;
             data.extend([1, len, len].iter().flat_map(|w| w.to_le_bytes()));
@@ -659,11 +650,15 @@ mod tests {
 
     const RAW: u32 = almide_wasm::fan_shape::RAW;
 
+    fn fixed(head: [u32; HEAD], shape: &[u32]) -> Vec<u8> {
+        head.iter().chain(shape).flat_map(|w| w.to_le_bytes()).collect()
+    }
+
     #[test]
     fn the_elements_and_a_list_capture_are_read_from_the_callers_memory() {
-        let shape = [4, 0, 0, RAW, 0, 1, 0, 0];
-        let (data, at) = memory(&shape, &[&slots(&[10, 20]), &[1, 2, 3]]);
-        let req = parse(&data, &slots(&[MAGIC, 7, 2, at[0], at[1], 8, 8, 9, at[2]])).expect("parses");
+        let (data, at) = memory(&[&slots(&[10, 20]), &[1, 2, 3]]);
+        let ask = fixed([MAGIC, 7, 8, 8], &[4, 0, 0, RAW, 0, 1, 0, 0]);
+        let req = parse(&data, &ask, &slots(&[at[0], 9, at[1]])).expect("parses");
         assert_eq!((req.site.as_str(), req.n, req.caps.clone()), ("__fan_site_7", 2, vec![9, 1]));
         assert_eq!(req.elems, slots(&[10, 20]));
         assert!(!req.cap_image.is_empty() && req.copies());
@@ -671,13 +666,12 @@ mod tests {
 
     #[test]
     fn a_request_the_shape_does_not_describe_is_not_served() {
+        let (data, at) = memory(&[&slots(&[10])]);
         let shape = [2, 0, 0, 1, 0, 0];
-        let (data, at) = memory(&shape, &[&slots(&[10])]);
-        let ask = |a: &[i64]| parse(&data, &slots(a)).is_some();
-        assert!(ask(&[MAGIC, 7, 0, at[0], at[1], 8, 8]));
-        assert!(!ask(&[3, 7, 0, at[0], at[1], 8, 8]), "another request form");
-        assert!(!ask(&[MAGIC, 7, 0, at[0], at[1], 8, 8, 1]), "extra slots");
-        assert!(!ask(&[MAGIC, 7, 1, at[0], at[1], 8, 8, 1]), "a capture with no shape");
-        assert!(!ask(&[MAGIC, 7, 0, at[0], 1 << 20, 8, 8]), "a list outside the memory");
+        let ask = |head, room: &[i64]| parse(&data, &fixed(head, &shape), &slots(room)).is_some();
+        assert!(ask([MAGIC, 7, 8, 8], &[at[0]]));
+        assert!(!ask([3, 7, 8, 8], &[at[0]]), "another request form");
+        assert!(!ask([MAGIC, 7, 8, 8], &[at[0], 1]), "a capture with no shape");
+        assert!(!ask([MAGIC, 7, 8, 8], &[1 << 20]), "a list outside the memory");
     }
 }

@@ -13,7 +13,7 @@ use almide_types::types::Ty;
 use crate::fan_shape::crosses;
 use crate::types_table::TypeTable;
 
-pub(crate) const SITE_PREFIX: &str = "__fan_site_";
+pub(crate) use crate::fan_shape::SITE_PREFIX;
 pub(crate) const PAR_PREFIX: &str = "__par_";
 
 const PURE_MODULES: &[&str] = &["list", "int", "float", "math", "string", "option", "result", "bool", "map", "set"];

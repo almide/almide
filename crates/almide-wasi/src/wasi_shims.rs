@@ -113,6 +113,11 @@ fn shim_fs_call(
     ops: &[i32],
     (limit, race): (Option<Limit>, Option<race::Race>),
 ) -> Function {
+    if !ops.is_empty() && ops.iter().all(|&op| op == 74) {
+        let mut f = Function::new([]);
+        f.instructions().i64_const(0).end();
+        return f;
+    }
     let has = |op: i32| ops.contains(&op);
     let (op, a_len, b_ptr, b_len, nread) = (0u32, 2u32, 3u32, 4u32, 5u32);
     let deadline = 6u32;

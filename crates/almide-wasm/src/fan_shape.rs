@@ -6,10 +6,14 @@ use crate::ty::slice_ty_of;
 use crate::types_table::{NamedDef, TypeTable};
 use crate::{Scalar, SliceTy};
 
-pub const MAGIC: i64 = 0x4641_4e33;
-/// Request slots before the captures: magic, site, capture count, shape
-/// block, element list, element stride, result stride.
-pub const HEAD: usize = 7;
+/// A request is two parts: a static block of u32 words — these, then the
+/// shape [`table`] — and a room of i64 slots holding the element list and the
+/// captures, whose first slot takes the answer.
+pub const MAGIC: u32 = 0x4641_4e33;
+/// The export name of a site's chunk function, before its number.
+pub const SITE_PREFIX: &str = "__fan_site_";
+/// Words before the shape: magic, site, element stride, result stride.
+pub const HEAD: usize = 4;
 
 pub const FLAT: u32 = 0;
 pub const LIST: u32 = 1;
