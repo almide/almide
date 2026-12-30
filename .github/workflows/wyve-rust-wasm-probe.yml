@@ -10,39 +10,58 @@ jobs:
     steps:
       - name: Inspect Rust and emit Wyve IR
         run: |
-          rustup toolchain install stable --profile minimal --component llvm-tools-preview
-          rustup override set stable
+          rustup toolchain install 1.101.0 --profile minimal --component llvm-tools-preview
+          rustup override set 1.101.0
           rustc -vV
           sys=$(rustc --print sysroot)
           bin=$sys/lib/rustlib/$(rustc -vV | awk '/host:/{print $2}')/bin
-          ls "$bin" "$sys/lib"
           echo "BIN=$bin" >> "$GITHUB_ENV"
-          echo "SYS=$sys" >> "$GITHUB_ENV"
-          curl -fsSL --retry 2 -w '%{http_code}\n' https://github.com/wyve-lang/wyve/releases/latest/download/wyvec-linux-x86_64.tar.xz -o w.tar.xz
-          sha256sum w.tar.xz
+          curl -fsSL --retry 2 https://github.com/wyve-lang/wyve/releases/download/v0.4.0/wyvec-linux-x86_64.tar.xz -o w.tar.xz || curl -fsSL https://github.com/wyve-lang/wyve/releases/latest/download/wyvec-linux-x86_64.tar.xz -o w.tar.xz
+          echo '72a71e5137e8739bb06600c59f8acd3f031b08df1edf95da8b61ff5a891316e1  w.tar.xz' | sha256sum -c -
           tar -xf w.tar.xz
           w=$(find . -name wyvec -type f | head -1)
-          "$w" --version || true
+          "$w" --version
           echo 'int main(void) { return 6 * 7; }' > test.wyv
           "$w" build test.wyv -o raw.ll
-          head -10 raw.ll
-          grep '^define' raw.ll | tail
-      - name: Rust tools only
+          cat raw.ll
+      - name: Compile unchanged IR with rustup llc and rust-lld
+        run: |
+          echo "$BIN"
+          "$BIN/llc" --version | head -4
+          PATH="$BIN"
+          llc -mtriple=wasm32-unknown-unknown -filetype=obj -O2 raw.ll -o raw.o
+          rust-lld -flavor wasm --no-entry --export=WYVProgram_main --strip-all raw.o -o raw.wasm
+      - name: Direct text input control and bitcode alternative
+        run: |
+          if "$BIN/rust-lld" -flavor wasm --no-entry --export=WYVProgram_main raw.ll -o direct.wasm; then echo accepted; else echo 'text rejected'; fi
+          { echo 'target triple = "wasm32-unknown-unknown"'; cat raw.ll; } > target.ll
+          PATH="$BIN"
+          llvm-as target.ll -o test.bc
+          rust-lld -flavor wasm --no-entry --export=WYVProgram_main --strip-all test.bc -o bitcode.wasm
+      - name: Link a Rust caller as well
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cat > caller.rs <<'RS'
+          #![no_std]
+          extern "C" { fn WYVProgram_main() -> i32; }
+          #[no_mangle]
+          pub extern "C" fn plus(x: i32) -> i32 { unsafe { WYVProgram_main() + x } }
+          RS
+          rustc --crate-type lib --target wasm32-unknown-unknown -O --emit=obj caller.rs
+          "$BIN/rust-lld" -flavor wasm --no-entry --export=plus --strip-all caller.o raw.o -o mixed.wasm
+      - name: Validate and execute outputs with Node only as test host
         if: always()
         run: |
-          echo '#![no_std]
-          #[no_mangle] pub fn answer() -> i32 {42}' > control.rs
-          rustup target add wasm32-unknown-unknown
-          rustc --crate-type lib --target wasm32-unknown-unknown --emit=llvm-ir,llvm-bc control.rs
-          head control.ll
-          "$BIN/rust-lld" -flavor wasm --no-entry --export=answer control.bc -o control.wasm
-          test -f raw.ll
-          "$BIN/rust-lld" -flavor wasm --no-entry --export-all raw.ll -o direct.wasm || true
-          sed -e '/^target /d' raw.ll > body
-          grep '^target ' control.ll > wasm.ll
-          sed -i '/^source_filename/d' body
-          cat body >> wasm.ll
-          "$BIN/llc" -mtriple=wasm32-unknown-unknown -filetype=obj raw.ll -o raw.o && "$BIN/rust-lld" -flavor wasm --no-entry --export=main raw.o -o raw.wasm || true
-          "$BIN/llvm-as" wasm.ll -o test.bc
-          "$BIN/rust-lld" -flavor wasm --no-entry --export=main test.bc -o test.wasm
-          node -e 'let e=new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync("test.wasm"))).exports; console.log(Object.keys(e)); console.log(e.main()); if(e.main()!=42)process.exit(1)'
+          node <<'JS'
+          const fs=require('fs'), assert=require('assert');
+          for (const file of ['raw.wasm','bitcode.wasm','mixed.wasm']) {
+            const bytes=fs.readFileSync(file);
+            assert(WebAssembly.validate(bytes));
+            const m=new WebAssembly.Module(bytes);
+            assert.deepStrictEqual(WebAssembly.Module.imports(m),[]);
+            const e=new WebAssembly.Instance(m).exports;
+            const results=file==='mixed.wasm'?[0,7,-42].map(x=>e.plus(x)):[e.WYVProgram_main()];
+            console.log(file, bytes.length, 'bytes, no imports, results',results);
+            assert.deepStrictEqual(results,file==='mixed.wasm'?[42,49,0]:[42]);
+          }
+          JS
