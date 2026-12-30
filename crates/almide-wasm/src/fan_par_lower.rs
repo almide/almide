@@ -58,6 +58,10 @@ impl Emitter<'_> {
         let stride = |t: ETy| i64::from(self.types.el(t).slot_size());
         let (estride, rstride) = (stride(eh), stride(rh));
         self.note_host_op(OP_FAN_PAR);
+        let Some(site) = self.resolve_named_fn(&format!("{}{k}", crate::fan_par::SITE_PREFIX)) else {
+            return unsup("fan-par-site");
+        };
+        self.calls.insert(site);
         let ha = self.hold_i32()?;
         let ho = self.hold_i32()?;
         self.f.instructions().i32_const(8 * (HEAD + caps.len()) as i32).call(F_ALLOC).local_set(ha);

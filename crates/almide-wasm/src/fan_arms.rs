@@ -52,6 +52,8 @@ fn peel(arm: &IrExpr) -> (&IrExpr, bool) {
 pub(crate) struct Numbered {
     pub(crate) map: IrExpr,
     row: Ty,
+    /// What stands for the rows when no host serves them.
+    pub(crate) unserved: IrExpr,
 }
 
 pub(crate) fn number(arms: &[IrExpr], vt: &mut VarTable, in_program: impl Fn(&CallTarget) -> bool) -> Option<Numbered> {
@@ -85,11 +87,13 @@ pub(crate) fn number(arms: &[IrExpr], vt: &mut VarTable, in_program: impl Fn(&Ca
     ];
     let target = CallTarget::Module { module: sym("list"), func: sym("map"), def_id: None };
     let map = mk(IrExprKind::Call { target, args, type_args: vec![] }, list_of(row.clone()));
-    Some(Numbered { map, row })
+    let unserved = mk(IrExprKind::List { elements: Vec::new() }, list_of(row.clone()));
+    Some(Numbered { map, row, unserved })
 }
 
 impl Numbered {
-    /// The block again, its arms reading the answers `served` holds.
+    /// The block over the answers `served` holds, or as written when it holds
+    /// none: an offer nobody takes costs the arms nothing.
     pub(crate) fn block(self, arms: &[IrExpr], ty: &Ty, served: IrExpr, vt: &mut VarTable) -> IrExpr {
         let span = arms[0].span;
         let mk = |kind, ty| IrExpr { kind, ty, span, def_id: None };
@@ -114,7 +118,13 @@ impl Numbered {
                 }
             })
             .collect();
-        let fan = mk(IrExprKind::Fan { exprs }, ty.clone());
+        let read = mk(IrExprKind::Fan { exprs }, ty.clone());
+        let written = mk(IrExprKind::Fan { exprs: arms.to_vec() }, ty.clone());
+        let len = CallTarget::Module { module: sym("list"), func: sym("len"), def_id: None };
+        let rows_len = mk(IrExprKind::Call { target: len, args: vec![mk(IrExprKind::Var { id: rows }, rows_ty.clone())], type_args: vec![] }, Ty::Int);
+        let zero = mk(IrExprKind::LitInt { value: 0 }, Ty::Int);
+        let none = mk(IrExprKind::BinOp { op: BinOp::Eq, left: Box::new(rows_len), right: Box::new(zero) }, Ty::Bool);
+        let fan = mk(IrExprKind::If { cond: Box::new(none), then: Box::new(written), else_: Box::new(read) }, ty.clone());
         let bind = IrStmt { kind: IrStmtKind::Bind { var: rows, mutability: Mutability::Let, ty: rows_ty, value: served }, span };
         mk(IrExprKind::Block { stmts: vec![bind], expr: Some(Box::new(fan)) }, ty.clone())
     }

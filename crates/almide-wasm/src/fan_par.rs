@@ -105,12 +105,12 @@ impl IrMutVisitor for Rewriter<'_> {
         }
         if let IrExprKind::Fan { exprs } = &mut e.kind {
             for arm in exprs.iter_mut() {
-                if let Some(new) = self.try_site(arm, "list") {
+                if let Some(new) = self.try_site(arm, "list", None) {
                     *arm = new;
                 }
             }
         }
-        if let Some(new) = self.try_site(e, "fan") {
+        if let Some(new) = self.try_site(e, "fan", None) {
             *e = new;
             return;
         }
@@ -127,11 +127,11 @@ impl Rewriter<'_> {
         }
         let (ir, space) = (self.ir, self.space);
         let numbered = crate::fan_arms::number(exprs, self.vt, |t| calls_program(ir, space, t))?;
-        let served = self.try_site(&numbered.map, "list")?;
+        let served = self.try_site(&numbered.map, "list", Some(&numbered.unserved))?;
         Some(numbered.block(exprs, &e.ty, served, self.vt))
     }
 
-    fn try_site(&mut self, arm: &IrExpr, home: &str) -> Option<IrExpr> {
+    fn try_site(&mut self, arm: &IrExpr, home: &str, unserved: Option<&IrExpr>) -> Option<IrExpr> {
         let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &arm.kind else {
             return None;
         };
@@ -205,10 +205,8 @@ impl Rewriter<'_> {
         let cap_args: Vec<IrExpr> = caps.iter().map(|c| mk(IrExprKind::Var { id: *c }, self.vt.get(*c).ty.clone())).collect();
         let mut site_args = vec![mk(IrExprKind::Var { id: xs_var }, xs.ty.clone())];
         site_args.extend(cap_args.iter().cloned());
-        let fallback = mk(
-            IrExprKind::Call { target: CallTarget::Named { name: sym(&site_name) }, args: site_args, type_args: vec![] },
-            arm.ty.clone(),
-        );
+        let in_place = IrExprKind::Call { target: CallTarget::Named { name: sym(&site_name) }, args: site_args, type_args: vec![] };
+        let fallback = unserved.cloned().unwrap_or_else(|| mk(in_place, arm.ty.clone()));
         let mut par_args = vec![mk(IrExprKind::Var { id: xs_var }, xs.ty.clone()), fallback];
         par_args.extend(cap_args);
         let par = mk(
