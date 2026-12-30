@@ -8,8 +8,6 @@ fn list_of(t: Ty) -> Ty {
     Ty::Applied(TC::List, vec![t].into())
 }
 
-/// Is every arm a computation worth its own instance: one that calls a
-/// function of the program, and never leaves the arm by itself?
 fn independent(arms: &[IrExpr], in_program: impl Fn(&CallTarget) -> bool) -> bool {
     struct Scan<'a> {
         calls: bool,
@@ -39,7 +37,6 @@ fn independent(arms: &[IrExpr], in_program: impl Fn(&CallTarget) -> bool) -> boo
         })
 }
 
-/// An arm's computation, and whether a `!` or `?` stands around it.
 fn peel(arm: &IrExpr) -> (&IrExpr, bool) {
     match &arm.kind {
         IrExprKind::Try { expr } | IrExprKind::Unwrap { expr } => (expr, true),
@@ -47,12 +44,9 @@ fn peel(arm: &IrExpr) -> (&IrExpr, bool) {
     }
 }
 
-/// The arms as one `list.map` over their numbers: element `j` answers a tuple
-/// of lists of which only the `j`-th holds a value, arm `j`'s.
 pub(crate) struct Numbered {
     pub(crate) map: IrExpr,
     row: Ty,
-    /// What stands for the rows when no host serves them.
     pub(crate) unserved: IrExpr,
 }
 
@@ -92,8 +86,6 @@ pub(crate) fn number(arms: &[IrExpr], vt: &mut VarTable, in_program: impl Fn(&Ca
 }
 
 impl Numbered {
-    /// The block over the answers `served` holds, or as written when it holds
-    /// none: an offer nobody takes costs the arms nothing.
     pub(crate) fn block(self, arms: &[IrExpr], ty: &Ty, served: IrExpr, vt: &mut VarTable) -> IrExpr {
         let span = arms[0].span;
         let mk = |kind, ty| IrExpr { kind, ty, span, def_id: None };

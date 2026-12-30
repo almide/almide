@@ -65,8 +65,6 @@ pub(crate) fn crosses(t: &Ty, types: &TypeTable) -> bool {
     }
 }
 
-/// `[root count, root id.., node offset.., node words..]`, offsets counted
-/// from the first node word; a root that is a plain scalar reads [`RAW`].
 pub(crate) fn table(roots: &[SliceTy], types: &TypeTable) -> Option<Vec<u32>> {
     let mut w = Walk { types, ids: HashMap::new(), todo: Vec::new() };
     let ids: Vec<u32> = roots.iter().map(|&t| w.id(t)).collect::<Option<_>>()?;

@@ -119,9 +119,6 @@ impl IrMutVisitor for Rewriter<'_> {
     }
 }
 
-/// `{ let __fan_xs = xs; offer }!` as `{ let __fan_xs = xs; offer! }`: an
-/// unwrap reads its operand first either way, and the witness follows it only
-/// around a call.
 fn lift_binding(e: &mut IrExpr) {
     let (IrExprKind::Try { expr } | IrExprKind::Unwrap { expr } | IrExprKind::UnwrapOr { expr, .. } | IrExprKind::ToOption { expr }) = &mut e.kind
     else {
@@ -262,8 +259,6 @@ fn calls_program(ir: &IrProgram, space: Option<usize>, target: &CallTarget) -> b
     }
 }
 
-/// `list.map` answers the callback's values as they are; `fan.map` answers one
-/// Result over the ok values, whose callback may hold a `!` of its own.
 fn maps_to(out: &Ty, body: &Ty, home: &str) -> bool {
     match out {
         Ty::Applied(TC::List, ts) => home == "list" && ts.first() == Some(body),

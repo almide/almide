@@ -30,22 +30,16 @@ fn cpu_ns() -> u64 {
     T0.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
 }
 
-/// What carrying a site's values cost its last offer: ns on the calling
-/// thread, and ns the workers shared.
 #[derive(Clone, Copy, Default)]
 struct Carry {
     caller: u128,
     workers: u128,
 }
 
-/// What a site's last offers cost: ns of compute per element, ns of carrying,
-/// and how many offers to keep before measuring again.
 #[derive(Clone, Copy, Default)]
 struct Past {
     per_elem: Option<u128>,
     carry: Carry,
-    /// Offers run so far: a site that carries values decides from its second,
-    /// whose rooms and pages the first one paid for.
     ran: u32,
     keep: u32,
     kept: u32,
@@ -109,8 +103,6 @@ impl ParCtx {
         }
     }
 
-    /// A copying site the model keeps answers 0 without running, so nothing
-    /// measures it: every `keep`-th offer goes out again, `keep` doubling.
     fn keeps(&self, site: &str) -> bool {
         let Ok(mut h) = self.history.lock() else { return false };
         let past = h.entry(site.to_string()).or_default();
@@ -136,18 +128,13 @@ struct Worker {
     store: wasmtime::Store<Host>,
     instance: wasmtime::Instance,
     memory: wasmtime::Memory,
-    /// Where the module's own data ends: a block below is static.
     floor: u32,
-    /// Blocks held for the captures and for a chunk's elements, with the
-    /// payload each has room for; refilled in place.
     rooms: [(u32, usize); 2],
 }
 
 const CAPS_ROOM: usize = 0;
 const ELEMS_ROOM: usize = 1;
 
-/// One block of elements' results: the list's slots, or (`fan.map`) the
-/// first err carrier among them as the image's first block.
 struct Answer {
     slots: Vec<u8>,
     handles: bool,
@@ -226,8 +213,6 @@ struct Request {
     n: usize,
     estride: usize,
     rstride: usize,
-    /// A Map or a Set crosses: the guest may index its block by address, so
-    /// no block is reused or released behind the guest's back.
     indexed: bool,
     shape: Shape,
     caps: Vec<i64>,
@@ -241,7 +226,6 @@ impl Request {
         caps || self.shape.elem_node(ELEMS).is_some() || self.shape.elem_node(RESULTS).is_some()
     }
 
-    /// Copy the captures out of the caller, their bits now block numbers.
     fn load_caps(&mut self, data: &[u8]) -> Option<()> {
         for (j, c) in self.caps.iter_mut().enumerate() {
             if let Some(node) = self.shape.root(2 + j) {
@@ -350,7 +334,6 @@ fn land(
     Ok(ok)
 }
 
-/// What the emitter allocates for a Result carrier.
 const OK_CARRIER_BYTES: i32 = 16;
 
 fn worker_count(n: usize) -> usize {
@@ -538,7 +521,6 @@ impl Deal {
         image.place(w.memory.data_mut(&mut w.store), room)
     }
 
-    /// Hand a chunk's result back to the guest's allocator once it is read.
     fn release(&self, w: &mut Worker, answer: &Answer, top: &[u32]) -> Option<()> {
         if self.req.indexed {
             return Some(());

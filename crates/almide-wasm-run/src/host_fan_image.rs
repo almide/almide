@@ -5,7 +5,6 @@ use almide_wasm::fan_shape::{ENTRIES, LIST, RAW, RECORD, TAGGED};
 
 const PINNED_RC: u32 = 1 << 30;
 
-/// The allocator's own granularity, so a placed block sits as it would there.
 const ALIGN: usize = 16;
 
 pub(super) fn word(data: &[u8], at: usize) -> Option<u32> {
@@ -23,7 +22,6 @@ pub(super) fn payload(data: &[u8], block: usize) -> Option<&[u8]> {
     data.get(at..at.checked_add(len)?)
 }
 
-/// A slot's word is 0 for the null address, else a block's index plus 1.
 pub(super) fn handle(handles: &[u32], word: u32) -> Option<u32> {
     match word.checked_sub(1) {
         Some(b) => handles.get(b as usize).copied(),
@@ -38,7 +36,6 @@ pub(super) fn link(slots: &mut [u8], handles: &[u32]) {
     }
 }
 
-/// The decoded table of `almide_wasm::fan_shape`.
 pub(super) struct Shape {
     roots: Vec<u32>,
     starts: Vec<u32>,
@@ -67,7 +64,6 @@ impl Shape {
         self.words.get(*self.starts.get(node as usize)? as usize..)
     }
 
-    /// The node of a root list's elements, when they are handles.
     pub(super) fn elem_node(&self, i: usize) -> Option<u32> {
         match self.at(self.carried(i)?.1)? {
             [LIST, e, ..] => Some(*e),
@@ -75,7 +71,6 @@ impl Shape {
         }
     }
 
-    /// Whether a root is a Result, and the node of its ok (else its own) block.
     pub(super) fn carried(&self, i: usize) -> Option<(bool, u32)> {
         let root = self.root(i)?;
         match self.at(root)? {
@@ -84,7 +79,6 @@ impl Shape {
         }
     }
 
-    /// The handle slots of a block: payload offset and node.
     fn slots(&self, node: u32, bytes: &[u8]) -> Option<Vec<(usize, u32)>> {
         let pairs = |w: &[u32]| -> Option<Vec<(usize, u32)>> {
             let n = *w.first()? as usize;
@@ -124,13 +118,10 @@ struct Block {
     rc: u32,
 }
 
-/// Blocks copied out of one memory, their handles rewritten as block numbers,
-/// ready to be written into another.
 #[derive(Default)]
 pub(super) struct Image {
     bytes: Vec<u8>,
     blocks: Vec<Block>,
-    /// Handle slots: the block holding one and its payload offset.
     relocs: Vec<(usize, usize)>,
     seen: HashMap<u32, u32>,
     scanned: usize,
@@ -149,7 +140,6 @@ impl Image {
         u32::try_from(self.blocks.len()).ok()
     }
 
-    /// Copy the block at `ptr` once; a block several handles share stays shared.
     pub(super) fn block(&mut self, data: &[u8], ptr: u32, node: u32) -> Option<u32> {
         if ptr == almide_layout::NULL_ADDR {
             return Some(0);
@@ -166,7 +156,6 @@ impl Image {
         Some(w)
     }
 
-    /// Make a list of `slots` the first block.
     pub(super) fn list(&mut self, data: &[u8], slots: &[u8], elem: Option<u32>) -> Option<()> {
         self.push(slots, None, (almide_layout::NULL_ADDR, 0))?;
         if let Some(elem) = elem {
@@ -190,7 +179,6 @@ impl Image {
         Some(())
     }
 
-    /// Copy everything the blocks taken so far reach.
     pub(super) fn finish(&mut self, data: &[u8], shape: &Shape) -> Option<()> {
         while let Some(b) = self.blocks.get(self.scanned) {
             let here = self.scanned;
@@ -207,7 +195,6 @@ impl Image {
         Some(())
     }
 
-    /// Every handle slot with what it holds once the blocks sit at `handles`.
     fn links<'a>(&'a self, handles: &'a [u32]) -> impl Iterator<Item = Option<(u32, u32)>> + 'a {
         self.relocs.iter().map(|&(b, off)| {
             let w = word(&self.bytes, self.blocks.get(b)?.at + off)?;
@@ -215,7 +202,6 @@ impl Image {
         })
     }
 
-    /// Where the blocks nothing but this image's own slots held came from.
     pub(super) fn spent(&self, floor: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.blocks.iter().filter(move |b| b.from >= floor && b.rc == b.refs).map(|b| (b.from, b.refs))
     }
@@ -224,12 +210,10 @@ impl Image {
         (PAYLOAD as usize + b.len).next_multiple_of(ALIGN)
     }
 
-    /// Payload bytes one guest block needs to hold every block of the image.
     pub(super) fn room(&self) -> usize {
         ALIGN + self.blocks.iter().map(Self::span).sum::<usize>()
     }
 
-    /// Lay the blocks out inside the payload of the block at `room`, pinned.
     pub(super) fn place(&self, data: &mut [u8], room: u32) -> Option<Vec<u32>> {
         let mut at = (room as usize + PAYLOAD as usize).next_multiple_of(ALIGN);
         let mut handles = Vec::with_capacity(self.blocks.len());
@@ -251,7 +235,6 @@ impl Image {
         Some(handles)
     }
 
-    /// Give every block its own allocation in the caller, owned by its slots.
     pub(super) fn land(
         &self,
         caller: &mut wasmtime::Caller<'_, super::Host>,

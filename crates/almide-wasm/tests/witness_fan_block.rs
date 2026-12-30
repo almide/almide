@@ -52,8 +52,6 @@ fn an_offered_block_is_witnessed_and_accepted() {
 #[test]
 fn fan_blocks_witness_their_carriers_abort_and_slots() {
     an_offered_block_is_witnessed_and_accepted();
-    // An arm that reads a top-level let is never offered, so the block stays
-    // as written.
     let kept = PROGRAM.replace("string.len(s) > 0", "string.len(s) > FLOOR").replace("if n > 0", "if n > FLOOR");
     let w = witnesses(&format!("let FLOOR = 0\n\n{kept}"));
     let expect = [
