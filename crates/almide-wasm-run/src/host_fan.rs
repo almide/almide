@@ -44,6 +44,9 @@ struct Carry {
 struct Past {
     per_elem: Option<u128>,
     carry: Carry,
+    /// Offers run so far: a site that carries values decides from its second,
+    /// whose rooms and pages the first one paid for.
+    ran: u32,
     keep: u32,
     kept: u32,
 }
@@ -360,7 +363,10 @@ fn run_all(ctx: &Arc<ParCtx>, req: Request, data: &[u8]) -> Ran {
     if n == 0 {
         return Ran::Done(Vec::new(), 0);
     }
-    let past = ctx.history.lock().ok().and_then(|h| h.get(&req.site).copied()).unwrap_or_default();
+    let mut past = ctx.history.lock().ok().and_then(|h| h.get(&req.site).copied()).unwrap_or_default();
+    if req.copies() && past.ran < 2 {
+        past.per_elem = None;
+    }
     let (mut workers, estimate) = plan(n, past);
     if almide_base::env::flag("ALMIDE_DBG_FAN") {
         match estimate {
@@ -444,6 +450,7 @@ fn run_blocks(ctx: &Arc<ParCtx>, req: Request, blocks: Vec<Image>, workers: usiz
     }
     if ok && k > 0 && let Ok(mut h) = ctx.history.lock() {
         let past = h.entry(req.site).or_default();
+        past.ran = past.ran.saturating_add(1);
         past.per_elem = Some(u128::from(ns) / u128::from(k));
         past.carry.workers = u128::from(carried.into_inner());
     }
