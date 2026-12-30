@@ -763,19 +763,19 @@ GB=spec/wasm_cross/map_insertion_order.almd
 run_structural "$GB" main 0
 tamper_fixture "$GB" main 's/^{id|im}$/{i|im}/' "#2755 group_by key"
 
-# ── #2755: an instance-parallel `fan.map` chunk (`fan.__par_K`, fan_par.rs) is
-# a branch site on the host's answer: the served arm copies the answer room
-# into the result list (a tuple element's block moving in), the other arm
-# runs the sequential `list.map` fallback. The request and answer rooms are
-# born before the site and freed after it — lines 48 and 49 of the
-# fixture's `main` are the chunk's request and answer rooms (`{|id}`: the
-# path that left the frame earlier never allocated them). Drill: the answer
-# room never freed.
+# ── #2755: an instance-parallel chunk (`fan.__par_K`, fan_par.rs) is a
+# branch site on the host's answer: in the served arm the host has built the
+# result in this module's own heap (#3331) and it leaves with the site, the
+# other arm runs the sequential fallback. The request room, whose first slot
+# takes the answer, is born before the site and freed after it — line 29 of
+# the fixture's `main` is the room of its `fan { list.map }` chunk (`{|id}`:
+# the path that left the frame earlier never allocated it). Drill: the room
+# never freed.
 echo
 echo "== structural leg, fan par chunk  ⊳  proven checker (#2755) =="
 FP=spec/wasm_cross/fan_map_parallel_scalar.almd
 run_structural "$FP" main 0
-tamper_fixture "$FP" main '49s/^{|id}$/{|i}/' "#2755 fan par answer room"
+tamper_fixture "$FP" main '29s/^{|id}$/{|i}/' "#2755 fan par request room"
 
 # ── #2755: the remaining shapes, one small fn each in a gate-only fixture.
 # `raised_map` / `raised_set`: a raising callback over a Map / a Set
