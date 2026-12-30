@@ -54,6 +54,7 @@ dependencies = [
  "almide-dialect",
  "almide-driver",
  "almide-frontend",
+ "almide-gpu-kernel",
  "almide-interp",
  "almide-ir",
  "almide-lang",
@@ -190,12 +191,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "almide-gpu-kernel"
+version = "0.12.2"
+dependencies = [
+ "almide-base",
+ "almide-ir",
+ "almide-lang",
+]
+
+[[package]]
 name = "almide-gpu-run"
 version = "0.12.2"
 dependencies = [
  "almide-base",
  "almide-driver",
  "almide-frontend",
+ "almide-gpu-kernel",
  "almide-interp",
  "almide-ir",
  "almide-lang",

@@ -1473,7 +1473,9 @@ jobs:
       - name: CPU ⇄ GPU parity and negative controls
         env:
           ALMIDE_GPU_REQUIRED: "1"
-        run: cargo test --release --locked -p almide-gpu-run -- --test-threads=1
+        run: |
+          cargo test --release --locked -p almide-gpu-run -- --test-threads=1
+          cargo test --release --locked -p almide --test gpu_fan_map_test -- --test-threads=1
 
   test-wasm:
     name: Test WASM

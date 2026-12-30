@@ -97,7 +97,10 @@ pub(crate) fn render_native_tests(source: &str, native_text: String, host: HostS
 
 pub(crate) fn try_compile_pending(file: &str, no_check: bool, codegen_opts: &codegen::CodegenOptions) -> Result<(PendingRust, Option<almide::ir::IrProgram>, Vec<String>), String> {
     let t = cli::PhaseTimer::start();
-    let (ir_program, outside_guarantee, native_input, source, package) = compile_to_linked_ir_with_source(file, no_check, &t)?;
+    let (mut ir_program, outside_guarantee, mut native_input, source, package) = compile_to_linked_ir_with_source(file, no_check, &t)?;
+    if let Some(ir) = ir_program.as_mut() {
+        cli::gpu::offer(file, ir, native_input.as_mut().map(|(ir, _)| ir));
+    }
     let metered = ir_program.as_ref().filter(|ir| almide::ir::runtime_use::uses_metered_prims(ir)).cloned();
     let ir = ir_program.expect("IR required for codegen");
     let native_text = cli::native_rust_text(file);

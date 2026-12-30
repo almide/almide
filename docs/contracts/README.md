@@ -537,4 +537,5 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-499 | fs.append_text_private appends to a file made for its owner alone and never through a symbolic link at its name, on the native target only | 0.72.0 | active | fixture | 0 |
 | C-500 | a `!` in the body of a fan form ends that body, not the function around it | 0.72.0 | active | fixture | 2 |
 | C-501 | fan.min on the duration clock takes the first arm to succeed, and only its output appears | 0.72.0 | active | fixture | 0 |
+| C-502 | --gpu never changes what a fan.map answers | 0.72.0 | active | fixture | 1 |
 

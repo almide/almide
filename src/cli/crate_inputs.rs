@@ -33,6 +33,11 @@ impl CrateInputs {
 
     pub(super) fn collect(source_root: Option<&std::path::Path>) -> Result<Self, String> {
         let mut inputs = CrateInputs::default();
+        if let Some((source, crates)) = super::gpu::runner() {
+            let file = std::path::PathBuf::from(format!("{}.rs", super::gpu::MODULE));
+            inputs.packages.push(PackageNatives { files: vec![(file, source.into_bytes())], mod_stems: vec![super::gpu::MODULE.into()] });
+            inputs.dep_native_deps.extend(crates);
+        }
         let Some(root) = source_root else { return Ok(inputs) };
         inputs.packages.push(PackageNatives::read(root)?);
         let toml_path = root.join("almide.toml");
