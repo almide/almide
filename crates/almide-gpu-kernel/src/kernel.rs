@@ -61,16 +61,31 @@ fn i64_lt(a: vec2<u32>, b: vec2<u32>) -> bool {
 /// Emit the WGSL kernel that applies `entry` to every element of a list of
 /// `Int`. `entry` must be a pure `(Int) -> Int` function of `program`.
 pub fn int_map_kernel(program: &IrProgram, entry: &str) -> Result<String, Refusal> {
-    let root = find_fn(program, entry)?;
+    let root = find_fn(&program.functions, entry)?;
     if root.params.len() != 1 || root.params[0].ty != Ty::Int || root.ret_ty != Ty::Int {
         return refuse(format!("`{entry}` is not `(Int) -> Int`"));
     }
     let mut emitted = Vec::new();
-    let mut done = BTreeSet::new();
-    emit_fn_tree(program, root, &mut Vec::new(), &mut done, &mut emitted)?;
+    emit_fn_tree(&program.functions, root, &mut Vec::new(), &mut BTreeSet::new(), &mut emitted)?;
+    Ok(shader(&emitted, &fn_ident(entry)))
+}
+
+/// Emit the kernel of `(x) => value` where `value: Int` reads only `x`, its
+/// own `let`s and the pure functions among `fns`.
+pub fn map_kernel(fns: &[IrFunction], x: VarId, value: &IrExpr) -> Result<String, Refusal> {
+    let mut emitted = Vec::new();
+    let body = Body { name: SITE, params: &[(x, "element", &Ty::Int)], ret: &Ty::Int, value };
+    emit_body(fns, body, &mut Vec::new(), &mut BTreeSet::new(), &mut emitted)?;
+    Ok(shader(&emitted, &fn_ident(SITE)))
+}
+
+/// Not an Almide identifier, so no function of a program shares it.
+const SITE: &str = "0";
+
+fn shader(emitted: &[String], root: &str) -> String {
     let mut out = String::from(PRELUDE);
     for f in emitted {
-        out.push_str(&f);
+        out.push_str(f);
     }
     out.push_str(&format!(
         "@group(0) @binding(0) var<storage, read> xs: array<vec2<u32>>;\n\
@@ -81,15 +96,14 @@ pub fn int_map_kernel(program: &IrProgram, entry: &str) -> Result<String, Refusa
          \x20 if (i >= arrayLength(&xs)) {{\n\
          \x20   return;\n\
          \x20 }}\n\
-         \x20 ys[i] = {}(xs[i]);\n\
-         }}\n",
-        fn_ident(entry)
+         \x20 ys[i] = {root}(xs[i]);\n\
+         }}\n"
     ));
-    Ok(out)
+    out
 }
 
-fn find_fn<'a>(program: &'a IrProgram, name: &str) -> Result<&'a IrFunction, Refusal> {
-    match program.functions.iter().find(|f| f.name.as_str() == name) {
+fn find_fn<'a>(fns: &'a [IrFunction], name: &str) -> Result<&'a IrFunction, Refusal> {
+    match fns.iter().find(|f| f.name.as_str() == name) {
         Some(f) => Ok(f),
         None => refuse(format!("`{name}` is not a function of this program")),
     }
@@ -104,17 +118,17 @@ fn var_ident(id: VarId) -> String {
 }
 
 fn emit_fn_tree(
-    program: &IrProgram,
+    fns: &[IrFunction],
     func: &IrFunction,
     stack: &mut Vec<String>,
     done: &mut BTreeSet<String>,
     out: &mut Vec<String>,
 ) -> Result<(), Refusal> {
-    let name = func.name.as_str().to_string();
-    if stack.contains(&name) {
+    let name = func.name.as_str();
+    if stack.iter().any(|s| s == name) {
         return refuse(format!("`{name}` is recursive; WGSL has no recursion"));
     }
-    if done.contains(&name) {
+    if done.contains(name) {
         return Ok(());
     }
     if func.is_effect {
@@ -123,29 +137,46 @@ fn emit_fn_tree(
     if func.generics.as_ref().is_some_and(|g| !g.is_empty()) {
         return refuse(format!("`{name}` is generic"));
     }
-    stack.push(name.clone());
-    let mut body = FnGen { program, lines: Vec::new(), temps: 0, scope: BTreeSet::new(), callees: Vec::new() };
-    let mut params = Vec::new();
-    for p in &func.params {
-        let ty = wgsl_type(&p.ty).ok_or_else(|| Refusal(format!("`{name}`: parameter `{}` has type {:?}", p.name.as_str(), p.ty)))?;
-        body.scope.insert(p.var);
-        params.push(format!("{}: {ty}", var_ident(p.var)));
+    let params: Vec<_> = func.params.iter().map(|p| (p.var, p.name.as_str(), &p.ty)).collect();
+    emit_body(fns, Body { name, params: &params, ret: &func.ret_ty, value: &func.body }, stack, done, out)
+}
+
+struct Body<'a> {
+    name: &'a str,
+    params: &'a [(VarId, &'a str, &'a Ty)],
+    ret: &'a Ty,
+    value: &'a IrExpr,
+}
+
+fn emit_body(
+    fns: &[IrFunction],
+    Body { name, params, ret, value }: Body<'_>,
+    stack: &mut Vec<String>,
+    done: &mut BTreeSet<String>,
+    out: &mut Vec<String>,
+) -> Result<(), Refusal> {
+    let mut body = FnGen { fns, lines: Vec::new(), temps: 0, scope: BTreeSet::new(), callees: Vec::new() };
+    let mut spelled = Vec::new();
+    for &(var, param, ty) in params {
+        let ty = wgsl_type(ty).ok_or_else(|| Refusal(format!("`{name}`: parameter `{param}` has type {ty:?}")))?;
+        body.scope.insert(var);
+        spelled.push(format!("{}: {ty}", var_ident(var)));
     }
-    let ret = wgsl_type(&func.ret_ty).ok_or_else(|| Refusal(format!("`{name}`: return type {:?}", func.ret_ty)))?;
-    let value = body.expr(&func.body)?;
+    let ret = wgsl_type(ret).ok_or_else(|| Refusal(format!("`{name}`: return type {ret:?}")))?;
+    let value = body.expr(value)?;
     let FnGen { lines, callees, .. } = body;
+    stack.push(name.to_string());
     for callee in callees {
-        let callee_fn = find_fn(program, &callee)?;
-        emit_fn_tree(program, callee_fn, stack, done, out)?;
+        emit_fn_tree(fns, find_fn(fns, &callee)?, stack, done, out)?;
     }
     stack.pop();
-    let mut text = format!("fn {}({}) -> {ret} {{\n", fn_ident(&name), params.join(", "));
+    let mut text = format!("fn {}({}) -> {ret} {{\n", fn_ident(name), spelled.join(", "));
     for l in lines {
         text.push_str(&l);
         text.push('\n');
     }
     text.push_str(&format!("  return {value};\n}}\n"));
-    done.insert(name);
+    done.insert(name.to_string());
     out.push(text);
     Ok(())
 }
@@ -159,7 +190,7 @@ fn wgsl_type(ty: &Ty) -> Option<&'static str> {
 }
 
 struct FnGen<'a> {
-    program: &'a IrProgram,
+    fns: &'a [IrFunction],
     lines: Vec<String>,
     temps: u32,
     scope: BTreeSet<VarId>,
@@ -225,7 +256,7 @@ impl FnGen<'_> {
             }
             IrExprKind::Call { target: CallTarget::Named { name }, args, .. } => {
                 let callee = name.as_str();
-                if !self.program.functions.iter().any(|f| f.name.as_str() == callee) {
+                if !self.fns.iter().any(|f| f.name.as_str() == callee) {
                     return refuse(format!("a call to `{callee}`, which is not a user function of this program"));
                 }
                 let mut vals = Vec::new();

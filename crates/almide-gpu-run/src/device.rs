@@ -1,5 +1,6 @@
 use crate::kernel::{ENTRY_POINT, WORKGROUP_SIZE};
-use std::sync::mpsc;
+use std::collections::HashMap;
+use std::sync::{mpsc, Mutex};
 
 /// The most elements one 1-D dispatch covers: WebGPU guarantees 65,535
 /// workgroups per dimension.
@@ -39,6 +40,8 @@ pub struct Gpu {
     queue: wgpu::Queue,
     /// `name (backend, device type)` of the adapter, for reports.
     pub adapter: String,
+    /// One pipeline per kernel text: a site in a loop compiles its shader once.
+    pipelines: Mutex<HashMap<String, wgpu::ComputePipeline>>,
 }
 
 impl Gpu {
@@ -54,18 +57,14 @@ impl Gpu {
         let info = adapter.get_info();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .map_err(|e| GpuError::NoDevice(e.to_string()))?;
-        Ok(Gpu { device, queue, adapter: format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type) })
+        Ok(Gpu { device, queue, adapter: format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type), pipelines: Mutex::default() })
     }
 
-    /// Run `wgsl` (from [`crate::kernel::int_map_kernel`]) over `xs`.
-    pub fn run_int_map(&self, wgsl: &str, xs: &[i64]) -> Result<Vec<i64>, GpuError> {
-        if xs.is_empty() {
-            return Ok(Vec::new());
+    fn pipeline(&self, wgsl: &str) -> Result<wgpu::ComputePipeline, GpuError> {
+        let mut pipelines = self.pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(p) = pipelines.get(wgsl) {
+            return Ok(p.clone());
         }
-        if xs.len() > MAX_ELEMENTS {
-            return Err(GpuError::TooLarge(xs.len()));
-        }
-        let size = xs.len() as u64 * INT_BYTES;
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("almide int map"),
@@ -82,6 +81,20 @@ impl Gpu {
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(GpuError::Validation(e.to_string()));
         }
+        pipelines.insert(wgsl.to_string(), pipeline.clone());
+        Ok(pipeline)
+    }
+
+    /// Run `wgsl` (from `almide_gpu_kernel::kernel`) over `xs`.
+    pub fn run_int_map(&self, wgsl: &str, xs: &[i64]) -> Result<Vec<i64>, GpuError> {
+        if xs.is_empty() {
+            return Ok(Vec::new());
+        }
+        if xs.len() > MAX_ELEMENTS {
+            return Err(GpuError::TooLarge(xs.len()));
+        }
+        let size = xs.len() as u64 * INT_BYTES;
+        let pipeline = self.pipeline(wgsl)?;
         let buffer = |label, usage| {
             self.device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
