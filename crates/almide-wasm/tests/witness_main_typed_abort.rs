@@ -38,5 +38,5 @@ fn main_typed_error_aborts_witness_and_are_accepted() {
     let main = w.get("main").map(String::as_str).unwrap_or("<none>").to_string();
     assert!(!main.starts_with('!') && accepted(&main), "main: {main:?}");
     let born = main.lines().filter(|l| *l == "{|it}").count();
-    assert_eq!(born, 5, "main: {main:?}");
+    assert_eq!(born, 7, "one per typed unwrap, and two per typed arm of a fan offered to a host (as written, as served): {main:?}");
 }

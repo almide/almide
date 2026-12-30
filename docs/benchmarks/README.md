@@ -114,22 +114,23 @@ build. Regenerate with `almide run tools/almide-gates/src/main.almd -- bench`; t
 <!-- wasm-runtime:generated:start — rendered from docs/benchmarks/wasm-runtime.txt by scripts/gen-readme-stats.sh; DO NOT EDIT between the markers -->
 | Benchmark (`almide bench`, verify-then-time, min of 2×5 interleaved) | wasm/native, `main` only | cold start (spawn vs compile + instantiate) |
 |---|---:|---:|
-| nbody | **1.21×** | 1.41× |
-| spectralnorm | **1.18×** | 1.27× |
-| binarytrees | **1.20×** | 1.34× |
-| treealloc | **1.08×** | 1.13× |
-| fasta | **0.90×** | 1.00× |
-| fannkuchredux | **1.37×** | 1.48× |
-| mandelbrot | **1.21×** | 1.30× |
-| onebrc | **1.90×** | 2.56× |
-| fft | **1.42×** | 1.52× |
-| strchurn | **0.92×** | 0.95× |
-| listbuild_append | **1.77×** | 1.98× |
-| listbuild_combinator | **1.55×** | 1.74× |
-| listbuild_prealloc | **1.36×** | 1.53× |
-| mapbuild | **0.92×** | 1.08× |
+| nbody | **1.00×** | 1.23× |
+| spectralnorm | **1.60×** | 1.72× |
+| binarytrees | **0.39×** | 0.57× |
+| treealloc | **1.12×** | 1.17× |
+| fasta | **0.97×** | 1.18× |
+| fannkuchredux | **1.34×** | 1.46× |
+| mandelbrot | **5.28×** | 5.50× |
+| onebrc | **2.17×** | 3.32× |
+| fft | **1.22×** | 1.31× |
+| strchurn | **1.22×** | 1.27× |
+| listbuild_append | **1.76×** | 1.95× |
+| listbuild_combinator | **1.48×** | 1.66× |
+| listbuild_prealloc | **1.28×** | 1.44× |
+| mapbuild | **0.92×** | 1.15× |
+| fanwords | **0.41×** | 0.56× |
 
-Embedded wasm host (Perceus RC in linear memory) against the native binary, same machine, same run. The ratio times the program's own `main`, entry to return, on both legs (native in-process, wasm around the host call): process spawn and module compile/instantiate are outside it, and the cold-start column shows them (#2980). Small workloads run at a ledger-fixed size (`args=`) so `main` is long enough to time. Cross-engine ratios do NOT cancel hardware (a 2-core CI runner measures nbody ~10x worse), so the stamped ratio verdict runs on the stamping machine class; CI gates the STATUS taxonomy below and judges the wasm leg by a same-runner A/B against the latest release binary (interleaved, min-of-runs, `ab_band` in the ledger — #2143) (`scripts/check-wasm-runtime-ratio.sh`). Of these rows only fannkuchredux runs its `fan` in parallel: native on threads (#2044), the embedded wasm host on separate instances of the module (#3003, ADR-0011 §D2a; every other wasm host runs it sequentially, byte-identical); binarytrees' and mandelbrot's `fan.map` callbacks run sequentially on both legs (user time equals wall time on both, measured 2026-10-03). The unmeasured corpus cells stay honest instead of estimated: 0 wall on the wasm build path, 0 exhaust the embedded heap (#1729) — each re-measured every gate run, so a cell that starts benching fails the gate until its row is promoted. Ledger: `docs/benchmarks/wasm-runtime.txt` (a develop build carrying version 0.68.0, not the 0.68.0 release, 2026-10-19, measured on x86_64 Linux, INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz [GCE c4-standard-8]).
+Embedded wasm host (Perceus RC in linear memory) against the native binary, same machine, same run. The ratio times the program's own `main`, entry to return, on both legs (native in-process, wasm around the host call): process spawn and module compile/instantiate are outside it, and the cold-start column shows them (#2980). Small workloads run at a ledger-fixed size (`args=`) so `main` is long enough to time. Cross-engine ratios do NOT cancel hardware (a 2-core CI runner measures nbody ~10x worse), so the stamped ratio verdict runs on the stamping machine class; CI gates the STATUS taxonomy below and judges the wasm leg by a same-runner A/B against the latest release binary (interleaved, min-of-runs, `ab_band` in the ledger — #2143) (`scripts/check-wasm-runtime-ratio.sh`). Of these rows only fannkuchredux runs its `fan` in parallel: native on threads (#2044), the embedded wasm host on separate instances of the module (#3003, ADR-0011 §D2a; every other wasm host runs it sequentially, byte-identical); binarytrees' and mandelbrot's `fan.map` callbacks run sequentially on both legs (user time equals wall time on both, measured 2026-10-03). The unmeasured corpus cells stay honest instead of estimated: 0 wall on the wasm build path, 0 exhaust the embedded heap (#1729) — each re-measured every gate run, so a cell that starts benching fails the gate until its row is promoted. Ledger: `docs/benchmarks/wasm-runtime.txt` (a develop build carrying version 0.72.0, not the 0.72.0 release, 2026-12-30, measured on x86_64 Linux, INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz [GCE c4-standard-8]).
 <!-- wasm-runtime:generated:end -->
 
 ## Derived counts
