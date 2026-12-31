@@ -6,6 +6,8 @@ LEDGER="$LEDGER_DIR/README.md"
 
 # shellcheck source=scripts/lib/fuzz-night-line.sh
 . "$ROOT/scripts/lib/fuzz-night-line.sh"
+# shellcheck source=scripts/lib/gh-job-log.sh
+. "$ROOT/scripts/lib/gh-job-log.sh"
 
 REPO="almide/almide"
 VERDICT_JOB="Night verdict"
@@ -24,7 +26,7 @@ while IFS=$'\t' read -r id run_conc created; do
   vjob=$(jq -r "[.[] | select(.name == \"$VERDICT_JOB\")][0] // empty | \"\(.id)\t\(.conclusion // \"unknown\")\"" <<<"$jobs")
   if [ -n "$vjob" ]; then
     IFS=$'\t' read -r vid vconc <<<"$vjob"
-    log=$(gh api "repos/$REPO/actions/jobs/$vid/logs" 2>/dev/null || true)
+    log=$(gh_job_log "$REPO" "$vid" || true)
     line=$(fuzz_night_line <(printf '%s\n' "$log"))
     [ "${FUZZ_NIGHT_RECOVER:-1}" = "0" ] || line=$(fuzz_night_recover "$REPO" "$jobs" "$line" "$day run $id")
     IFS=$'\t' read -r _full green _coverage _text <<<"$(fuzz_night_score "$vconc" "$line")"

@@ -54,6 +54,11 @@ jobs:
             echo "no failed fuzz shard on attempt $ATTEMPT — nothing to retry (a verdict failure is findings, not infrastructure)"
             exit 0
           fi
+          # A gh that has this option refuses a coloured log without it.
+          esc=""
+          if [[ "$(gh api --help 2>&1)" == *--allow-escape-sequences* ]]; then
+            esc="--allow-escape-sequences"
+          fi
           reclaimed=0
           for job in $failed; do
             # A reclaim leaves TWO marks and only the second is in the
@@ -63,7 +68,7 @@ jobs:
             # run 34012629910 shard 4: the first retry judged it "failed on
             # its own" because it read the annotations alone). Either mark
             # names the reclaim; a harness crash carries neither.
-            if gh api "repos/$REPO/actions/jobs/$job/logs" 2>/dev/null \
+            if gh api $esc "repos/$REPO/actions/jobs/$job/logs" \
                  | grep -q "runner has received a shutdown signal" \
                || gh api --paginate "repos/$REPO/check-runs/$job/annotations" \
                  --jq '.[].message' | grep -q "exit code 143"; then
