@@ -48,7 +48,7 @@ impl Checker {
             let full = format!("{}.{}", name, field);
             let prev = self.callee_span_hint.take();
             self.callee_span_hint = callee_span_snapshot;
-            let ty = self.emit_unresolved_call_diagnostic(&full);
+            let ty = self.emit_unresolved_call_diagnostic(&full, arg_tys);
             self.callee_span_hint = prev;
             return ty;
         }

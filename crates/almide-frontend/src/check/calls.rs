@@ -953,7 +953,7 @@ impl Checker {
         if let Some(ty) = self.try_unresolved_call_ctor_or_var(name, arg_tys) {
             return ty;
         }
-        self.emit_unresolved_call_diagnostic(name)
+        self.emit_unresolved_call_diagnostic(name, arg_tys)
     }
 
     fn report_uncallable_callee(&mut self, callee: &ast::Expr, ct: &Ty) -> Option<Ty> {
@@ -1107,9 +1107,14 @@ impl Checker {
         }
     }
 
-    fn emit_unresolved_call_diagnostic(&mut self, name: &str) -> Ty {
+    fn emit_unresolved_call_diagnostic(&mut self, name: &str, arg_tys: &[Ty]) -> Ty {
         let (mut hint, fix_name, rich_snippet) = self.unresolved_call_hint(name);
-        let removal_rename = crate::removed_spellings::same_shape_rename(name);
+        let on_float = !arg_tys.is_empty() && arg_tys.iter().all(|t| resolve_ty(t, &self.uf) == Ty::Float);
+        let float_twin = if on_float { crate::removed_spellings::float_twin(name) } else { None };
+        if let Some((_, twin_hint)) = &float_twin {
+            hint = twin_hint.clone();
+        }
+        let removal_rename = float_twin.map(|(rename, _)| rename).or_else(|| crate::removed_spellings::same_shape_rename(name));
         if let Some(change) = removal_rename.as_ref().and_then(|r| r.type_change.as_ref()) {
             hint = format!("{hint}. Not applied by `almide fix`: {change}");
         }

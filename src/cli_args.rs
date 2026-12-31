@@ -277,9 +277,6 @@ pub(crate) enum Commands {
         /// reference with the same flags.
         #[arg(long = "print-release-rustflags")]
         print_release_rustflags: bool,
-        /// Use unchecked index access (unsafe, no bounds checking)
-        #[arg(long)]
-        unchecked_index: bool,
         /// Skip type checking
         #[arg(long)]
         no_check: bool,

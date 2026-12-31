@@ -1,0 +1,6 @@
+// `math.abs` left at dialect epoch 15 for `int.abs`. On a Float the function
+// is `float.abs`, so the hint names that one and `almide fix` applies it (#5682).
+effect fn main() -> Unit = {
+  let x = -1.5
+  println(float.to_string(float.abs(x)))
+}

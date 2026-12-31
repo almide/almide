@@ -143,6 +143,25 @@ pub fn same_shape_rename(name: &str) -> Option<Rename> {
     Some(Rename { to, type_change })
 }
 
+/// The rename of a removed `math` function, for a call whose arguments are all
+/// `Float`, and its hint. The ledger names the `int` function, which such a
+/// call cannot take (#5682).
+pub fn float_twin(name: &str) -> Option<(Rename, String)> {
+    let removal = lookup(name).filter(|_| name.starts_with("math."))?;
+    let Fate::Rewritten { to, .. } = &removal.fate else { return None };
+    let func = to.strip_prefix("int.")?;
+    let (func, type_change) = match func {
+        "sign" => ("signum", Some("`float.signum` answers 1.0 for 0.0, where `int.sign` answers 0".to_string())),
+        same => (same, None),
+    };
+    if !crate::stdlib::module_functions_current("float").contains(&func) {
+        return None;
+    }
+    let to = format!("float.{func}");
+    let hint = format!("`{name}` was removed at dialect epoch {}: on a Float, rewrite as `{to}`", removal.epoch);
+    Some((Rename { to, type_change }, hint))
+}
+
 /// Every `(old, new)` rename the ledger states, one per old name (the first
 /// entry that renames it, as `same_shape_rename` reads it).
 pub fn renames() -> Vec<(String, String)> {
@@ -246,6 +265,19 @@ mod tests {
         let (epoch, to, _) = removed_type("RawPtr").expect("the RawPtr removal is in the ledger");
         assert_eq!((epoch, to.as_str()), (15, "Handle"));
         assert!(removed_type("Handle").is_none());
+    }
+
+    #[test]
+    fn a_removed_math_function_has_a_float_twin() {
+        for f in ["abs", "max", "min", "pow"] {
+            let (rename, hint) = float_twin(&format!("math.{f}")).expect(f);
+            assert_eq!(rename, Rename { to: format!("float.{f}"), type_change: None });
+            assert!(hint.ends_with(&format!("on a Float, rewrite as `float.{f}`")), "{hint}");
+        }
+        let (sign, _) = float_twin("math.sign").expect("sign");
+        assert!(sign.to == "float.signum" && !sign.is_machine_applicable());
+        assert_eq!(float_twin("math.fmax"), None, "the ledger already names the float function");
+        assert_eq!(float_twin("int.to_int8"), None);
     }
 
     #[test]
