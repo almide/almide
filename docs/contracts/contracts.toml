@@ -548,6 +548,12 @@ since     = "0.24.0"
 status    = "active"
 doc       = "C-033-cow-truth-table.md"
 evidence  = [
+  { path = "spec/wasm_cross/list_map_consumed_source.almd", class = "fixture" },
+  { path = "spec/wasm_cross/list_walks_consumed_source.almd", class = "fixture" },
+  { path = "spec/wasm_cross/list_map_string_call_arguments.almd", class = "fixture" },
+  { path = "spec/wasm_cross/match_takes_dying_value.almd", class = "fixture" },
+  { path = "spec/wasm_cross/match_takes_owned_parameter.almd", class = "fixture" },
+  { path = "spec/wasm_cross/value_handed_over_at_last_read.almd", class = "fixture" },
   { path = "spec/wasm_cross/string_upper_inplace_aliases.almd", class = "fixture" },
   { path = "spec/wasm_cross/string_reuse_pipeline.almd", class = "fixture" },
   { path = "spec/wasm_cross/alias_cow.almd", class = "fixture" },
@@ -622,6 +628,7 @@ statement = "Record construction/field-access, variant construction (tuple/recor
 since     = "0.24.0"
 status    = "active"
 evidence  = [
+  { path = "spec/wasm_cross/constructor_map_of_heap_values.almd", class = "fixture" },
   { path = "spec/wasm_cross/records_variants.almd", class = "fixture" },
   { path = "spec/wasm_cross/record_variant_field_literal.almd", class = "fixture" },
   { path = "spec/wasm_cross/positional_variant_field_literal.almd", class = "fixture" },
@@ -735,6 +742,7 @@ evidence  = [
   { path = "spec/wasm_cross/leak_free_spread_produced_base.almd", class = "fixture" },
   { path = "spec/wasm_cross/leak_free_map_walk_exit.almd", class = "fixture" },
   { path = "spec/wasm_cross/leak_free_list_rest_exit.almd", class = "fixture" },
+  { path = "spec/wasm_cross/half_built_block_released.almd", class = "fixture" },
   { path = "tests/leak_free_exits_test.rs", class = "fixture", name = "every_walled_exit_shape_agrees_with_native_frees_every_block_and_certifies" },
 ]
 
@@ -1080,6 +1088,21 @@ evidence  = [
   { path = "spec/wasm_cross/bytes_index_bounds_write_negative.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_index_bounds_read_past_end.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_index_bounds_read_negative.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_copy_source_short.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_copy_target_short.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_first_slot_not_always_read.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_flip_until_zero.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_long.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_long_copy_past_end.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_long_swap_past_end.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_shift_down.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_shift_past_end.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_swap_and_copy.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_swap_every_length.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_swap_negative.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_swap_past_end.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_under_a_budget.almd", class = "fixture" },
+  { path = "spec/wasm_cross/bytes_item_less_than.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-068"
@@ -1605,6 +1628,8 @@ statement = "The Result-unwrap operator `!` and its `let`-bound forms desugar to
 since     = "0.27.6"
 status    = "active"
 evidence  = [
+  { path = "spec/wasm_cross/heap_payload_result_paths.almd", class = "fixture" },
+  { path = "spec/wasm_cross/constructor_operand_leaves.almd", class = "fixture" },
   { path = "spec/wasm_cross/unwrap_in_callarg.almd", class = "fixture" },
   { path = "spec/wasm_cross/unwrap_in_if_arm.almd", class = "fixture" },
   { path = "spec/wasm_cross/unwrap_in_recursion.almd", class = "fixture" },
@@ -1735,6 +1760,7 @@ since     = "0.27.6"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/effect_unwrap_in_loop.almd", class = "fixture" },
+  { path = "spec/wasm_cross/abort_past_joined_branches.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-120"
@@ -1951,6 +1977,9 @@ evidence  = [
   { path = "spec/wasm_cross/unit_effect_abi.almd", class = "fixture" },
   { path = "spec/integration/modules/cross_module_unit_effect_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_dispatcher_many_arms.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_unit_branch_bang.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_unit_branch_bang_exit.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_branch_value_bang.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-134"
@@ -2787,7 +2816,7 @@ evidence  = [
 id        = "C-204"
 spec      = "ALS-DT2"
 title     = "A fan.bounded verdict is a function of the program and its inputs alone"
-statement = "`fan.bounded(c) { body }` yields Err (the ledger-constant message) exactly when the region's metered spend in charge units exceeds `floor(ns / CM-1)`, and the Ok ⇄ Err flip happens at the SAME declared nanosecond on both targets — the boundary fixtures pin the flip at unit exactness (heavy(1000) = 1002 units flips at 3006ns under CM-1 v0.3). Bind statements inside a block body add zero charge; the bare (no-`??`) form produces the same verdict as a real `Result[T, String]` value; the region body is pure by typing, so no wall-clock input can reach the verdict. The budget expression may reach the head through variables (a let-bound sum, a nested-block binding, an effect-fn boundary) — the nominal time tag erases at MIR, so the variable spelling meters identically to the inline one. The charge sites are the table's: a fn entry, a loop head and a bulk concat — the `+` the writer spelled, 1 + result_bytes/16; a string INTERPOLATION is not a charge site on any leg (spec/wasm_cross/fuel_interp_uncharged.almd: a body that interpolates in its loop is cut at the same iteration on native and wasm, and one that appends with `+` pays per iteration). Until #3778 the native default route charged the concat chain an interpolation lowers to; it now places the charge where the writer spelled `+`. A single-call body's arguments are part of the region (ADR-0028 E): in `{ f(g(x)) }` the meter charges `g(x)` like the rest of the body, so with a loop-free `id` the body `{ id(heavy(1000)) }` spends the 1002 units `{ heavy(1000) }` spends and flips at 3006ns, and each `fan.min` arm and mapper call is metered the same way (spec/wasm_cross/fuel_single_call_args.almd). Until #3790 those arguments ran before the meter started."
+statement = "`fan.bounded(c) { body }` yields Err (the ledger-constant message) exactly when the region's metered spend in charge units exceeds `floor(ns / CM-1)`, and the Ok ⇄ Err flip happens at the SAME declared nanosecond on both targets — the boundary fixtures pin the flip at unit exactness (heavy(1000) = 1002 units flips at 3006ns under CM-1 v0.3). Bind statements inside a block body add zero charge; the bare (no-`??`) form produces the same verdict as a real `Result[T, String]` value; the region body is pure by typing, so no wall-clock input can reach the verdict. The budget expression may reach the head through variables (a let-bound sum, a nested-block binding, an effect-fn boundary) — the nominal time tag erases at MIR, so the variable spelling meters identically to the inline one. The charge sites are the table's, in the functions the program wrote: a fn entry, a loop head and a bulk concat — the `+` the writer spelled, 1 + result_bytes/16; a string INTERPOLATION is not a charge site on any leg (spec/wasm_cross/fuel_interp_uncharged.almd: a body that interpolates in its loop is cut at the same iteration on native and wasm, and one that appends with `+` pays per iteration). Until #3778 the native default route charged the concat chain an interpolation lowers to; it now places the charge where the writer spelled `+`. A standard library call charges nothing for its own work: not its entry, not a loop in its body or in a helper its body calls, and not the loop a combinator such as `list.fold` is rendered as (spec/wasm_cross/fuel_library_loops_uncharged.almd; the wasm leg charged the helpers until #5648). A single-call body's arguments are part of the region (ADR-0028 E): in `{ f(g(x)) }` the meter charges `g(x)` like the rest of the body, so with a loop-free `id` the body `{ id(heavy(1000)) }` spends the 1002 units `{ heavy(1000) }` spends and flips at 3006ns, and each `fan.min` arm and mapper call is metered the same way (spec/wasm_cross/fuel_single_call_args.almd). Until #3790 those arguments ran before the meter started."
 since     = "0.47.0"
 status    = "active"
 evidence  = [
@@ -2798,8 +2827,10 @@ evidence  = [
   { path = "spec/wasm_cross/fuel_dyn_charge.almd", class = "fixture" },
   { path = "spec/wasm_cross/fuel_var_budget.almd", class = "fixture" },
   { path = "spec/wasm_cross/fuel_interp_uncharged.almd", class = "fixture" },
+  { path = "spec/wasm_cross/fuel_library_loops_uncharged.almd", class = "fixture" },
   { path = "spec/wasm_cross/fuel_single_call_args.almd", class = "fixture" },
   { path = "spec/wasm_cross/fan_race_walled_program.almd", class = "fixture" },
+  { path = "spec/wasm_cross/index_runs_under_a_budget.almd", class = "fixture" },
 ]
 
 # ── DETERMINISTIC RACE WINNER (fan.race) ─
@@ -2851,11 +2882,13 @@ evidence  = [
 id        = "C-208"
 spec      = "ALS-DT5"
 title     = "fan.timeout is omega-relative: fixed ends everywhere, fixed omega replays byte-identically"
-statement = "`fan.timeout(duration.ms(n)) { body }` checks its wall deadline COOPERATIVELY at charge sites (never mid-operation) and nests by min-cap on the absolute deadline. The contract is RELATIVE TO omega (which check the deadline fires at — a host input, ADR-0001 S8): a recorded omega REPLAYED (the ordinal baked at compile time, the clock never read) reproduces the observations byte-identically on EVERY target — record on native, replay on wasm included. Only the two ends are absolute: a deadline larger than the work always completes Ok, and a diverging body under any finite deadline is always cut at a charge site (Err, the fallback runs, the program continues). The v1 omega encoding is the single ordinal of the FIRST hit."
+statement = "`fan.timeout(duration.ms(n)) { body }` checks its wall deadline COOPERATIVELY at charge sites (never mid-operation) and nests by min-cap on the absolute deadline. The contract is RELATIVE TO omega (which check the deadline fires at — a host input, ADR-0001 S8): a recorded omega REPLAYED (the ordinal baked at compile time, the clock never read) reproduces the observations byte-identically on EVERY target — record on native, replay on wasm included. Only the two ends are absolute: a deadline larger than the work always completes Ok, and a diverging body under any finite deadline is always cut at a charge site (Err, the fallback runs, the program continues). The v1 omega encoding is the single ordinal of the FIRST hit. AMENDED (2026-12-28, almide/almide#3788): the body may call effect fns, and one operation on the outside is one check. Past the deadline no such operation starts; a wait in progress ends at the deadline (a sleep wakes, a connection being read or written is closed while a listener stays open, a child process is killed and awaited, a stdin read returns without losing what it read), while a file operation finishes. An artifact whose runtime gives it no way to end a wait is refused at build time, never shipped with a deadline that does not hold. The cut leaves the region at once and never reaches the body as an operation's Err, so no `??`, `match` or `!` inside catches it. Effects and output before the cut stay, and nothing of the body runs after the form returns. A body that finishes without meeting a check succeeds, however late. The value is a single `Result[T, String]`: a `Result` body's Ok and Err are the form's own. Of nested deadlines the earlier holds, and a cut by the outer one leaves the inner region without evaluating its fallback. A body that reaches http.serve, http.serve_with_limits or http.serve_keep_alive is E144 at check time."
 since     = "0.47.0"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/fuel_timeout_ends.almd", class = "fixture" },
+  { path = "spec/wasm_cross/fan_timeout_waits.almd", class = "fixture" },
+  { path = "tests/diagnostics/e144-serve-in-timeout/broken.almd", class = "fixture" },
   { path = "tests/charge_probe_test.rs", class = "by-construction", name = "timeout_deterministic_ends_and_replay" },
 ]
 
@@ -3105,6 +3138,7 @@ since     = "0.56.2"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/mut_param_call_chain.almd", class = "fixture" },
+  { path = "spec/wasm_cross/mut_param_element_writes.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_copy_kept_when_read.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_copy_kept_closure.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_copy_moved_when_dead.almd", class = "fixture" },
@@ -3122,6 +3156,10 @@ evidence  = [
   { path = "spec/wasm_cross/licm_mut_param_named_call.almd", class = "fixture" },
   { path = "spec/integration/licm_module_mut_call/src/main.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_fn_value_alternatives.almd", class = "fixture" },
+  { path = "spec/wasm_cross/loop_match_tail_keeps_subject.almd", class = "fixture" },
+  { path = "spec/wasm_cross/written_argument_before_a_propagation.almd", class = "fixture" },
+  { path = "spec/wasm_cross/record_field_writes.almd", class = "fixture" },
+  { path = "tests/written_argument_before_an_exit_test.rs", class = "fixture", name = "an_err_arm_after_a_written_argument_keeps_the_write_on_both_targets" },
 ]
 [[contract]]
 id        = "C-227"
@@ -3494,6 +3532,7 @@ evidence  = [
   { path = "spec/wasm_cross/arg_rebinds_earlier_arg.almd", class = "fixture" },
   { path = "spec/wasm_cross/arg_call_rebinds_global.almd", class = "fixture" },
   { path = "spec/wasm_cross/callee_rebinds_passed_global.almd", class = "fixture" },
+  { path = "spec/wasm_cross/part_read_before_whole_written.almd", class = "fixture" },
   { path = "spec/wasm_cross/let_bound_closure_scope.almd", class = "fixture" },
   { path = "spec/wasm_cross/native_map_merge_same_binding.almd", class = "fixture" },
   { path = "spec/wasm_cross/native_same_binding_twice_arg.almd", class = "fixture" },
@@ -3781,6 +3820,7 @@ statement = "ALS-E18 (match) x the effect-fn tail lift, pinning the two shapes t
 since     = "0.57.1"
 status    = "active"
 evidence  = [
+  { path = "spec/wasm_cross/effect_unit_err_branch.almd", class = "fixture" },
   { path = "spec/wasm_cross/result_default_and_passthrough.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_tail_carrier_family.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_unit_yields_result.almd", class = "fixture" },
@@ -4179,12 +4219,13 @@ evidence  = [
 id        = "C-320"
 spec      = "ALS-DT2"
 title     = "A budget cut performs exit bookkeeping: exhausted is always Err, regions are independent, cut placement is unobservable"
-statement = "A `fan.bounded` cut runs the same meter bookkeeping as a normal region exit, so (1) an exhausted region's verdict is Err — never a stale Ok carrying a partial or zero value; (2) a region's verdict and value do not depend on any other region in the program (meter state cannot leak across regions); (3) whether the cut fires in a loop directly in the arm or inside a callee is unobservable, and the arm's value is the block's value regardless of loop form; (4) the meter charges the budgeted body only — runtime services that materialize observables (formatting, the `??` fallback path) are neither charged nor cut. Adjudicated 2026-08-25 from greenfield's stage-64 finding; the 0.58.0 release violates 1–2 identically on both targets (a direct-arm cut → stale ok(0) instead of Err; the leaked meter state then poisons every later region, roomy or exhausted alike; callee-loop cuts are correct — the pre-existing fuel fixtures only exercise those), so agreement cannot see it — the reference leg pins the values (almide/almide#1572)."
+statement = "A `fan.bounded` cut runs the same meter bookkeeping as a normal region exit, so (1) an exhausted region's verdict is Err — never a stale Ok carrying a partial or zero value; (2) a region's verdict and value do not depend on any other region in the program (meter state cannot leak across regions); (3) whether the cut fires in a loop directly in the arm or inside a callee is unobservable, and the arm's value is the block's value regardless of loop form; (4) the meter charges the budgeted body only — runtime services that materialize observables (formatting, the `??` fallback path) are neither charged nor cut. Adjudicated 2026-08-25 from greenfield's stage-64 finding; the 0.58.0 release violates 1–2 identically on both targets (a direct-arm cut → stale ok(0) instead of Err; the leaked meter state then poisons every later region, roomy or exhausted alike; callee-loop cuts are correct — the pre-existing fuel fixtures only exercise those), so agreement cannot see it — the reference leg pins the values (almide/almide#1572). AMENDED (2026-12-27, almide/almide#5683): (5) a cut leaves the region at once — in `fan.bounded`, in an arm of `fan.min` and in `fan.timeout`, a call that was cut hands back no value, so nothing between it and the region's own exit is evaluated: no caller prints, indexes, matches or computes with a value the cut call never computed, whatever the position of the call (a binding, an operand, an argument, a callback, a call through a fn value)."
 since     = "0.60.0"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/fuel_cut_in_arm_loop.almd", class = "fixture" },
   { path = "spec/wasm_cross/fuel_cut_releases_frame.almd", class = "fixture" },
+  { path = "spec/wasm_cross/fan_cut_leaves_at_once.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-302"
@@ -4200,6 +4241,7 @@ evidence  = [
   { path = "spec/wasm_cross/float_signed_zero_minmax.almd", class = "fixture" },
   { path = "spec/wasm_cross/float_to_int_edges.almd", class = "fixture" },
   { path = "spec/wasm_cross/accum_recursion_declined.almd", class = "fixture" },
+  { path = "spec/wasm_cross/float_doubled_edges.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-303"
@@ -4248,6 +4290,7 @@ evidence  = [
   { path = "spec/stdlib/float_determinism_test.almd", class = "fixture" },
   { path = "spec/stdlib/float_minmax_zero_order_test.almd", class = "fixture" },
   { path = "spec/stdlib/float_signed_zero_sum_test.almd", class = "fixture" },
+  { path = "spec/wasm_cross/float_doubled_edges.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-307"
@@ -5039,6 +5082,7 @@ since     = "0.66.0"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/float32_arithmetic_rounds.almd", class = "fixture" },
+  { path = "spec/wasm_cross/float_doubled_edges.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-372"
@@ -6678,4 +6722,40 @@ since     = "0.72.0"
 status    = "active"
 evidence  = [
   { path = "spec/stdlib/fs_append_private_test.almd", class = "fixture" },
+]
+[[contract]]
+id        = "C-500"
+spec      = "ALS-R3"
+title     = "a `!` in the body of a fan form ends that body, not the function around it"
+statement = "A `!` written directly in the body of `fan.timeout`, `fan.bounded`, an arm of `fan.min(clock) { … }` or an arm of `fan.settle { … }` ends that body with its err and never leaves the function around the form, the rule `fan { … }` and a `fan.map` mapper already follow (C-199, C-005): `fan.timeout` and `fan.bounded` return the err as their value, an arm of `fan.min` is out of the running, an arm of `fan.settle` keeps the err in its slot, and evaluation goes on after the form. The err is a String: a typed error arrives as its interpolation text (C-369), a `none` as `none`. stdout, stderr and the exit code are byte-identical on native and wasm."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/wasm_cross/fan_region_own_bang.almd", class = "fixture" },
+  { path = "spec/wasm_cross/fan_settle_own_bang.almd", class = "fixture" },
+]
+
+# ── FIRST TO SUCCEED (fan.min on the duration clock) ─
+[[contract]]
+id        = "C-501"
+spec      = "ALS-DT6"
+title     = "fan.min on the duration clock takes the first arm to succeed, and only its output appears"
+statement = "`fan.min(duration.ms(n)) { a, b }` and `fan.min(duration.ms(n), xs, f)` yield Ok of the FIRST arm to succeed in real time; the arms may do I/O. An arm that returned Err, or ended with its own `!`, is never the winner, and a plain value is a success. One deadline, counted from entry, is shared by every arm. The deadline and the winner both cut the arms still running: a wait in progress ends as in C-208, the cut leaves the arm at once and no `??`, `match` or `!` inside catches it, and an arm that had not started does not start. The form returns after every arm has stopped, and nothing of an arm runs later. On stdout and stderr only the winner's output appears, and none when there is no winner; every other effect an arm performed stays. No winner, an empty list included, is `Err(\"fan.min: no branch succeeded within budget\")`. The order the arms run in is not specified: starting them together and trying them one at a time in source order both conform, so the winner may differ between runs; the winning index is the omega, and a replay with it fixed makes that arm the winner. An arm that traps or reaches process.exit before a winner is settled ends the program, with no other arm's output. An enclosing deadline's cut leaves the form too, and an arm that reaches http.serve, http.serve_with_limits or http.serve_keep_alive is E144 at check time."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/embedded_cross/fan_min_waits.almd", class = "fixture" },
+  { path = "tests/diagnostics/e144-serve-in-min-arm/broken.almd", class = "fixture" },
+]
+
+# ── THE GPU LEG (fan.map under --gpu) ─
+[[contract]]
+id        = "C-502"
+spec      = "ALS-R3"
+title     = "--gpu never changes what a fan.map answers"
+statement = "ALS-R3 (almide/almide#1331): with `--gpu` on `almide run` or `almide build` for a native target, a `fan.map` may be computed on a GPU, and the program's stdout, exit code and values are byte-identical to the same program without the flag: `Int` keeps its 64-bit two's-complement wrap and signed order, and the results are in list order. Only a `List[Int]` mapped by an in-place `(x) => ok(expr)` is taken, where `expr: Int` is built from the element, Int and Bool literals, `let`, `if`, `+ - *`, negation, comparisons, `and` / `or` / `not`, and calls to non-recursive functions of the same module built the same way. Every other `fan.map` the program spells runs on the CPU, and the build and `almide check --gpu` name each one with its position and the reason in a warning on stderr; that is never an error. Where no device answers when the program runs, every `fan.map` runs on the CPU and the program says so in one warning line on stderr, once. The flag changes nothing on `--target wasm`, and says so. How fast either way is, and which device is used, are not promised."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/wasm_cross/gpu_fan_map.almd", class = "fixture" },
 ]

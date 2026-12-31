@@ -60,6 +60,7 @@ pub fn check_file_json(db: &dyn salsa::Database, file: SourceFile) -> CheckOutpu
     almide::resolve::refresh_module_toplets(&mut checker, &resolved.modules);
     let diagnostics = checker.infer_program(&mut program);
 
+    let entry_types = checker.type_map.clone();
     let sources = std::mem::take(&mut resolved.sources);
     let mut module_diags = Vec::new();
     for (name, mod_prog, pkg_id, _) in &mut resolved.modules {
@@ -67,8 +68,8 @@ pub fn check_file_json(db: &dyn salsa::Database, file: SourceFile) -> CheckOutpu
             continue;
         }
         let saved_self = checker.env.self_module_name;
-        if let Some(pid) = pkg_id.as_ref() {
-            checker.env.self_module_name = Some(almide::intern::sym(&pid.name));
+        if pkg_id.is_some() {
+            checker.env.self_module_name = Some(almide::intern::sym(almide::project::package_module(name)));
         }
         infer_module_capturing(&mut checker, name, mod_prog, &sources, &mut module_diags);
         checker.env.self_module_name = saved_self;
@@ -80,8 +81,8 @@ pub fn check_file_json(db: &dyn salsa::Database, file: SourceFile) -> CheckOutpu
     }
     let has_type_errors = diagnostics.iter().any(|d| d.level == almide::diagnostic::Level::Error);
     if parse_errors.is_empty() && !has_type_errors {
-        let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
-        for d in &almide::ir::collect_unused_var_warnings(&ir, &path) {
+        let ir = almide::lower::lower_program(&program, &checker.env, &entry_types);
+        for d in almide::ir::collect_unused_var_warnings(&ir, &path).iter().chain(&almide::codegen::fan_note::sequential_fan_notes(&ir, &path)) {
             diags.push(almide::diagnostic_render::to_json(d));
         }
     }
@@ -162,7 +163,7 @@ pub fn check_file_json_v2(db: &dyn salsa::Database, file: SourceFile) -> CheckOu
     let has_type_errors = diagnostics.iter().any(|d| d.level == almide::diagnostic::Level::Error);
     if parse_errors.is_empty() && !has_type_errors {
         let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
-        for d in &almide::ir::collect_unused_var_warnings(&ir, &path) {
+        for d in almide::ir::collect_unused_var_warnings(&ir, &path).iter().chain(&almide::codegen::fan_note::sequential_fan_notes(&ir, &path)) {
             diags.push(almide::diagnostic_render::to_json(d));
         }
     }
@@ -242,7 +243,7 @@ pub fn check_file_json_v3(db: &dyn salsa::Database, file: SourceFile) -> CheckOu
     let has_type_errors = diagnostics.iter().any(|d| d.level == almide::diagnostic::Level::Error);
     if parse_errors.is_empty() && !has_type_errors {
         let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
-        for d in &almide::ir::collect_unused_var_warnings(&ir, &path) {
+        for d in almide::ir::collect_unused_var_warnings(&ir, &path).iter().chain(&almide::codegen::fan_note::sequential_fan_notes(&ir, &path)) {
             diags.push(almide::diagnostic_render::to_json(d));
         }
     }

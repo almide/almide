@@ -17,7 +17,7 @@
 
 bytes.buf  assign_operand_writes_own_target  bytes.buf: no lowered body
 bytes.copy  bytes_copy_from_negative_len  bytes.copy: no lowered body
-bytes.freeze  bytes_push_inplace  bytes.freeze: no lowered body
+bytes.freeze  bytes_item_less_than  bytes.freeze: no lowered body
 bytes.len  bytes_is_equal_constant_time  floor: consumed inside a self-hosted body
 bytes.new_buf  tco_bytes_value_arg  bytes.new_buf: no lowered body
 bytes.thaw  bytes_access_under_a_length_floor  bytes.thaw: no lowered body
@@ -60,5 +60,5 @@ string.split  datetime_from_parts_strict  floor: consumed inside a self-hosted b
 string.starts_with  codec_decode_error_surface  floor: consumed inside a self-hosted body
 string.take  json_path_edges  floor: consumed inside a self-hosted body
 string.to_list  assert_abort_eq  floor: consumed inside a self-hosted body
-string.to_upper  string_case_no_ascii_fold  floor: consumed inside a self-hosted body
+string.to_upper  list_map_string_call_arguments  floor: consumed inside a self-hosted body
 string.trim  datetime_from_parts_strict  floor: consumed inside a self-hosted body

@@ -1,6 +1,57 @@
 use super::*;
 
 impl WitnessRecorder {
+    pub(crate) fn probe_parked_temp(&mut self, local: u32, window: u64) {
+        if self.branches.dead() {
+            return;
+        }
+        let parked = match self.log.as_slice() {
+            [.., Ev::Birth(b), Ev::Op(i, 'i'), Ev::Op(d, 'd')] if b == i && i == d => Some(*b),
+            _ => None,
+        };
+        let Some(o) = parked else {
+            self.poisoned = true;
+            return;
+        };
+        let at = self.log.len() - 1;
+        self.log.insert(at, Ev::Op(o, 'u'));
+        crate::witness::rc::event_at('u', Some(local), window);
+    }
+
+    pub(crate) fn probe_cursor(&mut self, local: u32, window: u64) {
+        if !self.held_ops(local, "u") {
+            self.poisoned = true;
+        } else if !self.branches.dead() {
+            crate::witness::rc::event_at('u', Some(local), window);
+        }
+    }
+
+    pub(crate) fn held_nothing_yet(&mut self, local: u32) {
+        self.slot_unheld(local, true);
+    }
+
+    pub(crate) fn slot_unheld(&mut self, local: u32, owner: bool) {
+        self.fresh_obj(local, owner);
+    }
+
+    pub(crate) fn take_into(&mut self, local: u32, window: u64) {
+        if !self.held_ops(local, "k") {
+            self.poisoned = true;
+        } else if !self.branches.dead() {
+            crate::witness::rc::event_at('k', Some(local), window);
+        }
+    }
+
+    pub(crate) fn settle_local(&mut self, local: u32, op: char) {
+        if self.branches.dead() {
+            return;
+        }
+        if !self.held_ops(local, op.encode_utf8(&mut [0; 4])) {
+            self.poisoned = true;
+        }
+        self.log(Ev::Bind { local, obj: u32::MAX, owner: false });
+    }
+
     /// An owned temporary born here whose later events the site names by
     /// object (a `!` operand carrier: moved out on the err arm, released
     /// on the ok path).

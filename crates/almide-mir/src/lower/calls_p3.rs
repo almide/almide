@@ -74,7 +74,9 @@ impl LowerCtx {
         let ptr = crate::Repr::Ptr { layout: crate::PLACEHOLDER_LAYOUT };
         match &callee.kind {
             IrExprKind::UnwrapOr { .. } | IrExprKind::If { .. } | IrExprKind::Match { .. }
-            | IrExprKind::Block { .. } | IrExprKind::Lambda { .. } if owned_tco_slots() => {
+            | IrExprKind::Block { .. } | IrExprKind::Lambda { .. }
+                if owned_tco_slots() || matches!(callee.kind, IrExprKind::Lambda { .. }) =>
+            {
                 let v = self.lower_owned_binding(callee)?;
                 self.closure_values.insert(v);
                 Some(v)
@@ -435,7 +437,10 @@ impl LowerCtx {
         let list = match &object.kind {
             IrExprKind::Var { id } if is_heap_ty(&object.ty) => {
                 let v = self.value_or_global(*id).ok()?;
-                if !self.materialized_lists.contains(&v) && !self.param_values.contains(&v) {
+                let readable = self.materialized_lists.contains(&v)
+                    || self.param_values.contains(&v)
+                    || crate::native_inout::is_lowering_inout_var(*id);
+                if !readable {
                     return None;
                 }
                 v

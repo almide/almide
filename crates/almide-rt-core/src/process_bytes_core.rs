@@ -155,7 +155,7 @@ pub fn almide_proc_output_bytes(
             let take = |b: &std::sync::Mutex<std::vec::Vec<u8>>| std::mem::take(&mut *b.lock().unwrap_or_else(|p| p.into_inner()));
             return Ok((code, take(&capture.out), take(&capture.err), capture.cut.load(std::sync::atomic::Ordering::Relaxed)));
         }
-        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        if almide_rt_wait_over() || deadline.is_some_and(|d| std::time::Instant::now() >= d) {
             almide_proc_stop_tree(&mut child);
             return Err(format!("exec timed out after {timeout_ms}ms"));
         }

@@ -170,6 +170,7 @@ fn main() {
                 r.proved.len(),
                 r.proved.iter().map(|(n, d)| format!(" {n}:{}/{}/{}/{}", d.calls, d.globals, d.addresses, d.exits)).collect::<String>()
             );
+            println!("RUNS OK: {} swap(s), {} copy(ies), {} shift(s) held to their instruction list", r.swap_runs, r.copy_runs, r.shift_runs);
             match &counted {
                 Some(Ok(c)) => println!(
                     "CENSUS: frames {} access(es), {} located ({} by the linear certificate), {} header word(s), {} bulk; routines {} access(es), {} located ({} by the linear certificate), {} header word(s), {} bulk",
@@ -180,8 +181,8 @@ fn main() {
             }
             if let Some(rc) = &r.rc {
                 println!(
-                    "RC OK: {} frame(s), {} event(s) matched to {} call(s), {} rebind(s) with no instruction, {} judge(s) with no rebind, {} signed consumption(s), {} release(s) the last read of their local",
-                    rc.frames, rc.events, rc.calls, rc.rebind_unmatched, rc.judges_unmatched, rc.signed, rc.last_reads
+                    "RC OK: {} frame(s), {} event(s) matched to {} call(s), {} rebind(s) with no instruction, {} judge(s) with no rebind, {} signed consumption(s), {} release(s) the last read of their local, {} element take(s) held to their probe",
+                    rc.frames, rc.events, rc.calls, rc.rebind_unmatched, rc.judges_unmatched, rc.signed, rc.last_reads, rc.takes
                 );
             }
         }

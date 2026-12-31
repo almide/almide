@@ -119,7 +119,8 @@ impl LowerCtx {
             return None;
         }
         self.value_of.get(id).copied()
-            .filter(|v| self.live_heap_handles.contains(v) && !self.param_values.contains(v))
+            .filter(|v| self.live_heap_handles.contains(v) || crate::native_inout::is_lowering_inout_var(*id))
+            .filter(|v| !self.param_values.contains(v))
     }
 
     fn lower_loop_slot_result(&mut self, value: &IrExpr, payload: &IrExpr) -> Option<ValueId> {

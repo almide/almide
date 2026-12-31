@@ -23,10 +23,32 @@
 //! runtime module (runtime/rs/src/errtext.rs) defines it once; here each such
 //! core is an inline module that inlines the same file beside itself, so the
 //! bare name resolves without a `crate::` path.
+/// The enclosing `fan.timeout` limit, as the waits below read it: the embedded
+/// host sets it per thread from the guest, `runtime/rs/src/wait.rs` reads the
+/// program's own.
+pub mod wait_core {
+    thread_local! {
+        static UNTIL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+    pub fn almide_rt_wait_until() -> Option<std::time::Instant> {
+        UNTIL.with(|c| c.get())
+    }
+    pub fn almide_rt_wait_set(until: Option<std::time::Instant>) {
+        UNTIL.with(|c| c.set(until));
+    }
+    fn almide_rt_wait_raced() -> bool {
+        false
+    }
+    fn almide_rt_wait_lost() -> bool {
+        false
+    }
+    include!("wait_core.rs");
+}
 /// The http client (#1715) and, through its includes, the URL / request
 /// checks and the error renderer: their quoted operands go through C-418's
 /// escaper (`http_quote`), so the module inlines it beside itself.
 pub mod http_client_core {
+    use super::wait_core::*;
     include!("generated/err_text.rs");
     include!("http_client_core.rs");
 }
@@ -39,6 +61,7 @@ pub mod http_server_core {
 /// The subprocess family (#2589, ADR-0025): `runtime/rs/src/process.rs`
 /// includes it, the embedded host serves `almide:process/spawn` with it.
 pub mod process_core {
+    use super::wait_core::*;
     include!("generated/err_text.rs");
     include!("launch_core.rs");
     include!("process_core.rs");
@@ -46,6 +69,7 @@ pub mod process_core {
 /// The tcp family (#3620): `runtime/rs/src/net.rs` includes it, the embedded
 /// host serves its net ops with it.
 pub mod net_core {
+    use super::wait_core::*;
     #[allow(dead_code)]
     type AlmideList<T> = std::vec::Vec<T>;
     #[allow(unused_macros)]
@@ -58,6 +82,7 @@ pub mod net_core {
 /// 104..=116 with it. Its syscall module (net_unix_sys.rs, included) is the
 /// crate's one sanctioned `unsafe` site — see Cargo.toml's lints.
 pub mod net_unix_core {
+    use super::wait_core::*;
     #[allow(dead_code)]
     type AlmideList<T> = std::vec::Vec<T>;
     #[allow(unused_macros)]

@@ -499,6 +499,11 @@ fn dispatch_deps() {
         .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
     if proj.dependencies.is_empty() {
         out(&format!("No dependencies"));
+        if !proj.media_grants.is_empty() {
+            for line in crate::media_grant::owner_lines(&proj, &[]) {
+                out(&line);
+            }
+        }
         return;
     }
     let fetched = project_fetch::fetch_all_deps(&proj)
@@ -930,8 +935,9 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
     }
     match command {
         Commands::Init { json: _ } => cli::cmd_init(),
-        Commands::Run { file, no_check, locked: _, release, target, verified: _, no_verified, time_report, allow_incomplete_verification, profile, allow, program_args } => {
+        Commands::Run { file, gpu, no_check, locked: _, release, target, verified: _, no_verified, time_report, allow_incomplete_verification, profile, allow, program_args } => {
             refuse_check_profile_on_run(profile.as_deref(), &allow);
+            cli::gpu::ask(gpu, target.as_deref());
             cli::set_allow_incomplete(allow_incomplete_verification);
             dispatch_run(RunCmd { file, no_check, release, target, no_verified, time_report, program_args })
         }
@@ -940,8 +946,9 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
             let file = resolve_file(file);
             cli::cmd_bench(&file, runs, target.as_deref(), &program_args);
         }
-        Commands::Build { file, o, target, release, fast, target_cpu, print_release_rustflags, unchecked_index, no_check, locked: _, repr_c, cdylib, emit_unverified, allow_incomplete_verification, verified: _, no_verified, wasm_opt, component, heap_cap, host, debug, explain_copies, buf_memory, json: _ } => {
+        Commands::Build { file, gpu, o, target, release, fast, target_cpu, print_release_rustflags, no_check, locked: _, repr_c, cdylib, emit_unverified, allow_incomplete_verification, verified: _, no_verified, wasm_opt, component, heap_cap, host, debug, explain_copies, buf_memory, json: _ } => {
             cli::set_allow_incomplete(allow_incomplete_verification);
+            cli::gpu::ask(gpu, target.as_deref());
             let file = if print_release_rustflags { file.unwrap_or_default() } else { resolve_file(file) };
             warn_no_verified_deprecated(no_verified);
             cli::cmd_build(cli::BuildArgs {
@@ -952,7 +959,6 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
                 fast,
                 target_cpu: target_cpu.as_deref(),
                 print_release_rustflags,
-                unchecked_index,
                 no_check,
                 repr_c,
                 cdylib,
@@ -972,7 +978,8 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
             cli::set_allow_incomplete(allow_incomplete_verification);
             dispatch_test(TestArgs { file, run, no_check, json, target, update_snapshots, ci, allow_no_tests, show_output })
         }
-        Commands::Check { file, deny_warnings, json, explain: _, effects, timings, stamp, profile, allow, target, locked: _ } => {
+        Commands::Check { file, gpu, deny_warnings, json, explain: _, effects, timings, stamp, profile, allow, target, locked: _ } => {
+            cli::gpu::ask(gpu, target.as_deref());
             dispatch_check(CheckCmd { file, deny_warnings, json, effects, timings, stamp, profile, allow, target })
         }
         Commands::Fix { file, dry_run, json } => {

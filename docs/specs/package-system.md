@@ -14,12 +14,15 @@
 ## 2. Package Identity
 
 ```text
-PkgId { name: String, major: u64 }
+PkgId { name: String, major: u64, series: Series }
 ```
 
 - Derived from `almide.toml`'s `[package] version` or the git tag.
-- `0.x.y` uses minor as major (pre-1.0 breaking changes).
-- `mod_name()` returns `"{name}_v{major}"` for codegen symbol namespacing.
+- `0.x.y` uses minor as major (pre-1.0 breaking changes). `series` keeps it
+  apart from the major of the same number: `0.2.0` and `2.0.0` are two majors.
+- `mod_name()` returns `"{name}_v{major}"` for codegen symbol namespacing. In a
+  graph that holds both `0.2.x` and `2.x.y` of one package, the `0.2` one is
+  `"{name}_v0_2"`.
 
 ## 3. Version Resolution: MVS
 
@@ -43,6 +46,22 @@ C requires D v2.x (major=2)
 → both coexist as separate modules (D_v1, D_v2)
 → D_v1.Logger ≠ D_v2.Logger (different types)
 ```
+
+**Each importer gets the major its own `almide.toml` asks for.** In B `import D`
+is D v1, in C it is D v2, whatever the order of the declarations, in every file
+of the package and every form of `import`. The root's `import D` is the major
+the root declares. When the graph holds several majors of a package and the
+importer's manifest asks for none of them, or for more than one, the import is
+refused, naming the versions: almide does not pick one.
+
+`Logger` of one major is not `Logger` of the other, also when their fields are
+the same. Between two different packages, or two modules of one package, records
+of the same name and fields stay one type (#2888).
+
+The `native/*.rs` files of a build share one Rust crate. Two majors that both
+ship `native/<same name>.rs` are refused, naming both.
+
+Tests: `tests/two_majors_test.rs`.
 
 Two different origins that declare the same `[package] name` (at any major)
 are refused, naming both origins and the chain that asked for each: `import
@@ -983,7 +1002,8 @@ Test: `tests/published_lock_test.rs`, `tests/manifest_duplicate_key_test.rs`, `t
 4. Recurse (depth-first, leaves first)
 5. Dedup by PkgId(name, major):
    - Same (name, major): keep maximum requested version (MVS)
-   - Different major: both coexist with versioned names
+   - Different major: both coexist with versioned names, and each package's
+     imports are bound to the majors its own manifest asks for (§3)
 6. Detect impossible constraints → error with explanation
 7. Write almide.lock: per direct dependency, the (git, ref, commit, sum) of
    the version step 5 selected for its package; then one entry for every

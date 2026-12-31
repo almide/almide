@@ -1,0 +1,11 @@
+// @contract: C-067
+// A shift over the whole list reads one slot past it on its last round.
+effect fn main() -> Unit = {
+  var xs = [1, 2, 3]
+  let n = list.len(xs)
+  println("start")
+  for i in 0..<n {
+    xs[i] = xs[i + 1]
+  }
+  println(int.to_string(xs[0]))
+}

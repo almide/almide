@@ -36,6 +36,7 @@ pub enum SigType {
     /// A fixed-width number type (`Int8` … `Float64`).
     Sized(&'static str),
     Bytes,
+    Buf,
     Matrix,
     Value,
     /// A stdlib nominal type the grammar builds ([`super::nominal`]).
@@ -70,6 +71,7 @@ impl SigType {
                     "Unit" => Some(SigType::Unit),
                     "Never" => Some(SigType::Never),
                     "Bytes" => Some(SigType::Bytes),
+                    "Buf" => Some(SigType::Buf),
                     "Matrix" => Some(SigType::Matrix),
                     "Value" => Some(SigType::Value),
                     other => match GenType::sized(other) {
@@ -223,6 +225,7 @@ impl SigType {
             SigType::Unit => Some(GenType::Unit),
             SigType::Sized(s) => Some(GenType::Sized(s)),
             SigType::Bytes => Some(GenType::Bytes),
+            SigType::Buf => Some(GenType::Buf),
             SigType::Matrix => Some(GenType::Matrix),
             SigType::Value => Some(GenType::Value),
             SigType::Nominal(k) => Some(GenType::Nominal(k)),
@@ -274,6 +277,7 @@ impl SigType {
             | (SigType::Bool, GenType::Bool)
             | (SigType::Unit, GenType::Unit)
             | (SigType::Bytes, GenType::Bytes)
+            | (SigType::Buf, GenType::Buf)
             | (SigType::Matrix, GenType::Matrix)
             | (SigType::Value, GenType::Value) => true,
             (SigType::Nominal(a), GenType::Nominal(b)) => a == b,

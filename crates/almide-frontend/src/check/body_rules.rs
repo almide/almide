@@ -74,6 +74,9 @@ fn media_refusal(value: &str, table: &[String], granted: &[String]) -> Option<St
         return Some(format!("`{value}` is not a media type: write one `type/subtype`, as `text/csv`, with `; name=value` parameters after it"));
     }
     let t = essence.to_ascii_lowercase();
+    if granted.iter().any(|g| g == media_owners::ANY) {
+        return None;
+    }
     if let Some((_, owner)) = media_owners::stdlib_owners().iter().find(|(p, _)| media_owners::matches(&t, p)) {
         let module = owner.split('.').next().unwrap_or(owner);
         return Some(format!("`{essence}` runs script in a browser and is owned by `{module}`: build the body with the `{module}` builders, whose type serves it"));
@@ -151,7 +154,8 @@ impl Checker {
                                 found.push(self.e117(&callee_name, &why, span.or(call.span)));
                             }
                         }
-                        Some((_, span)) => found.push(self.e117(&callee_name, "its media type must be a string literal: the checker reads it to refuse a type only a safe module may serve; pick the type with a `match` over literals", span.or(call.span))),
+                        Some(_) if self.own_media_grants().iter().any(|g| g == media_owners::ANY) => {}
+                        Some((_, span)) => found.push(self.e117(&callee_name, "its media type must be a string literal: the checker reads it to refuse a type only a safe module may serve; pick the type with a `match` over literals, or, in an application that answers for every type it serves (a CGI host, a proxy), grant it any: `[trust] media = { \"self\" = [\"*/*\"] }`", span.or(call.span))),
                         None => {}
                     }
                 }

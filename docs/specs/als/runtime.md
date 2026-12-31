@@ -53,6 +53,23 @@ Err が複数あれば**最小 index の Err** を結果とする — ブロッ�
 trap までの出力の後に abort する観測となり、k より後の要素の出力は現れない
 (C-200、`spec/wasm_cross/fan_trap_waits_for_elements_below.almd`)。
 
+**GPU（C-502）**: `--gpu` を付けた native の `run` / `build` では、`fan.map` を
+GPU で計算してよい。stdout・終了コード・返り値は、付けないときとバイト単位で
+同じでなければならない。`Int` は 64 bit の 2 の補数で折り返し、結果はリスト順で
+ある。対象は `List[Int]` に `(x) => ok(expr)` を適用する形だけで、`expr` は要素、
+Int と Bool のリテラル、`let`、`if`、`+ - *`、符号反転、比較、論理演算、および
+同じモジュールの同様で再帰しない関数の呼び出しから成る。それ以外の `fan.map` は
+CPU で動き、位置と理由を警告で示す（エラーにはしない）。実行時に使える GPU が
+なければ、すべて CPU で動き、stderr に警告を 1 行だけ出す。速さと、どの GPU を
+使うかは約束しない（`spec/wasm_cross/gpu_fan_map.almd`、almide/almide#1331）。
+
+**本体の `!`（C-500）**: `fan` の形の本体に直接書いた `!` は、その**本体だけ**を
+Err で終わらせ、`fan` を囲む関数からは抜けない。`fan.timeout` と `fan.bounded` は
+その Err を値として返し、`fan.min` の arm は候補から外れ、`fan.settle` の arm は
+その slot に Err を置く。Err の型は `String` で、それ以外の型のエラーは補間
+テキスト（ALS-M11）、`none` は `none` になる。
+Fixtures: `spec/wasm_cross/fan_region_own_bang.almd`、`fan_settle_own_bang.almd`。
+
 旧名 `fan.race` と `fan.timeout` は 0.42.0 / 0.29.0 でいったん削除された後、
 **決定的意味論を得て 0.47.0 で復活した**: race は (spend, index) 辞書式
 最小の勝者則(ALS-DT3、C-205 — mapper 形 `fan.min(clock, xs, f)` を含む)、
@@ -61,7 +78,7 @@ timeout は charge site 協調チェックの壁時計期限(ALS-DT5、C-208)。
 持たない。旧 tombstone 裁定(C-004/C-006)はこの復活で SUPERSEDED。
 現在の最小 spend の綴りは `fan.min`（dialect epoch 14）。`fan.race` は
 上記の復活時点の名前であり、現在の呼び出し名ではない。
-Contracts: C-004, C-005, C-006。
+Contracts: C-004, C-005, C-006, C-500, C-501, C-502。
 
 ## ALS-R4 非有限浮動小数の定数表示
 

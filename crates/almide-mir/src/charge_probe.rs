@@ -15,8 +15,8 @@ pub fn probe_enabled() -> bool {
 }
 
 /// Insert deterministic charges. Two modes:
-///  - PROBE (`ALMIDE_FUEL_PROBE`): every function is metered — the probe
-///    measures the whole program, unchanged.
+///  - PROBE (`ALMIDE_FUEL_PROBE`): every function of the program is metered,
+///    not only what a region reaches.
 ///  - BUDGET-ONLY: metered-clone specialization (T1-2) — only the outlined
 ///    region fns and `__fuel__` CLONES of their transitive callees carry
 ///    charges, so a program's non-region paths pay ZERO metering cost.
@@ -34,15 +34,26 @@ pub fn probe_enabled() -> bool {
 /// entry here either (#3778). The lowering has already placed a `ChargeDyn`
 /// behind every bulk concat the writer spelled; this pass numbers those sites
 /// in metered fns and strips them everywhere else.
-pub fn insert_probe_charges(functions: &mut Vec<MirFunction>, exempt: &std::collections::HashSet<String>) -> Vec<(String, String)> {
+///
+/// `library` names the functions linked from the self-host sources: they are
+/// the standard library's and never charge, in either mode (C-204).
+pub fn insert_probe_charges(
+    functions: &mut Vec<MirFunction>,
+    exempt: &std::collections::HashSet<String>,
+    library: &std::collections::BTreeSet<String>,
+) -> Vec<(String, String)> {
     if probe_enabled() {
         for f in functions.iter_mut() {
-            charge_fn(f, exempt);
+            if library.contains(&f.name) {
+                strip_dyn_charges(f);
+            } else {
+                charge_fn(f, exempt);
+            }
         }
         return Vec::new();
     }
     if budget_used() || timeout_used() {
-        return specialize_metered_clones(functions, exempt);
+        return specialize_metered_clones(functions, exempt, library);
     }
     for f in functions.iter_mut() {
         strip_dyn_charges(f);
@@ -140,11 +151,34 @@ pub fn region_reaching_callback(ir: &almide_ir::IrProgram) -> Option<String> {
     None
 }
 
-fn strip_dyn_charges(f: &mut MirFunction) {
-    f.ops.retain(|op| !matches!(op, Op::ChargeDyn { .. }));
+pub(crate) const FREE_LOOP: Op = Op::Charge { site: 0, cost: 0 };
+
+pub(crate) fn region_reaching_function_value(functions: &[MirFunction]) -> Option<String> {
+    if !probe_enabled() {
+        return None;
+    }
+    let by_name: std::collections::HashMap<&str, &MirFunction> = functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let mut queue: Vec<&str> = by_name.keys().copied().filter(|n| almide_ir::runtime_use::is_metered_region(n)).collect();
+    queue.sort_unstable();
+    let mut seen: std::collections::HashSet<&str> = queue.iter().copied().collect();
+    while let Some(n) = queue.pop() {
+        let Some(f) = by_name.get(n) else { continue };
+        for op in &f.ops {
+            match op {
+                Op::FuncRef { .. } => return Some(n.to_string()),
+                Op::CallFn { name, .. } if seen.insert(name.as_str()) => queue.push(name.as_str()),
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
-fn base_name(name: &str) -> &str {
+fn strip_dyn_charges(f: &mut MirFunction) {
+    f.ops.retain(|op| !matches!(op, Op::ChargeDyn { .. } | Op::Charge { cost: 0, .. }));
+}
+
+pub(crate) fn base_name(name: &str) -> &str {
     name.strip_prefix("__fuel__").unwrap_or(name)
 }
 
@@ -162,8 +196,10 @@ fn charge_fn(f: &mut MirFunction, exempt: &std::collections::HashSet<String>) {
         });
     }
     idx += 1;
-    for op in f.ops.drain(..) {
-        let is_loop_start = matches!(op, Op::LoopStart);
+    let mut ops = f.ops.drain(..).peekable();
+    while let Some(op) = ops.next() {
+        let free = matches!(op, Op::LoopStart) && ops.next_if(|n| matches!(n, Op::Charge { cost: 0, .. })).is_some();
+        let is_loop_start = matches!(op, Op::LoopStart) && !free;
         match op {
             Op::ChargeDyn { src, .. } => {
                 out.push(Op::ChargeDyn {
@@ -182,10 +218,15 @@ fn charge_fn(f: &mut MirFunction, exempt: &std::collections::HashSet<String>) {
             idx += 1;
         }
     }
+    drop(ops);
     f.ops = out;
 }
 
-fn specialize_metered_clones(functions: &mut Vec<MirFunction>, exempt: &std::collections::HashSet<String>) -> Vec<(String, String)> {
+fn specialize_metered_clones(
+    functions: &mut Vec<MirFunction>,
+    exempt: &std::collections::HashSet<String>,
+    library: &std::collections::BTreeSet<String>,
+) -> Vec<(String, String)> {
     use std::collections::{BTreeMap, BTreeSet, VecDeque};
     let names: BTreeSet<String> = functions
         .iter()
@@ -208,6 +249,9 @@ fn specialize_metered_clones(functions: &mut Vec<MirFunction>, exempt: &std::col
             match op {
                 Op::CallFn { name, .. } if names.contains(name.as_str()) => {
                     let callee = name.as_str().to_string();
+                    if library.contains(&callee) {
+                        continue;
+                    }
                     if !is_root(&callee) {
                         reachable.insert(callee.clone());
                     }
@@ -309,7 +353,7 @@ mod cert_tests {
             return;
         }
         let mut fns: Vec<crate::MirFunction> = Vec::new();
-        insert_probe_charges(&mut fns, &std::collections::HashSet::new());
+        insert_probe_charges(&mut fns, &std::collections::HashSet::new(), &std::collections::BTreeSet::new());
         assert!(fns.is_empty());
     }
 }

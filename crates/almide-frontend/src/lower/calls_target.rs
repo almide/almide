@@ -123,18 +123,17 @@ fn lower_call_target_module_call(ctx: &mut LowerCtx, object: &ast::Expr, field: 
         if ctx.lookup_var(module).is_none() && (module == "fan"
             || crate::stdlib::is_stdlib_module(module) || crate::stdlib::is_any_stdlib(module)
             || ctx.env.user_modules.contains(module)
-            || ctx.env.import_table.aliases.contains_key(module))
+            || ctx.env.import_table.aliases.contains_key(module)
+            || module.as_str().starts_with('.'))
         {
-            let resolved = ctx.env.import_table.aliases.get(module).copied()
-                .unwrap_or(*module);
+            let resolved = ctx.env.import_table.resolve(module).unwrap_or(*module);
             if let Some((type_name, _)) = ctx.env.lookup_ctor_owned(field, resolved.as_str()) {
                 let qualified = format!("{}.{}", resolved.as_str(), type_name.as_str());
                 if ctx.env.types.contains_key(&sym(&qualified)) {
                     return Some(CallTarget::Named { name: *field });
                 }
             }
-            let resolved = ctx.env.import_table.aliases.get(module).copied()
-                .unwrap_or(*module);
+            let resolved = ctx.env.import_table.resolve(module).unwrap_or(*module);
             return Some(CallTarget::Module { module: resolved, func: *field, def_id: ctx.def_map.get(&sym(&format!("{}.{}", resolved, field))).copied() });
         }
         if ctx.lookup_var(module).is_none() {
@@ -316,7 +315,7 @@ fn caller_name_of(env: &crate::types::TypeEnv, module: Sym) -> Sym {
         .filter(|(_, target)| **target == module)
         .map(|(alias, _)| *alias)
         .min_by(|a, b| a.as_str().cmp(b.as_str()))
-        .unwrap_or(module)
+        .unwrap_or_else(|| if env.import_table.is_module(module.as_str()) || module.as_str().contains('.') { module } else { sym(&format!(".{module}")) })
 }
 
 fn names_callee_module_item(env: &crate::types::TypeEnv, module: Sym, name: Sym) -> bool {

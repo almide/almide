@@ -1,0 +1,85 @@
+// @contract: C-033
+// A filter, flat_map, fold or for over a list nothing else holds hands its elements on; a list or an element held elsewhere keeps its value.
+var kept: List[String] = [" one ", " two "]
+
+fn held() -> List[String] = kept
+
+fn shout(s: String) -> String = string.to_upper(s)
+
+fn rows(n: Int) -> List[String] = {
+  var out: List[String] = []
+  for i in 0..<n {
+    list.push(out, " item ${i} ")
+  }
+  out
+}
+
+fn joined(line: String) -> String = {
+  var out = ""
+  for p in string.split(line, ",") {
+    let t = string.trim(p)
+    out = out + "<" + t + ">"
+  }
+  out
+}
+
+fn until_blank(line: String) -> List[String] = {
+  var out: List[String] = []
+  for p in string.split(line, ",") {
+    if string.is_empty(p) then break
+    else ()
+    list.push(out, string.to_upper(p))
+  }
+  out
+}
+
+fn whole(line: String) -> Result[Int, String] = {
+  var sum = 0
+  for p in string.split(line, ",") {
+    let n = int.parse(string.trim(p))!
+    sum = sum + n
+  }
+  ok(sum)
+}
+
+effect fn main() -> Unit = {
+  println("${string.split("a,,b,", ",") |> list.filter((p) => not string.is_empty(p))}")
+  println("${rows(4) |> list.filter((p) => string.contains(p, "2"))}")
+  println("${rows(2) |> list.filter((p) => string.len(p) > 90)}")
+  println("${held() |> list.filter((p) => string.contains(p, "n"))} ${kept}")
+  println("${rows(3) |> list.flat_map((p) => [shout(string.trim(p)), "-"])}")
+  println("${rows(2) |> list.flat_map((p) => string.split(shout(p), " "))}")
+  println("${held() |> list.flat_map((p) => [string.trim(p)])} ${kept}")
+  println("${string.split("1, 2 ,x", ",") |> list.filter_map((p) => int.parse(string.trim(p))?)}")
+  println("${rows(3) |> list.fold("", (acc, p) => acc + string.trim(p))}")
+  println("${rows(3) |> list.fold([], (acc, p) => acc + [string.trim(p)])}")
+  println("${rows(3) |> list.map((p) => string.trim(p)) |> list.fold("", (acc, p) => acc + p)}")
+  println("${held() |> list.fold("", (acc, p) => acc + string.trim(p))} ${kept}")
+  println("${joined(" a, b ,c")} ${joined("")}")
+  println("${until_blank("a,b,,c")} ${until_blank("")}")
+  println("${whole("1, 2 ,3") ?? -1} ${whole("1,x,3") ?? -1}")
+  let dup = "x" + int.to_string(3)
+  println("${[dup, dup, " y "] |> list.filter((p) => string.starts_with(p, "x"))} ${dup}")
+  println("${[dup, dup] |> list.fold("", (acc, p) => acc + string.to_upper(p))} ${dup}")
+  var seen = 0
+  for p in [dup, dup, "lit"] {
+    seen = seen + string.len(string.to_upper(p))
+  }
+  println("${seen} ${dup}")
+  let named = rows(2)
+  for p in named {
+    println(string.trim(p))
+  }
+  println("${named}")
+  for round in 0..<2 {
+    for p in rows(round + 1) {
+      println("${round}" + string.trim(p))
+    }
+  }
+  for p in held() {
+    println(string.to_upper(string.trim(p)))
+  }
+  println("${kept}")
+  let nested = [rows(1), rows(2)]
+  println("${(nested + nested) |> list.filter((r) => list.len(r) > 1)} ${nested}")
+}

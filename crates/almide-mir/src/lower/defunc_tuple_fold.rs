@@ -189,11 +189,11 @@ impl LowerCtx {
         }
 
         let s1 = match self.lower_scalar_value(&init_elems[0]) {
-            Some(v) => v,
+            Some(v) => self.own_scalar_slot(v),
             None => bail!(),
         };
         let s2 = match self.lower_scalar_value(&init_elems[1]) {
-            Some(v) => v,
+            Some(v) => self.own_scalar_slot(v),
             None => bail!(),
         };
         self.value_of.insert(a1, s1);
@@ -212,7 +212,7 @@ impl LowerCtx {
         self.ops.push(Op::ConstInt { dst: i_v, value: 0 });
         let one_v = self.fresh_value();
         self.ops.push(Op::ConstInt { dst: one_v, value: 1 });
-        self.ops.push(Op::LoopStart);
+        self.open_library_loop();
         let cond_v = self.fresh_value();
         self.ops.push(Op::IntBinOp { dst: cond_v, op: IntOp::Lt, a: i_v, b: len_v });
         self.ops.push(Op::LoopBreakUnless { cond: cond_v });

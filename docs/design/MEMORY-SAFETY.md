@@ -176,7 +176,7 @@ Written as a formula, the theorem we are aiming for is "if the per-build checker
 
 Here is what remains, in order.
 
-1. Records for every allocation site: today they exist for list literals, ranges, and record, tuple and variant construction. Strings, Option and Result blocks, maps and the runtime's routines record nothing yet (#4013).
+1. Records for every allocation site: today they exist for list literals, ranges, and most blocks of a fixed size (records, tuples, variants, Option and Result blocks, JSON values, closures). Strings and other blocks sized at run time, map storage and the runtime's routines record nothing yet (#4013).
 2. Certificates for heap reads and writes outside indexing and fields (#4005).
 3. A proof of the link between the recorded events and the instructions in the bytes: on the Wasm route, unproven code (`almide-anchor-check`) checks this link, and for three shapes the kernel reads the bytes itself. On native (#4006), the ownership witness is judged on the MIR the translator rendered, and rustc's compilation of that source stays trusted.
 

@@ -19,8 +19,10 @@ pub(crate) struct NodeMarks {
     pinned: Vec<Rc<IrExpr>>,
     pinned_args: Vec<Rc<[IrExpr]>>,
     dying: HashSet<usize>,
+    last_passes: HashSet<usize>,
     moving: Option<usize>,
     takes: std::collections::HashMap<usize, u32>,
+    taken: std::collections::HashMap<usize, (u32, u32)>,
 }
 
 struct Collect<'a>(&'a mut HashSet<usize>);
@@ -106,6 +108,16 @@ impl NodeMarks {
         self.dying.contains(&expr_key(e))
     }
 
+    pub(crate) fn set_last_pass(&mut self, e: &IrExpr) {
+        if self.accept(expr_key(e), "last pass") {
+            self.last_passes.insert(expr_key(e));
+        }
+    }
+
+    pub(crate) fn is_last_pass(&self, e: &IrExpr) -> bool {
+        self.last_passes.contains(&expr_key(e))
+    }
+
     pub(crate) fn set_take(&mut self, key: usize, off: Option<u32>) {
         match off {
             Some(off) if self.accept(key, "slot take") => {
@@ -122,7 +134,28 @@ impl NodeMarks {
     }
 
     pub(crate) fn is_moving(&self, e: &IrExpr) -> bool {
-        self.moving == Some(expr_key(e))
+        self.moving == Some(expr_key(e)) || self.is_taken(e)
+    }
+
+    pub(crate) fn set_taken(&mut self, e: &IrExpr, local: u32) {
+        if self.accept(expr_key(e), "taken element") {
+            self.taken.insert(expr_key(e), (local, 0));
+        }
+    }
+
+    pub(crate) fn is_taken(&self, e: &IrExpr) -> bool {
+        self.taken.contains_key(&expr_key(e))
+    }
+
+    pub(crate) fn use_taken(&mut self, e: &IrExpr) -> Option<u32> {
+        self.taken.get_mut(&expr_key(e)).map(|(local, uses)| {
+            *uses += 1;
+            *local
+        })
+    }
+
+    pub(crate) fn end_taken(&mut self, e: &IrExpr) -> u32 {
+        self.taken.remove(&expr_key(e)).map_or(0, |(_, uses)| uses)
     }
 
     pub(crate) fn has_take(&self, e: &IrExpr) -> bool {

@@ -97,14 +97,12 @@ Or use `_ => todo()` to compile incrementally.
 
 **[ブラウザで試す →](https://almide.github.io/playground/)** —— インストール不要。
 
-先に GitHub CLI（`gh`）をインストールしてください。標準のインストーラはリリースの証明を検証し、`gh` がなければ停止します。詳細は [SECURITY.md](./SECURITY.md#release-integrity) を参照してください。
-
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/almide/almide/main/tools/install.sh | sh   # macOS / Linux
 irm https://raw.githubusercontent.com/almide/almide/main/tools/install.ps1 | iex        # Windows (PowerShell)
 ```
 
-インストーラは展開前に、アーカイブをリリースの `almide-checksums.sha256` と照合します。すべてのリリース資産は Sigstore で証明されています（検証方法は [SECURITY.md](./SECURITY.md#release-integrity)）。各アーカイブには、`almide verify` が証跡を渡す証明書チェッカ `almide-verify` も入っています。ソースからは [Rust](https://rustup.rs/) 1.97 以上で `make install`。
+事前の準備は要りません。インストーラは展開前に、アーカイブをリリースの `almide-checksums.sha256` と照合し、Sigstore の証明も検証します。どちらかに失敗すると、インストールせずに止まります（[SECURITY.md](./SECURITY.md#release-integrity)）。各アーカイブには、`almide verify` が証跡を渡す証明書チェッカ `almide-verify` も入っています。ソースからは [Rust](https://rustup.rs/) 1.97 以上で `make install`。
 
 ```almd
 fn main() -> Unit = {
@@ -135,7 +133,7 @@ almide run hello.almd --target wasm   # 同じバイト列を wasmtime で
 - [チートシート](./docs/CHEATSHEET.md) —— 構文、stdlib、イディオム。モデルが最初に読むページ（[`llms.txt`](./llms.txt) も）
 - [仕様](./docs/SPEC.md) · [文法](./docs/GRAMMAR.md) · [標準ライブラリ](./docs/stdlib/) · [設計哲学](./docs/design/DESIGN.md) · [安定性の方針](./docs/STABILITY.md)
 - [何を測っているか](./docs/benchmarks/README.md) —— LLM 可読性、バイト同一性、メモリ安全性、サイズと速度。どれも日付とゲートつき · [ベンチマークの方法](./docs/project/BENCHMARKS.md)
-- [振る舞い契約](./docs/contracts/) —— ネイティブ ⇄ wasm のすべての約束とその証拠 · [証明と信頼の境界](./docs/contracts/proven-vs-trusted.md)
+- [振る舞い契約](./docs/contracts/) —— ネイティブ ⇄ wasm のすべての約束とその証拠 · [脅威モデル](./docs/contracts/threat-model.md) · [証明と信頼の境界](./docs/contracts/proven-vs-trusted.md)
 - [仕組み](./docs/how-it-works.md) —— パイプラインとトラストスパイン · [アーキテクチャ](./docs/ARCHITECTURE.md)
 - [プロジェクトの状態](./docs/status.md) —— 1.0 前。LLM 向けの表面は、移行用の診断つきの dialect epoch でのみ変わる（[安定性方針](./docs/STABILITY.md)） · [ロードマップ](./docs/roadmap/README.md)
 - [Almide で書かれたもの](./docs/written-in-almide.md) —— このリポジトリの外のエージェント、パーサ、グラフィックス、ライブラリ · エディタ：[vscode-almide](https://github.com/almide/vscode-almide)、[tree-sitter-almide](https://github.com/almide/tree-sitter-almide)

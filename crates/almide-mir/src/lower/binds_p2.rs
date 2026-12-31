@@ -422,15 +422,7 @@ impl LowerCtx {
         if let IrExprKind::Var { id } = &value.kind {
             if let Ok(src) = self.value_for(*id) {
                 if !is_heap_ty(&value.ty) {
-                    let zero = self.fresh_value();
-                    self.ops.push(Op::ConstInt { dst: zero, value: 0 });
-                    let dst = self.fresh_value();
-                    self.ops.push(Op::IntBinOp {
-                        dst,
-                        op: crate::IntOp::Add,
-                        a: src,
-                        b: zero,
-                    });
+                    let dst = self.copy_scalar(src);
                     self.value_of.insert(var, dst);
                 } else {
                     self.value_of.insert(var, src);
@@ -441,6 +433,22 @@ impl LowerCtx {
         false
     }
 
+    fn copy_scalar(&mut self, src: ValueId) -> ValueId {
+        let zero = self.fresh_value();
+        self.ops.push(Op::ConstInt { dst: zero, value: 0 });
+        let dst = self.fresh_value();
+        self.ops.push(Op::IntBinOp { dst, op: crate::IntOp::Add, a: src, b: zero });
+        dst
+    }
+
+    pub(crate) fn own_scalar_slot(&mut self, v: ValueId) -> ValueId {
+        if self.value_of.values().any(|named| *named == v) {
+            self.copy_scalar(v)
+        } else {
+            v
+        }
+    }
+
     fn try_lower_bind_scalar_projection(&mut self, var: VarId, value: &IrExpr) -> bool {
         if let IrExprKind::Member { .. }
         | IrExprKind::TupleIndex { .. }
@@ -448,7 +456,8 @@ impl LowerCtx {
         | IrExprKind::Var { .. } = &value.kind
         {
             let mark = self.ops.len();
-            if let Some(dst) = self.lower_scalar_value(value) {
+            if let Some(value) = self.lower_scalar_value(value) {
+                let dst = self.own_scalar_slot(value);
                 self.value_of.insert(var, dst);
                 return true;
             }

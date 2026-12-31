@@ -36,6 +36,16 @@ fn almide_unix_retry<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::R
     }
 }
 
+#[cfg(unix)]
+fn almide_unix_patient<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    loop {
+        match almide_unix_retry(&mut f) {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && almide_rt_wait_until().is_some() && !almide_rt_wait_over() => {}
+            r => return r,
+        }
+    }
+}
+
 thread_local! {
     static ALMIDE_UNIX_REQUEST: std::cell::RefCell<Option<std::vec::Vec<i64>>> = const { std::cell::RefCell::new(None) };
 }
@@ -132,8 +142,33 @@ impl AlmideUnixTables {
         Ok(self.hold(std::os::fd::OwnedFd::from(l)))
     }
 
+    fn ready_in_time(&mut self, call: &'static str, fd: i64) -> Result<(), String> {
+        while almide_rt_wait_until().is_some() {
+            if self.unix_poll(fd, almide_rt_wait_ms(-1))? {
+                return Ok(());
+            }
+            if almide_rt_wait_over() {
+                return Err(format!("{call}: the time limit passed"));
+            }
+        }
+        Ok(())
+    }
+
+    fn hang_up(&self, sock: i64) {
+        if let Some(Ok(s)) = self.held.get(&sock).map(|s| s.try_clone()) {
+            let _ = std::os::unix::net::UnixStream::from(s).shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    fn send_limit(&self, sock: i64, limit: Option<std::time::Duration>) {
+        if let Some(Ok(s)) = self.held.get(&sock).map(|s| s.try_clone()) {
+            let _ = std::os::unix::net::UnixStream::from(s).set_write_timeout(limit);
+        }
+    }
+
     /// Wait for the next connection on `listener`; the connected descriptor.
     pub fn unix_accept(&mut self, listener: i64) -> Result<i64, String> {
+        self.ready_in_time("unix_accept", listener)?;
         let r = self.with_as("unix_accept", listener, |l: &std::os::unix::net::UnixListener| l.accept())?;
         let (s, _) = r.map_err(|e| format!("unix_accept: {e}"))?;
         Ok(self.hold(std::os::fd::OwnedFd::from(s)))
@@ -151,11 +186,26 @@ impl AlmideUnixTables {
         for &f in fds {
             self.check("unix_send", f)?;
         }
+        let limited = almide_rt_wait_left();
+        if limited.is_some() {
+            self.send_limit(sock, limited);
+        }
+        let sent = self.send_all(sock, data, fds);
+        if limited.is_some() {
+            self.send_limit(sock, None);
+            if almide_rt_wait_over() {
+                self.hang_up(sock);
+            }
+        }
+        sent
+    }
+
+    fn send_all(&self, sock: i64, data: &[u8], fds: &[i64]) -> Result<(), String> {
         let riders: std::vec::Vec<_> = fds.iter().map(|f| self.borrow(*f)).collect();
         let s = self.borrow(sock);
-        let mut sent = almide_unix_retry(|| almide_unix_sys::send(&s, data, &riders)).map_err(|e| format!("unix_send: {e}"))?;
+        let mut sent = almide_unix_patient(|| almide_unix_sys::send(&s, data, &riders)).map_err(|e| format!("unix_send: {e}"))?;
         while sent < data.len() {
-            sent += almide_unix_retry(|| almide_unix_sys::send(&s, &data[sent..], &[])).map_err(|e| format!("unix_send: {e}"))?;
+            sent += almide_unix_patient(|| almide_unix_sys::send(&s, &data[sent..], &[])).map_err(|e| format!("unix_send: {e}"))?;
         }
         Ok(())
     }
@@ -167,6 +217,7 @@ impl AlmideUnixTables {
     /// wait untaken is closed on receipt and never held, so a peer cannot
     /// fill the program's descriptor table through a socket it only reads.
     pub fn unix_recv(&mut self, sock: i64, max: i64) -> Result<AlmideList<u8>, String> {
+        self.ready_in_time("unix_recv", sock).inspect_err(|_| self.hang_up(sock))?;
         let sock = self.check("unix_recv", sock)?;
         let mut buf = almide_list![0u8; (max.max(0) as usize).min(ALMIDE_UNIX_RECV_CHUNK)];
         let s = self.borrow(sock);
@@ -223,8 +274,17 @@ impl AlmideUnixTables {
             self.check("unix_wait", f)?;
         }
         let b: std::vec::Vec<_> = fds.iter().map(|f| self.borrow(*f)).collect();
-        let ready = almide_unix_retry(|| almide_unix_sys::readable(&b, almide_unix_timeout(timeout_ms)))
-            .map_err(|e| format!("unix_wait: {e}"))?;
+        let began = std::time::Instant::now();
+        let ready = loop {
+            let waited = i64::try_from(began.elapsed().as_millis()).unwrap_or(i64::MAX);
+            let own = if timeout_ms < 0 { timeout_ms } else { (timeout_ms - waited).max(0) };
+            let look = almide_rt_wait_ms(own);
+            let ready = almide_unix_retry(|| almide_unix_sys::readable(&b, almide_unix_timeout(look)))
+                .map_err(|e| format!("unix_wait: {e}"))?;
+            if look == own || ready.contains(&true) || almide_rt_wait_over() {
+                break ready;
+            }
+        };
         Ok(fds.iter().zip(ready).filter(|(_, r)| *r).map(|(f, _)| *f).collect())
     }
 

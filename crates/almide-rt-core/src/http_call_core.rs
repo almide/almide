@@ -46,6 +46,7 @@ pub struct AlmideHttpCallShared {
     /// A plain `request_stream` call (see the header): `idle_ms` is the
     /// client read timeout, not a limit the program named.
     classic: bool,
+    line: std::sync::Arc<HttpLine>,
 }
 
 fn http_call_total_msg(total_ms: i64) -> String {
@@ -89,7 +90,26 @@ impl AlmideHttpCallShared {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
         drop(st);
+        self.line.close();
         self.cv.notify_all();
+    }
+
+    fn cancel_at(&self, until: std::time::Instant) {
+        let mut st = self.lock();
+        while st.outcome.is_none() {
+            if almide_rt_wait_over() || self.past_deadline() {
+                break;
+            }
+            let next = self.deadline.map_or(until, |d| d.min(until));
+            let left = next.saturating_duration_since(std::time::Instant::now());
+            let look = almide_rt_wait_left().map_or(left, |l| l.min(left));
+            st = self.cv.wait_timeout(st, look).unwrap_or_else(|p| p.into_inner()).0;
+        }
+        let over = st.outcome.is_none() && !self.past_deadline();
+        drop(st);
+        if over {
+            self.cancel();
+        }
     }
 
     fn past_deadline(&self) -> bool {
@@ -431,6 +451,47 @@ pub fn http_call_spawn_classic(
     http_call_spawn_with(method, url, body.as_ref(), headers, (0, idle_ms), true)
 }
 
+pub fn http_call_spawn_plain(
+    method: &str,
+    url: &str,
+    body: &str,
+    headers: std::vec::Vec<(String, String)>,
+) -> std::sync::Arc<AlmideHttpCallShared> {
+    let shared = std::sync::Arc::new(AlmideHttpCallShared {
+        state: std::sync::Mutex::new(AlmideHttpCallState {
+            head: None,
+            body: std::vec::Vec::new(),
+            delivered: 0,
+            outcome: None,
+            socket: None,
+        }),
+        cv: std::sync::Condvar::new(),
+        deadline: None,
+        total_ms: 0,
+        idle_ms: 0,
+        classic: true,
+        line: std::sync::Arc::default(),
+    });
+    let worker = shared.clone();
+    let (method, url, body) = (method.to_string(), url.to_string(), body.to_string());
+    let ask = std::sync::Arc::new(move || {
+        let outcome = request_response(&method, &url, &body, &headers).map(|(status, headers, text)| {
+            let mut st = worker.lock();
+            st.head = Some(AlmideHttpCallHead { status, headers });
+            st.body = text.into_bytes();
+        });
+        worker.finish(outcome);
+    });
+    let (theirs, line) = (ask.clone(), shared.line.clone());
+    if std::thread::Builder::new().name("almide-http-call".to_string()).spawn(move || {
+        HTTP_LINE.with(|l| *l.borrow_mut() = Some(line));
+        theirs()
+    }).is_err() {
+        ask();
+    }
+    shared
+}
+
 fn http_call_spawn_with(
     method: &str,
     url: &str,
@@ -454,6 +515,7 @@ fn http_call_spawn_with(
         total_ms,
         idle_ms,
         classic,
+        line: std::sync::Arc::default(),
     });
     let worker = shared.clone();
     let (method, url, body) = (method.to_string(), url.to_string(), body.to_vec());
@@ -477,6 +539,9 @@ pub fn http_call_poll(sh: &AlmideHttpCallShared) -> Option<Result<HttpCallRespon
 /// `wait`: block until the call ends (bounded by its limits) and answer it —
 /// ANY complete response is `Ok`, as with `request_response`.
 pub fn http_call_wait(sh: &AlmideHttpCallShared) -> Result<HttpCallResponse, String> {
+    if let Some(until) = almide_rt_wait_until() {
+        sh.cancel_at(until);
+    }
     let st = sh.wait_until(|_| false);
     let o = st.outcome.as_ref().expect("wait_until returns an ended call");
     http_call_result(&st, o)

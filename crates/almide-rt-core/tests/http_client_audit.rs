@@ -392,7 +392,10 @@ fn tls_material(names: &[&str]) -> Result<(String, rustls::ServerConfig), Box<dy
     let leaf = leaf_params.signed_by(&leaf_key, &issuer)?;
     let chain = vec![leaf.der().clone()];
     let key = rustls::pki_types::PrivateKeyDer::Pkcs8(leaf_key.serialize_der().into());
-    let cfg = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(chain, key)?;
+    let cfg = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(client::https_crypto_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)?;
     Ok((ca.pem(), cfg))
 }
 

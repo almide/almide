@@ -36,7 +36,6 @@ pub const FS_SERVICE_OPS: &[(i32, &str, i32)] = &[
     (39, "op_glob", 39),
     (40, "op_nop", 40),
     (41, "op_read_text", 1),
-    (42, "op_nop", 42),
     (51, "op_read_lines", 51),
     (52, "op_read_lines", 52),
     (61, "op_read_bytes", 61),

@@ -26,6 +26,7 @@ mod mut_fn_value;
 mod pure_attr;
 mod bang_error_channel;
 mod lambda_channel;
+pub(crate) use lambda_channel::propagates_itself;
 mod intrinsic_authority;
 pub use intrinsic_authority::{grant_stdlib_authority, STDLIB_ONLY_ATTRS};
 pub use intrinsic_authority::NATIVE_DECLARATION_ATTRS;
@@ -38,6 +39,7 @@ mod qq_effect_bang;
 mod expect_effect;
 mod regex_runtime;
 mod type_budget;
+mod hole_report;
 
 use almide_lang::ast;
 use almide_base::diagnostic::Diagnostic;
@@ -387,6 +389,8 @@ pub struct Checker {
     /// defaulted. Without it the value passed `check` and then tripped the
     /// ConcretizeTypes COMPILER-BUG gate on BOTH targets (#662).
     pub(crate) deferred_unresolved_binding_checks: Vec<UnresolvedBindingSite>,
+    pub(crate) deferred_holes: Vec<hole_report::HoleSite>,
+    pub(crate) declared_stub_body: bool,
     pub(crate) deferred_discarded_values: Vec<(Ty, ast::Span)>,
     /// #3505: the inference vars a constraint the last solve could NOT
     /// satisfy left open — the slot of an expression that already errored
@@ -728,6 +732,8 @@ impl Checker {
             deferred_literal_patterns: Vec::new(),
             deferred_numeric_narrowing_checks: Vec::new(),
             deferred_unresolved_binding_checks: Vec::new(),
+            deferred_holes: Vec::new(),
+            declared_stub_body: false,
             deferred_discarded_values: Vec::new(),
             errored_slots: Vec::new(),
             deferred_type_param_checks: Vec::new(),

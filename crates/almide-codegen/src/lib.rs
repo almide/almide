@@ -59,6 +59,7 @@ pub mod pass_thread_share;
 mod pass_instance_factory;
 pub mod owned_source;
 pub mod pass_owned_source_hoist;
+pub mod fan_note;
 pub mod pass_fan_lowering;
 pub mod pass_list_pattern;
 pub(crate) mod pass_as_binder_split;
@@ -85,6 +86,7 @@ mod pass_host_faces;
 mod pass_loop_appenders;
 pub mod pass_metered_region_delegate;
 pub mod pass_meter_charge;
+mod meter_landing;
 pub mod pass_region_window;
 pub mod pass_region_window_clone;
 pub mod pass_region_window_native;
@@ -246,6 +248,7 @@ pub fn program_uses_native_only_matrix_on_wasm(program: &IrProgram) -> Option<&'
 }
 
 pub fn codegen_with(program: &mut IrProgram, target: Target, options: &CodegenOptions) -> CodegenOutput {
+    if target == Target::Rust { pass_fan_lowering::open_settle_fans(program); }
     let config = target::configure(target);
     let prof = almide_base::env::flag("ALMIDE_PROFILE");
     let pt = almide_base::profile::ProfileTimer::start(prof);

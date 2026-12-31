@@ -76,6 +76,44 @@ pub(crate) fn flat_exits(events: &str, aborted: bool) -> Vec<(String, bool)> {
     out
 }
 
+pub(crate) fn flat_runs(events: &str, cap: usize) -> Option<Vec<String>> {
+    let mut runs = vec![String::new()];
+    for it in items(events) {
+        let arms = match it.strip_prefix('{').and_then(|b| b.strip_suffix('}')) {
+            None if it.contains(['(', ')', '[', ']']) => return None,
+            None => vec![it.to_string()],
+            Some(body) => {
+                if body.contains(['x', 't']) {
+                    return None;
+                }
+                let (mut depth, mut arms) = (0, vec![String::new()]);
+                for c in body.chars() {
+                    match c {
+                        '|' if depth == 0 => {
+                            arms.push(String::new());
+                            continue;
+                        }
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                    arms.last_mut()?.push(c);
+                }
+                let mut flat = Vec::new();
+                for arm in arms {
+                    flat.extend(flat_runs(&arm, cap)?);
+                }
+                flat
+            }
+        };
+        runs = runs.iter().flat_map(|r| arms.iter().map(move |a| format!("{r}{a}"))).collect();
+        if runs.len() > cap {
+            return None;
+        }
+    }
+    Some(runs)
+}
+
 pub(crate) fn hoist(events: &str) -> (Vec<String>, String) {
     let mut flat = String::new();
     let mut hoisted = Vec::new();

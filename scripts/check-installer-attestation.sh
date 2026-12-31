@@ -24,7 +24,7 @@ printf 'stub\n' > "$rel/stage/almide-windows-x86_64/almide-verify.exe"
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 tools="$tmp/tools"; mkdir -p "$tools"
-for t in sh uname mktemp rm awk cut tr tar gzip mkdir cp chmod basename cat sha256sum shasum dirname; do
+for t in sh uname mktemp rm awk cut tr tar gzip mkdir cp chmod basename cat sha256sum shasum dirname env unzip python3; do
   p="$(command -v "$t" 2>/dev/null)" && ln -s "$p" "$tools/$t"
 done
 cat > "$tools/curl" <<EOF
@@ -40,19 +40,76 @@ src="$rel/\${url##*/}"
 if [ -n "\$out" ]; then cp "\$src" "\$out"; else cat "\$src"; fi
 EOF
 chmod +x "$tools/curl"
-gh_dir() {
-  local d="$tmp/gh-$1"; mkdir -p "$d"
-  case "$1" in
-    pass) printf '#!/bin/sh\nexit 0\n' > "$d/gh"; chmod +x "$d/gh" ;;
-    fail) printf '#!/bin/sh\necho "verification failed" >&2\nexit 1\n' > "$d/gh"; chmod +x "$d/gh" ;;
-  esac
-  echo "$d"
+
+# The attestations API reply: two bundles, pretty-printed as the API sends it,
+# with braces, escaped quotes and a "bundle" key inside strings.
+attestation() {
+  cat <<'EOF'
+{
+  "attestations": [
+    {
+      "bundle_url": "https://example.invalid/{a}",
+      "bundle": {
+        "note": "a } brace, a \"bundle\": { and a \\",
+        "nested": { "n": [1, 2] }
+      },
+      "initiator": "user"
+    },
+    { "bundle": { "second": true } }
+  ]
+}
+EOF
+}
+
+# The verifier the installers fetch, at the name each platform asks for. `pass`
+# accepts only a call that names the repository and hands it both bundles whole.
+gh_version="$(sed -n 's/^GH_VERSION="\(.*\)"$/\1/p' tools/install.sh)"
+/usr/bin/grep -qF "\$GhVersion = \"$gh_version\"" tools/install.ps1 || bad "install.sh and install.ps1 pin different GitHub CLI versions"
+case "$os-$arch" in
+  macos-x86_64) gh_name="gh_${gh_version}_macOS_amd64" ;; macos-aarch64) gh_name="gh_${gh_version}_macOS_arm64" ;;
+  linux-x86_64) gh_name="gh_${gh_version}_linux_amd64" ;; linux-aarch64) gh_name="gh_${gh_version}_linux_arm64" ;;
+esac
+write_gh() {
+  local d="$tmp/gh-stage"; rm -rf "$d"; mkdir -p "$d/$gh_name/bin" "$d/bin"
+  if [ "$1" = fail ]; then
+    printf '#!/bin/sh\necho "verification failed" >&2\nexit 1\n' > "$d/bin/gh.exe"
+  else
+    cat > "$d/bin/gh.exe" <<'EOF'
+#!/bin/sh
+[ -z "${GH_TOKEN:-}" ] || { echo "the user's token leaked in" >&2; exit 1; }
+[ "$1 $2 $4 $5 $6" = "attestation verify -R almide/almide --bundle" ] && [ -f "$3" ] || { echo "bad call: $*" >&2; exit 1; }
+python3 - "$7" <<'CHECK'
+import json, sys
+got = [json.loads(line) for line in open(sys.argv[1])]
+want = [{"note": 'a } brace, a "bundle": { and a \\', "nested": {"n": [1, 2]}}, {"second": True}]
+sys.exit(0 if got == want else "bad bundle: %r" % got)
+CHECK
+EOF
+  fi
+  chmod +x "$d/bin/gh.exe"; cp "$d/bin/gh.exe" "$d/$gh_name/bin/gh"
+  rm -f "$rel"/gh_*
+  if [ "$os" = macos ]; then (cd "$d" && zip -qr "$rel/$gh_name.zip" "$gh_name"); gh_file="$rel/$gh_name.zip"
+  else (cd "$d" && tar czf "$rel/$gh_name.tar.gz" "$gh_name"); gh_file="$rel/$gh_name.tar.gz"; fi
+  gh_zip="$rel/gh_${gh_version}_windows_amd64.zip"; (cd "$d" && zip -qr "$gh_zip" bin)
+}
+
+# The installer under test. The stub verifier is not the pinned one, so every
+# case but `unpinned` runs a copy whose pin is the stub's digest.
+installer() {
+  local src="$root/tools/$1" gh="$2" out="$tmp/under-test-$1"
+  if [ "$gh" = unpinned ]; then cp "$src" "$out"
+  elif [ "$1" = install.sh ]; then sed "s/^GH_SHA256_${os}_${arch}=.*/GH_SHA256_${os}_${arch}=\"$(sha "$gh_file")\"/" "$src" > "$out"
+  else sed "s/^\\\$GhSha256 = .*/\$GhSha256 = \"$(sha "$gh_zip")\"/" "$src" > "$out"; fi
+  echo "$out"
 }
 
 write_checksums() {
   local a="almide-$os-$arch.tar.gz" z="almide-windows-x86_64.zip" h hz
+  rm -f "$rel"/sha256:*
   h="$(sha "$rel/$a")"
+  [ "$2" = none ] || attestation > "$rel/sha256:$h"
   hz="$( [ -f "$rel/$z" ] && sha "$rel/$z" || printf '%064d' 1)"
+  [ "$2" = none ] || attestation > "$rel/sha256:$hz"
   if [ "$1" = bad ]; then h="$(printf '%064d' 0)"; hz="$h"; fi
   { echo "$h  $a"; echo "$hz  $z"; } > "$rel/almide-checksums.sha256"
 }
@@ -60,9 +117,9 @@ write_checksums() {
 run_sh() {
   local label="$1" gh="$2" sums="$3" expect="$4" want="$5"; shift 5
   local dest="$tmp/dest-sh-$label"; rm -rf "$dest"
-  write_checksums "$sums"
-  local out rc
-  out="$(cd "$tmp" && env -i HOME="$tmp" PATH="$(gh_dir "$gh"):$tools" ALMIDE_INSTALL="$dest" sh "$root/tools/install.sh" "$@" 2>&1)"; rc=$?
+  write_gh "$gh"; write_checksums "$sums" "$gh"
+  local out rc script; script="$(installer install.sh "$gh")"
+  out="$(cd "$tmp" && env -i HOME="$tmp" PATH="$tools" GH_TOKEN=leak ALMIDE_INSTALL="$dest" sh "$script" "$@" 2>&1)"; rc=$?
   case "$expect" in
     installed) { [ "$rc" = 0 ] && [ -x "$dest/almide" ]; } || bad "install.sh [$label]: expected an install, got exit $rc"$'\n'"$out" ;;
     refused)   { [ "$rc" != 0 ] && [ ! -e "$dest/almide" ]; } || bad "install.sh [$label]: expected a refusal, got exit $rc"$'\n'"$out" ;;
@@ -71,11 +128,12 @@ run_sh() {
   echo "install.sh [$label]: exit $rc ($expect)"
 }
 
-run_sh no-gh        none good refused   "gh not found"
-run_sh skip         none good installed "--skip-attestation: installing without verifying"  --skip-attestation
-run_sh gh-fails     fail good refused   "did not verify"
-run_sh gh-verifies  pass good installed "Verifying the release attestation"
-run_sh bad-checksum pass bad  refused   "checksum mismatch"
+run_sh verifies       pass     good installed "Verifying the release attestation"
+run_sh forged         fail     good refused   "did not verify"
+run_sh no-attestation none     good refused   "could not fetch the release attestation"
+run_sh wrong-verifier unpinned good refused   "does not match its pinned checksum"
+run_sh bad-checksum   pass     bad  refused   "checksum mismatch"
+run_sh skip           none     good installed "--skip-attestation: installing without verifying"  --skip-attestation
 
 if command -v pwsh >/dev/null 2>&1; then
   pw="$(command -v pwsh)"
@@ -83,19 +141,15 @@ if command -v pwsh >/dev/null 2>&1; then
   run_ps1() {
     local label="$1" gh="$2" sums="$3" expect="$4" want="$5"; shift 5
     local dest="$tmp/dest-ps1-$label"; rm -rf "$dest"
-    write_checksums "$sums"
+    write_gh "$gh"; write_checksums "$sums" "$gh"
     local stub="$tmp/stub-$label.ps1"
     {
       echo "function Invoke-WebRequest { param([string]\$Uri, [string]\$OutFile, [switch]\$UseBasicParsing)"
       echo "  \$src = Join-Path '$rel' ([System.IO.Path]::GetFileName(\$Uri)); if (-not (Test-Path \$src)) { throw 'not found' }"
       echo "  Copy-Item \$src (\$OutFile -replace '\\\\','/') }"
-      case "$gh" in
-        pass) echo "function gh { \$global:LASTEXITCODE = 0 }" ;;
-        fail) echo "function gh { Write-Host 'verification failed'; \$global:LASTEXITCODE = 1 }" ;;
-      esac
-      echo "\$env:PATH = '$tools'"
+      echo "\$env:PATH = '$tools'; \$env:GH_TOKEN = 'leak'"
       echo "\$env:ALMIDE_INSTALL = '$dest'"
-      echo "& '$root/tools/install.ps1' $*"
+      echo "& '$(installer install.ps1 "$gh")' $*"
       echo "exit \$LASTEXITCODE"
     } > "$stub"
     local out rc
@@ -109,11 +163,12 @@ if command -v pwsh >/dev/null 2>&1; then
     /usr/bin/grep -qF -- "$want" <<< "$out" || bad "install.ps1 [$label]: the output does not say '$want'"$'\n'"$out"
     echo "install.ps1 [$label]: exit $rc ($expect)"
   }
-  run_ps1 no-gh        none good refused   "gh not found"
-  run_ps1 skip         none good installed "--skip-attestation: installing without verifying"  --skip-attestation
-  run_ps1 gh-fails     fail good refused   "did not verify"
-  run_ps1 gh-verifies  pass good installed "Verifying the release attestation"
-  run_ps1 bad-checksum pass bad  refused   "checksum mismatch"
+  run_ps1 verifies       pass     good installed "Verifying the release attestation"
+  run_ps1 forged         fail     good refused   "did not verify"
+  run_ps1 no-attestation none     good refused   "could not fetch the release attestation"
+  run_ps1 wrong-verifier unpinned good refused   "does not match its pinned checksum"
+  run_ps1 bad-checksum   pass     bad  refused   "checksum mismatch"
+  run_ps1 skip           none     good installed "--skip-attestation: installing without verifying"  --skip-attestation
 elif [ "$require_pwsh" = 1 ]; then
   bad "pwsh not found, and --require-pwsh was given: install.ps1 went unchecked"
 else

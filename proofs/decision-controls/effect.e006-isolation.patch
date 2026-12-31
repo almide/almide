@@ -11,5 +11,5 @@ diff --git a/crates/almide-frontend/src/check/calls.rs b/crates/almide-frontend/
 +            return;
 +        }
          let (msg, hint) = match self.env.metered_region {
-             Some(region) => (
-                 format!("cannot call effect function '{}' inside a {} region", name, region),
+             Some("fan.min") => (
+                 format!("cannot call effect function '{name}' inside a fan.min region"),

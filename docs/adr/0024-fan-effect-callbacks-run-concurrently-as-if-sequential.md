@@ -11,15 +11,36 @@
   joins the initial list — process-local state like `kv`), and a block whose
   arm's executable closure reaches one runs its arms in arm order on native
   too (`mark_inline_fans`, spec/wasm_cross/fan_ordered_arms.almd). D4 (the
-  sequential note) is not. Also 2026-10-18 (#3779, #3784): the native
+  sequential note) is implemented as of 2026-12-27 (#5652): `almide check`
+  gives E143 for each fan of the file that runs in order. Also 2026-10-18 (#3779, #3784): the native
   parallel twins (`fan.map`, `list.map` / `filter` / `any` / `all` under a
   fan) keep one output timeline per dealt BLOCK of elements, not per
   element — inside a block the elements run in list order on one thread, so
   D5's order and D6's lowest-index trap hold at element granularity for one
   registration per block (spec/wasm_cross/fan_list_map_trap_order.almd); the
   per-element registration was what made a light map slower than sequential.
-  Step 4's effect `fan.map` / `fan.settle` on threads is not either: an effect
-  callback stays sequential unless its only effect is a nested fan (#2594).
+  Step 4 is done on native (2026-12-25, #2594): a
+  `fan.map` or `fan.settle` whose effect callback reaches no `@ordered` fn and
+  does reach one that waits on the outside (one that declares a network,
+  file-read or time effect) runs its elements on threads. `fan.settle { }`
+  runs its arms as `fan { }` does. Threads that wait are bounded at 64
+  process-wide (D7), not by the core count. A callback with no wait to
+  overlap (it only prints, say) stays sequential: threads would cost it
+  speed. So does one that captures a function value, which cannot move to
+  another thread.
+  D8 has its first slice for http on the embedded host (2026-12-25, #5655):
+  when the first thing an element or arm waits for is an `http.get` or
+  `http.request` whose arguments are plain values, `almide run --target wasm`
+  sends those requests together, at most 64 in flight, and runs the rest of
+  each element in list order. A built component still runs them in order.
+  D8 is done (2026-12-29, #5655): every `http.get`, `http.request` and
+  `env.sleep_ms` of an element or arm overlaps with the others', on
+  `almide run --target wasm`, in a built component and in a built
+  `http.serve` export. An element goes on past work that cannot abort and
+  changes nothing outside (a file read, or a `@total` fn such as a list operation), and
+  past `xs[i]` and a division once a test shows they are safe. Work that may
+  abort, a `while` or a recursion with no wait in it waits for the elements
+  ahead of it, so output and aborts keep list order (D1).
   Amended 2026-10-05 (#3383): D3 and D8 for async JS hooks on `--host js`
   (see the amendment section before the references).
 - **Date**: 2026-09-30
@@ -417,7 +438,7 @@ prints or writes) is measured in step 3, before the epoch is cut.
 |---|---|---|
 | 0 | C-004 / C-005 / C-200 rewording in almide/als | — |
 | 1 | D5 on native for `fan { }`, `fan.settle { }` and `fan_map_par`; delete C-004's EXCEPTION | 0 |
-| 2 | The `@ordered` attribute on the D3 set; the substrate bit computed from ADR-0020's `X(E)` (done 2026-10-18, #3780, for `fan { }`); the D4 note (open) | ADR-0020 step 1 (#2697) |
+| 2 | The `@ordered` attribute on the D3 set; the substrate bit computed from ADR-0020's `X(E)` (done 2026-10-18, #3780, for `fan { }`); the D4 note (done 2026-12-27, #5652, E143) | ADR-0020 step 1 (#2697) |
 | 3 | D1 on every leg: `stdlib/fan_map.almd`, the wasm emitters, native, `almide-interp`, the reference evaluator (ADR-0015); impact measurement; the epoch | 0 |
 | 4 | Native: lower lambda-literal and named-fn callbacks of `fan.map` / `fan.settle` as owned `move` closures like block arms; `fan.settle { }` onto threads; the in-flight bound (D7); per-thread RNG seeds (ADR-0020 §5.5) | 1, 2, 3 |
 | 5 | ADR-0011 D5 gate extended to the four surfaces, run repeatedly and with the substrate forced | 4 |

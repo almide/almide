@@ -151,6 +151,20 @@ fn render_call(
         return Some(format!("{}.{}({})", sig.module, sig.func, args.join(", ")));
     };
     let ty = sig.params[m].instantiate(subst)?;
+    if ty == GenType::Buf {
+        let var = b.fresh_name();
+        b.stmts.push(format!("var {var}: Buf = {}", args[m]));
+        args[m] = var.clone();
+        let call = format!("{}.{}({})", sig.module, sig.func, args.join(", "));
+        if sig.ret == SigType::Unit {
+            b.stmts.push(call);
+            return Some(b.hoist(&GenType::Bytes, format!("bytes.freeze({var})")));
+        }
+        let ret = sig.ret.instantiate(subst)?;
+        let answer = b.hoist(&ret, call);
+        b.hoist(&GenType::Bytes, format!("bytes.freeze({var})"));
+        return Some(answer);
+    }
     let var = b.hoist_var(&ty, args[m].clone());
     args[m] = var.clone();
     let call = format!("{}.{}({})", sig.module, sig.func, args.join(", "));
@@ -311,6 +325,9 @@ fn sandbox_arg(b: &mut Builder, sig: &Signature, param: &SigType, name: &str) ->
 /// hoisted to a `let` and referenced). Returns Almide source text.
 pub fn gen_expr(b: &mut Builder, goal: &GenType) -> String {
     b.fuel -= 1;
+    if *goal == GenType::Buf {
+        return buf_expr(b);
+    }
     if b.fuel <= 0 {
         return gen_leaf(b, goal);
     }
@@ -363,7 +380,18 @@ fn gen_var(b: &mut Builder, goal: &GenType) -> Option<String> {
     Some(b.scope[idx].name.clone())
 }
 
+fn buf_expr(b: &mut Builder) -> String {
+    match b.rng.below(4) {
+        0 => format!("bytes.buf({})", b.rng.pick(pools::SMALL_COUNT_POOL)),
+        1 => format!("bytes.copy(bytes.thaw({}))", gen_leaf(b, &GenType::Bytes)),
+        _ => format!("bytes.thaw({})", gen_expr(b, &GenType::Bytes)),
+    }
+}
+
 fn gen_leaf(b: &mut Builder, goal: &GenType) -> String {
+    if *goal == GenType::Buf {
+        return buf_expr(b);
+    }
     if b.rng.chance(1, 2) {
         if let Some(v) = gen_var(b, goal) {
             return v;
@@ -376,6 +404,7 @@ fn gen_leaf(b: &mut Builder, goal: &GenType) -> String {
         GenType::Bool => format!("{}", b.rng.pick(pools::BOOL_POOL)),
         GenType::Unit => "()".to_string(),
         GenType::Sized(_) | GenType::Bytes => sized_or_bytes(b, goal),
+        GenType::Buf => buf_expr(b),
         GenType::Matrix => matrix_literal(b),
         GenType::Value => value_literal(b, 0),
         GenType::Nominal(k) => nominal_literal(b, k),
@@ -502,6 +531,7 @@ fn gen_construct(b: &mut Builder, goal: &GenType) -> String {
         | GenType::Unit
         | GenType::Sized(_)
         | GenType::Bytes
+        | GenType::Buf
         | GenType::Matrix
         | GenType::Value => gen_leaf(b, goal),
         GenType::Nominal(_) | GenType::Secret(_) => gen_leaf(b, goal),
@@ -763,6 +793,7 @@ fn gen_lambda_body(b: &mut Builder, goal: &GenType) -> String {
             format!("[\"k\": {}]", gen_lambda_body(b, v))
         }
         GenType::Sized(_) | GenType::Bytes => sized_or_bytes(b, goal),
+        GenType::Buf => format!("bytes.thaw({})", sized_or_bytes(b, &GenType::Bytes)),
         GenType::Matrix => matrix_literal(b),
         GenType::Value => value_literal(b, 0),
         GenType::Nominal(k) => pure_nominal_literal(b, k),

@@ -37,7 +37,7 @@ pub fn almide_rt_env_cwd() -> Result<AlmideString, AlmideString> {
 
 
 pub fn almide_rt_env_sleep_ms(ms: i64) {
-    std::thread::sleep(std::time::Duration::from_millis(ms.max(0) as u64));
+    almide_wait_sleep(std::time::Duration::from_millis(ms.max(0) as u64));
 }
 
 

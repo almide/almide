@@ -51,3 +51,12 @@ retries = 2
 [[profile.default.overrides]]
 filter = 'binary_id(almide::native_test_shared_target_dir_test)'
 threads-required = "num-cpus"
+
+# This test bounds `almide check`'s time at 20,000 repeats by three times its
+# time at 10,000, and takes the best of up to twelve runs of each. With
+# neighbours on every core it read 0.50 s and 1.54 s on merge-queue run
+# 52894807387 and took 62 s, where passing runs take 14 to 38 s. Alone on the
+# machine the two sizes are measured under the same load, so the bound stays.
+[[profile.default.overrides]]
+filter = 'binary_id(almide::compile_budget_test) & test(=a_flat_repeat_checks_in_time_linear_in_its_length)'
+threads-required = "num-cpus"

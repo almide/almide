@@ -1,0 +1,3 @@
+expects_code = "E143"
+expects_error = "calls `f`, a function value"
+hint_substring = "call a function by its name"

@@ -77,6 +77,7 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     advance(&mut cur, crate::mut_inline::inline_mut_loop_sites);
     advance(&mut cur, crate::scalar_answer::answer_scalars_by_register);
     advance(&mut cur, crate::equal_run::prefix_equal_runs);
+    advance(&mut cur, crate::cut_points::check_after_calls);
     cur = std::borrow::Cow::Owned(crate::arg_temps::bind_native_temporaries(cur.into_owned()));
     advance(&mut cur, accumulate_binary_recursion);
     advance(&mut cur, crate::inline_calls::inline_small_scalar_calls);
@@ -138,6 +139,10 @@ fn accumulate_binary_recursion(ir: &IrProgram) -> Option<IrProgram> {
     Some(out)
 }
 
+fn outside_call(body: &almide_ir::IrExpr, module: Option<String>) -> crate::param_take::Caller<'_> {
+    crate::param_take::Caller { body, module, params: None }
+}
+
 #[derive(Clone)]
 struct Pass {
     bytes: Vec<u8>,
@@ -174,6 +179,7 @@ fn emit_program_pass(
     };
     let types = TypeTable::build(ir);
     let meter = fuel::meter_plan(ir, registry_impl_names());
+    let charging = crate::cut_points::fns_inside_regions(ir, &meter);
 
     let mut table =
         FnTable { by_name: HashMap::new(), impl_index: HashMap::new(), infos: Vec::new() };
@@ -209,7 +215,10 @@ fn emit_program_pass(
             diverges: false,
         });
     }
-    for (i, owned) in crate::param_borrow::infer(&program_fns, &table, &types).into_iter().enumerate() {
+    let mut callers = vec![outside_call(main_body, None)];
+    callers.extend(ir.top_lets.iter().map(|t| outside_call(&t.value, None)));
+    callers.extend(ir.modules.iter().flat_map(|m| m.top_lets.iter().map(|t| outside_call(&t.value, Some(m.name.to_string())))));
+    for (i, owned) in crate::param_borrow::infer(&program_fns, &table, &types, &callers).into_iter().enumerate() {
         table.infos[i].param_owned = owned;
     }
     for (i, y) in crate::exit_plan::address_yielders(&program_fns, &table).into_iter().enumerate() {
@@ -314,15 +323,19 @@ fn emit_program_pass(
             } else {
                 None
             };
+            let metered = charging.contains(f.name.as_str());
+            let charges = metered && !cur_module.is_some_and(almide_ir::meter_plan::is_library_module);
             let plan = FnPlan {
                 ret: table.infos[i].ret,
                 cur_module: cur_module.map(str::to_string),
                 effect_raw,
                 in_main: false,
                 env_captures: None,
-                metered: meter.user.contains(f.name.as_str()),
-                charge_entry: meter.user.contains(f.name.as_str())
-                    && !meter.exempt.contains(f.name.as_str()),
+                metered,
+                charges,
+                charge_entry: charges
+                    && !meter.exempt.contains(f.name.as_str())
+                    && !crate::cut_callbacks::is_outlined_callback(f.name.as_str()),
                 var_space: *space,
                 name: qual.clone().unwrap_or_else(|| f.name.as_str().to_string()),
                 witness_name: Some(
@@ -390,7 +403,8 @@ fn emit_program_pass(
         effect_raw: None,
         in_main: true,
         env_captures: None,
-        metered: !meter.user.is_empty(),
+        metered: charging.contains("main"),
+        charges: true,
         charge_entry: false,
         self_index: None,
         param_owned: None,
@@ -422,6 +436,7 @@ fn emit_program_pass(
             break;
         }
         for ll in pending {
+            let charges = !meter.user.is_empty() && !ll.cur_module.as_deref().is_some_and(almide_ir::meter_plan::is_library_module);
             let lambda_name = format!("<lambda#{}>", lifted_fns.len());
             let plan = FnPlan {
                 ret: ll.ret,
@@ -433,7 +448,8 @@ fn emit_program_pass(
                 in_main: false,
                 env_captures: Some(ll.captures.clone()),
                 metered: !meter.user.is_empty(),
-                charge_entry: !meter.user.is_empty() && ll.charge_hop,
+                charges,
+                charge_entry: charges && ll.charge_hop,
                 self_index: None,
         param_owned: None,
             };
@@ -594,8 +610,11 @@ fn emit_program_pass(
     }
 
     export_fns.extend(crate::fan_par::site_exports(&program_fns, &visited, &table));
-    if crate::fan_par::needs_alloc_export(&program_fns, &visited) && !crate::host_exports::string_abi() {
-        export_fns.push((crate::host_exports::ALLOC_EXPORT.to_string(), F_ALLOC));
+    if crate::fan_par::needs_alloc_export(&program_fns, &visited) {
+        export_fns.push((crate::fan_shape::RELEASE_EXPORT.to_string(), F_DEC_FLAT));
+        if !crate::host_exports::string_abi() {
+            export_fns.push((crate::host_exports::ALLOC_EXPORT.to_string(), F_ALLOC));
+        }
     }
 
     let (mut extra_fns, entry_fn_indices) = resolve_extras(&table, &work, &lifted_fns);

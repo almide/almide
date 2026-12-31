@@ -20,8 +20,7 @@ fn result_family_is_a_total_function_of_the_type() {
 
 #[test]
 fn one_mapper_name_covers_all_nine_pairings_and_the_type_splits_them() {
-    use crate::lower::{is_self_host_materialized_result_fn, result_family, ResultFamily};
-    assert!(is_self_host_materialized_result_fn("fan", "any_map"));
+    use crate::lower::{result_family, ResultFamily};
     let res = |ok: Ty| Ty::Applied(TypeConstructorId::Result, vec![ok, Ty::String].into());
     assert_eq!(result_family(&res(Ty::Int)), ResultFamily::Scalar);
     assert_eq!(result_family(&res(Ty::Float)), ResultFamily::Scalar);

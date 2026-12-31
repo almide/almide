@@ -115,7 +115,11 @@ impl Checker {
                 self.infer_expr(expr)
             }
             ExprKind::Break | ExprKind::Continue => Ty::Unit,
-            ExprKind::Hole | ExprKind::Todo { .. } => self.fresh_var(),
+            ExprKind::Hole | ExprKind::Todo { .. } => {
+                let ty = self.fresh_var();
+                self.record_hole(&expr.kind, &ty, outer_span);
+                ty
+            }
             _ => return None,
         })
     }
@@ -244,6 +248,14 @@ impl Checker {
         Ty::TypeVar(sym(&format!("?{}", id)))
     }
 
+    fn min_clock_is_real(&mut self, budget: &mut Option<Box<ast::Expr>>) -> bool {
+        let Some(b) = budget else { return false };
+        let budget_ty = self.infer_expr(b);
+        let clock = resolve_ty(&budget_ty, &self.uf);
+        self.check_budget_clock("fan.min", &clock);
+        matches!(clock, Ty::Named(n, _) if n.as_str() == "Duration")
+    }
+
     fn check_budget_clock(&mut self, surface: &'static str, budget_concrete: &Ty) {
         let clock = almide_lang::time_units::surface_clock(surface).unwrap_or_else(|| {
             panic!(
@@ -252,25 +264,15 @@ impl Checker {
             )
         });
         match budget_concrete {
-            Ty::Named(n, _) if n.as_str() == clock => {}
+            Ty::Named(n, _) if n.as_str() == clock || (surface, n.as_str()) == ("fan.min", "Duration") => {}
             Ty::Named(n, _) if n.as_str() == "Duration" && clock == "Compute" => {
-                let hint = if surface == "fan.min" {
-                    format!(
-                        "{surface} measures deterministic computation today; the duration clock \
-                         (`fan.min(duration.ms(n))`, the first branch to succeed in real time, \
-                         I/O allowed) is decided and tracked in #3788. Build the budget with \
-                         compute.ms(...)"
-                    )
-                } else {
+                self.emit(super::err(
+                    format!("expected {clock}, found Duration"),
                     format!(
                         "{surface} budgets deterministic computation, not wall-clock time. \
                          Build the budget with compute.ms(...); for a wall-clock limit use \
                          fan.timeout (oracle tier)"
-                    )
-                };
-                self.emit(super::err(
-                    format!("expected {clock}, found Duration"),
-                    hint,
+                    ),
                     format!("{surface} budget")));
             }
             Ty::Named(n, _) if n.as_str() == "Compute" && clock == "Duration" => {
@@ -313,10 +315,14 @@ impl Checker {
         let saved_region = self.env.metered_region;
         self.env.can_call_effect = false;
         self.env.metered_region = Some("fan.bounded");
-        let body_ty = self.infer_expr(body);
+        let fails = super::propagates_itself(body);
+        let body_ty = self.infer_region_body(body, "fan.bounded body");
         self.env.can_call_effect = saved_effect;
         self.env.metered_region = saved_region;
         let body_concrete = resolve_ty(&body_ty, &self.uf);
+        if fails && body_concrete.is_result() {
+            return super::types::resolve_ty_keeping_records(&body_ty, &self.uf);
+        }
         if body_concrete.is_result() {
             self.emit(super::err(
                 "fan.bounded body must return a plain value in v1".to_string(),
@@ -334,18 +340,14 @@ impl Checker {
                 "Mark the enclosing function as `effect fn`",
                 "fan.min".to_string()).with_code("E007"));
         }
-        if let Some(b) = budget {
-            let budget_ty = self.infer_expr(b);
-            let budget_concrete = resolve_ty(&budget_ty, &self.uf);
-            self.check_budget_clock("fan.min", &budget_concrete);
-        }
+        let real = self.min_clock_is_real(budget);
         let saved_effect = self.env.can_call_effect;
         let saved_region = self.env.metered_region;
-        self.env.can_call_effect = false;
+        self.env.can_call_effect = real;
         self.env.metered_region = Some("fan.min");
         let mut arm_ty: Option<Ty> = None;
         for arm in arms.iter_mut() {
-            let t = self.infer_expr(arm);
+            let t = self.infer_region_body(arm, "fan.min arm");
             let concrete = self.opened(&t);
             let candidate = match &concrete {
                 Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 => {
@@ -373,11 +375,7 @@ impl Checker {
                 "Mark the enclosing function as `effect fn`",
                 "fan.min".to_string()).with_code("E007"));
         }
-        if let Some(b) = budget {
-            let budget_ty = self.infer_expr(b);
-            let budget_concrete = resolve_ty(&budget_ty, &self.uf);
-            self.check_budget_clock("fan.min", &budget_concrete);
-        }
+        let real = self.min_clock_is_real(budget);
         let list_ty = self.infer_expr(list);
         let elem = self.fresh_var();
         self.constrain(
@@ -387,7 +385,7 @@ impl Checker {
         );
         let saved_effect = self.env.can_call_effect;
         let saved_region = self.env.metered_region;
-        self.env.can_call_effect = false;
+        self.env.can_call_effect = real;
         self.env.metered_region = Some("fan.min");
         let mapper_ty = self.infer_expr(mapper);
         self.env.can_call_effect = saved_effect;
@@ -426,21 +424,12 @@ impl Checker {
         let deadline_ty = self.infer_expr(deadline);
         let deadline_concrete = resolve_ty(&deadline_ty, &self.uf);
         self.check_budget_clock("fan.timeout", &deadline_concrete);
-        let saved_effect = self.env.can_call_effect;
         let saved_region = self.env.metered_region;
-        self.env.can_call_effect = false;
         self.env.metered_region = Some("fan.timeout");
-        let body_ty = self.infer_expr(body);
-        self.env.can_call_effect = saved_effect;
+        let body_ty = self.infer_region_body(body, "fan.timeout body");
         self.env.metered_region = saved_region;
-        let body_concrete = resolve_ty(&body_ty, &self.uf);
-        if body_concrete.is_result() {
-            self.emit(super::err(
-                "fan.timeout body must return a plain value in v1".to_string(),
-                "Return the value directly; the deadline adds its own Err channel".to_string(),
-                "fan.timeout body".to_string()));
-        }
-        Ty::result(super::types::resolve_ty_keeping_records(&body_ty, &self.uf), Ty::String)
+        let written = super::types::resolve_ty_keeping_records(&body_ty, &self.uf);
+        Ty::result(written.result_ok_ty().unwrap_or(written), Ty::String)
     }
 
     fn infer_expr_g3_fan_settle(&mut self, expr: &mut ast::Expr) -> Ty {

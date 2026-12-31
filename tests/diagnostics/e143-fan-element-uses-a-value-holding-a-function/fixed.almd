@@ -1,0 +1,5 @@
+// The element hands on a function by its name.
+fn bump(n: Int) -> Int = n + 2
+
+effect fn main() -> Unit =
+  println("${fan.settle([1, 2], (n) => ok(list.map([n], bump)))}")

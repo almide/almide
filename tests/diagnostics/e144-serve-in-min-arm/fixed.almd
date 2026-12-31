@@ -1,0 +1,5 @@
+import http
+
+effect fn site(port: Int) -> Unit = http.serve(port, (req) => http.response(200, "hi"))
+
+effect fn main() -> Unit = site(8080)!

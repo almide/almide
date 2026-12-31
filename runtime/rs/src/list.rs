@@ -393,7 +393,8 @@ impl AlmideFanClock {
     }
 }
 
-fn almide_fan_panic_if_any(outcomes: std::vec::Vec<std::thread::Result<()>>) {
+fn almide_fan_panic_if_any(group: &AlmideFanGroup, outcomes: std::vec::Vec<std::thread::Result<()>>) {
+    almide_fan_resume_abort(group);
     if outcomes.iter().any(Result::is_err) {
         panic!("a scoped thread panicked");
     }
@@ -450,6 +451,7 @@ fn almide_fan_deal<'a, T: Send + 'a>(blocks: std::vec::Vec<T>, workers: usize, w
         almide_fan_pool_wake(workers.saturating_sub(1));
     }
     let mine = std::panic::catch_unwind(std::panic::AssertUnwindSafe(take)).map(|_| ());
+    almide_abort_caught();
     almide_stdout_flush();
     if let Some(slot) = slot {
         almide_fan_withdraw(slot);
@@ -610,6 +612,7 @@ fn almide_fan_help(gate: *const AlmideFanGate) {
         // before the gate was published.
         let take = unsafe { &*(*gate.take.get()).expect("set before the gate is published") };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(take));
+        almide_abort_caught();
         if !matches!(outcome, Ok(false)) {
             almide_fan_adopt(None);
             almide_stdout_flush();
@@ -809,7 +812,7 @@ pub fn almide_rt_list_par_map<A: Send + Sync + Clone, B: Send + Clone, F: Fn(A) 
     let mut slots: std::vec::Vec<Option<B>> = (0..n).map(|_| None).collect();
     let blocks: std::vec::Vec<_> = xs.chunks(block).zip(slots.chunks_mut(block)).enumerate().collect();
     let group = almide_fan_group(blocks.len());
-    almide_fan_panic_if_any(almide_fan_deal(blocks, workers, |blocks| {
+    almide_fan_panic_if_any(&group, almide_fan_deal(blocks, workers, |blocks| {
         for (b, (chunk, out)) in blocks {
             let _blk = almide_fan_enter(&group, b);
             clock.worker(out.iter_mut().zip(chunk.iter()), |(slot, x)| {
@@ -841,7 +844,7 @@ pub fn almide_rt_list_par_filter<A: Send + Sync + Clone, F: Fn(A) -> bool + Send
     let mut keep = ::std::vec![false; n];
     let blocks: std::vec::Vec<_> = xs.chunks(block).zip(keep.chunks_mut(block)).enumerate().collect();
     let group = almide_fan_group(blocks.len());
-    if let Some(Err(panic)) = almide_fan_deal(blocks, workers, |blocks| {
+    almide_fan_panic_if_any(&group, almide_fan_deal(blocks, workers, |blocks| {
         for (b, (chunk, out)) in blocks {
             let _blk = almide_fan_enter(&group, b);
             clock.worker(out.iter_mut().zip(chunk.iter()), |(k, x)| {
@@ -849,12 +852,7 @@ pub fn almide_rt_list_par_filter<A: Send + Sync + Clone, F: Fn(A) -> bool + Send
                 Some(true)
             });
         }
-    })
-    .into_iter()
-    .find(Result::is_err)
-    {
-        std::panic::resume_unwind(panic);
-    }
+    }));
     clock.record();
     xs.into_iter().zip(keep).filter_map(|(x, k)| k.then_some(x)).collect()
 }
@@ -876,7 +874,7 @@ fn almide_fan_search<A: Send + Sync + Clone, F: Fn(A) -> bool + Send + Sync>(sit
         let hit = std::sync::atomic::AtomicBool::new(false);
         let blocks: std::vec::Vec<_> = xs.chunks(block).enumerate().collect();
         let group = almide_fan_group(blocks.len());
-        almide_fan_panic_if_any(almide_fan_deal(blocks, workers, |blocks| {
+        almide_fan_panic_if_any(&group, almide_fan_deal(blocks, workers, |blocks| {
             for (b, chunk) in blocks {
                 let _blk = almide_fan_enter(&group, b);
                 clock.worker(chunk.iter(), |x| {
@@ -918,6 +916,36 @@ pub const ALMIDE_MAX_WITH_CAPACITY_PREALLOC_BYTES: usize = 64 * 1024 * 1024;
     let elem_size = std::mem::size_of::<A>().max(1);
     let max_cap = ALMIDE_MAX_WITH_CAPACITY_PREALLOC_BYTES / elem_size;
     AlmideList::with_capacity((cap.max(0) as usize).min(max_cap))
+}
+pub const ALMIDE_LIST_SHORT_RUN: usize = 32;
+#[inline(always)]
+pub fn almide_list_flip(xs: &mut [i64], lo: i64, hi: i64, out_of_range: fn() -> !) -> i64 {
+    if lo < 0 || hi as usize >= xs.len().min(ALMIDE_LIST_SHORT_RUN) {
+        if lo < 0 || hi as usize >= xs.len() { out_of_range() }
+        let run = &mut xs[lo as usize..hi as usize + 1];
+        run.reverse();
+        return (run.len() / 2) as i64;
+    }
+    let run = &mut xs[lo as usize..hi as usize + 1];
+    let (mut a, mut b) = (0usize, run.len().saturating_sub(1));
+    while a < b {
+        // SAFETY: a < b <= run.len() - 1: `a` only rises, `b` only falls, and the loop tests a < b before every round.
+        unsafe {
+            let (front, back) = (*run.get_unchecked(a), *run.get_unchecked(b));
+            *run.get_unchecked_mut(a) = back;
+            *run.get_unchecked_mut(b) = front;
+        }
+        a += 1;
+        b -= 1;
+    }
+    a as i64
+}
+#[cold]
+#[inline(never)]
+pub fn almide_list_copy_long(to: &mut [i64], from: &[i64], n: i64) -> bool {
+    if n < 0 || n > to.len() as i64 || n > from.len() as i64 { return false; }
+    to[..n as usize].copy_from_slice(&from[..n as usize]);
+    true
 }
 pub fn almide_rt_list_pop<A: Clone>(xs: &mut AlmideList<A>) -> Option<A> { xs.pop() }
 pub fn almide_rt_list_clear<A: Clone>(xs: &mut AlmideList<A>) { xs.clear(); }

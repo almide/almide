@@ -1,0 +1,6 @@
+// E143 (#5652): what `f` does is not known where the fan is written, so the
+// elements run in list order.
+effect fn all(f: (Int) -> Int) -> Unit =
+  println("${fan.settle([1, 2], (n) => ok(f(n)))}")
+
+effect fn main() -> Unit = all((n) => n + 1)!

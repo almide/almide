@@ -1,0 +1,12 @@
+diff --git a/crates/almide-wasm/src/list_take.rs b/crates/almide-wasm/src/list_take.rs
+--- a/crates/almide-wasm/src/list_take.rs
++++ b/crates/almide-wasm/src/list_take.rs
+@@ -103,7 +103,7 @@
+         let else_at = self.arm_anchor_here();
+         self.witness_branch_arm();
+         self.witness_branch_anchor(else_at);
+-        self.f.instructions().local_get(param).call(F_INC);
++        self.f.instructions().local_get(param).drop();
+         if let Some(w) = self.witness.as_mut()
+             && !w.share_local(param)
+         {

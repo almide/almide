@@ -21,6 +21,7 @@ impl Checker {
         self.validate_float_overflow_literals();
         self.validate_numeric_narrowing();
         self.validate_unresolved_binding_types();
+        self.report_holes();
         self.validate_type_param_inference();
         self.validate_input_sinks();
         self.validate_deferred_protocol_bounds();
@@ -74,6 +75,7 @@ impl Checker {
             &mut self.env, &mut self.diagnostics, &prog.decls, None,
         );
         self.env.alias_owner_module = saved_alias_owner;
+        let saved_body_module = self.env.body_module.replace(sym(module_name));
         let refreshed = toplet_order::concrete_top_lets(&self.env, &prog.decls, Some(module_name));
         toplet_order::adopt_top_lets(&mut self.env, refreshed);
 
@@ -97,6 +99,7 @@ impl Checker {
         self.validate_after_solve(prog);
         self.report_type_budget_hit(None);
         self.current_module_prefix = saved_prefix;
+        self.env.body_module = saved_body_module;
 
         self.constraints = saved_constraints;
         self.result_slot_defaults = saved_slot_defaults;
@@ -135,6 +138,7 @@ impl Checker {
         let saved_literal_patterns = self.deferred_literal_patterns.len();
         let saved_index_checks = self.deferred_index_checks.len();
         let saved_ctor_patterns = self.deferred_ctor_patterns.len();
+        let saved_holes = self.deferred_holes.len();
         let saved_deferred_lens = (
             self.deferred_tuple_indices.len(),
             self.deferred_field_accesses.len(),
@@ -176,6 +180,7 @@ impl Checker {
             &mut self.current_module_prefix,
             Some(module_name.to_string()),
         );
+        let saved_body_module = self.env.body_module.replace(sym(module_name));
         for i in toplet_order::toplet_check_order(&prog.decls) {
             let mut d = prog.decls[i].clone();
             self.check_decl(&mut d);
@@ -183,6 +188,7 @@ impl Checker {
         self.solve_constraints();
         self.flush_pending_toplet_tys();
         self.current_module_prefix = saved_prefix;
+        self.env.body_module = saved_body_module;
         let refreshed = toplet_order::concrete_top_lets(&self.env, &prog.decls, None);
 
         self.constraints = saved_constraints;
@@ -202,6 +208,7 @@ impl Checker {
         self.deferred_empty_collection_checks.truncate(saved_deferred_lens.5);
         self.deferred_int_overflow_checks.truncate(saved_deferred_lens.6);
         self.deferred_unresolved_binding_checks.truncate(saved_deferred_lens.7);
+        self.deferred_holes.truncate(saved_holes);
         self.deferred_numeric_narrowing_checks.truncate(saved_deferred_lens.8);
         self.deferred_float_overflow_checks.truncate(saved_deferred_lens.9);
         self.deferred_implicit_prop_checks.truncate(saved_deferred_lens.10);
@@ -460,9 +467,13 @@ impl Checker {
             }
             ast::Decl::Fn { name, params, return_type, body: Some(body), effect, generics, attrs, extern_attrs, span, .. } => {
                 self.reject_user_intrinsic(name.as_str(), attrs, extern_attrs, params, *span);
+                let declared = matches!(body.kind, ast::ExprKind::Hole)
+                    && (!extern_attrs.is_empty() || attrs.iter().any(|a| a.name.as_str() == "intrinsic"));
+                let outer_stub = std::mem::replace(&mut self.declared_stub_body, declared);
                 self.check_fn_decl(name, FnToCheck {
                     params, return_type, body, effect, generics, span: *span,
                 });
+                self.declared_stub_body = outer_stub;
             }
             ast::Decl::Test { body, where_clauses, .. } => {
                 self.check_decl_test(body, where_clauses);

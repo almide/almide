@@ -37,6 +37,10 @@ fn render_list_get_scalar(
     Ok(())
 }
 
+fn mut_place(v: ValueId) -> String {
+    if crate::native_inout::is_rendering_inout(v) { format!("&mut *{}", var(v)) } else { format!("&mut {}", var(v)) }
+}
+
 fn render_list_set_scalar(
     list: &ValueId,
     idx: &ValueId,
@@ -59,7 +63,7 @@ fn render_list_set_scalar(
     let slot = crate::render_native_bounds::Slot { base: *list, idx: Some(*idx), k: 0 };
     crate::render_native_bounds::check(slot);
     crate::render_native_bounds::store(slot);
-    line!("almide_idx_set(&mut {}, {}, {});", var(*list), var(*idx), scalar_bits(*val, tys)?);
+    line!("almide_idx_set({}, {}, {});", mut_place(*list), var(*idx), scalar_bits(*val, tys)?);
     Ok(())
 }
 
@@ -135,6 +139,28 @@ pub(crate) struct NativeSink<'a, 'f> {
 }
 
 fn render_call_fn(call: NativeCall<'_>, sink: NativeSink<'_, '_>) -> Result<(), LowerError> {
+    if !(crate::charge_probe::timeout_used() && starts_within_a_deadline(call.name)) {
+        return render_call_itself(call, sink);
+    }
+    let NativeSink { user_fns, sigs, tys, out, indent, used_shims } = sink;
+    let pad = "    ".repeat(indent);
+    used_shims.push(crate::render_native_shims::CUT_SHIM);
+    used_shims.push(crate::render_native_shims::TIMEOUT_SHIM.as_str());
+    writeln!(out, "{pad}__almd_wait_check();").unwrap();
+    render_call_itself(call, NativeSink { user_fns, sigs, tys, out: &mut *out, indent, used_shims })?;
+    writeln!(out, "{pad}__almd_wait_after();").unwrap();
+    Ok(())
+}
+
+fn starts_within_a_deadline(name: &str) -> bool {
+    let (module, func) = match crate::host_ops::host_op_for_call_name(name) {
+        Some(row) => (row.module, row.func),
+        None => name.split_once('.').unwrap_or(("", name)),
+    };
+    almide_ir::runtime_use::starts_within_a_deadline(module, func)
+}
+
+fn render_call_itself(call: NativeCall<'_>, sink: NativeSink<'_, '_>) -> Result<(), LowerError> {
     let NativeSink { user_fns, sigs, tys, out, indent, used_shims } = sink;
     let name = call.name;
     if crate::native_hof::parallel_selected(name) {
@@ -189,7 +215,7 @@ fn inout_arg(name: &str, a: &CallArg, want: NTy, got: NTy) -> Result<String, Low
     if got != crate::render_native::owned_nty(want) || crate::render_native_move::is_stack_lit(*v) {
         return Err(wall(format!("native: in-out argument of `{name}` is not an owned buffer ({got:?})")));
     }
-    Ok(if crate::native_inout::is_rendering_inout(*v) { format!("&mut *{}", var(*v)) } else { format!("&mut {}", var(*v)) })
+    Ok(mut_place(*v))
 }
 
 fn render_user_fn_call(

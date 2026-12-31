@@ -594,14 +594,22 @@ for (k, v) in config {
   println(k + " = " + v)
 }
 
-for key in m {
-  println(key)           // iterates keys only
-}
-
 for (i, (name, score)) in list.enumerate(pairs) {   // tuples nest, as in `let`
   println("${i} ${name} ${score}")
 }
 ```
+
+A loop over a Map gives `(key, value)` entries in insertion order, so one name
+binds the whole pair, not the key. For the keys alone, loop over `map.keys(m)`:
+
+```almide check
+fn main() -> Unit = {
+  let stock = ["pear": 5, "apple": 2]
+  for (name, n) in stock { println("${name} ${n}") }
+  for name in list.sort(map.keys(stock)) { println(name) }
+}
+```
+
 ### While loop
 ```
 var i = 0
@@ -860,6 +868,10 @@ All `fan.*` forms require an `effect fn` context. There is NO `async`/`await` in
 // Dynamic mappers — a list + one callback returning Result (the mapper matrix
 // covers every A→B pairing with A, B in {Int, Float, String}):
 let results = fan.map(urls, (u) => http.get(u))!          // Result[List[B], String]: EVERY element runs, the lowest-index Err propagates
+// Natively up to 64 elements or arms wait at once, in every form: fan { }, fan.map, fan.settle (http, net, fs
+// reads, env.sleep_ms). A fan that writes a file, reads stdin, uses kv or starts a process runs one element
+// at a time, in list order; so does an effect callback on wasm, except that
+// `almide run --target wasm` overlaps the first http.get / http.request of each element or arm.
 let report  = fan.settle(jobs, (j) => run(j))             // List[Result[B, String]]: EVERY element's Result, Errs captured
 // The first Ok in LIST order is NOT a fan form: it is sequential, so it is list.find_map
 // (`?` turns an element's Err into none, so the element is skipped; later elements never run)
@@ -875,8 +887,8 @@ let sums = fan.map(chunks, (c) => ok(heavy(c)))!            // parallel natively
 
 // fan { } — named arms run in parallel natively; the value is a record read by name
 // (see the record form below). Unnamed arms give a tuple: `let (a, b) = fan { f()!, g()! }`
-// Block heads — arms separated by `,` or newline (`fan { }` runs them in parallel natively;
-// fan.settle / fan.min run them in source order)
+// Block heads — arms separated by `,` or newline (`fan { }` and fan.settle run them in parallel natively;
+// fan.min(compute…) runs them in source order, fan.min(duration…) at once)
 // (`;` between arms is an error: it means sequencing, and stays legal only
 //  INSIDE a block arm — `{ let x = f(); g(x) }`)
 let all   = fan.settle { job_a(), job_b() }               // TUPLE of per-arm Results (heterogeneous arms allowed)
@@ -887,9 +899,8 @@ let first = fetch_a() ?? fetch_b() ?? fallback            // T: first Ok in SOUR
 // fan.min(clock) — pick ONE arm by the clock you pass; the clock argument is REQUIRED
 // (it says what "least" is measured on; `fan.min { 3, 5 }` would read as the smallest value)
 let w = fan.min(compute.us(50)) { a(), b() } ?? -1          // Compute: the Ok that spent the LEAST deterministic compute; tie → source order; arms over budget are excluded; arms are PURE
-// fan.min(duration.ms(n)) { … } — the first to FINISH in real time, arms may do I/O, the losers are
-// cancelled at their next charge site or I/O boundary and awaited — is decided (ADR-0028) and lands
-// in a follow-up (#3788); today it is a type error
+let p = fan.min(duration.s(2)) { ask(main), ask(mirror) } ?? cached   // Duration: the first to SUCCEED in real time; arms may do I/O; one deadline for all; losers are stopped and awaited, and what they printed is dropped
+let q = fan.min(duration.s(2), hosts, (h) => ask(h)) ?? cached        // the same over a list. wasm, run or built, overlaps http.get / http.request / env.sleep_ms; arms with other waits run in source order there
 
 // Budget: a deterministic compute-time limit on ONE body, built with compute.* constructors
 let r = fan.bounded(compute.ms(100)) { work(input) } ?? -1   // Err if work exceeds 100ms of deterministic compute
@@ -898,7 +909,7 @@ let r = fan.bounded(compute.ms(100)) { work(input) } ?? -1   // Err if work exce
 let n = fan.min(compute.us(50), xs, (x) => ok(solve(x))) ?? fallback  // mapper returns Result: err(...) disqualifies; per-element budget
 
 // Wall-clock deadline (oracle tier): checked cooperatively at charge sites
-let t = fan.timeout(duration.ms(5000)) { work(input) } ?? -1 // Err if the wall deadline fires first (body pure today; an I/O body lands with #3788)
+let t = fan.timeout(duration.ms(5000)) { work(input) } ?? -1 // Err if the wall deadline fires first (the body may do I/O: a request, a sleep or a child process ends at the deadline)
 ```
 
 ### fan record form — parallel fields, read by name
@@ -938,7 +949,7 @@ Two clock types, six units each — `ns / us / ms / s / min / h`:
 
 ```
 compute.ms(100)     // Compute — deterministic compute-time (fan.bounded budgets, fan.min's deterministic clock)
-duration.ms(5000)   // Duration — wall-clock time (fan.timeout deadlines; fan.min's real-time clock, #3788)
+duration.ms(5000)   // Duration — wall-clock time (fan.timeout deadlines; fan.min's real-time clock)
 ```
 
 - A bare `Int` is NEVER a time: `fan.bounded(5000) {...}` is a type error — write `compute.ms(5000)`
@@ -1053,7 +1064,10 @@ caller. For bytes, read a handle: `io.read(io.stdin()!, n)!`, `io.read_to_end(io
 `??`, `!` in a fallible context, or `?`. There is no `int.from_string`.
 
 ## Entry point
-```
+```almide check
+import env
+import fs
+
 effect fn main() -> Unit = {
   let args = env.args()              // command-line args, without the program name
   let name = list.get(args, 0) ?? "world"
@@ -1061,6 +1075,8 @@ effect fn main() -> Unit = {
   println("Hello, ${name}: ${content}")
 }
 ```
+`io`, `fs`, `env`, `process`, `http` and `json` each need their own `import` line, in a
+single-file program too; the [module table](#standard-library-modules) says which modules do.
 `effect fn main()` is auto-wrapped to return `Result<(), String>`. No need to write `ok(())` or `-> Result[...]`.
 Write `effect fn main()` only when `main` does a real effect (reads, files, network, `fan`, `!`); a `main` that only computes and prints is `fn main() -> Unit`.
 
@@ -1331,7 +1347,7 @@ closed table of standard non-script types (text/plain, text/csv, text/css,
 application/json, application/octet-stream, image/png, image/jpeg, image/gif,
 image/webp, and similar); any other type is E117 unless the application grants
 it to itself in `almide.toml`, `[trust] media = { "self" = ["application/vnd.acme"] }`.
-E117 also refuses a computed type, and HTML / XHTML whatever the grant. A script-capable type (JavaScript, SVG, XML) is
+E117 also refuses a computed type, and HTML / XHTML, unless the application grants itself every type (`"self" = ["*/*"]`: a CGI host or a proxy, which answers for what it serves). A script-capable type (JavaScript, SVG, XML) is
 served by `http.typed` only when the `"self"` grant names that exact type (`"self" = ["text/javascript"]`; a pattern such as
 `"*/*+xml"` is E118), and every `http.serve` response carries `X-Content-Type-Options: nosniff`, which a handler cannot replace. SVG also comes from a package such as
 almide/svg, which the application grants in `almide.toml` with `[trust]
@@ -1539,6 +1555,8 @@ epoch 15; use `hash.sha256`.
 - `List.new()` → **WRONG**. Write `[]`. There is no `new()` for List
 - `{"a": 1}` as a map → **WRONG**. Write `["a": 1]`. Braces `{}` are for records/blocks, brackets `[]` for lists and maps
 - `string.length(s)` → **WRONG**. Write `string.len(s)`. No synonyms
+- `string.chars(s)` → **WRONG** (renamed in dialect epoch 15). Write `string.to_list(s)`: the same `List[String]` of one-character strings, in order
+- `for k in m` over a Map, with `k` used as the key → **WRONG**. `k` is the `(key, value)` pair. Write `for (k, v) in m` or `for k in map.keys(m)`
 - `list.length(xs)` → **WRONG**. Write `list.len(xs)`. No synonyms
 - `matrix.row_dot(m, r, v)` / `matrix.concat_cols_many(ms)` → **WRONG**. Write `matrix.dot_row(m, r, v)` / `matrix.concat_cols(ms)`. No synonyms
 - `string.to_lowercase(s)` → **WRONG**. Write `string.to_lower(s)`. No synonyms

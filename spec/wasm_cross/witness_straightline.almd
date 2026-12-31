@@ -17,9 +17,9 @@ fn tag(prefix: String) -> String = {
   t
 }
 
-// Phase B1 — the CALL BOUNDARY: a droppable Var argument shares (`a`)
-// and its credit moves into the callee (`m`); a `return_call` releases
-// the owned param / local before the jump (`d`). `take` itself is the
+// Phase B1 — the CALL BOUNDARY: a droppable Var argument at its last
+// read moves the frame's own credit into the callee (`m`), so a
+// `return_call` has nothing left to release. `take` itself is the
 // callee-owned side: one owned param, released at its epilogue (`id`).
 fn take(xs: List[Int]) -> Int = 3
 
@@ -79,9 +79,9 @@ fn label(o: Int?, name: String) -> String = match o {
 
 // #2757 — a SELF tail call is loop-converted (tco.rs) and certified as the
 // next activation of the frame: `count_down` hands its list straight back
-// to itself (`am` into the next activation's param, its own credit released
-// before the loop-back), so each activation reads `iamd` on the recursive
-// path and `id` on the base path.
+// to itself (`m`: its own credit moves into the next activation's param),
+// so each activation reads `ibm` on the recursive
+// path and `ibd` on the base path.
 fn count_down(xs: List[Int], n: Int) -> Int = if n <= 0 then list.len(xs) else count_down(xs, n - 1)
 
 // #2757 — LOOP BODIES as activations: each iteration is certified on its

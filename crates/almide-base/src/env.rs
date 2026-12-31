@@ -96,6 +96,7 @@ pub const SWITCHES: &[Switch] = &[
     sw("ALMIDE_DBG_BANG", Flag, Dbg, "print the `!` unwrap decisions of the v1 bind lowering"),
     sw("ALMIDE_DBG_BORROW", Value, Dbg, "dump every native borrow-inference signature key containing the value, per fixed-point iteration, and the keys each call site consults"),
     sw("ALMIDE_DBG_CELLS", Flag, Dbg, "print the captured / mutated / celled variable sets (v1 lowering)"),
+    sw("ALMIDE_DBG_CERT", Value, Dbg, "print the ownership certificate lines of the named function, by value (v1)"),
     sw("ALMIDE_DBG_CONTLIFT", Flag, Dbg, "print why a poison-oracle continuation lift rolled back (v1 lowering)"),
     sw("ALMIDE_DBG_DESUGAR_FN", Value, Dbg, "print the fully desugared body of the fn named by the value (v1 lowering; was `DBG_DESUGAR_FN` before #2205)"),
     sw("ALMIDE_DBG_DESUGAR_RAW", Flag, Dbg, "with `ALMIDE_DBG_DESUGAR_FN`, print the raw pre-desugar body too (was `DBG_DESUGAR_RAW`)"),

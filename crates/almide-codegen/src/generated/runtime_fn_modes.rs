@@ -5,6 +5,7 @@
 pub fn takes_raw_fn_last_arg(name: &str) -> bool {
     matches!(name,
         "almide_rt_fan_map_par" |
+        "almide_rt_fan_map_wait" |
         "almide_rt_ffi_release_guard" |
         "almide_rt_fs_fold_lines_chunked" |
         "almide_rt_fs_fold_lines_range" |
@@ -13,6 +14,7 @@ pub fn takes_raw_fn_last_arg(name: &str) -> bool {
         "almide_rt_list_par_any" |
         "almide_rt_list_par_filter" |
         "almide_rt_list_par_map" |
+        "almide_rt_list_wait_map" |
         "almide_rt_map_upsert_fn" |
         "almide_rt_map_upsert_str_fn" |
         "almide_rt_value_decode_list" |
@@ -207,10 +209,9 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_errtext_escape" => &[false],
         "almide_rt_errtext_is_escaped" => &[false],
         "almide_rt_errtext_quote" => &[false],
-        "almide_rt_fan_any" => &[false],
-        "almide_rt_fan_any_map" => &[false, false],
         "almide_rt_fan_map" => &[false, false],
         "almide_rt_fan_map_par" => &[false, false],
+        "almide_rt_fan_map_wait" => &[false, false],
         "almide_rt_fan_plan" => &[false, false],
         "almide_rt_fan_race" => &[false],
         "almide_rt_fan_settle" => &[false],
@@ -484,6 +485,7 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_list_unique" => &[false],
         "almide_rt_list_unique_by" => &[false, false],
         "almide_rt_list_update" => &[false, false, false],
+        "almide_rt_list_wait_map" => &[false, false],
         "almide_rt_list_window" => &[false, false],
         "almide_rt_list_with_capacity" => &[false],
         "almide_rt_list_zip" => &[false, false],
@@ -682,6 +684,7 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_set_union" => &[false, false],
         "almide_rt_string___err_text" => &[false],
         "almide_rt_string___from_codepoint" => &[false],
+        "almide_rt_string_byte_len" => &[false],
         "almide_rt_string_byte_slice" => &[false, false, false],
         "almide_rt_string_capitalize" => &[false],
         "almide_rt_string_char_at" => &[false, false],
@@ -807,6 +810,11 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_value_str" => &[false],
         "almide_rt_value_stringify" => &[false],
         "almide_rt_value_tagged_variant" => &[false],
+        "almide_rt_wait_left" => &[],
+        "almide_rt_wait_ms" => &[false],
+        "almide_rt_wait_off_thread" => &[false, false],
+        "almide_rt_wait_over" => &[],
+        "almide_rt_wait_until" => &[],
         "almide_rt_zlib_compress" => &[false],
         "almide_rt_zlib_compress_level" => &[false, false],
         "almide_rt_zlib_decompress" => &[false],
@@ -836,11 +844,14 @@ pub fn send_free_twin(name: &str) -> Option<&'static str> {
 pub fn crosses_threads(name: &str) -> bool {
     matches!(name,
         "almide_rt_fan_map_par" |
+        "almide_rt_fan_map_wait" |
         "almide_rt_fan_settle" |
         "almide_rt_fs_fold_lines_chunked" |
         "almide_rt_list_par_all" |
         "almide_rt_list_par_any" |
         "almide_rt_list_par_filter" |
-        "almide_rt_list_par_map"
+        "almide_rt_list_par_map" |
+        "almide_rt_list_wait_map" |
+        "almide_rt_wait_off_thread"
     )
 }

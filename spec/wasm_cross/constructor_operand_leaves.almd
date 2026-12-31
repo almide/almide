@@ -1,0 +1,224 @@
+// @contract: C-108
+// A failing call among the operands of a constructor: operands run left to
+// right, once, and the error leaves the function, from inside a loop too.
+type Q =
+  | Leaf(Int)
+  | Pair(Q, Q)
+
+fn leaf(n: Int) -> Q! = if n > 3 then err("big ${int.to_string(n)}") else ok(Leaf(n))
+
+fn grow(n: Int) -> Q! = {
+  var left = leaf(0)!
+  var at = 1
+  while at < n {
+    left = Pair(left, leaf(at)!)
+    at = at + 1
+  }
+  ok(left)
+}
+
+fn total(q: Q) -> Int = match q {
+  Leaf(n) => n,
+  Pair(a, b) => total(a) * 10 + total(b),
+}
+
+fn show(n: Int) -> String = match grow(n) {
+  ok(q) => int.to_string(total(q)),
+  err(e) => e,
+}
+
+fn grow_main() -> Unit = {
+  println(show(1))
+  println(show(4))
+  println(show(6))
+}
+
+fn leaf_grow3(ts: List[Int], mut at: Int) -> Q! = {
+  let n = ts[at]
+  at = at + 1
+  if n > 3 then err("big ${int.to_string(n)}") else ok(Leaf(n))
+}
+
+fn grow_grow3(ts: List[Int], mut at: Int) -> Q! = {
+  var left = leaf_grow3(ts, at)!
+  while at < list.len(ts) {
+    left = Pair(left, leaf_grow3(ts, at)!)
+  }
+  ok(left)
+}
+
+fn show_grow3(ts: List[Int]) -> String = {
+  var at = 0
+  match grow_grow3(ts, at) {
+    ok(q) => "${int.to_string(total(q))} at ${int.to_string(at)}",
+    err(e) => "${e} at ${int.to_string(at)}",
+  }
+}
+
+fn grow3_main() -> Unit = {
+  println(show_grow3([1]))
+  println(show_grow3([1, 2, 3]))
+  println(show_grow3([1, 2, 7, 3]))
+}
+
+type E =
+  | Nil
+  | Node(Int, E, Int, E)
+
+fn step(mut at: Int, limit: Int) -> E! = {
+  at = at + 1
+  if at > limit then err("over ${int.to_string(limit)}")
+  else ok(Node(at, Nil, at, Nil))
+}
+
+fn chain(mut at: Int, limit: Int) -> E! = {
+  var left = Nil
+  for i in 0..<3 {
+    left = Node(at, left, i, step(at, limit)!)
+  }
+  ok(left)
+}
+
+fn text(e: E) -> String = match e {
+  Nil => ".",
+  Node(a, l, b, r) => "(${int.to_string(a)} ${text(l)} ${int.to_string(b)} ${text(r)})",
+}
+
+fn grow6_main() -> Unit = {
+  var at = 0
+  println(match chain(at, 9) {
+    ok(e) => text(e),
+    err(m) => m,
+  })
+  println(int.to_string(at))
+  println(match chain(at, 4) {
+    ok(e) => text(e),
+    err(m) => m,
+  })
+  println(int.to_string(at))
+}
+
+type QOn1 = | ZOn1 | OptOn1(QOn1?) | TOn1(QOn1, QOn1?)
+
+fn g(mut p: Int) -> QOn1! = {
+  p = p + 1
+  if p > 4 then err("deep") else ok(ZOn1)
+}
+
+fn sq(q: QOn1) -> String = match q {
+  ZOn1 => "z",
+  OptOn1(some(x)) => "?" + sq(x),
+  OptOn1(none) => "?",
+  TOn1(x, y) => sq(x) + sq(y ?? ZOn1),
+}
+
+fn f(mut p: Int) -> QOn1! = ok(OptOn1(some(g(p)!)))
+
+effect fn on1_main() -> Unit = {
+  for s in 0..<6 {
+    var p = s
+    match f(p) {
+      ok(x) => println(sq(x) + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+type QOn2 = | ZOn2 | OptOn2(QOn2?) | TOn2(QOn2, QOn2?)
+
+fn g_on2(mut p: Int) -> QOn2! = {
+  p = p + 1
+  if p > 4 then err("deep") else ok(ZOn2)
+}
+
+fn sq_on2(q: QOn2) -> String = match q {
+  ZOn2 => "z",
+  OptOn2(some(x)) => "?" + sq_on2(x),
+  OptOn2(none) => "?",
+  TOn2(x, y) => sq_on2(x) + sq_on2(y ?? ZOn2),
+}
+
+fn f_on2(mut p: Int) -> QOn2! = if p == 1 then ok(OptOn2(none)) else err("x")
+
+effect fn on2_main() -> Unit = {
+  for s in 0..<6 {
+    var p = s
+    match f_on2(p) {
+      ok(x) => println(sq_on2(x) + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+type QOn3 = | ZOn3 | OptOn3(QOn3?) | TOn3(QOn3, QOn3?)
+
+fn g_on3(mut p: Int) -> QOn3! = {
+  p = p + 1
+  if p > 4 then err("deep") else ok(ZOn3)
+}
+
+fn sq_on3(q: QOn3) -> String = match q {
+  ZOn3 => "z",
+  OptOn3(some(x)) => "?" + sq_on3(x),
+  OptOn3(none) => "?",
+  TOn3(x, y) => sq_on3(x) + sq_on3(y ?? ZOn3),
+}
+
+fn f_on3(mut p: Int) -> QOn3! = {
+  let a = g_on3(p)!
+  if p == 1 then ok(TOn3(a, some(g_on3(p)!)))
+  else ok(TOn3(a, none))
+}
+
+effect fn on3_main() -> Unit = {
+  for s in 0..<6 {
+    var p = s
+    match f_on3(p) {
+      ok(x) => println(sq_on3(x) + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+type QOn4 = | ZOn4 | OptOn4(QOn4?) | TOn4(QOn4, QOn4?)
+
+fn g_on4(mut p: Int) -> QOn4! = {
+  p = p + 1
+  if p > 4 then err("deep") else ok(ZOn4)
+}
+
+fn sq_on4(q: QOn4) -> String = match q {
+  ZOn4 => "z",
+  OptOn4(some(x)) => "?" + sq_on4(x),
+  OptOn4(none) => "?",
+  TOn4(x, y) => sq_on4(x) + sq_on4(y ?? ZOn4),
+}
+
+fn f_on4(mut p: Int) -> QOn4! = if p == 1 then ok(OptOn4(some(ZOn4))) else err("x")
+
+effect fn on4_main() -> Unit = {
+  for s in 0..<6 {
+    var p = s
+    match f_on4(p) {
+      ok(x) => println(sq_on4(x) + int.to_string(p)),
+      err(e) => println("e " + e + int.to_string(p)),
+    }
+  }
+}
+
+effect fn main() -> Unit = {
+  println("grow")
+  grow_main()
+  println("grow3")
+  grow3_main()
+  println("grow6")
+  grow6_main()
+  println("on1")
+  on1_main()!
+  println("on2")
+  on2_main()!
+  println("on3")
+  on3_main()!
+  println("on4")
+  on4_main()!
+}

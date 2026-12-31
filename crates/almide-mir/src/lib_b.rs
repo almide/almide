@@ -1,4 +1,42 @@
 
+/// The steps of `fan.min` over a duration (`almide_rt_prim_race_*`): `Open` the
+/// shared deadline, ask whether an arm may `Go`, `Enter` and `Exit` its region,
+/// `Claim` the win and `Close` with the winner's index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RaceStep {
+    Open,
+    Go,
+    Enter,
+    Exit,
+    Claim,
+    Close,
+}
+
+impl RaceStep {
+    pub fn named(prim: &str) -> Option<RaceStep> {
+        Some(match prim {
+            "race_open" => RaceStep::Open,
+            "race_go" => RaceStep::Go,
+            "race_enter" => RaceStep::Enter,
+            "race_exit" => RaceStep::Exit,
+            "race_claim" => RaceStep::Claim,
+            "race_close" => RaceStep::Close,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn shim(self) -> &'static str {
+        match self {
+            RaceStep::Open => "__almd_race_open",
+            RaceStep::Go => "__almd_race_go",
+            RaceStep::Enter => "__almd_race_enter",
+            RaceStep::Exit => "__almd_race_exit",
+            RaceStep::Claim => "__almd_race_claim",
+            RaceStep::Close => "__almd_race_close",
+        }
+    }
+}
+
 /// The closed set of primitive-floor operations (the trusted, wasm-spec-faithful
 /// surface the self-hosted runtime is written over).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +98,8 @@ pub enum PrimKind {
     TimeoutExit,
     /// `dst = the persisted verdict` of the most recently exited region.
     TimeoutHit,
+    /// One step of `fan.min` over a duration ([`RaceStep`]).
+    Race(RaceStep),
     /// ── NATIVE-ONLY Result carrier prims (T1-3) ──────────────────────────
     /// Inserted exclusively by `native_result_rewrite` (never by the shared
     /// lowering, never seen by the wasm renderer): the stereotyped

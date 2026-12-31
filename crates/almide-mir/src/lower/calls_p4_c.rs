@@ -17,7 +17,9 @@ impl LowerCtx {
                 _ => crate::PrimKind::TimeoutExit,
             });
         }
-        None
+        let step = crate::RaceStep::named(func)?;
+        crate::charge_probe::note_timeout_used();
+        Some(crate::PrimKind::Race(step))
     }
 
     fn lower_declared_prim(

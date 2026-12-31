@@ -128,9 +128,14 @@ fn rec_scalar_set(s: AddrSink<'_>, list: &ValueId, idx: &ValueId, val: &ValueId)
     let (Some(NTy::Rec(i)), Some(&k)) = (ty(tys, list), st.consts.get(idx)) else {
         return Err(wall("native: a record field write on a borrowed record or at a computed slot"));
     };
-    if crate::render_native_rec::rec_field(i, k as usize) != Some(NTy::I64) || ty(tys, val) != Some(NTy::I64) {
+    let rhs = match ty(tys, val) {
+        Some(NTy::I64) => var(*val),
+        Some(NTy::F64) => format!("{}.to_bits() as i64", var(*val)),
+        _ => return Err(wall("native: a scalar write of a heap record field")),
+    };
+    if crate::render_native_rec::rec_field(i, k as usize) != Some(NTy::I64) {
         return Err(wall("native: a scalar write of a heap record field"));
     }
-    line!("{}.f{k} = {};", var(*list), var(*val));
+    line!("{}.f{k} = {rhs};", var(*list));
     Ok(true)
 }

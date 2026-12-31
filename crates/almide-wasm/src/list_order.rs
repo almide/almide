@@ -249,6 +249,8 @@ impl Emitter<'_> {
                 let mut i = self.f.instructions();
                 i.local_get(hfound).if_(BlockType::Result(ValType::I32));
                 i.i32_const(elem.slot_size() as i32).call(F_ALLOC).local_tee(hres);
+                let site = self.fw_opt_site(elem);
+                let mut i = self.f.instructions();
                 i.local_get(hbest);
                 let m = slot_memarg(almide_layout::OPTION_FIELD);
                 if wide {
@@ -256,6 +258,8 @@ impl Emitter<'_> {
                 } else {
                     i.i32_wrap_i64().i32_store(m);
                 }
+                self.fw_store(site, 0);
+                let mut i = self.f.instructions();
                 i.local_get(hres);
                 i.else_();
                 i.i32_const(0);

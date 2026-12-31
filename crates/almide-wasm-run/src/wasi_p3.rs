@@ -4,6 +4,7 @@ use wasm_encoder::{
     Module, TypeSection, ValType,
 };
 
+use crate::wasi::race::{races, Printed, Race};
 use crate::component_alloc::{shim_cabi_realloc, shim_realloc_checked, shim_reserve};
 use crate::wasi::{
     mem, mem8, parse_module, reencode_body, type_index, Parsed, Remap, DATA, MSG, OVL,
@@ -181,6 +182,8 @@ struct P3Globals {
     g_env: u32,
     g_envn: u32,
     heap: u32,
+    limit: Option<P3Limit>,
+    race: Option<Race>,
 }
 
 #[derive(Clone, Copy)]
@@ -308,6 +311,7 @@ include!("wasi_p3_net_shim.rs");
 include!("wasi_p3_tcp.rs");
 include!("wasi_p3_tcp_shim.rs");
 include!("wasi_p3_http_call.rs");
+include!("wasi_p3_limit.rs");
 #[cfg(test)]
 #[path = "tests/p3_http_call_test.rs"]
 mod http_call_tests;

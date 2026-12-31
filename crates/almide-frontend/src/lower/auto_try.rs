@@ -155,9 +155,58 @@ fn insert_try_body_inner(expr: IrExpr, fn_returns_result: bool, ret_ty: &Ty, ctx
     let result = insert_try(expr, false, ctx);
     if body_never_constructs_err(&result) {
         strip_tail_result_ok_sugar(result, ret_ty)
+    } else if *ret_ty == Ty::Unit && tail_mixes_unit_and_result(&result) {
+        raise_result_tails(result)
     } else {
         result
     }
+}
+
+fn each_tail(e: &IrExpr, see: &mut dyn FnMut(&IrExpr)) {
+    match &e.kind {
+        IrExprKind::Block { expr: Some(tail), .. } => each_tail(tail, see),
+        IrExprKind::If { then, else_, .. } => {
+            each_tail(then, see);
+            each_tail(else_, see);
+        }
+        IrExprKind::Match { arms, .. } => arms.iter().for_each(|a| each_tail(&a.body, see)),
+        _ => see(e),
+    }
+}
+
+fn tail_mixes_unit_and_result(body: &IrExpr) -> bool {
+    let (mut unit, mut result) = (false, false);
+    each_tail(body, &mut |leaf| {
+        let is_result = leaf.ty.is_result();
+        result |= is_result;
+        unit |= !is_result && leaf.ty != Ty::Never;
+    });
+    unit && result
+}
+
+fn raise_result_tails(e: IrExpr) -> IrExpr {
+    let IrExpr { kind, ty, span, def_id } = e;
+    let kind = match kind {
+        IrExprKind::Block { stmts, expr: Some(tail) } => {
+            IrExprKind::Block { stmts, expr: Some(Box::new(raise_result_tails(*tail))) }
+        }
+        IrExprKind::If { cond, then, else_ } => IrExprKind::If {
+            cond,
+            then: Box::new(raise_result_tails(*then)),
+            else_: Box::new(raise_result_tails(*else_)),
+        },
+        IrExprKind::Match { subject, arms } => IrExprKind::Match {
+            subject,
+            arms: arms.into_iter().map(|a| IrMatchArm { body: raise_result_tails(a.body), ..a }).collect(),
+        },
+        kind if ty.is_result() => {
+            let err_ty = ty.result_err_ty().unwrap_or(Ty::String);
+            let leaf = IrExpr { kind, ty: Ty::result(Ty::Unit, err_ty), span, def_id };
+            return IrExpr { kind: IrExprKind::Unwrap { expr: Box::new(leaf) }, ty: Ty::Unit, span, def_id: None };
+        }
+        kind => return IrExpr { kind, ty, span, def_id },
+    };
+    IrExpr { kind, ty: Ty::Unit, span, def_id }
 }
 
 fn body_never_constructs_err(body: &IrExpr) -> bool {

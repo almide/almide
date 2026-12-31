@@ -81,8 +81,8 @@ fn resolve_and_typecheck_for_check(file: &str, program: &mut almide::ast::Progra
     for (name, mod_prog, pkg_id, _) in &mut resolved.modules {
         if almide::stdlib::is_stdlib_module(name) && !almide::stdlib::is_bundled_module(name) { continue; }
         let saved_self = checker.env.self_module_name;
-        if let Some(pid) = pkg_id.as_ref() {
-            checker.env.self_module_name = Some(almide::intern::sym(&pid.name));
+        if pkg_id.is_some() {
+            checker.env.self_module_name = Some(almide::intern::sym(almide::project::package_module(name)));
         }
         crate::compile_driver::infer_module_capturing(
             &mut checker, name, mod_prog, &sources, &mut module_diags,
@@ -201,6 +201,7 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
         Vec::new()
     };
     let diagnostics: Vec<diagnostic::Diagnostic> = diagnostics.into_iter().chain(effect_value_errors).collect();
+    super::gpu::survey(file, whole_ir.as_ref());
 
     let shebang_warning = almide::lint_shebang::split_string_warning(file, &source_text);
 
@@ -218,6 +219,10 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
     }
 
     report_check_errors_or_exit(&parse_errors, &diagnostics, &warnings, &source_text, deny_warnings);
+
+    for d in whole_ir.iter().flat_map(|ir| almide::codegen::fan_note::sequential_fan_notes(ir, file)) {
+        err(&crate::diagnostic_render::display_with_source(&d, &source_text).to_string());
+    }
 
     if target == CheckTarget::NativeRoute
         && let Some(ir) = whole_ir.as_ref()
@@ -349,7 +354,7 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
         }
         clean = effect_value_errors.is_empty();
         let unused = almide::ir::collect_unused_var_warnings(&ir, file);
-        for d in &unused {
+        for d in unused.iter().chain(&almide::codegen::fan_note::sequential_fan_notes(whole.as_ref().unwrap_or(&ir), file)) {
             out(&format!("{}", crate::diagnostic_render::to_json(d)));
         }
         if target == CheckTarget::NativeRoute {

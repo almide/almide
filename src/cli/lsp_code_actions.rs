@@ -294,7 +294,11 @@ fn diag_from_almide(d: &crate::diagnostic::Diagnostic, lines: &[&str]) -> Diagno
     });
     Diagnostic {
         range: Range { start: Position { line, character: col }, end: Position { line, character: end_col } },
-        severity: Some(if d.level == crate::diagnostic::Level::Error { DiagnosticSeverity::ERROR } else { DiagnosticSeverity::WARNING }),
+        severity: Some(match d.level {
+            crate::diagnostic::Level::Error => DiagnosticSeverity::ERROR,
+            crate::diagnostic::Level::Warning => DiagnosticSeverity::WARNING,
+            crate::diagnostic::Level::Note => DiagnosticSeverity::INFORMATION,
+        }),
         code: d.code.as_ref().map(|c| NumberOrString::String(c.to_string())),
         source: Some("almide".to_string()),
         message: almide_base::err_text::escape_hidden(
@@ -332,7 +336,7 @@ fn with_project_refusal(mut diags: Vec<Diagnostic>, file_path: Option<&str>) -> 
     diags
 }
 
-fn project_deps_for(file_path: Option<&str>, cache: &mut DepCache, allow_fetch: bool) -> Vec<(crate::project::PkgId, std::path::PathBuf)> {
+fn project_deps_for(file_path: Option<&str>, cache: &mut DepCache, allow_fetch: bool) -> Vec<crate::project::DepSource> {
     let Some(toml) = file_path.and_then(find_project_toml) else { return Vec::new() };
     match cache.get(&toml) {
         Some((fingerprint, deps)) if *fingerprint == manifest_fingerprint(&toml) => return deps.clone(),
@@ -340,10 +344,10 @@ fn project_deps_for(file_path: Option<&str>, cache: &mut DepCache, allow_fetch: 
         None if !allow_fetch => return Vec::new(),
         None => {}
     }
-    let deps: Vec<(crate::project::PkgId, std::path::PathBuf)> = crate::project::read_governing_manifest(&toml).ok()
+    let deps: Vec<crate::project::DepSource> = crate::project::read_governing_manifest(&toml).ok()
         .filter(|proj| crate::project::check_compiler_version(proj).is_ok())
         .and_then(|proj| crate::project_fetch::resolve_cached_deps(&proj).ok())
-        .map(|deps| deps.into_iter().map(|fd| (fd.pkg_id, fd.source_dir)).collect())
+        .map(crate::project::dep_sources)
         .unwrap_or_default();
     cache.insert(toml.clone(), (manifest_fingerprint(&toml), deps.clone()));
     deps
@@ -366,8 +370,8 @@ mod dep_cache_tests {
         std::fs::write(path, body).unwrap();
     }
 
-    fn names(deps: &[(crate::project::PkgId, std::path::PathBuf)]) -> Vec<String> {
-        let mut n: Vec<String> = deps.iter().map(|(id, _)| id.name.clone()).collect();
+    fn names(deps: &[crate::project::DepSource]) -> Vec<String> {
+        let mut n: Vec<String> = deps.iter().map(|d| d.pkg_id.name.clone()).collect();
         n.sort();
         n
     }
@@ -416,12 +420,12 @@ mod dep_cache_tests {
     }
 }
 
-fn resolve_imports_cached(file_path: &str, program: &crate::ast::Program, deps: &[(crate::project::PkgId, std::path::PathBuf)]) -> Result<Vec<(String, crate::ast::Program, bool)>, String> {
+fn resolve_imports_cached(file_path: &str, program: &crate::ast::Program, deps: &[crate::project::DepSource]) -> Result<Vec<(String, crate::ast::Program, bool)>, String> {
     crate::resolve::resolve_imports_with_deps(file_path, program, deps)
         .map(|r| r.modules.into_iter().map(|(n, p, _, s)| (n, p, s)).collect())
 }
 
-fn import_refusal_diagnostics(file_path: &str, program: &crate::ast::Program, deps: &[(crate::project::PkgId, std::path::PathBuf)], refusal: &str) -> Vec<crate::diagnostic::Diagnostic> {
+fn import_refusal_diagnostics(file_path: &str, program: &crate::ast::Program, deps: &[crate::project::DepSource], refusal: &str) -> Vec<crate::diagnostic::Diagnostic> {
     let at = |span: Option<crate::ast::Span>, message: &str| {
         let mut d = crate::diagnostic::Diagnostic::error(message.to_string(), "", "import resolution");
         if let Some(s) = span {

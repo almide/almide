@@ -1,3 +1,4 @@
+use super::line_form::flat_item;
 use super::*;
 use Ev::*;
 
@@ -258,6 +259,42 @@ fn paths_that_reconverge_in_one_state_merge_into_a_nested_branch() {
         Ok(c) => assert!(!accepted(&c), "a leaking lane certified: {c}"),
         Err(e) => assert!(e.starts_with("branch-paths"), "{e}"),
     }
+}
+
+#[test]
+fn an_abort_past_a_joined_branch_is_one_item_per_run() {
+    let log = |fault: bool| {
+        let mut log = sequential_sites(1, |_| share_or_read());
+        let release = log.pop().expect("the last release");
+        log.extend([Open, LOp(3, 'a')]);
+        log.extend((0..if fault { 3 } else { 0 }).map(|_| LOp(3, 'd')));
+        log.extend([Abort, Arm, Close]);
+        for _ in 0..7 {
+            let (share, read) = share_or_read();
+            log.push(Open);
+            log.extend(share);
+            log.push(Arm);
+            log.extend(read);
+            log.push(Close);
+        }
+        log.push(release);
+        log
+    };
+    let c = cert(&log(false), 1);
+    assert!(accepted(&c), "{c}");
+    let c = cert(&log(true), 1);
+    assert!(!accepted(&c), "an abort that frees past zero certified: {c}");
+    assert_eq!(flat_runs("ib{am|b}d", 64), Some(vec!["ibamd".into(), "ibbd".into()]));
+    assert_eq!(flat_runs("i{{b|}a|m}", 64), Some(vec!["iba".into(), "ia".into(), "im".into()]));
+    let path = |events: &str, aborted: bool| Path { events: events.into(), aborted, ..Path::default() };
+    let c = line(&[path("ia{m|d}", true), path("id", false), path("im", false)], Exits::Join).expect("flat items");
+    assert_eq!(c, "{iadt|}{iamt|}{id|im}");
+    assert!(accepted(&c), "{c}");
+    let c = line(&[path("i{m|dd}", true), path("id", false), path("im", false)], Exits::Join).expect("flat items");
+    assert!(!accepted(&c), "{c}");
+    assert_eq!(flat_item("{i{am|b}dx|}"), Some(vec!["{iamdx|}".into(), "{ibdx|}".into()]));
+    assert_eq!(flat_runs("i{dx|}d", 64), None);
+    assert_eq!(flat_runs(&"{a|b}".repeat(7), 64), None);
 }
 
 #[test]

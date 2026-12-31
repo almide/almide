@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::lines::{flat_exits, hoist, items, net, record};
+use super::lines::{flat_exits, flat_runs, hoist, items, net, record};
 
 #[path = "witness_carry.rs"]
 mod carry;

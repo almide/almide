@@ -1,8 +1,7 @@
 // #3383: a fan over async hooks overlaps their waits. `start` calls the hook
 // and keeps its Promise in a slot; `wait`, the one Suspending import,
 // settles every slot; `take` hands one settled value to the module, in arm
-// order. The first start after a wait opens a new batch: a slot fan.any did
-// not take was already awaited, and is dropped unread.
+// order. The first start after a wait opens a new batch.
 let fanSlots = [];
 let fanOpen = false;
 function fanStart(call) {

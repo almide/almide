@@ -295,12 +295,11 @@ fn refused(name: &str, source: &str, code: &str) {
 }
 
 #[test]
-fn effects_inside_race_bounded_and_timeout_are_refused() {
+fn effects_inside_a_compute_clock_form_are_refused() {
     let eff = "import env\neffect fn eff() -> Result[Int, String] = { env.sleep_ms(1)\n ok(1) }\n";
     refused("race_block.almd", &format!("{eff}effect fn main() -> Unit = {{\n  let r = fan.min(compute.ms(100)) {{ eff(), eff() }} ?? 0\n  println(\"${{r}}\")\n}}\n"), "E006");
     refused("race_map.almd", &format!("{eff}effect fn main() -> Unit = {{\n  let r = fan.min(compute.ms(100), [1, 2], (x) => eff()) ?? 0\n  println(\"${{r}}\")\n}}\n"), "E006");
     refused("bounded.almd", &format!("{eff}effect fn main() -> Unit = {{\n  let r = fan.bounded(compute.ms(1)) {{ eff() }} ?? 0\n  println(\"${{r}}\")\n}}\n"), "E006");
-    refused("timeout.almd", &format!("{eff}effect fn main() -> Unit = {{\n  let r = fan.timeout(duration.ms(1)) {{ eff() }} ?? 0\n  println(\"${{r}}\")\n}}\n"), "E006");
 }
 
 #[test]

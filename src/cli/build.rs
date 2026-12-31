@@ -17,7 +17,6 @@ pub struct BuildArgs<'a> {
     pub target_cpu: Option<&'a str>,
     /// `--print-release-rustflags`: print the release codegen flags, do not build.
     pub print_release_rustflags: bool,
-    pub unchecked_index: bool,
     pub no_check: bool,
     pub repr_c: bool,
     pub cdylib: bool,
@@ -170,7 +169,7 @@ fn cmd_build_native(rs_code: &str, output: &str, use_release: bool, native_deps:
 
 pub fn cmd_build(args: BuildArgs) {
     let BuildArgs {
-        file, output, target, release, fast, target_cpu, print_release_rustflags, unchecked_index: _unchecked_index,
+        file, output, target, release, fast, target_cpu, print_release_rustflags,
         no_check, repr_c, cdylib, emit_unverified, verified, native_verified, wasm_opt, component, heap_cap, host, debug, explain_copies, buf_memory,
     } = args;
     reject_removed_target(target);

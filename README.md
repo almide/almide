@@ -97,14 +97,12 @@ The diagnostic is the fix: the model's next turn is `Triangle(b, h) => 0.5 * b *
 
 **[Try it in your browser →](https://almide.github.io/playground/)** — no installation.
 
-Install the GitHub CLI (`gh`) first: the default installer verifies the release attestation and refuses installation without it. See [SECURITY.md](./SECURITY.md#release-integrity) for verification details.
-
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/almide/almide/main/tools/install.sh | sh   # macOS / Linux
 irm https://raw.githubusercontent.com/almide/almide/main/tools/install.ps1 | iex        # Windows (PowerShell)
 ```
 
-The installer checks the archive against the release's `almide-checksums.sha256`; every release asset is Sigstore-attested ([SECURITY.md](./SECURITY.md#release-integrity) shows how to verify one). Each archive also carries `almide-verify`, the certificate checker `almide verify` hands its witnesses to. From source, with [Rust](https://rustup.rs/) 1.97+: `make install`.
+Nothing else has to be installed first. The installer checks the archive against the release's `almide-checksums.sha256` and verifies its Sigstore attestation, and refuses to install if either fails ([SECURITY.md](./SECURITY.md#release-integrity)). Each archive also carries `almide-verify`, the certificate checker `almide verify` hands its witnesses to. From source, with [Rust](https://rustup.rs/) 1.97+: `make install`.
 
 ```almd
 fn main() -> Unit = {
@@ -133,7 +131,7 @@ almide run hello.almd --target wasm   # same bytes, on wasmtime
 - [Cheatsheet](./docs/CHEATSHEET.md) — syntax, stdlib and idioms; the page a model should load first (see also [`llms.txt`](./llms.txt))
 - [Specification](./docs/SPEC.md) · [grammar](./docs/GRAMMAR.md) · [standard library](./docs/stdlib/) · [design philosophy](./docs/design/DESIGN.md) · [stability policy](./docs/STABILITY.md)
 - [What is measured](./docs/benchmarks/README.md) — LLM writability, byte identity, memory safety, size and speed, each dated and gated · [benchmark methodology](./docs/project/BENCHMARKS.md)
-- [Behavior contracts](./docs/contracts/) — every native ⇄ wasm promise and its evidence · [proven vs trusted](./docs/contracts/proven-vs-trusted.md)
+- [Behavior contracts](./docs/contracts/) — every native ⇄ wasm promise and its evidence · [threat model](./docs/contracts/threat-model.md) · [proven vs trusted](./docs/contracts/proven-vs-trusted.md)
 - [How it works](./docs/how-it-works.md) — the pipeline and the Trust Spine · [architecture](./docs/ARCHITECTURE.md)
 - [Project status](./docs/status.md) — pre-1.0; the LLM-facing surface changes only through a dialect epoch with a migration diagnostic ([stability policy](./docs/STABILITY.md)) · [roadmap](./docs/roadmap/README.md)
 - [Written in Almide](./docs/written-in-almide.md) — agents, parsers, graphics and libraries outside this repository · editors: [vscode-almide](https://github.com/almide/vscode-almide), [tree-sitter-almide](https://github.com/almide/tree-sitter-almide)

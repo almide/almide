@@ -1,0 +1,20 @@
+// @contract: C-135
+// The same error, reaching `main` with nobody to take it: a message and exit 1,
+// and nothing after it runs.
+fn even(n: Int) -> Int! = if n % 2 == 0 then ok(n) else err("odd: ${n}")
+
+effect fn walk(quiet: Bool, ns: List[Int]) -> Unit = {
+  if quiet then println("quiet")
+  else {
+    let halves = list.map(ns, (n) => even(n)!)!
+    println("${list.sum(halves)}")
+  }
+  println("walked")
+}
+
+effect fn main() -> Unit = {
+  walk(true, [1])!
+  walk(false, [2, 4])!
+  walk(false, [2, 3])!
+  println("unreachable")
+}

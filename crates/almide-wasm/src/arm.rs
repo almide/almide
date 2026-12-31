@@ -59,7 +59,12 @@ impl crate::emitter::Emitter<'_> {
             self.f.instructions().local_tee(h);
             self.borrowed_temps.push((h, got));
         }
-        if self.witness.is_some() {
+        let settled = match mode {
+            ArgMode::Retain => self.settle_taken(a, 'm'),
+            ArgMode::Borrow if park => self.settle_taken(a, 'd'),
+            _ => false,
+        };
+        if self.witness.is_some() && !settled {
             self.witness_module_arg(a, got, mode, park);
         }
         Ok(got)
@@ -79,6 +84,7 @@ impl crate::emitter::Emitter<'_> {
         let ty = l.ty;
         if self.rc_droppable(ty) {
             self.rc_inc_top();
+            self.arm_share_stored();
             return Lowered::owned(ty);
         }
         let tmp = self.scr_i32_local;
@@ -98,10 +104,13 @@ impl crate::emitter::Emitter<'_> {
                 }
                 let mut i = self.f.instructions();
                 i.local_set(tmp);
-                for off in slots {
+                for &off in &slots {
                     i.local_get(tmp).i32_load(crate::slot_memarg(off)).call(crate::F_INC);
                 }
                 i.local_get(tmp);
+                for _ in slots {
+                    self.arm_share_stored();
+                }
             }
             _ => {}
         }

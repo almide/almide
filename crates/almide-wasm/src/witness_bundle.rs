@@ -95,11 +95,11 @@ fn records_inner(
     let bounds_anchors = super::bounds::take_anchors();
     let judge_anchors = super::bounds::take_judges();
     let hold_anchors = super::bounds::take_holds();
+    let [swap_anchors, copy_anchors, shift_anchors] = super::bounds::take_runs();
     let prim_anchors = super::bounds::take_prims();
     let heap_params = super::bounds::take_heaps();
     let (rc_frames, rc_releases, rc_arms, rc_routines, rc_window_ids, rc_helpers, rc_layouts) = super::rc::take(pass);
     let init_anchors = super::init::take_anchors();
-    let init_sites = init_anchors.clone();
     let super::anchor::Sealed { sealed: seals, remaps, renames, names: body_names } = super::anchor::take_all();
     let init_renames = renames.clone();
     let decls = super::decls::take_for(emitted).ok_or("no declaration table for the shipped module")?;
@@ -132,10 +132,27 @@ fn records_inner(
         (decls.pre_declare.as_slice(), pre_declare_map(&decls.pre_declare, &decls.stubs, ei, fmap)?)
     };
     let coverage = coverage(anchored, &anchored_map, shipped, &seals, &body_names, pass)?;
-    let anchor_file = match anchors {
-        false => String::new(),
-        true => {
-    let locate = Locator::new(anchored, shipped, seals, (remaps, renames), &anchored_map)?;
+    let locate = match anchors {
+        true => Some(Locator::new(anchored, shipped, seals, (remaps, renames), &anchored_map)?),
+        false => None,
+    };
+    let paired = |events: Vec<(usize, String)>, places: Vec<(usize, String)>| {
+        let (events, places) = (pick(events), pick(places));
+        match &locate {
+            Some(l) => l.shipped_groups(&events, &places),
+            None => (events, places),
+        }
+    };
+    let (init, init_anchors) = paired(init, init_anchors);
+    let (bounds, bounds_anchors) = (pick(bounds), pick(bounds_anchors));
+    let (bounds, bounds_anchors) = match &locate {
+        Some(l) => l.shipped_events(&bounds, &bounds_anchors),
+        None => (bounds, bounds_anchors),
+    };
+    let (fields, fields_anchors) = paired(fields, fields_anchors);
+    let anchor_file = match &locate {
+        None => String::new(),
+        Some(locate) => {
     format!(
         "almide-anchors 1\nalloc {}\ninit {}\nbounds {}\nfields {}\njudges {}\nholds {}\n",
         {
@@ -146,13 +163,16 @@ fn records_inner(
                 None => "-".to_string(),
             }
         },
-        locate.text(&pick(init_anchors))?,
-        locate.text(&pick(bounds_anchors))?,
-        locate.text(&pick(fields_anchors))?,
-        locate.text(&pick(judge_anchors))?,
-        locate.text(&pick(hold_anchors))?,
-    ) + &rc_lines(&locate, emitted, shipped, fmap, &frames_certified(&rc_frames, &certified_names), &rc_releases, RcRecords { arms: &rc_arms, routines: &rc_routines, window_ids: &rc_window_ids, helpers: &rc_helpers, stubs: &decls.stubs })?
-        + &format!("prims {}\n", locate.text(&pick(prim_anchors))?)
+        locate.text(&init_anchors)?,
+        locate.text(&bounds_anchors)?,
+        locate.text(&fields_anchors)?,
+        locate.text(&locate.live(&pick(judge_anchors)))?,
+        locate.text(&locate.live(&pick(hold_anchors)))?,
+    ) + &rc_lines(locate, emitted, shipped, fmap, &frames_certified(&rc_frames, &certified_names), &rc_releases, RcRecords { arms: &rc_arms, routines: &rc_routines, window_ids: &rc_window_ids, helpers: &rc_helpers, stubs: &decls.stubs })?
+        + &format!("swaps {}\n", locate.text(&locate.live(&pick(swap_anchors)))?)
+        + &format!("copies {}\n", locate.text(&locate.live(&pick(copy_anchors)))?)
+        + &format!("shifts {}\n", locate.text(&locate.live(&pick(shift_anchors)))?)
+        + &format!("prims {}\n", locate.text(&locate.live(&pick(prim_anchors)))?)
         + &format!("selfhost {}\n", locate.heaps(&pick(heap_params)))
         + &{
             let (ei, si) = (
@@ -167,7 +187,7 @@ fn records_inner(
             };
             format!("proved {} {}\n", ship(crate::F_DEC_FLAT), ship(crate::F_FREE))
         }
-        + &format!("rcnames {}\n", rc_names(&locate, &rc_frames, &records))
+        + &format!("rcnames {}\n", rc_names(locate, &rc_frames, &records))
         + &{
             let (ei, si) = (
                 cp::function_imports(emitted).map_err(|e| format!("imports: {e}"))?,
@@ -197,13 +217,10 @@ fn records_inner(
         }
         }
     };
-    let b = bounds.into_iter().find(|(p, _)| *p == pass).map(|(_, w)| w).unwrap_or_default();
-    records.push(Record { property: "bounds", function: "(program)".into(), bytes: b });
-    let i = init.into_iter().find(|(p, _)| *p == pass).map(|(_, w)| w).unwrap_or_default();
-    let i = crate::used_locals::rename_init(&i, &pick(init_sites), &init_renames);
+    records.push(Record { property: "bounds", function: "(program)".into(), bytes: bounds });
+    let i = crate::used_locals::rename_init(&init, &init_anchors, &init_renames);
     records.push(Record { property: "init", function: "(program)".into(), bytes: i });
-    let fw = fields.into_iter().find(|(p, _)| *p == pass).map(|(_, w)| w).unwrap_or_default();
-    records.push(Record { property: "fields", function: "(program)".into(), bytes: fw });
+    records.push(Record { property: "fields", function: "(program)".into(), bytes: fields });
     use crate::cert_project as cp;
     let named = cp::decl_names(&decls).map_err(|e| format!("decls: {e}"))?;
     let (shipped_imports, emitted_imports) =
@@ -566,12 +583,50 @@ impl Locator {
         }
     }
 
+    fn pruned(&self, t: &str) -> bool {
+        let serial = t.split_once('@').and_then(|(k, _)| k.parse::<u64>().ok());
+        serial.and_then(|k| self.pos.get(&k)).is_some_and(|&i| self.ships_at[i].is_none())
+    }
+
+    fn live(&self, w: &str) -> String {
+        w.split_whitespace().filter(|t| !self.pruned(t)).collect::<Vec<_>>().join(" ")
+    }
+
+    fn shipped_groups(&self, events: &str, places: &str) -> (String, String) {
+        if events.split(';').count() != places.split(';').count() {
+            return (events.to_string(), places.to_string());
+        }
+        let gone = |g: &str| {
+            let mut placed = g.split_whitespace().filter(|t| *t != "-").peekable();
+            placed.peek().is_some() && placed.all(|t| self.pruned(t))
+        };
+        unzip_groups(events.split(';').zip(places.split(';')).filter(|(_, g)| !gone(g)).map(|(e, g)| (e.to_string(), g.to_string())))
+    }
+
+    fn shipped_events(&self, events: &str, places: &str) -> (String, String) {
+        let sizes = |w: &str| w.split(';').map(|g| g.split_whitespace().count()).collect::<Vec<_>>();
+        if sizes(events) != sizes(places) {
+            return (events.to_string(), places.to_string());
+        }
+        unzip_groups(events.split(';').zip(places.split(';')).filter_map(|(e, g)| {
+            let kept: Vec<(&str, &str)> = e.split_whitespace().zip(g.split_whitespace()).filter(|(_, t)| !self.pruned(t)).collect();
+            let placed = kept.iter().any(|(_, t)| *t != "-") || !g.contains('@');
+            let side = |f: fn(&(&str, &str)) -> String| kept.iter().map(f).collect::<Vec<_>>().join(" ");
+            placed.then(|| (side(|k| k.0.to_string()), side(|k| k.1.to_string())))
+        }))
+    }
+
     fn text(&self, w: &str) -> Result<String, String> {
         Ok(w.split(';')
             .map(|g| g.split_whitespace().map(|t| self.token(t)).collect::<Vec<_>>().join(" "))
             .collect::<Vec<_>>()
             .join(";"))
     }
+}
+
+fn unzip_groups(groups: impl Iterator<Item = (String, String)>) -> (String, String) {
+    let (events, places): (Vec<String>, Vec<String>) = groups.unzip();
+    (events.join(";"), places.join(";"))
 }
 
 fn one_line(s: &str) -> String {

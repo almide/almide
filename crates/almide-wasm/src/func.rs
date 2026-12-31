@@ -71,6 +71,7 @@ pub(crate) struct FnPlan {
     pub(crate) cur_module: Option<String>,
     pub(crate) effect_raw: Option<SliceTy>,
     pub(crate) metered: bool,
+    pub(crate) charges: bool,
     pub(crate) charge_entry: bool,
     pub(crate) in_main: bool,
     pub(crate) env_captures: Option<Vec<(VarId, SliceTy, u32, bool)>>,
@@ -104,6 +105,7 @@ pub(crate) fn lower_fn(
         env_captures,
         cur_module,
         metered,
+        charges,
         charge_entry,
         var_space,
         witness_name,
@@ -148,7 +150,7 @@ pub(crate) fn lower_fn(
     }
     collect_binds(body, &mut binds, &mut seen, ctx.types)?;
 
-    let region_saved_var: Option<VarId> = body_region_enter_var(body);
+    let region_saved_var = body_region_enter_var(body);
 
     let deferred = crate::ranges::deferred_ranges_of(body);
     binds.retain(|(v, _)| !deferred.contains_key(v));
@@ -179,7 +181,7 @@ pub(crate) fn lower_fn(
     local_decls.push((borrow_pool, ValType::I32));
     let mut deferred_ranges: HashMap<VarId, (u32, u32, bool)> = HashMap::new();
     let mut next_extra = borrow_base + borrow_pool;
-    let region_depth_entry = if region_saved_var.is_some() {
+    let region_depth_entry = if matches!(region_saved_var, Some((_, true))) {
         local_decls.push((1, ValType::I32));
         let l = next_extra;
         next_extra += 1;
@@ -251,7 +253,7 @@ pub(crate) fn lower_fn(
             cow_flags: HashMap::new(),
             cow_prejudged: HashSet::new(),
             judged_global: None,
-            bounds_facts: None, payload_ptrs: HashMap::new(),
+            bounds_facts: None, fixed_facts: Vec::new(), payload_ptrs: HashMap::new(),
             int_ranges: HashMap::new(), len_floors: HashMap::new(), cut_facts: HashMap::new(), loop_entry_ranges: None,
             in_tail: false,
             try_see_through: false,
@@ -266,20 +268,29 @@ pub(crate) fn lower_fn(
             global_constants: ctx.global_constants,
             deferred_ranges: &deferred_ranges,
             metered,
+            charges,
             cells: &cell_vars,
             tomb_vars: &tomb_vars,
             raw_map_read: false,
             tomb_tail: Default::default(),
             moves: Default::default(),
+            shell_source: None,
+            matched_params: matched_params(params, self_index, body, ctx),
+            spent_params: Default::default(),
             nulled_by_call: Vec::new(),
             known_empty: std::collections::HashSet::new(),
             once_bound: std::collections::HashSet::new(),
             bind_into_null: None,
             owed_empty: Vec::new(),
             null_temps: std::collections::HashSet::new(),
-            region_repair: region_saved_var.and_then(|v| {
+            half_built: 0,
+            region_repair: region_saved_var.and_then(|(v, _)| {
                 let saved = locals.get(&v)?.0;
-                Some((saved, region_depth_entry.expect("allocated with the var")))
+                Some(match region_depth_entry {
+                    Some(depth) => crate::fuel::RegionRepair::Budget { saved, depth },
+                    None if opens_a_race_arm(body) => crate::fuel::RegionRepair::RaceArm { saved },
+                    None => crate::fuel::RegionRepair::Deadline { saved },
+                })
             }),
             f: &mut f,
         };
@@ -312,8 +323,8 @@ pub(crate) fn lower_fn(
         populate_tail_release_set(&mut em, cur_module, env_shift, params, body, &param_owned);
         em.populate_loop_carried(body);
         if em.tail_release_allowed && effect_raw.is_none() { em.note_dying_frame_tail(body) }
-        if let Some((_, dl)) = em.region_repair {
-            em.f.instructions().global_get(G_DET_DEPTH).local_set(dl);
+        if let Some(crate::fuel::RegionRepair::Budget { depth, .. }) = em.region_repair {
+            em.f.instructions().global_get(G_DET_DEPTH).local_set(depth);
         }
         if let Some(caps) = &env_captures {
             for (var, ty, off, is_cell) in caps {
@@ -483,16 +494,25 @@ pub(crate) fn fn_signature(f: &IrFunction, types: &TypeTable) -> Result<(Vec<Sli
     Ok((params, ret))
 }
 
-fn body_region_enter_var(body: &IrExpr) -> Option<VarId> {
+fn opens_a_race_arm(body: &IrExpr) -> bool {
+    let IrExprKind::Block { stmts, .. } = &body.kind else { return false };
+    stmts.iter().any(|st| {
+        matches!(&st.kind, almide_ir::IrStmtKind::Bind { value, .. }
+            if matches!(&value.kind, IrExprKind::RuntimeCall { symbol, .. } if symbol.as_str() == almide_ir::runtime_use::race_prim("enter")))
+    })
+}
+
+fn body_region_enter_var(body: &IrExpr) -> Option<(VarId, bool)> {
     let IrExprKind::Block { stmts, .. } = &body.kind else {
         return None;
     };
     for st in stmts {
         if let almide_ir::IrStmtKind::Bind { var, value, .. } = &st.kind
             && let IrExprKind::RuntimeCall { symbol, .. } = &value.kind
-            && symbol.as_str() == "almide_rt_prim_budget_enter"
+            && let budget = symbol.as_str() == "almide_rt_prim_budget_enter"
+            && (budget || almide_ir::runtime_use::sets_a_deadline(symbol.as_str()))
         {
-            return Some(*var);
+            return Some((*var, budget));
         }
     }
     None
@@ -577,6 +597,11 @@ fn hand_over_tail(em: &mut Emitter<'_>, body: &IrExpr, handed: &mut Option<u32>)
     if em.witness.is_some() {
         em.witness_tail_var(crate::rc_ownership::rc_tail(body));
     }
+}
+
+fn matched_params(params: &[(VarId, SliceTy)], self_index: Option<u32>, body: &IrExpr, ctx: &Ctx) -> HashMap<VarId, bool> {
+    let own = self_index.and_then(|at| ctx.table.infos.iter().find(|i| i.wasm_index == at));
+    own.map(|info| crate::param_take::matched_params(params, &info.param_mut_decl, body)).unwrap_or_default()
 }
 
 fn param_is_owned(param_owned: &Option<Vec<bool>>, k: usize) -> bool {

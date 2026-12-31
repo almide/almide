@@ -98,12 +98,18 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
         (10, ValType::I32),
         (3, ValType::I32),
         (3, ValType::I64),
+        (1, ValType::I32),
+        (3, ValType::I32),
+        (1, ValType::I64),
     ]);
     let ll = LossyLocals { k: 78, b0: 79, extra: 80, lo: 81, hi: 82, vlen: 83, ok: 84, j: 85, c: 86, chars: 87 };
     let al = AuthLocals { ui_ptr: 60, ui_len: 61, j: 62, b: 63, v: 64, w: 65, dec: 66, dlen: 67, enc: 68, flag: 69 };
     let pl = PortLocals { e: 70, j: 71, ps: 72, v: 73, ok: 74, b: 75, q: 76, qn: 77 };
     let (blk, trl_buf, sret) = (88u32, 89u32, 90u32);
     let (lim_total, lim_idle, now) = (91u32, 92u32, 93u32);
+    let plain = 94u32;
+    let cut = SendCut { timer: 95, cut: 96, sub: 97, hws, left: 98 };
+    let limit = g.limit.zip(g.limit.and_then(|l| l.http));
     let mut i = f.instructions();
     i.i32_const((park + RET + 16) as i32).local_set(trl_buf);
     i.i32_const((park + SENDRET) as i32).local_set(sret);
@@ -123,7 +129,7 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
         }
     }
     if let Some(hf) = hc {
-        hc_open_frame(&mut i, (g, t, fns, hf), (cur, cell_len, frame_end, tmp, digit), (lim_total, lim_idle));
+        hc_open_frame(&mut i, (g, t, fns, hf), (cur, cell_len, frame_end, tmp, digit), (lim_total, lim_idle, plain));
         hc_open_block(&mut i, g, (a_ptr, a_len, b_ptr, b_len), (blk, trl_buf, sret, tmp));
     }
     i.local_get(cur).local_set(hdr_ptr);
@@ -249,7 +255,7 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
     i.end();
 
     i.i32_const(t.key_timeout.at).i32_const(t.key_timeout.len).i64_const(30).call(fns.num).local_set(secs);
-    i.local_get(op).i32_const(OP_HC_OPEN).i32_eq().if_(BlockType::Empty);
+    i.local_get(op).i32_const(OP_HC_OPEN).i32_eq().local_get(plain).i32_eqz().i32_and().if_(BlockType::Empty);
     i.i64_const(0).local_set(secs);
     i.end();
     i.i32_const(0).local_set(opts_some);
@@ -385,7 +391,7 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
     if let Some(hf) = hc {
         i.local_get(op).i32_const(OP_HC_OPEN).i32_eq().if_(BlockType::Empty);
         let ex = HcOpen { trl_tx, trl_pend, str_tx, str_pend, b_ptr, b_len, sentfut, hws, n };
-        hc_open_tail(&mut i, (g, hf), ex, (blk, (lim_total, lim_idle, now)));
+        hc_open_tail(&mut i, (g, hf), ex, (blk, (lim_total, lim_idle, now), plain));
         i.end();
     }
     i.local_get(n).i32_const(15).i32_and().i32_const(2).i32_eq().if_(BlockType::Empty);
@@ -394,13 +400,19 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
     i.local_get(hws).i32_const(0).i32_lt_s().if_(BlockType::Empty);
     i.call(I_WS_NEW).local_set(hws);
     i.end();
-    i.local_get(n).i32_const(4).i32_shr_u().local_get(hws).call(I_WS_JOIN);
+    i.local_get(n).i32_const(4).i32_shr_u().local_tee(cut.sub).local_get(hws).call(I_WS_JOIN);
     i.end();
+    if let Some((l, _)) = limit {
+        http_limit_open(&mut i, l, cut, n);
+    }
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(snd_done);
     i.local_get(trl_pend).i32_eqz().i32_and();
     i.local_get(str_pend).i32_eqz().i32_and();
     i.br_if(1);
+    if let Some((_, imp)) = limit {
+        http_limit_cut(&mut i, (g, h, imp), cut, snd_done, [(trl_tx, trl_pend), (str_tx, str_pend)], sentfut);
+    }
     i.local_get(hws).i32_const((park + RET) as i32).call(I_WS_WAIT).local_set(n);
     i.local_get(n).i32_const(5).i32_eq().if_(BlockType::Empty);
     i.local_get(trl_tx).call(I_HTTP_REQ_FDROPW);
@@ -417,11 +429,23 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
     i.end();
     i.local_get(n).i32_const(1).i32_eq().if_(BlockType::Empty);
     i.i32_const((park + RET) as i32).i32_load(mem(4)).i32_const(2).i32_eq().if_(BlockType::Empty);
+    if limit.is_some() {
+        i.i32_const((park + RET) as i32).i32_load(mem(0)).local_get(cut.timer).i32_eq().if_(BlockType::Empty);
+        i.local_get(cut.timer).i32_const(0).call(I_WS_JOIN);
+        i.local_get(cut.timer).call(I_SUBTASK_DROP);
+        i.i32_const(-1).local_set(cut.timer);
+        i.i32_const(1).local_set(cut.cut);
+        i.br(3);
+        i.end();
+    }
     i.i32_const((park + RET) as i32).i32_load(mem(0)).call(I_SUBTASK_DROP);
     i.i32_const(1).local_set(snd_done);
     i.end();
     i.end();
     i.br(0).end().end();
+    if limit.is_some() {
+        http_limit_close(&mut i, cut);
+    }
     i.local_get(hws).i32_const(0).i32_ge_s().if_(BlockType::Empty);
     i.local_get(hws).call(I_WS_DROP);
     i.i32_const(-1).local_set(hws);
@@ -486,7 +510,15 @@ fn shim_http(g: P3Globals, h: &HttpAbi, t: &HttpErrTexts, fns: HttpErrFns, hc: O
     i.local_get(buf).local_get(total).i32_add();
     i.local_get(cap).local_get(total).i32_sub();
     i.call(I_HTTP_BODY_READ);
-    i.call(f_await).local_set(n);
+    i.call(g.limit.map_or(f_await, |l| l.f_await)).local_set(n);
+    if let Some((_, imp)) = limit {
+        i.local_get(n).i32_const(-1).i32_eq().if_(BlockType::Empty);
+        i.local_get(body_rx).call(imp.body_cancel).drop();
+        http_body_retire(&mut i, park, (body_rx, trlfut, cb_tx), f_await);
+        i.local_get(sentfut).call(I_HTTP_REQ_SENTDROP);
+        fs_err(&mut i, g_ppos, g_plen, park, MSG, UNSUPPORTED_MSG.len());
+        i.end();
+    }
     i.local_get(total).local_get(n).i32_const(4).i32_shr_u().i32_add().local_set(total);
     i.local_get(lim).i64_const(0).i64_gt_s();
     i.local_get(total).local_get(pre).i32_sub().i64_extend_i32_u().local_get(lim).i64_gt_s();

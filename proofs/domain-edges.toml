@@ -108,8 +108,20 @@
 
 wasm_budget_bytes = 1073741824
 native_budget_bytes = 8589934592
-count = 17
-skip_count = 126
+count = 20
+skip_count = 100
+
+[[divergence]]
+cell   = "bytes.buf:n:i32_max"
+reason = "`bytes.buf(n)` is `bytes.zeros(n)`: contracted divergence (C-197) at the declared wasm budget (#2387): a 2 GiB request (1-byte element at i32_max) exceeds wasm_budget_bytes, so the wasm leg takes the defined abort structurally while native answers; unpinned, this cell read AGREE and DIVERGE from one binary minutes apart"
+
+[[divergence]]
+cell   = "bytes.buf:n:two_pow_32"
+reason = "`bytes.buf(n)` is `bytes.zeros(n)`: contracted divergence (C-197, ratified A 2026-08-17): each leg allocates to its own structural bound and aborts with the same defined line beyond it; this cell sits between the two bounds, so the narrower leg aborts while the wider one answers"
+
+[[divergence]]
+cell   = "bytes.buf:n:u32_max"
+reason = "`bytes.buf(n)` is `bytes.zeros(n)`: contracted divergence (C-197, ratified A 2026-08-17): each leg allocates to its own structural bound and aborts with the same defined line beyond it; this cell sits between the two bounds, so the narrower leg aborts while the wider one answers"
 
 [[divergence]]
 cell   = "bytes.pad_end:n:i32_max"
@@ -184,102 +196,6 @@ reason = "contracted divergence (C-197, ratified A 2026-08-17): each leg allocat
 # type-check, with the measured reason (`skip_count` above). The gate diffs
 # these both ways too: a slot that BECOMES unbuildable is coverage lost and
 # fails; a slot that becomes buildable must have its row deleted.
-
-[[skip]]
-slot   = "bytes.fold(init)"
-reason = "unbuildable: no VALUES entry for parameter type `(Int, Int) -> Int`"
-
-[[skip]]
-slot   = "bytes.next_bool(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Bool?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_bytes(n)"
-reason = "unrenderable: no RENDER entry for return type `(Bytes?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_bytes(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Bytes?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_f16_be(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Float?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_f16_le(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Float?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_f32_be(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Float?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_f32_le(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Float?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_f64_be(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Float?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_f64_le(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Float?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_i16_be(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_i16_le(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_i32_be(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_i32_le(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_i64_be(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_i64_le(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_i8(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_u16_be(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_u16_le(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_u32_be(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_u32_le(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.next_u8(pos)"
-reason = "unrenderable: no RENDER entry for return type `(Int?, Int)`"
-
-[[skip]]
-slot   = "bytes.scan(init)"
-reason = "unbuildable: no VALUES entry for parameter type `(Int, Int) -> Int`"
-
-[[skip]]
-slot   = "bytes.split_at(n)"
-reason = "unrenderable: no RENDER entry for return type `(Bytes, Bytes)`"
 
 [[skip]]
 slot   = "fs.fold_lines(init)"
@@ -412,10 +328,6 @@ reason = "probe does not type-check: exit 1"
 [[skip]]
 slot   = "list.scan(init)"
 reason = "unbuildable: no VALUES entry for parameter type `(Int, Int) -> Int`"
-
-[[skip]]
-slot   = "list.split_at(n)"
-reason = "unrenderable: no RENDER entry for return type `(List[Int], List[Int])`"
 
 [[skip]]
 slot   = "list.update(i)"
@@ -660,10 +572,6 @@ reason = "unbuildable: no VALUES entry for parameter type `(Int, String) -> Int`
 [[skip]]
 slot   = "string.slice(start)"
 reason = "unbuildable: no VALUES entry for parameter type `Int = 9223372036854775807`"
-
-[[skip]]
-slot   = "string.split_at(n)"
-reason = "unrenderable: no RENDER entry for return type `(String, String)`"
 
 [[skip]]
 slot   = "unix.select(timeout_ms)"

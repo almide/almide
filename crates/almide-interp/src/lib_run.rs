@@ -211,6 +211,7 @@ impl<'a> Interpreter<'a> {
                     stderr,
                 }
             }
+            Flow::Cut => unreachable!("a cut lands in its region's own fn"),
             Flow::Unsupported(what) => RunOutcome {
                 bridge_fallbacks: self.bridge_fallbacks.borrow().clone(),
                 status: RunStatus::Unsupported(what),
@@ -297,6 +298,11 @@ impl<'a> Interpreter<'a> {
         let bundled_was = self.cur_bundled.get();
         let chan_was = self.chan_str.get();
 
+        let region = match &callee {
+            TailCallee::Fn(f) if almide_ir::runtime_use::is_metered_region(f.name.as_str()) => Some(*f),
+            _ => None,
+        };
+        let deadline_was = self.t_deadline.get();
         let mut first_frame: Option<env::Scope> = None;
         let mut pending: Vec<(crate::eval::TryMark, u32)> = Vec::new();
 
@@ -346,7 +352,10 @@ impl<'a> Interpreter<'a> {
 
         let result = self.sync_final_hop(&callee, result);
         let result = normalize_option_fn_return(&callee, result);
-        let result = self.fold_pending_try(result, &pending);
+        let result = match (self.fold_pending_try(result, &pending), region) {
+            (Flow::Cut, Some(f)) => self.land_cut(f, deadline_was),
+            (other, _) => other,
+        };
         self.det_in_user.set(det_was_user);
         self.cur_space.set(space_was);
         self.cur_pool.set(pool_was);
@@ -354,6 +363,23 @@ impl<'a> Interpreter<'a> {
         self.chan_str.set(chan_was);
         self.depth.set(self.depth.get() - 1);
         (result, first_frame.unwrap_or_else(|| base.child()))
+    }
+
+    fn land_cut(&mut self, region: &IrFunction, deadline_was: i64) -> Flow {
+        if self.t_hit.get() {
+            if enters(region, |s| s == almide_ir::runtime_use::race_prim("enter")) {
+                self.leave_race_arm(deadline_was);
+            } else if enters(region, almide_ir::runtime_use::sets_a_deadline) {
+                self.close_deadline(deadline_was);
+            } else {
+                let _ = self.budget_prim_rt("almide_rt_prim_budget_exhausted", &[]);
+            }
+            if self.t_hit.get() {
+                return Flow::Cut;
+            }
+        }
+        let unread = Value::Int(0);
+        Flow::Value(if region.ret_ty.is_result() { Value::Result(Ok(Box::new(unread))) } else { unread })
     }
 
     fn hop_base_scope(&self, callee: &TailCallee<'a>, base: &env::Scope) -> env::Scope {
@@ -399,9 +425,14 @@ impl<'a> Interpreter<'a> {
                     self.det_fuel.set(self.det_fuel.get().wrapping_sub(1));
                 }
             }
-            TailCallee::Clo(_) => self.det_charge(),
+            TailCallee::Clo(c) => {
+                self.det_in_user.set(c.in_user);
+                if c.hop {
+                    self.det_charge();
+                }
+            }
         }
-        self.det_cut().then(|| Flow::Value(Value::Int(0)))
+        self.det_cut().then_some(Flow::Cut)
     }
 
     fn fold_pending_try(&mut self, result: Flow, pending: &[(crate::eval::TryMark, u32)]) -> Flow {
@@ -511,4 +542,13 @@ fn unhandled_main_error(v: &Value) -> Option<String> {
 /// Convenience: build an interpreter for `program` and run `main`.
 pub fn interpret(program: &IrProgram) -> RunOutcome {
     Interpreter::new(program).run_main()
+}
+
+fn enters(region: &IrFunction, by: impl Fn(&str) -> bool) -> bool {
+    use almide_ir::{IrExprKind, IrStmtKind};
+    let IrExprKind::Block { stmts, .. } = &region.body.kind else { return false };
+    stmts.iter().any(|s| {
+        matches!(&s.kind, IrStmtKind::Bind { value, .. }
+            if matches!(&value.kind, IrExprKind::RuntimeCall { symbol, .. } if by(symbol.as_str())))
+    })
 }

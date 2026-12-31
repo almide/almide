@@ -29,6 +29,9 @@ almide --version
 
 That gives a Claude Code session:
 
+- **Skill** — [`almide`](../tools/claude-plugin/skills/almide/SKILL.md): the
+  edit-and-check loop these tools serve, and the ways of making the compiler
+  quiet that an agent must not use
 - **MCP tools** — the six below, namespaced `mcp__plugin_almide_compiler__<tool>`
 - **LSP** — `almide lsp` for `.almd` files (hover, completion, documentSymbol,
   formatting, definition, signatureHelp, codeAction, and the custom request

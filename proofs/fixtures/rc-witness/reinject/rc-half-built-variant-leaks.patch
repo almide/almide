@@ -1,0 +1,14 @@
+diff --git a/crates/almide-wasm/src/arg_temps.rs b/crates/almide-wasm/src/arg_temps.rs
+index 225914a186..30a5f0478f 100644
+--- a/crates/almide-wasm/src/arg_temps.rs
++++ b/crates/almide-wasm/src/arg_temps.rs
+@@ -8,7 +8,8 @@ pub(crate) fn bind_native_temporaries(ir: IrProgram) -> IrProgram {
+     let mut out = crate::arg_rebind::bind_reads_before_rebinds(&ir).unwrap_or(ir);
+     let yielders = address_yielder_names(&out);
+     let yielders = &yielders;
+-    let ctors = variant_case_names(&out);
++    let mut ctors = variant_case_names(&out);
++    ctors.clear();
+     let ctors = &ctors;
+     let mut changed = false;
+     {

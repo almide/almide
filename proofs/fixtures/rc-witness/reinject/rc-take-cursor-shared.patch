@@ -1,0 +1,13 @@
+diff --git a/crates/almide-wasm/src/list_take.rs b/crates/almide-wasm/src/list_take.rs
+--- a/crates/almide-wasm/src/list_take.rs
++++ b/crates/almide-wasm/src/list_take.rs
+@@ -249,7 +249,8 @@ impl Emitter<'_> {
+     pub(crate) fn cursor_holds(&mut self, plan: &CursorPlan<'_>, iterable: &IrExpr) {
+         self.owned_call_marks.set_moving(iterable, false);
+         if let Some((id, idx)) = plan.dying {
+-            self.empty_dying(id, idx);
++            self.witness_move_and_empty(id, false);
++            let _ = idx;
+         }
+     }
+ 

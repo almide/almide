@@ -76,6 +76,10 @@ pub fn self_grants(file: Option<&str>) -> Vec<String> {
     }
 }
 
+/// The self grant under which the application serves any media type, written
+/// or computed: its author answers for each (a CGI host, a proxy).
+pub const ANY: &str = "*/*";
+
 /// Register the reader of [`self_grants`] (the driver, once).
 pub fn set_self_grants_reader(read: fn(&str) -> Vec<String>) {
     let _ = SELF_GRANTS.set(read);

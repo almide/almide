@@ -1,0 +1,3 @@
+expects_code = "E142"
+expects_error = "hole `_` stands for a value of type Float"
+hint_substring = "Of that type in scope: h, w"

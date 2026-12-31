@@ -84,29 +84,12 @@ fn __hr_ci_eq(x: String, y: String) -> Bool = {
 }
 
 // EXACTLY the given headers (no seeded Content-Type), flat [k1, v1, …] in
-// list order (R-http-09), a later case-variant spelling upserting the earlier
-// entry rather than appending a shadowed duplicate: each field keeps the
-// spelling and slot it was first stored under and takes the LAST value given
-// for it — __hr_set per entry, through two lowercased-name indexes instead of
-// a scan per entry (O(n²)).
-fn http_with_headers(status: Int, body: Bytes, flat: List[String]) -> List[String] = {
-  let st = int.to_string(status)
-  let named = list.range(0, list.len(flat) / 2) |> list.map((i) => (i, __hr_lower(list.get(flat, 2 * i) ?? ""), list.get(flat, 2 * i) ?? ""))
-  let last = named |> list.fold(
-    map.new(),
-    (m, (i, low, _)) => map.set(m, low, list.get(flat, 2 * i + 1) ?? ""),
-  )
-  let first = named |> list.fold(
-    map.new(),
-    (m, (i, low, _)) => if map.contains(m, low) then m
-    else map.set(m, low, i),
-  )
-  __hr_body_cells(st, body) + (named |> list.flat_map(((i, low, k)) => if map.get(first, low) == some(i) then [
-    k,
-    map.get(last, low) ?? ""
-  ]
-  else []))
-}
+// list order (R-http-09), a repeated field kept as `headers` reads one: two
+// Set-Cookie entries are two fields (RFC 6265 §3).
+fn http_with_headers(status: Int, body: Bytes, flat: List[String]) -> List[String] = __hr_body_cells(
+  int.to_string(status),
+  body,
+) + list.take(flat, list.len(flat) / 2 * 2)
 
 // Overwrite slot 0 in place: `[st] + list.drop(resp, 1)` built a fresh list
 // of every header on each call, so a status rebind loop was O(n) per step. A

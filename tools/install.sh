@@ -4,11 +4,13 @@
 # Usage:
 #   curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/almide/almide/main/tools/install.sh | sh
 #   curl --proto '=https' --tlsv1.2 -fsSL ... | sh -s -- v0.12.3          # specific version
-#   curl --proto '=https' --tlsv1.2 -fsSL ... | sh -s -- --skip-attestation  # no `gh`: checksum only
+#   curl --proto '=https' --tlsv1.2 -fsSL ... | sh -s -- --skip-attestation  # checksum only
 #   ALMIDE_INSTALL=~/bin sh install.sh          # custom install dir
 #
-# The release attestation is verified with the GitHub CLI (`gh`). Without it
-# the installer refuses (security row 16), as `almide upgrade` does:
+# Nothing has to be installed first. The release attestation is verified with
+# the official GitHub CLI at a version and sha256 pinned below, fetched into a
+# temporary directory and removed afterwards; no GitHub login is needed. If it
+# cannot be verified the installer refuses (security row 16).
 # `--skip-attestation` installs on the checksum alone, which proves the
 # archive is the one the release lists, not who built it.
 
@@ -25,6 +27,15 @@ for arg in "$@"; do
     *) VERSION="$arg" ;;
   esac
 done
+
+# The GitHub CLI that verifies the attestation: github.com/cli/cli release
+# assets, by digest. Change the version and the four digests together, and the
+# same version in install.ps1.
+GH_VERSION="2.108.0"
+GH_SHA256_macos_x86_64="6cbee34b495083414c5d24539741b1cd0628ac96f8ee1007ca205f1a4a3f50c4"
+GH_SHA256_macos_aarch64="1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509"
+GH_SHA256_linux_x86_64="09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e"
+GH_SHA256_linux_aarch64="46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
 
 # --- Detect platform ---
 
@@ -105,15 +116,18 @@ fi
 
 # Fail closed (#4127): no hash tool means no install. This used to warn and
 # install the archive unverified.
-if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL="$(sha256sum "$ARCHIVE" | cut -d' ' -f1)"
-elif command -v shasum >/dev/null 2>&1; then
-  ACTUAL="$(shasum -a 256 "$ARCHIVE" | cut -d' ' -f1)"
-else
+if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
   echo "error: could not verify checksum (sha256sum/shasum not found); refusing to install" >&2
   exit 1
 fi
-ACTUAL="$(printf '%s' "$ACTUAL" | tr 'A-F' 'a-f')"
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1 | tr 'A-F' 'a-f'
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1 | tr 'A-F' 'a-f'
+  fi
+}
+ACTUAL="$(sha256_of "$ARCHIVE")"
 
 if [ "$EXPECTED" != "$ACTUAL" ]; then
   echo "error: checksum mismatch" >&2
@@ -125,21 +139,81 @@ fi
 # --- Verify origin ---
 # The checksum came from the same place as the archive: integrity, not origin
 # (#4127). Every release asset carries a Sigstore attestation (#1534). Fail
-# closed (security row 16): no `gh` means no install unless the command line
-# says `--skip-attestation`.
+# closed (security row 16): whatever stops the verification stops the install,
+# unless the command line says `--skip-attestation`.
+
+refuse_origin() {
+  echo "error: $1; refusing to install" >&2
+  echo "       --skip-attestation (sh -s -- --skip-attestation) installs on the checksum alone" >&2
+  exit 1
+}
+
+# Prints each `"bundle": {…}` object of the attestations API reply on its own
+# line. Splitting on the quote alternates text outside and inside JSON strings,
+# so a brace or a key name inside a string is never read as structure.
+extract_bundles() {
+  awk '
+    BEGIN { RS = "\"" }
+    !in_string {
+      text = $0
+      gsub(/[ \t\r\n]/, "", text)
+      if (!depth && key == "bundle" && text ~ /^:\{/) { text = substr(text, 2); taking = 1 }
+      if (taking) {
+        for (i = 1; i <= length(text); i++) {
+          c = substr(text, i, 1)
+          printf "%s", c
+          if (c == "{") depth++
+          if (c == "}" && --depth == 0) { printf "\n"; taking = 0; break }
+        }
+      }
+      if (taking) printf "\""
+      key = ""; in_string = 1
+      next
+    }
+    {
+      text = $0; slashes = 0
+      while (text ~ /\\$/) { slashes++; text = substr(text, 1, length(text) - 1) }
+      key = key $0
+      if (taking) printf "%s\"", $0
+      if (slashes % 2) key = key "\""; else in_string = 0
+    }
+  ' "$1"
+}
+
+verify_origin() {
+  $CURL "https://api.github.com/repos/${REPO}/attestations/sha256:${ACTUAL}" -o attestations.json \
+    || refuse_origin "could not fetch the release attestation"
+  extract_bundles attestations.json > bundle.jsonl
+  [ -s bundle.jsonl ] || refuse_origin "the release has no attestation for ${ARCHIVE}"
+
+  case "${os}-${arch}" in
+    macos-x86_64)  gh_name="gh_${GH_VERSION}_macOS_amd64"; gh_ext="zip";    gh_sha="$GH_SHA256_macos_x86_64" ;;
+    macos-aarch64) gh_name="gh_${GH_VERSION}_macOS_arm64"; gh_ext="zip";    gh_sha="$GH_SHA256_macos_aarch64" ;;
+    linux-x86_64)  gh_name="gh_${GH_VERSION}_linux_amd64"; gh_ext="tar.gz"; gh_sha="$GH_SHA256_linux_x86_64" ;;
+    linux-aarch64) gh_name="gh_${GH_VERSION}_linux_arm64"; gh_ext="tar.gz"; gh_sha="$GH_SHA256_linux_aarch64" ;;
+  esac
+  $CURL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${gh_name}.${gh_ext}" -o "gh.${gh_ext}" \
+    || refuse_origin "could not fetch the verifier (GitHub CLI ${GH_VERSION})"
+  [ "$(sha256_of "gh.${gh_ext}")" = "$gh_sha" ] \
+    || refuse_origin "the verifier (GitHub CLI ${GH_VERSION}) does not match its pinned checksum"
+  if [ "$gh_ext" = "zip" ]; then
+    unzip -q "gh.zip" || refuse_origin "could not unpack the verifier"
+  else
+    tar xzf "gh.tar.gz" || refuse_origin "could not unpack the verifier"
+  fi
+
+  # The user's own `gh` settings and token play no part: the bundle is public.
+  if ! env -u GH_TOKEN -u GITHUB_TOKEN -u GH_HOST GH_CONFIG_DIR="${TMP}/gh-config" GH_NO_UPDATE_NOTIFIER=1 \
+      "./${gh_name}/bin/gh" attestation verify "$ARCHIVE" -R "$REPO" --bundle bundle.jsonl >/dev/null; then
+    refuse_origin "the release attestation did not verify"
+  fi
+}
+
 if [ "$SKIP_ATTESTATION" = 1 ]; then
   echo "warning: --skip-attestation: installing without verifying the release attestation (the checksum proves integrity, not origin)" >&2
-elif command -v gh >/dev/null 2>&1; then
-  echo "Verifying the release attestation..."
-  if ! gh attestation verify "$ARCHIVE" -R "$REPO" >/dev/null; then
-    echo "error: the release attestation did not verify; refusing to install" >&2
-    exit 1
-  fi
 else
-  echo "error: gh not found, so the release attestation cannot be verified; refusing to install" >&2
-  echo "       install the GitHub CLI (https://cli.github.com) and run this again, or pass" >&2
-  echo "       --skip-attestation (sh -s -- --skip-attestation) to install on the checksum alone" >&2
-  exit 1
+  echo "Verifying the release attestation..."
+  verify_origin
 fi
 
 # --- Install ---

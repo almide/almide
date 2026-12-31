@@ -1,0 +1,3 @@
+expects_code = "E002"
+expects_error = "undefined function 'math.abs'"
+hint_substring = "on a Float, rewrite as `float.abs`"

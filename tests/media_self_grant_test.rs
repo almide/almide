@@ -88,6 +88,55 @@ fn a_script_type_is_admitted_only_by_its_exact_self_grant() {
     }
 }
 
+const COMPUTED: &str = r#"import env
+import http
+
+effect fn main() -> Unit = {
+  let kind = list.first(env.args()) ?? "none"
+  let r = http.response(200, http.typed(kind, bytes.from_string("x")))
+  println(http.header(r, "Content-Type") ?? "none")
+}
+"#;
+
+fn computed(tag: &str, grant: &str) -> PathBuf {
+    let dir = project(tag, grant, "text/plain");
+    std::fs::write(dir.join("src/main.almd"), COMPUTED).expect("write");
+    let manifest = std::fs::read_to_string(dir.join("almide.toml")).expect("read").replace("[\"IO.stdout\"]", "[\"IO.stdout\", \"Env.read\"]\nenv = [\"*\"]");
+    std::fs::write(dir.join("almide.toml"), manifest).expect("write");
+    dir
+}
+
+const ANY: &str = "\n[trust]\nmedia = { \"self\" = [\"*/*\"] }\n";
+
+#[test]
+fn a_type_chosen_at_run_time_is_served_as_itself_only_under_the_grant_of_any_type() {
+    for grant in ["", "\n[trust]\nmedia = { \"self\" = [\"image/svg+xml\"] }\n"] {
+        let out = almide(&computed("computed-refused", grant), &["check", "src/main.almd"]);
+        assert!(!out.status.success() && text(&out).contains("E117"), "{grant}: {}", text(&out));
+    }
+    let dir = computed("computed-any", ANY);
+    for route in [&["run", "src/main.almd", "--"][..], &["run", "src/main.almd", "--target", "wasm", "--"][..]] {
+        for t in ["application/xml", "image/svg+xml", "text/event-stream", "text/javascript", "application/problem+json", "text/plain; charset=iso-8859-1", "text/html"] {
+            let out = almide(&dir, &[route, &[t]].concat());
+            assert!(out.status.success(), "{route:?} {t}: {}", text(&out));
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), t, "{route:?}");
+        }
+    }
+    let out = almide(&dir, &["deps"]);
+    assert!(text(&out).contains("this application: */*"), "the grant is audited: {}", text(&out));
+}
+
+#[test]
+fn a_dependency_does_not_grant_itself_any_type() {
+    let dir = project("dep-any", "\n[dependencies]\nkit = { path = \"kit\" }\n", "text/plain");
+    std::fs::create_dir_all(dir.join("kit/src")).expect("mkdir");
+    std::fs::write(dir.join("kit/almide.toml"), format!("[package]\nname = \"kit\"\nversion = \"0.1.0\"\n{ANY}")).expect("write");
+    std::fs::write(dir.join("kit/src/mod.almd"), "import http\n\nfn page(kind: String) -> HttpResponse = http.response(200, http.typed(kind, bytes.from_string(\"x\")))\n").expect("write");
+    std::fs::write(dir.join("src/main.almd"), "import http\nimport kit\n\nfn main() -> Unit = println(http.header(kit.page(\"text/html\"), \"Content-Type\") ?? \"none\")\n").expect("write");
+    let out = almide(&dir, &["check", "src/main.almd"]);
+    assert!(!out.status.success() && text(&out).contains("E117"), "a package's own grant reached the application:\n{}", text(&out));
+}
+
 #[test]
 fn a_self_grant_pattern_over_a_script_type_is_refused() {
     for t in ["*/*+xml", "text/*", "application/*"] {

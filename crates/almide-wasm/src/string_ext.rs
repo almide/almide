@@ -31,6 +31,11 @@ impl Emitter<'_> {
                 self.f.instructions().i32_load(len_memarg()).i32_eqz();
                 Ok(Some(Lowered::scalar(BOOL)))
             }
+            ("byte_len", [s]) => {
+                self.lower_arg(s, Some(STR), ArgMode::Borrow)?;
+                self.f.instructions().i32_load(len_memarg()).i64_extend_i32_u();
+                Ok(Some(Lowered::scalar(INT)))
+            }
             ("pad_start" | "pad_end", [s, w, p]) => {
                 self.lower_string_pad(s, w, p, func.as_str() == "pad_start")
             }

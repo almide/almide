@@ -292,6 +292,7 @@ pub struct CodegenAnnotations {
     /// monomorphic copies, two modules) runs both inline, which is the
     /// sequential evaluation and only gives up the overlap.
     pub inline_fans: HashSet<(usize, usize, usize)>,
+    pub waiting_fans: HashSet<(usize, usize, usize)>,
     /// The module fn each minted call symbol names (`almide_rt_env_set` ->
     /// (`env`, `set`)), recorded where the symbol is minted — ResolveCalls'
     /// bundled-stdlib rename and StdlibLowering's intra-module rename — so a
@@ -361,6 +362,10 @@ impl CodegenAnnotations {
     /// True if the fan at `span` runs its arms inline (#3459).
     pub fn is_inline_fan(&self, span: Option<almide_base::span::Span>) -> bool {
         span.is_some_and(|s| self.inline_fans.contains(&Self::fan_key(s)))
+    }
+
+    pub fn is_waiting_fan(&self, span: Option<almide_base::span::Span>) -> bool {
+        span.is_some_and(|s| self.waiting_fans.contains(&Self::fan_key(s)))
     }
 
     /// The key [`Self::loop_appends`] is indexed by, for the loop headed by `head`.

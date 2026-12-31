@@ -353,6 +353,20 @@ pub fn runtime_symbol_classified(symbol: &str) -> bool {
     intrinsic_declaration(symbol).is_some() || runtime_symbol_module(symbol).is_some()
 }
 
+fn starts_a_deadline(symbol: &str) -> Option<&'static str> {
+    if symbol == crate::runtime_use::race_prim("open") {
+        return Some("fan.min");
+    }
+    (symbol == "almide_rt_prim_timeout_enter").then_some("fan.timeout")
+}
+
+/// How a runtime call is named in a permission report: a `fan.timeout`
+/// and a `fan.min` over a duration read the clock to set their deadline, so each
+/// is a use of `Time`.
+pub fn runtime_symbol_shown(symbol: &str) -> &str {
+    starts_a_deadline(symbol).unwrap_or(symbol)
+}
+
 /// The categories a runtime call (`almide_rt_<module>_<fn>`, the `@intrinsic`
 /// mangling; `http` / `json` / `regex` also use `almide_<module>_<fn>`)
 /// carries. The module is the longest table entry (or alias) the symbol's
@@ -361,6 +375,9 @@ pub fn runtime_symbol_classified(symbol: &str) -> bool {
 /// symbol whose head names no classified module is unknown: every category
 /// ([`unknown_call_effects`]).
 pub fn runtime_symbol_effect(symbol: &str) -> Vec<Effect> {
+    if starts_a_deadline(symbol).is_some() {
+        return vec![Effect::Time];
+    }
     if let Some((m, d)) = intrinsic_declaration(symbol) {
         return module_effects(m).map_or_else(unknown_call_effects, |row| decl_effects(row, d));
     }

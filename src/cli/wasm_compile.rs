@@ -24,18 +24,11 @@ fn lower_one_wasm_module(
     let (name, mod_prog, pkg_id, _) = module;
     if almide::stdlib::is_stdlib_module(name) && !almide::stdlib::is_bundled_module(name) { return; }
     let saved_self = checker.env.self_module_name;
-    if let Some(pid) = pkg_id.as_ref() {
-        checker.env.self_module_name = Some(almide::intern::sym(&pid.name));
+    if pkg_id.is_some() {
+        checker.env.self_module_name = Some(almide::intern::sym(almide::project::package_module(name)));
     }
     crate::compile_driver::infer_module_capturing(checker, name, mod_prog, sources, module_diags);
-    let versioned = pkg_id.as_ref().map(|pid| {
-        let base = pid.mod_name();
-        if let Some(suffix) = name.strip_prefix(&pid.name) {
-            format!("{}{}", base, suffix)
-        } else {
-            base
-        }
-    });
+    let versioned = almide::wasm_leg::versioned_module_name(name, pkg_id.as_ref());
     if let Some(ref v) = versioned {
         checker.env.module_versioned_names.insert(almide::intern::sym(name), almide::intern::sym(v));
     }
@@ -51,7 +44,7 @@ fn lower_one_wasm_module(
 }
 
 #[allow(clippy::type_complexity)]
-pub(crate) fn parse_and_resolve_wasm(file: &str) -> Result<(almide::ast::Program, String, resolve::ResolvedModules, Vec<(project::PkgId, std::path::PathBuf)>), ()> {
+pub(crate) fn parse_and_resolve_wasm(file: &str) -> Result<(almide::ast::Program, String, resolve::ResolvedModules, Vec<project::DepSource>), ()> {
     let (program, source_text, parse_errors) = parse_file(file);
 
     if !parse_errors.is_empty() {
@@ -61,9 +54,9 @@ pub(crate) fn parse_and_resolve_wasm(file: &str) -> Result<(almide::ast::Program
         return Err(());
     }
 
-    let dep_paths: Vec<(project::PkgId, std::path::PathBuf)> = match project::permissions_project_for(file) {
+    let dep_paths: Vec<project::DepSource> = match project::permissions_project_for(file) {
         Some(proj) => match project_fetch::fetch_all_deps(&proj) {
-            Ok(deps) => deps.into_iter().map(|fd| (fd.pkg_id, fd.source_dir)).collect(),
+            Ok(deps) => project::dep_sources(deps),
             Err(e) => { err(&format!("{}", e)); return Err(()); }
         },
         None => vec![],
@@ -222,7 +215,7 @@ mod availability_rows_tests {
         assert!(a.len() > 10, "the LF read found {} rows", a.len());
         assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
         for (k, row) in &a {
-            for leg in ["stock-p1", "embedded", "rustc-wasip1"] {
+            for leg in ["stock-p1", "p3-component", "embedded", "rustc-wasip1"] {
                 assert_eq!(row.walls(leg), b[k].walls(leg), "{k} on {leg}");
                 assert_eq!(row.alt_on(leg), b[k].alt_on(leg), "{k} alt on {leg}");
             }
@@ -377,11 +370,14 @@ fn check_wasm_availability(
     if almide_base::env::flag("ALMIDE_NO_AVAIL_CHECK") {
         return Ok(!embedded_leg && serve_shape.is_ok() && reaches_http_serve(ir_program));
     }
-    let leg = if embedded_leg { "embedded" } else { "stock-p1" };
-    let (mut hits, serves, _, declared) = scan_unavailable(ir_program, package, leg, &std::collections::BTreeMap::new());
-    if almide_base::env::flag("ALMIDE_COMPONENT_P3") {
-        hits.retain(|_, row| row.class_on(leg).as_deref() != Some("pending-port"));
-    }
+    let leg = if embedded_leg {
+        "embedded"
+    } else if almide_base::env::flag("ALMIDE_COMPONENT_P3") {
+        "p3-component"
+    } else {
+        "stock-p1"
+    };
+    let (hits, serves, _, declared) = scan_unavailable(ir_program, package, leg, &std::collections::BTreeMap::new());
     let serve_export = !embedded_leg && serves && serve_shape.is_ok();
     let shape_refusal = match serve_shape {
         Err(why) if !embedded_leg && serves => Some(why),
@@ -505,7 +501,7 @@ fn render_wasm_module_routed(
     library_ok: bool,
     serve_export: bool,
     inputs: almide::wasm_route::RouteInputs,
-    dep_paths: &[(project::PkgId, std::path::PathBuf)],
+    dep_paths: &[project::DepSource],
     resolved: &resolve::ResolvedModules,
 ) -> Result<(Vec<u8>, Vec<i32>), ()> {
     use almide::wasm_route::{route_wasm, ModuleSource, RouteOptions};
@@ -547,6 +543,20 @@ fn report_structural_wall_site() {
     if let Some(site) = almide_wasm::decline_site::last() {
         err(&format!("  --> in {site}"));
     }
+}
+
+fn overlapping_where_served(render: impl Fn() -> Result<(Vec<u8>, Vec<i32>), ()>, refused: impl Fn(&[i32]) -> bool) -> Result<(Vec<u8>, Vec<i32>), ()> {
+    let overlapped = {
+        let _fan_requests = almide_wasm::fan_requests::ServedGuard::set();
+        render()?
+    };
+    if !refused(&overlapped.1) {
+        return Ok(overlapped);
+    }
+    if almide_wasm::witness::collecting() {
+        almide_wasm::witness::start_collecting();
+    }
+    render()
 }
 
 pub(crate) fn compile_to_wasm_bytes(file: &str, allow_unverified: bool, verified: bool, library_ok: bool, embedded_leg: bool) -> Result<(Vec<u8>, Vec<i32>), ()> {
@@ -607,7 +617,12 @@ pub(crate) fn compile_to_wasm_bytes_surfaced(file: &str, allow_unverified: bool,
             hit
         }
         None => {
-            let rendered = render_wasm_module_routed(file, &source_text, library_ok, serve_export, inputs, &dep_paths, &fresh_resolved)?;
+            let render = || render_wasm_module_routed(file, &source_text, library_ok, serve_export, inputs, &dep_paths, &fresh_resolved);
+            let refused = |ops: &[i32]| match embedded_leg {
+                true => almide_wasm_run::component_availability::embedded_split(ops).is_some(),
+                false => serve_export && almide_wasm_run::component_availability::check_service(ops).is_err(),
+            };
+            let rendered = if almide_wasm::host_exports::js_host() { render()? } else { overlapping_where_served(render, refused)? };
             if let Some(entry) = &cache {
                 if certifying {
                     super::wasm_run_cache::store_once_judged(entry, &rendered.0, &rendered.1);

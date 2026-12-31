@@ -33,6 +33,11 @@ impl CrateInputs {
 
     pub(super) fn collect(source_root: Option<&std::path::Path>) -> Result<Self, String> {
         let mut inputs = CrateInputs::default();
+        if let Some((source, crates)) = super::gpu::runner() {
+            let file = std::path::PathBuf::from(format!("{}.rs", super::gpu::MODULE));
+            inputs.packages.push(PackageNatives { files: vec![(file, source.into_bytes())], mod_stems: vec![super::gpu::MODULE.into()] });
+            inputs.dep_native_deps.extend(crates);
+        }
         let Some(root) = source_root else { return Ok(inputs) };
         inputs.packages.push(PackageNatives::read(root)?);
         let toml_path = root.join("almide.toml");
@@ -42,8 +47,15 @@ impl CrateInputs {
         if proj.dependencies.is_empty() { return inputs.with_one_allocator(&proj)?.with_native_lock(root, &proj); }
         let fetched = crate::project_fetch::fetch_all_deps(&proj)?;
         super::enforce_native_grants(&proj, &fetched, true)?;
+        let mut shipped: std::collections::HashMap<String, crate::project::PkgId> = std::collections::HashMap::new();
         for dep in fetched {
-            inputs.packages.push(PackageNatives::read(&dep.package_dir)?);
+            let natives = PackageNatives::read(&dep.package_dir)?;
+            for stem in &natives.mod_stems {
+                if let Some(other) = shipped.insert(stem.clone(), dep.pkg_id.clone()) {
+                    return Err(two_natives_of_one_name(stem, &other, &dep.pkg_id));
+                }
+            }
+            inputs.packages.push(natives);
             let dep_toml = dep.package_dir.join("almide.toml");
             if let Some(dep_proj) = dep_toml.exists().then(|| crate::project::parse_toml(&dep_toml).ok()).flatten() {
                 inputs.dep_native_deps.extend(dep_proj.native_deps);
@@ -126,6 +138,15 @@ impl CrateInputs {
             super::build_allocator::pass_to_cargo(cmd);
         }
     }
+}
+
+fn two_natives_of_one_name(stem: &str, one: &crate::project::PkgId, other: &crate::project::PkgId) -> String {
+    format!(
+        "error: two packages of this build ship `native/{stem}.rs`: {one} and {other}\n  \
+         note: the native files of a build are modules of one Rust crate, so one name can hold only one of them\n  \
+         hint: make every package ask for one version of `{}`, or rename the file in one of the packages",
+        other.name
+    )
 }
 
 impl PackageNatives {

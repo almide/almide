@@ -45,6 +45,7 @@ const HC_DELIV: u64 = 92;
 const HC_RPEND: u64 = 96;
 const HC_URL_PTR: u64 = 100;
 const HC_URL_LEN: u64 = 104;
+const HC_PLAIN: u64 = 108;
 const HC_DEADLINE: u64 = 112;
 const HC_TOTAL_MS: u64 = 120;
 const HC_IDLE_MS: u64 = 128;
@@ -52,6 +53,7 @@ const HC_LAST: u64 = 136;
 const HC_SENDRET: u64 = 144;
 const HC_TRLBUF: u64 = 256;
 const HC_EV: u64 = 272;
+const HC_LIMIT: u64 = 280;
 const HC_BLOCK: i32 = 288;
 const _: () = assert!(HC_SENDRET + 112 <= HC_TRLBUF && HC_EV + 8 <= HC_BLOCK as u64);
 
@@ -72,7 +74,8 @@ struct HcImports {
 
 impl HcImports {
     fn plan(host_ops: &[i32], base: u32, net: Option<NetImports>) -> (Option<Self>, u32) {
-        if !host_ops.iter().any(|op| http_call_served(*op)) {
+        let one_shot = host_ops.iter().any(|op| (43..=49).contains(op) || *op == 65);
+        if !host_ops.iter().any(|op| http_call_served(*op)) && !(one_shot && limited(host_ops)) {
             return (None, base);
         }
         let own_wait = net.is_none();
@@ -260,6 +263,42 @@ fn hc_slot_get(i: &mut Sink<'_>, hg: HcGlobals, id: u32, out: u32) {
     i.local_get(id).i32_const(1).i32_ge_s().local_get(id).global_get(hg.n).i32_le_u().i32_and().if_(BlockType::Empty);
     i.global_get(hg.tab).local_get(id).i32_const(1).i32_sub().i32_const(4).i32_mul().i32_add().i32_load(mem(0)).local_set(out);
     i.end();
+}
+
+fn hc_cut_plain(i: &mut Sink<'_>, cx: HcCx<'_>, lim: P3Limit, (k, blk): (u32, u32)) {
+    i.i32_const(0).local_set(k);
+    i.block(BlockType::Empty).loop_(BlockType::Empty);
+    i.local_get(k).global_get(cx.hg.n).i32_ge_u().br_if(1);
+    i.local_get(k).i32_const(1).i32_add().local_set(k);
+    hc_slot_get(i, cx.hg, k, blk);
+    i.local_get(blk).i32_eqz().br_if(0);
+    hc_ld(i, blk, HC_STATE);
+    i.i32_const(2).i32_eq().br_if(0);
+    hc_ld(i, blk, HC_PLAIN);
+    i.i32_eqz().br_if(0);
+    i.local_get(blk).i64_load(mem64(HC_LIMIT)).global_get(lim.g_limit).i64_ne().br_if(0);
+    i.local_get(blk).call(cx.fns.teardown);
+    hc_st_const(i, blk, HC_ERR, 1);
+    hc_st_const(i, blk, HC_ERR_PTR, cx.t.hc.cancelled.at);
+    hc_st_const(i, blk, HC_ERR_LEN, cx.t.hc.cancelled.len);
+    hc_st_const(i, blk, HC_STATE, 2);
+    i.br(0).end().end();
+}
+
+fn hc_drop_all(i: &mut Sink<'_>, hg: HcGlobals, fns: HcFns, (k, blk): (u32, u32)) {
+    i.i32_const(0).local_set(k);
+    i.block(BlockType::Empty).loop_(BlockType::Empty);
+    i.local_get(k).global_get(hg.n).i32_ge_u().br_if(1);
+    i.local_get(k).i32_const(1).i32_add().local_set(k);
+    hc_slot_get(i, hg, k, blk);
+    i.local_get(blk).i32_eqz().br_if(0);
+    hc_ld(i, blk, HC_STATE);
+    i.i32_const(2).i32_eq().br_if(0);
+    i.local_get(blk).call(fns.teardown);
+    i.br(0).end().end();
+    for gl in [hg.tab, hg.n, hg.cap] {
+        i.i32_const(0).global_set(gl);
+    }
 }
 
 fn hc_fn_dec() -> Function {
@@ -572,6 +611,7 @@ fn hc_landed(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     hc_st(i, blk, HC_TOTAL, |i| {
         i.local_get(blk).i32_load(mem(HC_TOTAL)).local_get(l.n).i32_const(4).i32_shr_u().i32_add();
     });
+    hc_plain_size_check(i, cx, l);
     i.local_get(l.n).i32_const(4).i32_shr_u().if_(BlockType::Empty);
     i.call(I_MONO_NOW).local_set(l.now);
     i.local_get(blk).local_get(l.now).i64_store(mem64(HC_LAST));
@@ -586,6 +626,30 @@ fn hc_landed(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
     hc_ld(i, blk, HC_SENTFUT);
     i.call(I_HTTP_REQ_SENTDROP);
     hc_end(i, l, false);
+    i.end();
+}
+
+fn hc_plain_size_check(i: &mut Sink<'_>, cx: HcCx<'_>, l: HcDl) {
+    let (blk, max, scratch) = (l.blk, l.t2, l.t);
+    let digits = (cx.g.park + CLEN_BUF) as i32;
+    hc_ld(i, blk, HC_PLAIN);
+    i.if_(BlockType::Empty);
+    i.i32_const(cx.t.key_max.at).i32_const(cx.t.key_max.len).i64_const(1 << 30).call(cx.efns.num).local_set(max);
+    i.local_get(max).i64_const(0).i64_gt_s();
+    hc_ld(i, blk, HC_TOTAL);
+    i.i64_extend_i32_u().local_get(max).i64_gt_s().i32_and().if_(BlockType::Empty);
+    http_decimal_i64(i, digits, max, scratch, l.k, l.w);
+    let [before, between, after] = cx.t.too_large;
+    i.i32_const(before.at).i32_const(before.len);
+    hc_ld(i, blk, HC_URL_PTR);
+    hc_ld(i, blk, HC_URL_LEN);
+    i.i32_const(between.at).i32_const(between.len);
+    i.i32_const(digits).local_get(l.k);
+    i.i32_const(after.at).i32_const(after.len);
+    i.i32_const(1);
+    i.call(cx.efns.err).drop();
+    hc_fail(i, cx, l);
+    i.end();
     i.end();
 }
 
@@ -767,6 +831,12 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     };
     total_check(&mut i);
     i.loop_(BlockType::Empty);
+    if let Some(lim) = cx.g.limit {
+        lim.is_set(&mut i);
+        i.local_get(l.now).global_get(lim.g_limit).i64_ge_s().i32_and().if_(BlockType::Empty);
+        i.i32_const(0).return_();
+        i.end();
+    }
     i.i32_const(0).local_set(l.got);
     i.i64_const(i64::MAX).local_set(l.t);
     i.local_get(l.mode).i32_eqz().if_(BlockType::Empty);
@@ -783,6 +853,13 @@ fn hc_fn_drive(cx: HcCx<'_>) -> Function {
     i.local_get(l.t2).local_set(l.t);
     i.end();
     i.end();
+    if let Some(lim) = cx.g.limit {
+        i.global_get(lim.g_limit).local_get(l.now).i64_sub().local_set(l.t2);
+        lim.is_set(&mut i);
+        i.local_get(l.t2).local_get(l.t).i64_lt_s().i32_and().if_(BlockType::Empty);
+        i.local_get(l.t2).local_set(l.t);
+        i.end();
+    }
     i.local_get(l.t).i64_const(HC_TURN_NS).i64_lt_s().if_(BlockType::Empty);
     i.i64_const(HC_TURN_NS).local_set(l.t);
     i.end();
@@ -950,7 +1027,18 @@ fn shim_http_call(cx: HcCx<'_>) -> Function {
     });
     ok_len(&mut i, dst, k);
     i.end();
-    i.local_get(blk).i32_const(1).call(cx.fns.drive).drop();
+    i.local_get(blk).i32_const(1).call(cx.fns.drive);
+    match cx.g.limit {
+        Some(lim) => {
+            i.i32_eqz().if_(BlockType::Empty);
+            hc_cut_plain(&mut i, cx, lim, (k, b));
+            fs_err(&mut i, cx.g.g_ppos, cx.g.g_plen, park, MSG, UNSUPPORTED_MSG.len());
+            i.end();
+        }
+        None => {
+            i.drop();
+        }
+    }
     hc_ld(&mut i, blk, HC_ERR);
     i.if_(BlockType::Empty);
     hc_ld(&mut i, blk, HC_ERR_PTR);
@@ -1012,7 +1100,7 @@ fn hc_open_frame(
     i: &mut Sink<'_>,
     (g, t, efns, hf): (P3Globals, &HttpErrTexts, HttpErrFns, HcFns),
     (cur, cell_len, frame_end, tmp, digit): (u32, u32, u32, u32, u32),
-    (lim_total, lim_idle): (u32, u32),
+    (lim_total, lim_idle, plain): (u32, u32, u32),
 ) {
     i.local_get(0).i32_const(OP_HC_OPEN).i32_eq().if_(BlockType::Empty);
     for lim in [lim_total, lim_idle] {
@@ -1024,6 +1112,10 @@ fn hc_open_frame(
         i.local_get(digit).i32_load8_u(mem8(0)).i32_const(b'-' as i32).i32_eq().if_(BlockType::Empty);
         i.i32_const(1).local_set(cell_len);
         i.local_get(digit).i32_const(1).i32_add().local_set(digit);
+        i.end();
+        i.local_get(tmp).i32_load8_u(mem8(0)).i32_const(b'p' as i32).i32_eq().if_(BlockType::Empty);
+        i.i32_const(1).local_set(plain);
+        i.local_get(cur).local_set(digit);
         i.end();
         i.end();
         i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -1087,7 +1179,7 @@ struct HcOpen {
     n: u32,
 }
 
-fn hc_open_tail(i: &mut Sink<'_>, (g, hf): (P3Globals, HcFns), ex: HcOpen, (blk, (lim_total, lim_idle, now)): (u32, (u32, u32, u32))) {
+fn hc_open_tail(i: &mut Sink<'_>, (g, hf): (P3Globals, HcFns), ex: HcOpen, (blk, (lim_total, lim_idle, now), plain): (u32, (u32, u32, u32), u32)) {
     i.local_get(ex.hws).i32_const(0).i32_lt_s().if_(BlockType::Empty);
     i.call(I_WS_NEW).local_set(ex.hws);
     i.end();
@@ -1123,6 +1215,12 @@ fn hc_open_tail(i: &mut Sink<'_>, (g, hf): (P3Globals, HcFns), ex: HcOpen, (blk,
     hc_st(i, blk, HC_SENTFUT, |i| {
         i.local_get(ex.sentfut);
     });
+    hc_st(i, blk, HC_PLAIN, |i| {
+        i.local_get(plain);
+    });
+    if let Some(lim) = g.limit {
+        i.local_get(blk).global_get(lim.g_limit).i64_store(mem64(HC_LIMIT));
+    }
     i.call(I_MONO_NOW).local_set(now);
     i.local_get(blk).local_get(lim_total).i64_store(mem64(HC_TOTAL_MS));
     i.local_get(blk).local_get(lim_idle).i64_store(mem64(HC_IDLE_MS));

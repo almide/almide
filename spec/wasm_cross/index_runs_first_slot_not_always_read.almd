@@ -1,0 +1,31 @@
+// @contract: C-067
+// A read of the first slot that some rounds skip proves nothing for the reads
+// after it: the later read of an empty list must still abort.
+fn total(xs: List[Int], rounds: Int, take: Bool) -> Int = {
+  var sum = 0
+  var i = 0
+  while i < rounds {
+    let one = if take then xs[0] else 7
+    sum = sum + one
+    if take and xs[0] > 100 then {
+      sum = sum + 1
+    } else {
+      sum = sum + 2
+    }
+    for _ in 0..<(rounds - 3) {
+      sum = sum + xs[0]
+    }
+    println(int.to_string(sum))
+    sum = sum + xs[0]
+    sum = sum + xs[0]
+    i = i + 1
+  }
+  sum
+}
+
+effect fn main() -> Unit = {
+  println(int.to_string(total([5, 6], 3, true)))
+  println(int.to_string(total([500], 5, false)))
+  println(int.to_string(total([], 0, true)))
+  println(int.to_string(total([], 2, false)))
+}

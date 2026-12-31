@@ -19,9 +19,9 @@ else
 fi
 
 if [ "${AVAIL_EMBEDDED:-}" = "1" ] || [ "${CI:-}" = "true" ] && [ "${AVAIL_EMBEDDED:-}" != "0" ]; then
-  LEGS="structural stock-p1 embedded"
+  LEGS="structural stock-p1 p3-component embedded"
 else
-  LEGS="structural stock-p1"
+  LEGS="structural stock-p1 p3-component"
 fi
 for leg in $LEGS; do
   if [ -n "${AVAIL_TSV_DIR:-}" ] && [ -s "$tmp/$leg.tsv" ]; then

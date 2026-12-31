@@ -44,19 +44,19 @@ impl Emitter<'_> {
         let hj = self.hold_i32()?;
         let he = self.hold_i32()?;
         let mut i = self.f.instructions();
-        i.local_get(hs).i32_load(len_memarg()).local_set(he);
+        i.local_get(hs).i32_load(len_memarg()).i32_const(stride).i32_div_u().local_set(he);
         i.i32_const(0).local_set(hj);
         i.block(BlockType::Empty).loop_(BlockType::Empty);
         i.local_get(hj).local_get(he).i32_ge_u().br_if(1);
         i.local_get(hacc);
-        i.local_get(hs).local_get(hj).i32_add();
+        i.local_get(hs).local_get(hj).i32_const(stride).i32_mul().i32_add();
         if stride == 8 {
             i.i64_load(slot_memarg(0)).call(F_LIST_PUSH_8);
         } else {
             i.i32_load(slot_memarg(0)).call(F_LIST_PUSH_4);
         }
         i.local_set(hacc);
-        i.local_get(hj).i32_const(stride).i32_add().local_set(hj);
+        i.local_get(hj).i32_const(1).i32_add().local_set(hj);
         i.br(0).end().end();
         self.release_i32();
         self.release_i32();
@@ -65,7 +65,9 @@ impl Emitter<'_> {
 
     pub(crate) fn lower_list_flat_map(&mut self, xs: &IrExpr, cb: &IrExpr) -> ArmResult {
         let (params, body) = self.hof_lambda(cb, 1)?;
+        let parked = self.borrowed_temps.len();
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
+        let take = self.take_site_open((cb, 0), parked, elem, (bh, ih), params[0])?;
         let hs = self.hold_i32()?;
         let hacc = self.hold_i32()?;
         match self.flat_map_literal_tail(body)? {
@@ -81,16 +83,19 @@ impl Emitter<'_> {
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
         self.witness_callback_open(cb, None);
+        self.take_site_enter(&take);
         if let Some(bi) = self.try_flat_map_literal_tail(body, hacc)? {
+            self.take_site_leave(&take)?;
             self.witness_loop_close();
             self.hof_step(ih);
             self.f.instructions().local_get(hacc);
-            for _ in 0..5 {
+            for _ in 0..5 + u32::from(take.is_some()) {
                 self.release_i32();
             }
             return Ok(Some(Lowered::owned(SliceTy::List(bi))));
         }
         let got = self.lower(body, None)?;
+        self.take_site_leave(&take)?;
         let SliceTy::List(bi) = got else {
             return unsup(&format!("flat-map-body:{got:?}"));
         };
@@ -117,7 +122,7 @@ impl Emitter<'_> {
         self.witness_loop_close();
         self.hof_step(ih);
         self.f.instructions().local_get(hacc);
-        for _ in 0..5 {
+        for _ in 0..5 + u32::from(take.is_some()) {
             self.release_i32();
         }
         Ok(Some(Lowered::owned(SliceTy::List(bi))))
@@ -125,7 +130,9 @@ impl Emitter<'_> {
 
     pub(crate) fn lower_list_filter_map(&mut self, xs: &IrExpr, cb: &IrExpr) -> ArmResult {
         let (params, body) = self.hof_lambda(cb, 1)?;
+        let parked = self.borrowed_temps.len();
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
+        let take = self.take_site_open((cb, 0), parked, elem, (bh, ih), params[0])?;
         let hr = self.hold_i32()?;
         let hacc = self.hold_i32()?;
         match self.flat_map_literal_tail(body)? {
@@ -136,12 +143,15 @@ impl Emitter<'_> {
             }
             None => {
                 self.f.instructions().i32_const(0).call(F_ALLOC).local_set(hacc);
+                self.fw_empty_site();
             }
         }
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
         self.witness_callback_open(cb, None);
+        self.take_site_enter(&take);
         let got = self.lower(body, None)?;
+        self.take_site_leave(&take)?;
         let SliceTy::Option(oi) = got else {
             return unsup(&format!("filter-map-body:{got:?}"));
         };
@@ -176,7 +186,7 @@ impl Emitter<'_> {
         self.witness_loop_close();
         self.hof_step(ih);
         self.f.instructions().local_get(hacc);
-        for _ in 0..5 {
+        for _ in 0..5 + u32::from(take.is_some()) {
             self.release_i32();
         }
         Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(b)))))

@@ -13,7 +13,8 @@ fn lower_fan_settle(ctx: &mut LowerCtx, arms: &[ast::Expr], ty: Ty, span: Option
             ctx.mk(IrExprKind::ResultOk { expr: Box::new(a) }, rt, span)
         })
         .collect();
-    ctx.mk(IrExprKind::Tuple { elements: elems }, ty, span)
+    let arms = ctx.mk(IrExprKind::Tuple { elements: elems }, ty.clone(), span);
+    ctx.mk(IrExprKind::Fan { exprs: vec![arms] }, ty, span)
 }
 
 fn fan_arm_scope(ctx: &mut LowerCtx, arm: IrExpr) -> IrExpr {

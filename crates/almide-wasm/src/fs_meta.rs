@@ -30,6 +30,8 @@ pub(crate) const OP_WALL_NOW: i32 = 34;
 pub(crate) const OP_MONO_NOW: i32 = 60;
 pub(crate) const OP_METER_CLOCK: i32 = OP_MONO_NOW;
 pub(crate) const OP_SLEEP_MS: i32 = 36;
+pub(crate) const OP_WAIT_LIMIT: i32 = crate::host_ops::nth(crate::host_ops::WAIT_LIMIT, 0);
+pub(crate) const OP_RACE: i32 = crate::host_ops::nth(crate::host_ops::RACE, 0);
 pub(crate) const OP_ENV_SET: i32 = 37;
 pub(crate) const OP_ENV_VARS: i32 = 77;
 pub(crate) const OP_HTTP_GET: i32 = 43;
@@ -423,6 +425,7 @@ pub(crate) fn expr_leaves_frame(e: &IrExpr) -> bool {
             }
             let exits = match &e.kind {
                 IrExprKind::Try { .. } | IrExprKind::Unwrap { .. } => true,
+                IrExprKind::RuntimeCall { .. } => crate::cut_points::is_cut_check(e),
                 IrExprKind::Fan { exprs } => exprs.iter().any(|arm| arm.ty.is_result()),
                 _ => false,
             };
@@ -431,6 +434,11 @@ pub(crate) fn expr_leaves_frame(e: &IrExpr) -> bool {
                 return;
             }
             almide_ir::visit::walk_expr(self, e);
+        }
+
+        fn visit_stmt(&mut self, s: &almide_ir::IrStmt) {
+            self.0 |= matches!(s.kind, almide_ir::IrStmtKind::Guard { .. });
+            almide_ir::visit::walk_stmt(self, s);
         }
     }
     let mut s = Scan(false);

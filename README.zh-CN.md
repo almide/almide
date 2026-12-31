@@ -97,14 +97,12 @@ Or use `_ => todo()` to compile incrementally.
 
 **[在浏览器里试 →](https://almide.github.io/playground/)** —— 无需安装。
 
-请先安装 GitHub CLI（`gh`）：默认安装脚本会验证发布证明，缺少 `gh` 时会停止安装。详情见 [SECURITY.md](./SECURITY.md#release-integrity)。
-
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/almide/almide/main/tools/install.sh | sh   # macOS / Linux
 irm https://raw.githubusercontent.com/almide/almide/main/tools/install.ps1 | iex        # Windows (PowerShell)
 ```
 
-安装脚本在解包前会用发布的 `almide-checksums.sha256` 校验压缩包；每个发布资产都有 Sigstore 证明（验证方法见 [SECURITY.md](./SECURITY.md#release-integrity)）。每个压缩包还带有 `almide-verify`，即 `almide verify` 交付见证的证书检查器。从源码构建需要 [Rust](https://rustup.rs/) 1.97+：`make install`。
+无需事先安装其他工具。安装脚本在解包前会用发布的 `almide-checksums.sha256` 校验压缩包，并验证其 Sigstore 证明；任何一项失败都会停止安装（[SECURITY.md](./SECURITY.md#release-integrity)）。每个压缩包还带有 `almide-verify`，即 `almide verify` 交付见证的证书检查器。从源码构建需要 [Rust](https://rustup.rs/) 1.97+：`make install`。
 
 ```almd
 fn main() -> Unit = {
@@ -135,7 +133,7 @@ almide run hello.almd --target wasm   # 相同的字节，在 wasmtime 上
 - [速查表](./docs/CHEATSHEET.md) —— 语法、stdlib 与惯用法；模型应当最先读的一页（另见 [`llms.txt`](./llms.txt)）
 - [规范](./docs/SPEC.md) · [文法](./docs/GRAMMAR.md) · [标准库](./docs/stdlib/) · [设计哲学](./docs/design/DESIGN.md) · [稳定性策略](./docs/STABILITY.md)
 - [测量了什么](./docs/benchmarks/README.md) —— LLM 可写性、逐字节相同、内存安全、体积与速度，均带日期并有门禁 · [基准方法](./docs/project/BENCHMARKS.md)
-- [行为契约](./docs/contracts/) —— 原生 ⇄ wasm 的每一项承诺及其证据 · [证明与信任的边界](./docs/contracts/proven-vs-trusted.md)
+- [行为契约](./docs/contracts/) —— 原生 ⇄ wasm 的每一项承诺及其证据 · [威胁模型](./docs/contracts/threat-model.md) · [证明与信任的边界](./docs/contracts/proven-vs-trusted.md)
 - [工作原理](./docs/how-it-works.md) —— 流水线与信任主干 · [架构](./docs/ARCHITECTURE.md)
 - [项目状态](./docs/status.md) —— 1.0 之前；面向 LLM 的表面只通过附带迁移诊断的 dialect epoch 变更（[稳定性策略](./docs/STABILITY.md)） · [路线图](./docs/roadmap/README.md)
 - [用 Almide 写成的](./docs/written-in-almide.md) —— 本仓库之外的智能体、解析器、图形与库 · 编辑器：[vscode-almide](https://github.com/almide/vscode-almide)、[tree-sitter-almide](https://github.com/almide/tree-sitter-almide)

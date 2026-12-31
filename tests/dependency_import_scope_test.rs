@@ -30,11 +30,11 @@ fn resolve(entry: &Path, dep: &Path) -> Vec<String> {
     let src = std::fs::read_to_string(entry).unwrap();
     let mut parser = almide::parser::Parser::new(almide::lexer::Lexer::tokenize(&src));
     let program = parser.parse().expect("entry parses");
-    let pkg_id = almide::project::PkgId { name: "dep".into(), major: 1 };
+    let pkg_id = almide::project::PkgId::from_version_str("dep", "1.0.0");
     let resolved = almide::resolve::resolve_imports_with_deps(
         entry.to_str().unwrap(),
         &program,
-        &[(pkg_id, dep.join("src"))],
+        &[almide::project::DepSource { module: "dep".into(), pkg_id, source_dir: dep.join("src"), requires: vec![], direct: true }],
     )
     .expect("resolution succeeds");
     resolved.modules.into_iter().map(|(n, _, _, _)| n).collect()

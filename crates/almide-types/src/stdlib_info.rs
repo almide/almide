@@ -485,6 +485,21 @@ pub(crate) fn signals_process_stdlib_fns() -> &'static [(&'static str, String, O
     TABLE.get_or_init(|| marked_stdlib_fns("@signals_process"))
 }
 
+fn total_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<Vec<(&'static str, String, Option<String>)>> = OnceLock::new();
+    TABLE.get_or_init(|| marked_stdlib_fns("@total"))
+}
+
+/// True if `module.func` is a `@total` stdlib fn (#5655): it returns for every
+/// argument, never aborts and changes nothing outside (it may read the
+/// environment or a clock), so a wasm `fan` may run it for an element before
+/// the elements ahead of it have finished; a fn it is handed must be total too.
+/// A fn without the mark only waits its turn.
+pub fn is_total_stdlib_fn(module: &str, func: &str) -> bool {
+    total_stdlib_fns().iter().any(|(m, f, _)| *m == module && f == func)
+}
+
 /// True if `module.func` is a `@signals_process` stdlib fn (#4125).
 pub fn is_signals_process_stdlib_fn(module: &str, func: &str) -> bool {
     signals_process_stdlib_fns().iter().any(|(m, f, _)| *m == module && f == func)
@@ -569,6 +584,26 @@ pub fn is_ordered_stdlib_fn(module: &str, func: &str) -> bool {
 /// the fn it names where the symbol is minted (`minted_call_symbols`).
 pub fn is_ordered_runtime_symbol(symbol: &str) -> bool {
     ordered_stdlib_fns().iter().any(|(_, _, i)| i.as_deref() == Some(symbol))
+}
+
+#[cfg(test)]
+mod total_tests {
+    #[test]
+    fn a_total_fn_changes_nothing_and_has_no_order() {
+        assert!(super::is_total_stdlib_fn("string", "len"));
+        assert!(super::is_total_stdlib_fn("json", "parse"));
+        assert!(!super::is_total_stdlib_fn("string", "repeat"));
+        for (module, func, _) in super::total_stdlib_fns() {
+            assert!(!super::is_ordered_stdlib_fn(module, func), "{module}.{func}");
+            let src = super::bundled_source(module).expect("source");
+            let reads = matches!(*module, "env" | "datetime");
+            let named = |l: &str| {
+                let l = l.strip_prefix("effect ").filter(|_| reads).unwrap_or(l);
+                l.starts_with(&format!("fn {func}(")) || l.starts_with(&format!("fn {func}["))
+            };
+            assert!(src.lines().any(named), "{module}.{func}");
+        }
+    }
 }
 
 #[cfg(test)]

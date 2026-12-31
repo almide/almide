@@ -1,5 +1,8 @@
 # Proven vs trusted — the boundary map
 
+The one-page summary of what you can rely on, what is trusted and the known
+holes is [threat-model.md](threat-model.md).
+
 The first question an auditor asks about a compiler that ships proofs is *which
 part is proven*. This page answers it, and points at the evidence for each
 answer.
@@ -46,7 +49,8 @@ it is not linked into `almide` or `almide-verify`, so a user's build is not
 anchor-checked, #4849) — the bounds, init and fields events located
 one by one (#4011 (d)), the ownership witness's RC events matched one to one
 to the rc_inc and release calls on the values they name, every matched
-release its local's last read (#4277). That check is unverified code. For
+release its local's last read (#4277), and each element taken out of a consumed
+list held to its uniqueness test and to the slot it empties (ADR-0034). That check is unverified code. For
 one shape the Rocq kernel judges the shipped bytes itself, with no witness:
 where a compare, its aborting arm and the access lie in one straight-line
 run of instructions, `proofs/GuardWindow.v` decodes that window's bytes and
@@ -193,6 +197,10 @@ with different standings:
   (`kAll_ev`). For the generated corpus, what is kernel-checked is
   TOTALITY — every one of the 48 programs evaluates to `some`
   observables (`corpus_total`).
+  `EffectTail.raise_answers` proves the step an `effect fn -> Unit` body
+  takes before the `ok` lift: a bare `err` tail beside a unit tail becomes
+  `err(..)!` with the same answer, trace and calls. That the Rust
+  `raise_result_tails` (`auto_try.rs`) is that step is reviewed, not proven.
 - **evaluator-pinned (trusted)** — the VALUES in
   `proofs/kernel-conformance/*.expected`: they are emitted by the
   COMPILED Lean evaluator (`lake exe conformancegen --write`), so

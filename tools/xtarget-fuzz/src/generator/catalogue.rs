@@ -30,6 +30,9 @@ pub struct Signature {
     /// `Unit` return means the mutated value is the call's observable
     /// result ([`Signature::effective_ret`]).
     pub mut_param: Option<usize>,
+    /// A parameter is `own`: the call takes the caller's `Buf`, so its name is
+    /// used once (E133).
+    pub takes_buf: bool,
     /// An `effect fn` from a module the sandbox makes reproducible
     /// ([`SANDBOXED_EFFECT_MODULES`]): the program's `main` becomes an
     /// `effect fn`, and its arguments name things the sandbox holds.
@@ -209,11 +212,15 @@ pub const LEG_DEPENDENT_ENCODERS: &[(&str, &str)] = &[
 
 impl Signature {
     /// The type a call yields to the generator: a `Unit`-returning mutator
-    /// yields its mutated `var`; a bodied effect function ([`Self::lifted`])
+    /// yields its mutated `var` (a `Buf` frozen to the `Bytes` the grammar can
+    /// name twice); a bodied effect function ([`Self::lifted`])
     /// yields `Result[T, String]` (its declared `T` unless that is already a
     /// Result); every other function its declared return.
     pub fn effective_ret(&self) -> SigType {
         match self.mut_param {
+            Some(m) if self.ret == SigType::Unit && self.params[m] == SigType::Buf => {
+                return SigType::Bytes;
+            }
             Some(m) if self.ret == SigType::Unit => return self.params[m].clone(),
             _ => {}
         }
@@ -420,6 +427,7 @@ fn clock_constructors() -> Vec<Signature> {
                 ret: SigType::Nominal(nominal.name),
                 weight: weight_for(module, unit),
                 mut_param: None,
+                takes_buf: false,
                 effect: false,
                 lifted: false,
                 observed_through: None,
@@ -562,6 +570,14 @@ fn wasm_unavailable(toml: &str) -> std::collections::HashSet<String> {
     out
 }
 
+fn only_stock_walls(legs: &str) -> bool {
+    legs.trim_matches(['[', ']'])
+        .split(',')
+        .map(|leg| leg.trim().trim_matches('"'))
+        .filter(|leg| *leg != "p3-component")
+        .eq(["stock-p1"])
+}
+
 fn embedded_only() -> &'static std::collections::HashSet<String> {
     static SET: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
     SET.get_or_init(|| {
@@ -570,7 +586,7 @@ fn embedded_only() -> &'static std::collections::HashSet<String> {
         for line in TARGET_AVAILABILITY.lines().map(str::trim) {
             if let Some(v) = line.strip_prefix("fn = ") {
                 current = Some(v.trim_matches('"').to_string());
-            } else if line.starts_with("legs = ") && line == "legs = [\"stock-p1\"]" {
+            } else if line.strip_prefix("legs = ").is_some_and(only_stock_walls) {
                 if let Some(f) = current.take() {
                     out.insert(f);
                 }
@@ -618,6 +634,15 @@ mod availability_tests {
                 .any(|s| s.module == "matrix" && s.func == "dot_row"),
             "a served matrix fn stays"
         );
+    }
+
+    #[test]
+    fn a_component_wall_does_not_take_a_function_off_the_embedded_host() {
+        assert!(only_stock_walls(r#"["stock-p1"]"#));
+        assert!(only_stock_walls(r#"["stock-p1", "p3-component"]"#));
+        assert!(!only_stock_walls(r#"["stock-p1", "embedded", "p3-component"]"#));
+        assert!(!only_stock_walls(r#"["p3-component"]"#));
+        assert!(needs_embedded("let x = process.exec(\"echo\", [])"));
     }
 
     #[test]
@@ -836,7 +861,7 @@ mod availability_tests {
         let eq = conformers("Eq");
         assert_eq!(&eq[..2], &[GenType::Int, GenType::String], "{eq:?}");
         let cat = build();
-        for f in ["bytes.unique_by", "string.unique_by", "deque.unique_by"] {
+        for f in ["string.unique_by", "deque.unique_by"] {
             assert!(
                 cat.iter().any(|s| format!("{}.{}", s.module, s.func) == f),
                 "{f} is not catalogued"
@@ -856,6 +881,13 @@ fn parse(source: &str) -> Option<Program> {
     let tokens = almide::lexer::Lexer::tokenize(source);
     let mut parser = almide::parser::Parser::new(tokens);
     parser.parse().ok()
+}
+
+fn param_type(t: &almide::ast::TypeExpr) -> Option<SigType> {
+    match t {
+        almide::ast::TypeExpr::Simple { name } if sym_str(*name) == "Span" => Some(SigType::Bytes),
+        other => SigType::from_type_expr(other),
+    }
 }
 
 fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
@@ -908,7 +940,7 @@ fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
     let mut param_types = Vec::with_capacity(params.len());
     let mut param_names = Vec::with_capacity(params.len());
     for p in params {
-        let st = SigType::from_type_expr(&p.ty)?;
+        let st = param_type(&p.ty)?;
         param_types.push(st);
         param_names.push(sym_str(p.name).to_string());
     }
@@ -991,6 +1023,7 @@ fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
         ret,
         weight,
         mut_param,
+        takes_buf: params.iter().any(|p| p.is_own),
         effect,
         lifted: effect && !matches!(body.as_ref().map(|b| &b.kind), None | Some(ExprKind::Hole)),
         observed_through,

@@ -141,6 +141,13 @@ pub(crate) enum Commands {
     Run {
         /// Source file (default: src/main.almd)
         file: Option<String>,
+        /// Run each `fan.map` the GPU can compute exactly on it (#1331):
+        /// a `List[Int]` mapped by an `(x) => ok(expr)` of `+ - *`,
+        /// comparisons, `if` and calls to such functions. Every other
+        /// `fan.map` is named in a warning and runs on the CPU, as does
+        /// all of them on a machine with no GPU. The result never differs.
+        #[arg(long)]
+        gpu: bool,
         /// Skip type checking
         #[arg(long)]
         no_check: bool,
@@ -233,6 +240,13 @@ pub(crate) enum Commands {
     Build {
         /// Source file (default: src/main.almd)
         file: Option<String>,
+        /// Run each `fan.map` the GPU can compute exactly on it (#1331):
+        /// a `List[Int]` mapped by an `(x) => ok(expr)` of `+ - *`,
+        /// comparisons, `if` and calls to such functions. Every other
+        /// `fan.map` is named in a warning and runs on the CPU, as does
+        /// all of them on a machine with no GPU. The result never differs.
+        #[arg(long)]
+        gpu: bool,
         /// Output file name
         #[arg(short)]
         o: Option<String>,
@@ -263,9 +277,6 @@ pub(crate) enum Commands {
         /// reference with the same flags.
         #[arg(long = "print-release-rustflags")]
         print_release_rustflags: bool,
-        /// Use unchecked index access (unsafe, no bounds checking)
-        #[arg(long)]
-        unchecked_index: bool,
         /// Skip type checking
         #[arg(long)]
         no_check: bool,
@@ -417,6 +428,13 @@ pub(crate) enum Commands {
         /// Source file. Omitted inside a package: every `.almd` under `src/`
         /// is checked and named (#2165)
         file: Option<String>,
+        /// Run each `fan.map` the GPU can compute exactly on it (#1331):
+        /// a `List[Int]` mapped by an `(x) => ok(expr)` of `+ - *`,
+        /// comparisons, `if` and calls to such functions. Every other
+        /// `fan.map` is named in a warning and runs on the CPU, as does
+        /// all of them on a machine with no GPU. The result never differs.
+        #[arg(long)]
+        gpu: bool,
         /// Refuse any dependency fetch `almide.lock` does not already name,
         /// and write no lock (#4093, #4852)
         #[arg(long)]

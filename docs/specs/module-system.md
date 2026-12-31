@@ -407,6 +407,8 @@ test "D's type is one type through B and C" {
 
 `PkgId(name, major)` で管理。同じ `(name, major)` は1つに統一（MVS: 最大の最小バージョンを選択）。異なる major は別モジュールとして共存し、codegen でシンボル名にバージョンが付く（`pkg_v1_func`, `pkg_v2_func`）。異なる major の同名型は互換性がない。
 
+`import D` は、書いたファイルのパッケージが自分の `almide.toml` で求めた major を指す。求めていない（または複数求めている）major が複数あるときは、どれかを選ばずエラーにする。詳細と制限は [package-system.md §3](./package-system.md)。テスト: `tests/two_majors_test.rs`
+
 ```text
 B requires D v1.x → almide_rt_D_v1_func()
 C requires D v2.x → almide_rt_D_v2_func()

@@ -1994,7 +1994,13 @@ fn next_bytes(b: Bytes, pos: Int, n: Int) -> (Bytes?, Int) = {
 
 /// Appends src's bytes to b in place.
 fn append_bytes(mut b: Buf, src: Bytes) -> Unit = {
-  b = bytes.__concat(b, src)
+  let at = bytes.len(b)
+  let n = bytes.len(src)
+  bytes.append_zeros(b, n)
+  if bytes.len(b) == at + n then bytes.copy_from(b, src, at, 0, n)
+  else {
+    b = bytes.__concat(b, src)
+  }
 }
 
 /// An empty byte buffer.
@@ -5278,14 +5284,17 @@ fn month(ts: Int) -> Int = _
 
 
 /// Wall-clock Unix seconds (not monotonic).
+@total
 @intrinsic("almide_rt_datetime_now")
 effect fn now() -> Int = _
 
 /// Monotonic ns since first call; compare differences.
+@total
 @intrinsic("almide_rt_datetime_monotonic_ns")
 effect fn monotonic_ns() -> Int = _
 
 /// Wall-clock milliseconds since the Unix epoch (not monotonic).
+@total
 @intrinsic("almide_rt_datetime_now_ms")
 effect fn now_ms() -> Int = _
 
@@ -5999,10 +6008,12 @@ pub const SRC_ENV: &str = r#"
 import secret
 
 /// Program arguments, argv[0] excluded.
+@total
 @intrinsic("almide_rt_env_args")
 effect fn args() -> List[String] = _
 
 /// Value of name, or none if unset.
+@total
 @intrinsic("almide_rt_env_get")
 @env_name(name)
 effect fn get(name: String) -> String? = _
@@ -6121,6 +6132,7 @@ local fn __vars_kept(entry: (String, String)) -> Bool = entry.1 != "\u{0}"
 effect fn __environ() -> List[String] = _
 
 /// Absolute current directory; err if unreadable.
+@total
 @intrinsic("almide_rt_env_cwd")
 effect fn cwd() -> Result[String, String] = _
 
@@ -6129,7 +6141,199 @@ effect fn cwd() -> Result[String, String] = _
 @category("Time")
 effect fn sleep_ms(ms: Int) -> Unit = _
 
+
+
+mod type NapStep[T] =
+  | NapDone(T)
+  | NapAsleep(Int, () -> NapStep[T])
+  | NapHeld(() -> NapStep[T])
+  | NapSay(() -> Unit, () -> NapStep[T])
+  | NapNext(() -> NapStep[T])
+
+@category
+fn __step_done[T](x: T) -> NapStep[T] = NapDone(x)
+
+@category
+fn __step_nap[T](ms: Int, rest: () -> NapStep[T]) -> NapStep[T] = NapAsleep(
+  if ms < 0 then 0
+  else if ms > 2147483647 then 2147483647 else ms,
+  rest,
+)
+
+@category
+fn __step_held[T](rest: () -> NapStep[T]) -> NapStep[T] = NapHeld(rest)
+
+@category
+fn __step_next[T](rest: () -> NapStep[T]) -> NapStep[T] = NapNext(rest)
+
+@category
+fn __step_say[T](say: () -> Unit, rest: () -> NapStep[T]) -> NapStep[T] = NapSay(say, rest)
+
+
+@category
+fn __step_loop[T, S](state: S, turn: (S, (S) -> NapStep[T]) -> NapStep[T]) -> NapStep[T] = turn(
+  state,
+  (next) => __step_loop(next, turn),
+)
+
+@category
+fn __step_started[T](step: Result[NapStep[T], String]) -> NapStep[T] = match step {
+  ok(s) => s,
+  err(why) => NapHeld(() => panic(why)),
+}
+
+@category
+fn __step_say_all(said: List[() -> Unit]) -> Unit = {
+  for say in said {
+    say()
+  }
+}
+
+
+
+@category
+fn __step_settle[T](step: NapStep[T], free: Bool, kept: List[() -> Unit]) -> (NapStep[T], List[() -> Unit]) = {
+  var now = step
+  var said = kept
+  var moving = true
+  if free then {
+    __step_say_all(said)
+    said = []
+  } else ()
+  while moving {
+    match now {
+      NapNext(more) => {
+        now = more()
+      },
+      NapSay(say, more) => {
+        if free then say()
+        else {
+          said = said + [say]
+        }
+        now = more()
+      },
+      NapHeld(more) => if free then {
+        now = more()
+      } else {
+        moving = false
+      },
+      _ => {
+        moving = false
+      },
+    }
+  }
+  (now, said)
+}
+
+@category
+fn __step_nap_ms[T](step: NapStep[T]) -> Int = match step {
+  NapAsleep(ms, _) => ms,
+  _ => -1,
+}
+
+@category
+fn __step_wake[T](step: NapStep[T]) -> NapStep[T] = match step {
+  NapAsleep(_, rest) => rest(),
+  other => other,
+}
+
+@category
+fn __step_is_done[T](step: NapStep[T]) -> Bool = match step {
+  NapDone(_) => true,
+  _ => false,
+}
+
+
+
+effect fn __steps_run[T](steps: List[NapStep[T]]) -> Result[List[T], String] = {
+  let n = list.len(steps)
+  let first = list.map(steps, (step) => __step_settle(step, false, []))
+  var now = list.map(first, ((step, _)) => step)
+  var kept = list.map(first, ((_, said)) => said)
+  var wakes = list.map(now, (step) => __step_nap_ms(step))
+  var at = 0
+  var front = 0
+  while front < n {
+    var nearest = -1
+    for i in front..<n {
+      var step = now[i]
+      if i == front then {
+        let (settled, said) = __step_settle(step, true, kept[i])
+        kept[i] = said
+        step = settled
+        if wakes[i] < 0 and __step_nap_ms(step) >= 0 then {
+          wakes[i] = at + __step_nap_ms(step)
+        } else ()
+      } else ()
+      while wakes[i] >= 0 and wakes[i] <= at {
+        let (settled, said) = __step_settle(__step_wake(step), i == front, kept[i])
+        kept[i] = said
+        step = settled
+        wakes[i] = if __step_nap_ms(step) < 0 then -1 else at + __step_nap_ms(step)
+      }
+      now[i] = step
+      if wakes[i] >= 0 and (nearest < 0 or wakes[i] < nearest) then {
+        nearest = wakes[i]
+      } else ()
+      if i == front and __step_is_done(step) then {
+        front = front + 1
+      } else ()
+    }
+    if nearest > at then {
+      sleep_ms(nearest - at)
+      at = nearest
+    } else ()
+  }
+  ok(list.filter_map(now, (step) => match step {
+    NapDone(x) => some(x),
+    _ => none,
+  }))
+}
+
+
+
+
+effect fn __steps_first[T](steps: List[NapStep[Result[T, String]]], turn: (Int) -> Int) -> Result[List[(Int, Result[T, String])], String] = {
+  let n = list.len(steps)
+  var now = steps
+  var wakes = list.map(now, (step) => int.max(__step_nap_ms(step), 0))
+  var won: List[(Int, Result[T, String])] = []
+  var at = 0
+  var live = n > 0
+  while live {
+    var nearest = -1
+    for i in 0..<n {
+      if wakes[i] >= 0 and list.is_empty(won) then {
+        if wakes[i] <= at then {
+          let _ = turn(i)
+          let (step, _) = __step_settle(__step_wake(now[i]), true, [])
+          let _ = turn(-1)
+          now[i] = step
+          wakes[i] = if __step_nap_ms(step) < 0 then -1 else at + __step_nap_ms(step)
+          match step {
+            NapDone(ok(v)) => {
+              won = [(i, ok(v))]
+            },
+            _ => (),
+          }
+        } else ()
+        if wakes[i] >= 0 and (nearest < 0 or wakes[i] < nearest) then {
+          nearest = wakes[i]
+        } else ()
+      } else ()
+    }
+    live = nearest >= 0 and list.is_empty(won)
+    if live and nearest > at then {
+      sleep_ms(nearest - at)
+      at = nearest
+    } else ()
+    let _ = turn(-1)
+  }
+  ok(won)
+}
+
 /// Host OS: macos, linux, windows or unknown; "wasi" on wasm (C-189).
+@total
 @intrinsic("almide_rt_env_os")
 @category
 fn os() -> String = _
@@ -6212,140 +6416,6 @@ fn __eprintln_str(s: String) -> Unit = {
   prim.store32(12, 1)
   let _w1 = prim.fd_write(2, 8, 1, 0)
 }
-"#;
-pub const SRC_FAN_ANY: &str = r#"
-
-
-
-
-
-
-
-
-fn __fan_any_go(xs: List[Int], f: (Int) -> Result[Int, String], i: Int) -> Result[Int, String] =
-  if i >= list.len(xs) then err("fan.any: all candidates failed")
-  else match f(list.get(xs, i) ?? 0) {
-    ok(y) => ok(y),
-    err(_) => __fan_any_go(xs, f, i + 1),
-  }
-
-fn fan_any(xs: List[Int], f: (Int) -> Result[Int, String]) -> Result[Int, String] = __fan_any_go(
-  xs,
-  f,
-  0,
-)
-
-
-fn __fan_any_is_go(xs: List[Int], f: (Int) -> Result[String, String], i: Int) -> Result[String, String] =
-  if i >= list.len(xs) then err("fan.any: all candidates failed")
-  else match f(list.get(xs, i) ?? 0) {
-    ok(y) => ok(y),
-    err(_) => __fan_any_is_go(xs, f, i + 1),
-  }
-
-fn fan_any_is(xs: List[Int], f: (Int) -> Result[String, String]) -> Result[String, String] = __fan_any_is_go(
-  xs,
-  f,
-  0,
-)
-
-
-fn __fan_any_ss_go(xs: List[String], f: (String) -> Result[String, String], i: Int) -> Result[String, String] =
-  if i >= list.len(xs) then err("fan.any: all candidates failed")
-  else match f(list.get(xs, i) ?? "") {
-    ok(y) => ok(y),
-    err(_) => __fan_any_ss_go(xs, f, i + 1),
-  }
-
-fn fan_any_ss(xs: List[String], f: (String) -> Result[String, String]) -> Result[String, String] = __fan_any_ss_go(
-  xs,
-  f,
-  0,
-)
-
-
-fn __fan_any_si_go(xs: List[String], f: (String) -> Result[Int, String], i: Int) -> Result[Int, String] =
-  if i >= list.len(xs) then err("fan.any: all candidates failed")
-  else match f(list.get(xs, i) ?? "") {
-    ok(y) => ok(y),
-    err(_) => __fan_any_si_go(xs, f, i + 1),
-  }
-
-fn fan_any_si(xs: List[String], f: (String) -> Result[Int, String]) -> Result[Int, String] = __fan_any_si_go(
-  xs,
-  f,
-  0,
-)
-
-
-fn __fan_any_if_go(xs: List[Int], f: (Int) -> Result[Float, String], i: Int) -> Result[Float, String] =
-  if i >= list.len(xs) then err("fan.any: all candidates failed")
-  else match f(list.get(xs, i) ?? 0) {
-    ok(y) => ok(y),
-    err(_) => __fan_any_if_go(xs, f, i + 1),
-  }
-
-fn fan_any_if(xs: List[Int], f: (Int) -> Result[Float, String]) -> Result[Float, String] = __fan_any_if_go(
-  xs,
-  f,
-  0,
-)
-
-
-fn __fan_any_fi_go(xs: List[Float], f: (Float) -> Result[Int, String], i: Int) -> Result[Int, String] =
-  if i >= list.len(xs) then err("fan.any: all candidates failed")
-  else match f(list.get(xs, i) ?? 0.0) {
-    ok(y) => ok(y),
-    err(_) => __fan_any_fi_go(xs, f, i + 1),
-  }
-
-fn fan_any_fi(xs: List[Float], f: (Float) -> Result[Int, String]) -> Result[Int, String] = __fan_any_fi_go(
-  xs,
-  f,
-  0,
-)
-
-
-fn __fan_any_ff_go(xs: List[Float], f: (Float) -> Result[Float, String], i: Int) -> Result[Float, String] =
-  if i >= list.len(xs) then err("fan.any: all candidates failed")
-  else match f(list.get(xs, i) ?? 0.0) {
-    ok(y) => ok(y),
-    err(_) => __fan_any_ff_go(xs, f, i + 1),
-  }
-
-fn fan_any_ff(xs: List[Float], f: (Float) -> Result[Float, String]) -> Result[Float, String] = __fan_any_ff_go(
-  xs,
-  f,
-  0,
-)
-
-
-fn __fan_any_fs_go(xs: List[Float], f: (Float) -> Result[String, String], i: Int) -> Result[String, String] =
-  if i >= list.len(xs) then err("fan.any: all candidates failed")
-  else match f(list.get(xs, i) ?? 0.0) {
-    ok(y) => ok(y),
-    err(_) => __fan_any_fs_go(xs, f, i + 1),
-  }
-
-fn fan_any_fs(xs: List[Float], f: (Float) -> Result[String, String]) -> Result[String, String] = __fan_any_fs_go(
-  xs,
-  f,
-  0,
-)
-
-
-fn __fan_any_sf_go(xs: List[String], f: (String) -> Result[Float, String], i: Int) -> Result[Float, String] =
-  if i >= list.len(xs) then err("fan.any: all candidates failed")
-  else match f(list.get(xs, i) ?? "") {
-    ok(y) => ok(y),
-    err(_) => __fan_any_sf_go(xs, f, i + 1),
-  }
-
-fn fan_any_sf(xs: List[String], f: (String) -> Result[Float, String]) -> Result[Float, String] = __fan_any_sf_go(
-  xs,
-  f,
-  0,
-)
 "#;
 pub const SRC_FAN_MAP: &str = r#"
 
@@ -6763,6 +6833,7 @@ pub const SRC_FLOAT: &str = r#"
 
 
 /// Shortest round-trip digits, no exponent; 2.0 keeps .0.
+@total
 @intrinsic("almide_rt_float_to_string")
 fn to_string(x: Float) -> String = _
 
@@ -6781,6 +6852,7 @@ fn __to_int(n: Float) -> Int = _
 fn __from_int(n: Int) -> Float = _
 
 /// Finite Float from s trimmed of ASCII space; err on junk, inf, NaN, overflow.
+@total
 @intrinsic("almide_rt_float_parse")
 fn parse(s: String) -> Result[Float, String] = _
 
@@ -6794,14 +6866,17 @@ fn to_bits(f: Float) -> Int = _
 
 
 /// Magnitude; -0.0 gives 0.0, NaN stays NaN.
+@total
 @intrinsic("almide_rt_float_abs")
 fn abs(x: Float) -> Float = _
 
 /// Round toward -inf; -0.5 gives -1.0.
+@total
 @intrinsic("almide_rt_float_floor")
 fn floor(x: Float) -> Float = _
 
 /// Round toward +inf; -0.5 gives -0.0.
+@total
 @intrinsic("almide_rt_float_ceil")
 fn ceil(x: Float) -> Float = _
 
@@ -6809,14 +6884,17 @@ fn ceil(x: Float) -> Float = _
 
 
 /// Nearest whole value; halves round away from zero.
+@total
 @intrinsic("almide_rt_float_round")
 fn round(x: Float) -> Float = _
 
 /// Lesser; a NaN operand is ignored; -0.0 < 0.0.
+@total
 @intrinsic("almide_rt_float_min")
 fn min(a: Float, b: Float) -> Float = _
 
 /// Greater; a NaN operand is ignored; 0.0 > -0.0.
+@total
 @intrinsic("almide_rt_float_max")
 fn max(a: Float, b: Float) -> Float = _
 
@@ -11508,7 +11586,7 @@ fn response[B: Body](status: Int, body: B) -> HttpResponse = http.__http_respons
 @sized_by(body)
 fn json(status: Int, body: String) -> HttpResponse = _
 
-/// Reply with body and these headers in order after its Content-Type; a repeated name keeps its first spelling and last value.
+/// Reply with body and these headers in order after its Content-Type; a repeated name is sent once for each entry (Set-Cookie).
 @header_write(headers, owned="__http_response_body_headers")
 @sized_by(body, headers)
 fn with_headers[B: Body](status: Int, body: B, headers: List[(String, String)]) -> HttpResponse = {
@@ -11755,6 +11833,272 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
   body,
   __flat(headers),
 )
+
+
+
+
+
+mod type HttpStep[T] =
+  | StepDone(T)
+  | StepAsk((String, String, String, List[(String, String)]), (Result[String, String]) -> HttpStep[T])
+  | StepNap(Int, () -> HttpStep[T])
+  | StepHeld(() -> HttpStep[T])
+  | StepSay(() -> Unit, () -> HttpStep[T])
+  | StepNext(() -> HttpStep[T])
+
+fn __step_done[T](x: T) -> HttpStep[T] = StepDone(x)
+
+fn __step_ask[T](ask: (String, String, String, List[(String, String)]), rest: (Result[String, String]) -> HttpStep[T]) -> HttpStep[T] = StepAsk(
+  ask,
+  rest,
+)
+
+fn __step_nap[T](ms: Int, rest: () -> HttpStep[T]) -> HttpStep[T] = StepNap(ms, rest)
+
+fn __step_held[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepHeld(rest)
+
+fn __step_next[T](rest: () -> HttpStep[T]) -> HttpStep[T] = StepNext(rest)
+
+fn __step_feed[T](rest: (Result[String, String]) -> HttpStep[T], answer: Result[String, String]) -> HttpStep[T] = rest(answer)
+
+fn __step_wake[T](rest: () -> HttpStep[T]) -> HttpStep[T] = rest()
+
+fn __step_is_done[T](step: HttpStep[T]) -> Bool = match step {
+  StepDone(_) => true,
+  _ => false,
+}
+
+fn __step_say[T](say: () -> Unit, rest: () -> HttpStep[T]) -> HttpStep[T] = StepSay(say, rest)
+
+
+fn __step_loop[T, S](state: S, turn: (S, (S) -> HttpStep[T]) -> HttpStep[T]) -> HttpStep[T] = turn(
+  state,
+  (next) => __step_loop(next, turn),
+)
+
+fn __step_started[T](step: Result[HttpStep[T], String]) -> HttpStep[T] = match step {
+  ok(s) => s,
+  err(why) => StepHeld(() => panic(why)),
+}
+
+fn __step_say_all(said: List[() -> Unit]) -> Unit = {
+  for say in said {
+    say()
+  }
+}
+
+
+
+fn __step_settle[T](step: HttpStep[T], free: Bool, kept: List[() -> Unit]) -> (HttpStep[T], List[() -> Unit]) = {
+  var now = step
+  var said = kept
+  var moving = true
+  if free then {
+    __step_say_all(said)
+    said = []
+  } else ()
+  while moving {
+    match now {
+      StepNext(more) => {
+        now = more()
+      },
+      StepSay(say, more) => {
+        if free then say()
+        else {
+          said = said + [say]
+        }
+        now = more()
+      },
+      StepHeld(more) => if free then {
+        now = more()
+      } else {
+        moving = false
+      },
+      _ => {
+        moving = false
+      },
+    }
+  }
+  (now, said)
+}
+
+effect fn __overlap_open(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = _
+
+effect fn __overlap_take(call: Result[HttpCall, String]) -> Result[String, String] = _
+
+effect fn __overlap_nap(ms: Int) -> Result[Int, String] = _
+
+effect fn __overlap_rest(until: Int) -> Result[Int, String] = _
+
+
+
+
+effect fn __steps_run[T](steps: List[HttpStep[T]]) -> Result[List[T], String] = {
+  let n = list.len(steps)
+  let first = list.map(steps, (step) => __step_settle(step, false, []))
+  var now = list.map(first, ((step, _)) => step)
+  var kept = list.map(first, ((_, said)) => said)
+  var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
+  var wakes = list.map(steps, (_) => 0)
+  var front = 0
+  var live = 0
+  var fresh = 0
+  while front < n {
+    for i in front..<n {
+      while fresh < n and live < 64 {
+        match now[fresh] {
+          StepAsk(ask, _) => {
+            calls[fresh] = some(__overlap_open(ask))
+          },
+          StepNap(ms, _) => {
+            let until: Result[Int, String] = __overlap_nap(ms)
+            wakes[fresh] = until ?? 0
+          },
+          _ => (),
+        }
+        if not __step_is_done(now[fresh]) then {
+          live = live + 1
+        } else ()
+        fresh = fresh + 1
+      }
+      if i < fresh and not __step_is_done(now[i]) then {
+        var step = now[i]
+        match step {
+          StepAsk(_, rest) => {
+            let call: Result[HttpCall, String] = calls[i] ?? err("the request was not sent")
+            let answer: Result[String, String] = __overlap_take(call)
+            calls[i] = none
+            step = __step_feed(rest, answer)
+          },
+          StepNap(_, rest) => {
+            let _: Result[Int, String] = __overlap_rest(wakes[i])
+            step = __step_wake(rest)
+          },
+          _ => (),
+        }
+        let (settled, said) = __step_settle(step, i == front, kept[i])
+        kept[i] = said
+        step = settled
+        now[i] = step
+        match step {
+          StepAsk(again, _) => {
+            calls[i] = some(__overlap_open(again))
+          },
+          StepNap(ms, _) => {
+            let until: Result[Int, String] = __overlap_nap(ms)
+            wakes[i] = until ?? 0
+          },
+          StepDone(_) => {
+            live = live - 1
+          },
+          _ => (),
+        }
+      } else ()
+      if i == front and __step_is_done(now[i]) then {
+        __step_say_all(kept[i])
+        kept[i] = []
+        front = front + 1
+      } else ()
+    }
+  }
+  ok(list.filter_map(now, (step) => match step {
+    StepDone(x) => some(x),
+    _ => none,
+  }))
+}
+
+effect fn __overlap_ready(call: Result[HttpCall, String]) -> Result[Bool, String] = _
+
+
+
+
+
+effect fn __steps_first[T](steps: List[HttpStep[Result[T, String]]], turn: (Int) -> Int) -> Result[List[(Int, Result[T, String])], String] = {
+  let n = list.len(steps)
+  var now = steps
+  var calls: List[Result[HttpCall, String]?] = list.map(steps, (_) => none)
+  var wakes = list.map(steps, (_) => 0)
+  var under = list.map(steps, (_) => true)
+  var won: List[(Int, Result[T, String])] = []
+  var fresh = 0
+  var live = 0
+  while list.is_empty(won) and (fresh < n or live > 0) {
+    let _ = turn(-1)
+    let clock: Result[Int, String] = __overlap_nap(0)
+    let look: Result[Int, String] = __overlap_nap(2)
+    var next = -1
+    if fresh < n and live < 64 then {
+      fresh = fresh + 1
+      live = live + 1
+      next = 0
+    } else ()
+    for i in 0..<fresh {
+      if under[i] and list.is_empty(won) then {
+        var step = now[i]
+        var due = true
+        match step {
+          StepAsk(_, rest) => match calls[i] {
+            some(call) => {
+              let ready: Result[Bool, String] = __overlap_ready(call)
+              due = ready ?? true
+              if due then {
+                let answer: Result[String, String] = __overlap_take(call)
+                calls[i] = none
+                let _ = turn(i)
+                step = __step_feed(rest, answer)
+              } else {
+                next = if next < 0 then look ?? 0
+                else int.min(next, look ?? 0)
+              }
+            },
+            none => (),
+          },
+          StepNap(_, rest) => if wakes[i] > 0 then {
+            due = wakes[i] <= (clock ?? 0)
+            if due then {
+              let _ = turn(i)
+              step = __step_wake(rest)
+            } else {
+              next = if next < 0 then wakes[i] else int.min(next, wakes[i])
+            }
+          } else (),
+          _ => (),
+        }
+        if due then {
+          let _ = turn(i)
+          let (settled, _) = __step_settle(step, true, [])
+          let _ = turn(-1)
+          now[i] = settled
+          next = 0
+          match settled {
+            StepAsk(ask, _) => {
+              calls[i] = some(__overlap_open(ask))
+            },
+            StepNap(ms, _) => {
+              let until: Result[Int, String] = __overlap_nap(ms)
+              wakes[i] = int.max(until ?? 1, 1)
+            },
+            StepDone(end) => {
+              under[i] = false
+              live = live - 1
+              match end {
+                ok(v) => {
+                  won = [(i, ok(v))]
+                },
+                err(_) => (),
+              }
+            },
+            _ => (),
+          }
+        } else ()
+      } else ()
+    }
+    if next > 0 then {
+      let _: Result[Int, String] = __overlap_rest(next)
+    } else ()
+  }
+  ok(won)
+}
 
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
@@ -12373,6 +12717,8 @@ pub const SRC_HTTP_CALL: &str = r#"
 
 
 
+import datetime
+import env
 import http
 
 fn __hc_cell(s: String) -> String = "${string.len(s)}\n${s}"
@@ -12445,6 +12791,48 @@ effect fn __hc_cancel_impl(c: HttpCall) -> Unit = {
 
 @implements("http.__http_call_repr")
 fn http_call_repr(c: HttpCall) -> String = "HttpCall"
+
+
+
+
+
+@implements("http.__overlap_open")
+effect fn __hc_ask(ask: (String, String, String, List[(String, String)])) -> Result[HttpCall, String] = {
+  let (method, url, body, headers) = ask
+  let cells = list.fold(
+    headers,
+    "${__hc_cell("plain")}${__hc_cell("plain")}",
+    (acc, (k, v)) => acc + __hc_cell(k) + __hc_cell(v),
+  )
+  __http_call_open(url, bytes.from_string(__hc_cell(method) + __hc_cell(body) + cells))
+}
+
+@implements("http.__overlap_take")
+effect fn __hc_answer(call: Result[HttpCall, String]) -> Result[String, String] = match call {
+  ok(c) => match __http_call_result_raw(c) {
+    ok(parts) => ok(list.get(parts, 1) ?? ""),
+    err(e) => err(e),
+  },
+  err(e) => err(e),
+}
+
+
+@implements("http.__overlap_nap")
+effect fn __hc_nap(ms: Int) -> Result[Int, String] = ok(datetime.monotonic_ns() + (if ms < 0 then 0
+else if ms > 2147483647 then 2147483647 else ms) * 1000000)
+
+@implements("http.__overlap_rest")
+effect fn __hc_rest(until: Int) -> Result[Int, String] = {
+  env.sleep_ms((until - datetime.monotonic_ns() + 999999) / 1000000)
+  ok(0)
+}
+
+
+@implements("http.__overlap_ready")
+effect fn __hc_ready(call: Result[HttpCall, String]) -> Result[Bool, String] = match call {
+  ok(c) => ok((__http_call_state(c) ?? "1") == "1"),
+  err(_) => ok(true),
+}
 "#;
 pub const SRC_HTTP_FRAMED: &str = r#"
 
@@ -12832,27 +13220,10 @@ fn __hr_ci_eq(x: String, y: String) -> Bool = {
 
 
 
-
-
-
-fn http_with_headers(status: Int, body: Bytes, flat: List[String]) -> List[String] = {
-  let st = int.to_string(status)
-  let named = list.range(0, list.len(flat) / 2) |> list.map((i) => (i, __hr_lower(list.get(flat, 2 * i) ?? ""), list.get(flat, 2 * i) ?? ""))
-  let last = named |> list.fold(
-    map.new(),
-    (m, (i, low, _)) => map.set(m, low, list.get(flat, 2 * i + 1) ?? ""),
-  )
-  let first = named |> list.fold(
-    map.new(),
-    (m, (i, low, _)) => if map.contains(m, low) then m
-    else map.set(m, low, i),
-  )
-  __hr_body_cells(st, body) + (named |> list.flat_map(((i, low, k)) => if map.get(first, low) == some(i) then [
-    k,
-    map.get(last, low) ?? ""
-  ]
-  else []))
-}
+fn http_with_headers(status: Int, body: Bytes, flat: List[String]) -> List[String] = __hr_body_cells(
+  int.to_string(status),
+  body,
+) + list.take(flat, list.len(flat) / 2 * 2)
 
 
 
@@ -13234,15 +13605,18 @@ pub const SRC_INT: &str = r#"
 
 
 /// Decimal digits, with - when negative.
+@total
 @intrinsic("almide_rt_int_to_string")
 @scalar_text
 fn to_string(x: Int) -> String = _
 
 /// Lowercase hex, no 0x; -1 gives 16 f digits.
+@total
 @intrinsic("almide_rt_int_to_hex")
 fn to_hex(x: Int) -> String = _
 
 /// Decimal Int from s trimmed of ASCII space/tab/LF/FF/CR; err on junk or overflow.
+@total
 @intrinsic("almide_rt_int_parse")
 fn parse(s: String) -> Result[Int, String] = _
 
@@ -13264,14 +13638,17 @@ fn __bits_to_f32(bits: Int) -> Float = _
 
 
 /// Magnitude of x; min_value wraps to itself.
+@total
 @intrinsic("almide_rt_int_abs")
 fn abs(x: Int) -> Int = _
 
 /// Lesser of a and b.
+@total
 @intrinsic("almide_rt_int_min")
 fn min(a: Int, b: Int) -> Int = _
 
 /// Greater of a and b.
+@total
 @intrinsic("almide_rt_int_max")
 fn max(a: Int, b: Int) -> Int = _
 
@@ -13543,6 +13920,7 @@ fn max_value() -> Int = 9223372036854775807
 
 
 /// -1, 0 or 1 as a is below, equal to or above b.
+@total
 fn compare(a: Int, b: Int) -> Int = if a < b then -1
 else if a > b then 1 else 0
 
@@ -15356,6 +15734,7 @@ pub const SRC_JSON: &str = r#"
 
 
 /// Strict JSON Value or err; trailing non-whitespace text and nesting over 1000 are errors.
+@total
 @intrinsic("almide_rt_json_parse")
 @value_op("parse")
 fn parse(text: String) -> Result[Value, String] = _
@@ -15364,11 +15743,13 @@ fn parse(text: String) -> Result[Value, String] = _
 
 
 /// Compact JSON; a Float 1.0 prints as 1, NaN/inf as null.
+@total
 @intrinsic("almide_rt_json_stringify")
 @value_op("text")
 fn stringify(v: Value) -> String = _
 
 /// JSON with 2-space indent; [] and {} inline, NaN/inf null.
+@total
 @intrinsic("almide_json_stringify_pretty")
 fn stringify_pretty(v: Value) -> String = _
 
@@ -17057,6 +17438,7 @@ pub const SRC_LIST: &str = r#"
 
 
 /// Element count; 0 for an empty list.
+@total
 @intrinsic("almide_rt_list_len")
 fn len[A](xs: List[A]) -> Int = _
 
@@ -17066,6 +17448,7 @@ fn len[A](xs: List[A]) -> Int = _
 fn length[A](xs: List[A]) -> Int = _
 
 /// Element at index i, or none when out of range.
+@total
 @intrinsic("almide_rt_list_get")
 @sized_by(xs)
 fn get[A](xs: List[A], i: Int) -> A? = _
@@ -17087,19 +17470,23 @@ fn swap[A](xs: List[A], i: Int, j: Int) -> List[A] = _
 fn sort[A](xs: List[A]) -> List[A] = _
 
 /// Elements in reverse order.
+@total
 @intrinsic("almide_rt_list_reverse")
 fn reverse[A](xs: List[A]) -> List[A] = _
 
 /// true if some element == x; NaN never matches.
+@total
 @intrinsic("almide_rt_list_contains")
 fn contains[A](xs: List[A], x: A) -> Bool = _
 
 /// (index, element) pairs, index from 0.
+@total
 @intrinsic("almide_rt_list_enumerate")
 @consume(xs)
 fn enumerate[A](xs: List[A]) -> List[(Int, A)] = _
 
 /// Pairs by position; stops at the shorter list.
+@total
 @intrinsic("almide_rt_list_zip")
 @consume(xs, ys)
 fn zip[A, B](xs: List[A], ys: List[B]) -> List[(A, B)] = _
@@ -17110,6 +17497,7 @@ fn zip[A, B](xs: List[A], ys: List[B]) -> List[(A, B)] = _
 
 
 /// Inner lists concatenated in order.
+@total
 @intrinsic("almide_rt_list_flatten")
 fn flatten[A](xs: List[List[A]]) -> List[A] = _
 
@@ -17119,26 +17507,31 @@ fn flatten[A](xs: List[List[A]]) -> List[A] = _
 
 
 /// First n elements; all if n >= len, [] if n < 0.
+@total
 @intrinsic("almide_rt_list_take")
 @reuse(xs)
 @sized_by(xs)
 fn take[A](xs: List[A], n: Int) -> List[A] = _
 
 /// All but the first n; [] if n >= len, all if n < 0.
+@total
 @intrinsic("almide_rt_list_drop")
 @reuse(xs)
 @sized_by(xs)
 fn drop[A](xs: List[A], n: Int) -> List[A] = _
 
 /// Duplicates removed; first occurrences kept.
+@total
 @intrinsic("almide_rt_list_unique")
 fn unique[A](xs: List[A]) -> List[A] = _
 
 /// Index of the first x, or none.
+@total
 @intrinsic("almide_rt_list_index_of")
 fn index_of[A](xs: List[A], x: A) -> Int? = _
 
 /// Final element, or none when empty.
+@total
 @intrinsic("almide_rt_list_last")
 fn last[A](xs: List[A]) -> A? = _
 
@@ -17214,10 +17607,12 @@ fn __eq_opt_int(a: List[Int?], b: List[Int?]) -> Bool = _
 fn __eq_res_int(a: List[Result[Int, String]], b: List[Result[Int, String]]) -> Bool = _
 
 /// Head element, or none when empty.
+@total
 @intrinsic("almide_rt_list_first")
 fn first[A](xs: List[A]) -> A? = _
 
 /// true iff xs has no elements.
+@total
 @intrinsic("almide_rt_list_is_empty")
 fn is_empty[A](xs: List[A]) -> Bool = _
 
@@ -17230,6 +17625,7 @@ fn min[A](xs: List[A]) -> A? = _
 fn max[A](xs: List[A]) -> A? = _
 
 /// The parts joined by sep (R-L0-42): Strings or Bytes; empty for [].
+@total
 fn join[T: Text](xs: List[T], sep: T) -> T = T.__join(xs, sep)
 
 
@@ -17241,43 +17637,52 @@ fn __join_string(xs: List[String], sep: String) -> String = _
 
 
 /// f applied to each element, in order.
+@total
 @intrinsic("almide_rt_list_map")
 @consume(xs)
 fn map[A, B](xs: List[A], f: (A) -> B) -> List[B] = _
 
 /// Elements where f is true, order kept.
+@total
 @intrinsic("almide_rt_list_filter")
 @consume(xs)
 fn filter[A](xs: List[A], f: (A) -> Bool) -> List[A] = _
 
 /// First element where f holds, or none.
+@total
 @intrinsic("almide_rt_list_find")
 @reuse(xs)
 fn find[A](xs: List[A], f: (A) -> Bool) -> A? = _
 
 /// true if f holds for some x; false when empty.
+@total
 @intrinsic("almide_rt_list_any")
 fn any[A](xs: List[A], f: (A) -> Bool) -> Bool = _
 
 /// true if f holds for every x; true when empty.
+@total
 @intrinsic("almide_rt_list_all")
 fn all[A](xs: List[A], f: (A) -> Bool) -> Bool = _
 
 /// Number of elements where f holds.
+@total
 @intrinsic("almide_rt_list_count")
 fn count[A](xs: List[A], f: (A) -> Bool) -> Int = _
 
 /// f(x) lists concatenated in order.
+@total
 @intrinsic("almide_rt_list_flat_map")
 @consume(xs)
 fn flat_map[A, B](xs: List[A], f: (A) -> List[B]) -> List[B] = _
 
 /// The some values of f(x), in order.
+@total
 @intrinsic("almide_rt_list_filter_map")
 @consume(xs)
 fn filter_map[A, B](xs: List[A], f: (A) -> B?) -> List[B] = _
 
 /// Left fold from init; init when empty.
+@total
 @intrinsic("almide_rt_list_fold")
 @consume(xs)
 fn fold[A, B](xs: List[A], init: B, f: (B, A) -> B) -> B = _
@@ -17314,6 +17719,7 @@ fn take_while[A](xs: List[A], f: (A) -> Bool) -> List[A] = _
 fn drop_while[A](xs: List[A], f: (A) -> Bool) -> List[A] = _
 
 /// (where f holds, the rest), order kept.
+@total
 @intrinsic("almide_rt_list_partition")
 @consume(xs)
 fn partition[A](xs: List[A], f: (A) -> Bool) -> (List[A], List[A]) = _
@@ -17336,6 +17742,7 @@ fn group_by[A, B](xs: List[A], f: (A) -> B) -> Map[B, List[A]] = _
 fn __group_count[A, B](xs: List[A], f: (A) -> B) -> Map[B, Int] = _
 
 /// Index of the first x where f holds, or none.
+@total
 @intrinsic("almide_rt_list_find_index")
 fn find_index[A](xs: List[A], f: (A) -> Bool) -> Int? = _
 
@@ -17367,6 +17774,7 @@ fn unique_by[A, K](xs: List[A], f: (A) -> K) -> List[A] = _
 fn range(start: Int, end: Int) -> List[Int] = _
 
 /// Indices start..<end, each clamped to 0..len; [] if start >= end.
+@total
 @intrinsic("almide_rt_list_slice")
 @reuse(xs)
 @sized_by(xs)
@@ -17399,6 +17807,7 @@ fn intersperse[A](xs: List[A], sep: A) -> List[A] = _
 fn dedup[A](xs: List[A]) -> List[A] = _
 
 /// Last n elements; all if n >= len, [] if n < 0.
+@total
 @intrinsic("almide_rt_list_take_end")
 @reuse(xs)
 @sized_by(xs)
@@ -23210,71 +23619,85 @@ pub const SRC_MAP: &str = r#"
 fn new[K, V]() -> Map[K, V] = _
 
 /// Value for key, or none when absent.
+@total
 @intrinsic("almide_rt_map_get")
 @borrow_ref(key)
 fn get[K, V](m: Map[K, V], key: K) -> V? = _
 
 /// Copy with key -> value; an existing key is overwritten and keeps its position.
+@total
 @intrinsic("almide_rt_map_set")
 @reuse(m)
 @consume(m)
 fn set[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V] = _
 
 /// true when key is present.
+@total
 @intrinsic("almide_rt_map_contains")
 @borrow_ref(key)
 fn contains[K, V](m: Map[K, V], key: K) -> Bool = _
 
 /// Copy without key; unchanged if absent.
+@total
 @intrinsic("almide_rt_map_remove")
 @reuse(m)
 fn remove[K, V](m: Map[K, V], key: K) -> Map[K, V] = _
 
 /// Every key, in insertion order.
+@total
 @intrinsic("almide_rt_map_keys")
 @reuse(m)
 fn keys[K, V](m: Map[K, V]) -> List[K] = _
 
 /// Every value, in key insertion order.
+@total
 @intrinsic("almide_rt_map_values")
 @reuse(m)
 fn values[K, V](m: Map[K, V]) -> List[V] = _
 
 /// Entry count; 0 for an empty map.
+@total
 @intrinsic("almide_rt_map_len")
 fn len[K, V](m: Map[K, V]) -> Int = _
 
 /// (key, value) pairs in insertion order.
+@total
 @intrinsic("almide_rt_map_entries")
 @reuse(m)
 fn to_list[K, V](m: Map[K, V]) -> List[(K, V)] = _
 
 /// a plus b's entries; b wins on shared keys.
+@total
 @intrinsic("almide_rt_map_merge")
 @reuse(a)
 fn merge[K, V](a: Map[K, V], b: Map[K, V]) -> Map[K, V] = _
 
 /// true iff m has no entries.
+@total
 @intrinsic("almide_rt_map_is_empty")
 fn is_empty[K, V](m: Map[K, V]) -> Bool = _
 
 
 /// Map of the pairs xs; a repeated key takes the last value.
+@total
 @intrinsic("almide_rt_map_from_entries")
 @consume(xs)
 fn from_list[K, V](xs: List[(K, V)]) -> Map[K, V] = _
 
 
 /// Same keys and order, values replaced by f(v).
+@total
 @intrinsic("almide_rt_map_map_values")
 @reuse(m)
 fn map[K, V, B](m: Map[K, V], f: (V) -> B) -> Map[K, B] = _
 
 /// Entries where f((k, v)) holds, order kept.
+@total
 @intrinsic("almide_rt_map_filter")
 fn filter[K, V](m: Map[K, V], f: ((K, V)) -> Bool) -> Map[K, V] = _
 
 /// Folds f(acc, (k, v)) in insertion order.
+@total
 @intrinsic("almide_rt_map_fold")
 fn fold[K, V, A](m: Map[K, V], init: A, f: (A, (K, V)) -> A) -> A = _
 
@@ -39839,21 +40262,25 @@ pub const SRC_STRING: &str = r#"
 
 
 /// s without leading/trailing whitespace.
+@total
 @intrinsic("almide_rt_string_trim")
 @reuse(s)
 fn trim(s: String) -> String = _
 
 /// Pieces around sep; empty pieces kept.
+@total
 @intrinsic("almide_rt_string_split")
 fn split(s: String, sep: String) -> List[String] = _
 
 
 
 /// Split at the FIRST occurrence of `sep`: `(before, after)`, none ⇔ `sep` absent.
+@total
 @intrinsic("almide_rt_string_split_once")
 fn split_once(s: String, sep: String) -> (String, String)? = _
 
 /// Codepoint count (not bytes).
+@total
 @intrinsic("almide_rt_string_len")
 fn len(s: String) -> Int = _
 
@@ -39863,6 +40290,7 @@ fn len(s: String) -> Int = _
 fn length(s: String) -> Int = _
 
 /// needle occurs in s; true for empty needle.
+@total
 @intrinsic("almide_rt_string_contains")
 fn contains(s: String, needle: String) -> Bool = _
 
@@ -39874,14 +40302,17 @@ fn contains(s: String, needle: String) -> Bool = _
 fn is_equal_constant_time(a: String, b: String) -> Bool = _
 
 /// s begins with prefix; "" always matches.
+@total
 @intrinsic("almide_rt_string_starts_with")
 fn starts_with(s: String, prefix: String) -> Bool = _
 
 /// s ends with suffix; "" always matches.
+@total
 @intrinsic("almide_rt_string_ends_with")
 fn ends_with(s: String, suffix: String) -> Bool = _
 
 /// Codepoints [start, end), clamped to s.
+@total
 @intrinsic("almide_rt_string_slice")
 @sized_by(s)
 fn slice(s: String, start: Int, end: Int = 9223372036854775807) -> String = _
@@ -39898,20 +40329,24 @@ fn byte_slice(s: String, start: Int, end: Int) -> String? = _
 fn pad_start(s: String, n: Int, fill: String) -> String = _
 
 /// First char uppercased as to_upper does, rest untouched.
+@total
 @intrinsic("almide_rt_string_capitalize")
 fn capitalize(s: String) -> String = _
 
 /// Unicode uppercase; never folds non-ASCII into ASCII; not for identity.
+@total
 @intrinsic("almide_rt_string_to_upper")
 @reuse(s)
 fn to_upper(s: String) -> String = _
 
 /// Unicode lowercase; never folds non-ASCII into ASCII; not for identity.
+@total
 @intrinsic("almide_rt_string_to_lower")
 @reuse(s)
 fn to_lower(s: String) -> String = _
 
 /// Every from replaced by to.
+@total
 @intrinsic("almide_rt_string_replace")
 fn replace(s: String, from: String, to: String) -> String = _
 
@@ -39921,14 +40356,17 @@ fn replace(s: String, from: String, to: String) -> String = _
 fn get(s: String, i: Int) -> String? = _
 
 /// Split on \n or \r\n; endings dropped.
+@total
 @intrinsic("almide_rt_string_lines")
 fn lines(s: String) -> List[String] = _
 
 /// Each codepoint as a one-char string.
+@total
 @intrinsic("almide_rt_string_chars")
 fn to_list(s: String) -> List[String] = _
 
 /// Codepoint index of first needle, or none.
+@total
 @intrinsic("almide_rt_string_index_of")
 fn index_of(s: String, needle: String) -> Int? = _
 
@@ -39980,11 +40418,13 @@ fn __from_codepoint(n: Int) -> String = _
 fn pad_end(s: String, n: Int, fill: String) -> String = _
 
 /// s without leading whitespace.
+@total
 @intrinsic("almide_rt_string_trim_start")
 @reuse(s)
 fn trim_start(s: String) -> String = _
 
 /// s without trailing whitespace.
+@total
 @intrinsic("almide_rt_string_trim_end")
 @reuse(s)
 fn trim_end(s: String) -> String = _
@@ -39997,26 +40437,32 @@ fn count_matches(s: String, needle: String) -> Int = _
 fn count(s: String, f: (String) -> Bool) -> Int = list.count(string.to_list(s), f)
 
 /// True only for ""; " " is not empty.
+@total
 @intrinsic("almide_rt_string_is_empty")
 fn is_empty(s: String) -> Bool = _
 
 /// Codepoints reversed; not grapheme-aware.
+@total
 @intrinsic("almide_rt_string_reverse")
 fn reverse(s: String) -> String = _
 
 /// s without prefix, or none if s lacks it.
+@total
 @intrinsic("almide_rt_string_strip_prefix")
 fn strip_prefix(s: String, prefix: String) -> String? = _
 
 /// s without suffix, or none if s lacks it.
+@total
 @intrinsic("almide_rt_string_strip_suffix")
 fn strip_suffix(s: String, suffix: String) -> String? = _
 
 /// First from replaced by to, if any.
+@total
 @intrinsic("almide_rt_string_replace_first")
 fn replace_first(s: String, from: String, to: String) -> String = _
 
 /// Codepoint index of last needle, or none.
+@total
 @intrinsic("almide_rt_string_last_index_of")
 fn last_index_of(s: String, needle: String) -> Int? = _
 
@@ -40029,21 +40475,25 @@ fn first(s: String) -> String? = _
 fn last(s: String) -> String? = _
 
 /// First n codepoints; "" if n < 0.
+@total
 @intrinsic("almide_rt_string_take")
 @sized_by(s)
 fn take(s: String, n: Int) -> String = _
 
 /// Last n codepoints; "" if n < 0.
+@total
 @intrinsic("almide_rt_string_take_end")
 @sized_by(s)
 fn take_end(s: String, n: Int) -> String = _
 
 /// s minus first n codepoints; s if n < 0.
+@total
 @intrinsic("almide_rt_string_drop")
 @sized_by(s)
 fn drop(s: String, n: Int) -> String = _
 
 /// s minus last n codepoints; s if n < 0.
+@total
 @intrinsic("almide_rt_string_drop_end")
 @reuse(s)
 @sized_by(s)
@@ -40083,10 +40533,9 @@ else if cp < 2048 then 2
 else if cp < 65536 then 3 else 4
 
 /// UTF-8 byte count (string.len counts codepoints).
-fn byte_len(s: String) -> Int = string.to_list(s) |> list.fold(
-  0,
-  (n, c) => n + utf8_width(string.to_codepoint(c) ?? 0),
-)
+@total
+@intrinsic("almide_rt_string_byte_len")
+fn byte_len(s: String) -> Int = _
 
 local fn utf16_units(cp: Int) -> List[Int] = if cp < 65536 then [cp]
 else [55296 + (cp - 65536) / 1024, 56320 + (cp - 65536) % 1024]
@@ -41024,6 +41473,9 @@ pub const SRC_STRING_IS_EMPTY: &str = r#"
 fn string_is_empty(s: String) -> Bool = prim.load32(prim.handle(s) + 4) == 0
 
 
+
+@implements("string.byte_len")
+fn string_byte_len(s: String) -> Int = prim.load32(prim.handle(s) + 4)
 "#;
 pub const SRC_STRING_JOIN: &str = r#"
 
@@ -45810,48 +46262,57 @@ fn uuid_v7_stamp(ms: Int) -> Int = {
 "#;
 pub const SRC_VALUE: &str = r#"
 /// Wraps xs as an Array Value.
+@total
 @intrinsic("almide_rt_value_array")
 @reuse(xs)
 @value_op("make", "array")
 fn array(xs: List[Value]) -> Value = _
 
 /// Array items; err if v is another kind.
+@total
 @intrinsic("almide_rt_value_as_array")
 @reuse(v)
 @value_op("as", "array")
 fn as_array(v: Value) -> Result[List[Value], String] = _
 
 /// Bool payload; err otherwise (no truthiness).
+@total
 @intrinsic("almide_rt_value_as_bool")
 @value_op("as", "bool")
 fn as_bool(v: Value) -> Result[Bool, String] = _
 
 /// Float payload (Int widens); err otherwise.
+@total
 @intrinsic("almide_rt_value_as_float")
 @value_op("as", "float")
 fn as_float(v: Value) -> Result[Float, String] = _
 
 /// Int payload; err on Float, never truncated.
+@total
 @intrinsic("almide_rt_value_as_int")
 @value_op("as", "int")
 fn as_int(v: Value) -> Result[Int, String] = _
 
 /// Str payload; err otherwise (no coercion).
+@total
 @intrinsic("almide_rt_value_as_string")
 @value_op("as", "string")
 fn as_string(v: Value) -> Result[String, String] = _
 
 /// Value holding the Bool b.
+@total
 @intrinsic("almide_rt_value_bool")
 @value_op("make", "bool")
 fn bool(b: Bool) -> Value = _
 
 /// Value holding the Float f.
+@total
 @intrinsic("almide_rt_value_float")
 @value_op("make", "float")
 fn float(f: Float) -> Value = _
 
 /// Value holding the Int n.
+@total
 @intrinsic("almide_rt_value_int")
 @value_op("make", "int")
 fn int(n: Int) -> Value = _
@@ -45868,11 +46329,13 @@ fn __eq(a: Value, b: Value) -> Bool = _
 fn merge(a: Value, b: Value) -> Value = _
 
 /// The JSON null Value.
+@total
 @intrinsic("almide_rt_value_null")
 @value_op("make", "null")
 fn null() -> Value = _
 
 /// Wraps the pairs xs as an Object; a repeated key keeps its first position, last value.
+@total
 @intrinsic("almide_rt_value_object")
 @reuse(xs)
 @value_op("make", "object")
@@ -45887,6 +46350,7 @@ fn omit(v: Value, keys: List[String]) -> Value = _
 fn pick(v: Value, keys: List[String]) -> Value = _
 
 /// Value holding the String s.
+@total
 @intrinsic("almide_rt_value_str")
 @value_op("make", "string")
 fn string(s: String) -> Value = _
@@ -45923,6 +46387,7 @@ fn __err_at_index(e: String, i: Int) -> String = _
 fn __decode_list_string(v: Value) -> Result[List[String], String] = _
 
 /// Object pairs in order; err if v is another kind.
+@total
 @intrinsic("almide_rt_value_as_object")
 @value_op("as", "object")
 fn as_object(v: Value) -> Result[List[(String, Value)], String] = _
@@ -45933,10 +46398,12 @@ fn as_object(v: Value) -> Result[List[(String, Value)], String] = _
 
 
 /// Value at key; none if absent or v is not an Object.
+@total
 @value_op("get")
 fn get(v: Value, key: String) -> Value? = result.to_option(value.__field(v, key))
 
 /// String at key; none if absent or another kind.
+@total
 @value_op("get", "string")
 fn get_string(v: Value, key: String) -> String? = match value.get(v, key) {
   some(x) => result.to_option(value.as_string(x)),
@@ -45944,6 +46411,7 @@ fn get_string(v: Value, key: String) -> String? = match value.get(v, key) {
 }
 
 /// Int at key; none if absent or not an Int (a Float is never truncated).
+@total
 @value_op("get", "int")
 fn get_int(v: Value, key: String) -> Int? = match value.get(v, key) {
   some(x) => result.to_option(value.as_int(x)),
@@ -45951,6 +46419,7 @@ fn get_int(v: Value, key: String) -> Int? = match value.get(v, key) {
 }
 
 /// Float at key (an Int widens); none if absent or another kind.
+@total
 @value_op("get", "float")
 fn get_float(v: Value, key: String) -> Float? = match value.get(v, key) {
   some(x) => result.to_option(value.as_float(x)),
@@ -45958,6 +46427,7 @@ fn get_float(v: Value, key: String) -> Float? = match value.get(v, key) {
 }
 
 /// Bool at key; none if absent or another kind.
+@total
 @value_op("get", "bool")
 fn get_bool(v: Value, key: String) -> Bool? = match value.get(v, key) {
   some(x) => result.to_option(value.as_bool(x)),
@@ -45965,6 +46435,7 @@ fn get_bool(v: Value, key: String) -> Bool? = match value.get(v, key) {
 }
 
 /// Array items at key; none if absent or another kind.
+@total
 @value_op("get", "array")
 fn get_array(v: Value, key: String) -> List[Value]? = match value.get(v, key) {
   some(x) => result.to_option(value.as_array(x)),
@@ -45972,6 +46443,7 @@ fn get_array(v: Value, key: String) -> List[Value]? = match value.get(v, key) {
 }
 
 /// Object pairs at key; none if absent or another kind.
+@total
 @value_op("get", "object")
 fn get_object(v: Value, key: String) -> List[(String, Value)]? = match value.get(v, key) {
   some(x) => result.to_option(value.as_object(x)),
@@ -49458,7 +49930,6 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "env_get" => Some(SRC_ENV_GET),
         "env_os" => Some(SRC_ENV_OS),
         "eprintln" => Some(SRC_EPRINTLN),
-        "fan_any" => Some(SRC_FAN_ANY),
         "fan_map" => Some(SRC_FAN_MAP),
         "ffi" => Some(SRC_FFI),
         "ffi_bridge" => Some(SRC_FFI_BRIDGE),

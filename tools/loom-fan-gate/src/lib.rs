@@ -13,9 +13,10 @@
 
 pub mod shim;
 
-/// Output buffering and the fan sinks are per-thread state with no part in
-/// the gate protocol.
+/// Output buffering, the caught abort's record and the fan sinks are
+/// per-thread state with no part in the gate protocol.
 pub fn almide_stdout_flush() {}
+pub fn almide_abort_caught() {}
 pub type AlmideFanSink = ();
 pub fn almide_fan_current() -> Option<AlmideFanSink> {
     None

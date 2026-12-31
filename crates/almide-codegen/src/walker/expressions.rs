@@ -288,7 +288,7 @@ fn render_expr_index_access(ctx: &RenderContext, object: &IrExpr, index: &IrExpr
     let base = ctx.templates.render_with("index_access", None, &[], &[("object", obj_str.as_str()), ("index", idx.as_str())])
         .unwrap_or_else(|| "idx[...]".into());
     if matches!(object.ty, Ty::Bytes) {
-        format!("{} as i64", base)
+        format!("({} as i64)", base)
     } else {
         base
     }
@@ -426,10 +426,9 @@ fn render_expr_rc_wrap(ctx: &RenderContext, inner: &IrExpr, cast_ty: &Option<Box
         render_expr(ctx, inner)
     };
     match wrap {
-        almide_ir::FnBox::BoxSendSync | almide_ir::FnBox::Box => {
+        almide_ir::FnBox::BoxSendSync => {
             let ty = cast_ty.as_deref().expect("fan thunk RcWrap always carries a Fn cast_ty");
-            let bounds = if wrap == almide_ir::FnBox::Box { "'static" } else { "Send + Sync" };
-            let box_type = super::helpers::render_type_box_fn(ctx, ty, bounds);
+            let box_type = super::helpers::render_type_box_fn(ctx, ty, "Send + Sync");
             format!("(std::boxed::Box::new({}) as {})", s, box_type)
         }
         almide_ir::FnBox::Rc => {

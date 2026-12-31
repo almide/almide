@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/almide-base", "crates/almide-syntax", "crates/almide-types", "crates/almide-lang", "crates/almide-ir", "crates/almide-mir", "crates/almide-dialect", "crates/almide-codegen", "crates/almide-optimize", "crates/almide-frontend", "crates/almide-driver", "crates/almide-interp", "crates/almide-tools", "crates/almide-egg-lab", "crates/almide-layout", "crates/almide-corpus", "crates/almide-rt-core", "crates/almide-str", "crates/almide-wasm", "crates/almide-wasm-run", "crates/almide-gpu-run", "crates/almide-wasi", "crates/almide-wasm-vm", "crates/almide-spine", "crates/almide-verify", "crates/almide-anchor-check", "crates/almide-lin-prove"]
+members = [".", "crates/almide-base", "crates/almide-syntax", "crates/almide-types", "crates/almide-lang", "crates/almide-ir", "crates/almide-mir", "crates/almide-dialect", "crates/almide-codegen", "crates/almide-optimize", "crates/almide-frontend", "crates/almide-driver", "crates/almide-interp", "crates/almide-tools", "crates/almide-egg-lab", "crates/almide-layout", "crates/almide-corpus", "crates/almide-rt-core", "crates/almide-str", "crates/almide-wasm", "crates/almide-wasm-run", "crates/almide-gpu-kernel", "crates/almide-gpu-run", "crates/almide-wasi", "crates/almide-wasm-vm", "crates/almide-spine", "crates/almide-verify", "crates/almide-anchor-check", "crates/almide-lin-prove"]
 # `cargo build` at the root builds the compiler AND the independent verifier
 # binary (#2152): `almide verify` execs `almide-verify` from next to itself and
 # has no linked fallback, so a build that produced one without the other would
@@ -33,6 +33,7 @@ license = "MIT OR Apache-2.0"
 almide-base = { path = "crates/almide-base" }
 almide-lang = { path = "crates/almide-lang" }
 almide-ir = { path = "crates/almide-ir" }
+almide-gpu-kernel = { path = "crates/almide-gpu-kernel" }
 almide-codegen = { path = "crates/almide-codegen" }
 almide-tools = { path = "crates/almide-tools" }
 almide-optimize = { path = "crates/almide-optimize" }
@@ -89,7 +90,7 @@ lsp-server = "0.10"
 crossbeam-channel = "0.5"
 lsp-types = "0.97"
 wit-component = "0.264"
-wasi-preview1-component-adapter-provider = "51.0.1"
+wasi-preview1-component-adapter-provider = "52.0.1"
 # The dependency fetch's in-process git client (ADR-0035 D2): a pack's zlib
 # streams inflated by miniz_oxide (pure Rust, no unsafe), and every object id
 # recomputed with sha1 (or sha2 for sha256 repositories). Its https half
