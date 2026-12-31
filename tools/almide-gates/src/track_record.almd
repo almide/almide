@@ -77,14 +77,22 @@ let record_marker = "fuzz-night: "
 
 // `gh api ... 2>/dev/null || true` — a request that fails (an expired per-job log, a 404)
 // reads as EMPTY on the bash side, never as an error, and the scorer decides what empty means.
-effect fn gh_api(path: String) -> String = {
-  let st = process.output(process.ProcessCommand { cmd: "gh", args: ["api", path] }) ?? process.ProcessStatus {
+effect fn gh_out(args: List[String]) -> String? = {
+  let st = process.output(process.ProcessCommand { cmd: "gh", args: args }) ?? process.ProcessStatus {
     code: 1,
     stdout: "",
     stderr: "",
   }
-  if st.code == 0 then st.stdout
-  else ""
+  if st.code == 0 then some(st.stdout)
+  else none
+}
+
+effect fn gh_api(path: String) -> String = gh_out(["api", path])! ?? ""
+
+// A gh that has this option refuses a coloured log without it; an older gh does not know it.
+effect fn gh_log(path: String) -> String = match gh_out(["api", "--allow-escape-sequences", path])! {
+  some(log) => log,
+  none => gh_api(path)!,
 }
 
 // `(.conclusion // .status)` — a run still executing has no conclusion, and the bash's `//`
@@ -348,7 +356,7 @@ effect fn night_of(repo: String, run: json.Value, bar: Int) -> Night = {
       // Sharded night: the record line in the verdict job's log carries the shards that
       // reported, the ones that did not, and the minutes delivered. Per-job logs outlive
       // `gh run view --log` and the 30-day artifacts.
-      let log = gh_api("repos/" + repo + "/actions/jobs/" + verdict_job_id(jobs) + "/logs")!
+      let log = gh_log("repos/" + repo + "/actions/jobs/" + verdict_job_id(jobs) + "/logs")!
       score(vjob, night_line(log), bar)
     }
     Night {

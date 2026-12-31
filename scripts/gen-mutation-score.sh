@@ -34,6 +34,8 @@ mode="${1:-}"
 [ -n "$mode" ] || { sed -n '2,25p' "$0"; exit 2; }
 
 . scripts/lib/readme-targets.sh
+# shellcheck source=scripts/lib/gh-job-log.sh
+. scripts/lib/gh-job-log.sh
 readme_fanout "$0" "$@"
 README="${README_GEN_TARGET:-${README_TARGETS[0]}}"
 
@@ -46,7 +48,7 @@ fetch_run() {
   sha="$(gh run view "$run" -R "$REPO" --json headSha --jq .headSha)"
   : > "$tmp/merged.log"
   for j in $(gh run view "$run" -R "$REPO" --json jobs --jq '.jobs[].databaseId'); do
-    gh api "repos/$REPO/actions/jobs/$j/logs" >> "$tmp/merged.log"
+    gh_job_log "$REPO" "$j" >> "$tmp/merged.log"
   done
   echo "$sha"
 }

@@ -4,6 +4,8 @@ set -euo pipefail
 
 # shellcheck source=scripts/lib/fuzz-night-line.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib/fuzz-night-line.sh"
+# shellcheck source=scripts/lib/gh-job-log.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib/gh-job-log.sh"
 
 REPO="${FUZZ_REPO:-almide/almide}"
 N="${1:-20}"
@@ -42,7 +44,7 @@ while IFS=$'\t' read -r id conclusion created; do
     coverage="1/1"
   else
     vid=$(jq -r "[.jobs[] | select(.name == \"$VERDICT_JOB\") | .id][0]" <<<"$jobs")
-    log=$(gh api "repos/$REPO/actions/jobs/$vid/logs" 2>/dev/null || true)
+    log=$(gh_job_log "$REPO" "$vid" || true)
     line=$(fuzz_night_line <(printf '%s\n' "$log"))
     [ "${FUZZ_NIGHT_RECOVER:-1}" = "0" ] || line=$(fuzz_night_recover "$REPO" "$jobs" "$line" "$date run $id")
     IFS=$'\t' read -r full green coverage verdict <<<"$(fuzz_night_score "$vjob" "$line")"

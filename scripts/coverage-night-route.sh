@@ -9,6 +9,9 @@ DRY=0
 REPO="${GITHUB_REPOSITORY:-almide/almide}"
 LABEL="coverage-ratchet"
 
+# shellcheck source=scripts/lib/gh-job-log.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib/gh-job-log.sh"
+
 run_meta="$(gh api "repos/$REPO/actions/runs/$RUN" --jq '[.head_branch, .head_sha[0:9], .event, .html_url] | @tsv')"
 IFS=$'\t' read -r ref sha event run_url <<< "$run_meta"
 
@@ -19,14 +22,24 @@ if [ -z "$jobs" ]; then
     exit 1
 fi
 
+existing="$(gh issue list -R "$REPO" --label "$LABEL" --state open --json number --jq '.[0].number // empty')"
+
 red=""
+unjudged=0
 while IFS=$'\t' read -r id concl name url; do
-    case "$concl" in success|skipped) continue ;; esac
+    case "$concl" in success) continue ;; skipped) unjudged=1; continue ;; esac
     red="$red$id"$'\t'"$concl"$'\t'"$name"$'\t'"$url"$'\n'
 done <<< "$jobs"
 
 if [ -z "$red" ]; then
-    echo "coverage-night-route: every #566 job of run $RUN succeeded — nothing to route"
+    echo "coverage-night-route: every #566 job of run $RUN succeeded or was skipped — no red to route"
+    if [ -n "$existing" ] && [ "$ref" = "develop" ] && [ "$unjudged" = "0" ]; then
+        if [ "$DRY" = "1" ]; then
+            echo "DRY RUN: would close #$existing"
+        else
+            gh issue close -R "$REPO" "$existing" --comment "Every nightly coverage gate passes again on \`develop\` ($sha): [run]($run_url)."
+        fi
+    fi
     exit 0
 fi
 
@@ -40,7 +53,7 @@ trap 'rm -f "$body"' EXIT
         echo "### [$name]($url): $concl"
         echo
         echo '```'
-        log="$(gh api "repos/$REPO/actions/jobs/$id/logs" 2>/dev/null | sed -E 's/^[0-9T:.Z-]+ //; s/\x1b\[[0-9;]*m//g' || true)"
+        log="$(gh_job_log "$REPO" "$id" | sed -E 's/^[0-9T:.Z-]+ //; s/\x1b\[[0-9;]*m//g' || true)"
         hits="$(printf '%s\n' "$log" | grep -E 'COVERAGE RATCHET FAIL|SAFETY COVERAGE FAIL|TOTAL line coverage|^coverage: |^::error::|##\[error\]|mutant|SURVIV' | head -25 || true)"
         if [ -n "$hits" ]; then printf '%s\n' "$hits"; else printf '%s\n' "$log" | tail -15; fi
         echo '```'
@@ -50,8 +63,6 @@ trap 'rm -f "$body"' EXIT
 } > "$body"
 
 title="Nightly coverage gate red on $ref"
-existing="$(gh issue list -R "$REPO" --label "$LABEL" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)"
-
 if [ "$DRY" = "1" ]; then
     if [ -n "$existing" ]; then echo "DRY RUN: would comment on #$existing (label $LABEL)"
     else echo "DRY RUN: would create \"$title\" with label $LABEL"; fi
