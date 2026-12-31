@@ -107,7 +107,7 @@ fn lower_module_ctor_value(
     ty: &Ty,
     span: Option<crate::ast::Span>,
 ) -> Option<IrExpr> {
-    let resolved = ctx.env.import_table.aliases.get(&mod_name).copied().unwrap_or(mod_name);
+    let resolved = ctx.env.import_table.resolve(&mod_name).unwrap_or(mod_name);
     let (type_name, case) = ctx.env.lookup_ctor_owned(field, resolved.as_str())?;
     let qualified = format!("{}.{}", resolved.as_str(), type_name.as_str());
     if !ctx.env.types.contains_key(&sym(&qualified)) {
