@@ -1000,7 +1000,13 @@ fn next_bytes(b: Bytes, pos: Int, n: Int) -> (Bytes?, Int) = {
 
 /// Appends src's bytes to b in place.
 fn append_bytes(mut b: Buf, src: Bytes) -> Unit = {
-  b = bytes.__concat(b, src)
+  let at = bytes.len(b)
+  let n = bytes.len(src)
+  bytes.append_zeros(b, n)
+  if bytes.len(b) == at + n then bytes.copy_from(b, src, at, 0, n)
+  else {
+    b = bytes.__concat(b, src)
+  }
 }
 
 /// An empty byte buffer.
