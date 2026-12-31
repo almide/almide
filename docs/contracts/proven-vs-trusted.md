@@ -197,6 +197,10 @@ with different standings:
   (`kAll_ev`). For the generated corpus, what is kernel-checked is
   TOTALITY — every one of the 48 programs evaluates to `some`
   observables (`corpus_total`).
+  `EffectTail.raise_answers` proves the step an `effect fn -> Unit` body
+  takes before the `ok` lift: a bare `err` tail beside a unit tail becomes
+  `err(..)!` with the same answer, trace and calls. That the Rust
+  `raise_result_tails` (`auto_try.rs`) is that step is reviewed, not proven.
 - **evaluator-pinned (trusted)** — the VALUES in
   `proofs/kernel-conformance/*.expected`: they are emitted by the
   COMPILED Lean evaluator (`lake exe conformancegen --write`), so

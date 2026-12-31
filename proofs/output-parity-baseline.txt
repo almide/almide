@@ -325,6 +325,7 @@ spec/wasm_cross/effect_tco_err_rewrap.almd
 spec/wasm_cross/effect_tuple_result_tco.almd
 spec/wasm_cross/effect_unit_branch_bang.almd
 spec/wasm_cross/effect_unit_branch_bang_exit.almd
+spec/wasm_cross/effect_unit_err_branch.almd
 spec/wasm_cross/effect_unit_yields_result.almd
 spec/wasm_cross/effect_unwrap_in_loop.almd
 spec/wasm_cross/empty_collection_annotated.almd

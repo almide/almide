@@ -18,7 +18,7 @@ fn kernel_conformance_native_stdout_matches_kernel_trace() {
         "fixture must run clean, stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let expected = "alpha\nbeta\ngamma\ngot-ok\ngot-err\nreified\nfive-ok\ninside\noutside\n";
+    let expected = "alpha\nbeta\ngamma\ngot-ok\ngot-err\nreified\nfive-ok\ninside\noutside\nlate-ok\nkept\nraised\n";
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         expected,
