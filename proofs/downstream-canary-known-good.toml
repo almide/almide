@@ -8,563 +8,563 @@
 [[known_good]]
 repo = "O6lvl4/agent-bench-matrix"
 command = "check"
-tag = "v0.71.3"
-project_sha = "6bc172f52b779cb1ffabf5c26511483005237868"
+tag = "v0.71.4"
+project_sha = "ec307011ee76b0d0db9c21eb8029a0e40c686f8c"
 
 [[known_good]]
 repo = "O6lvl4/agent-bench-matrix"
 command = "test"
-tag = "v0.71.3"
-project_sha = "6bc172f52b779cb1ffabf5c26511483005237868"
+tag = "v0.71.4"
+project_sha = "ec307011ee76b0d0db9c21eb8029a0e40c686f8c"
 
 [[known_good]]
 repo = "O6lvl4/almide-audio-poc"
 command = "build src/main.almd --target wasm -o synth.wasm"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "d82e4c7db87213e77b04139f1bec7cc608cb4c61"
 
 [[known_good]]
 repo = "O6lvl4/almide-audio-poc"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "d82e4c7db87213e77b04139f1bec7cc608cb4c61"
 
 [[known_good]]
 repo = "O6lvl4/almide-headset-eq"
 command = "build src/eq.almd --target wasm --release -o headset_eq.wasm"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "e9d12edf77a42f3ef186d142ca5a1b85772e1584"
 
 [[known_good]]
 repo = "O6lvl4/almide-headset-eq"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "e9d12edf77a42f3ef186d142ca5a1b85772e1584"
 
 [[known_good]]
 repo = "O6lvl4/almide-headset-eq"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "e9d12edf77a42f3ef186d142ca5a1b85772e1584"
 
 [[known_good]]
 repo = "O6lvl4/almide-otel-demo"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "26821686d83a28805f66568715d7a4b34f0cec4e"
 
 [[known_good]]
 repo = "O6lvl4/almide-otel-demo"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "26821686d83a28805f66568715d7a4b34f0cec4e"
 
 [[known_good]]
 repo = "O6lvl4/assay"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "37890bac560c95f84dee4e85d9a99e1c4b1faf8a"
 
 [[known_good]]
 repo = "O6lvl4/assay"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "37890bac560c95f84dee4e85d9a99e1c4b1faf8a"
 
 [[known_good]]
 repo = "O6lvl4/awen"
 command = "build"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "b18847d0b60961b7e3af7422c83ce6c76300f881"
 
 [[known_good]]
 repo = "O6lvl4/awen"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "b18847d0b60961b7e3af7422c83ce6c76300f881"
 
 [[known_good]]
 repo = "O6lvl4/codopsy-almd"
 command = "build"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "92c7dfaf45215e9a3db5322e3dc3da2eff2d859c"
 
 [[known_good]]
 repo = "O6lvl4/codopsy-almd"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "92c7dfaf45215e9a3db5322e3dc3da2eff2d859c"
 
 [[known_good]]
 repo = "O6lvl4/codopsy-almd"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "92c7dfaf45215e9a3db5322e3dc3da2eff2d859c"
 
 [[known_good]]
 repo = "O6lvl4/comide"
 command = "build"
-tag = "v0.71.3"
-project_sha = "4055da9dd7c34f7fc003ec8764fc8b564ae4d69a"
+tag = "v0.71.4"
+project_sha = "d0c8896a561b4804e8a146b85df8ce884ed1f082"
 
 [[known_good]]
 repo = "O6lvl4/comide"
 command = "check"
-tag = "v0.71.3"
-project_sha = "4055da9dd7c34f7fc003ec8764fc8b564ae4d69a"
+tag = "v0.71.4"
+project_sha = "d0c8896a561b4804e8a146b85df8ce884ed1f082"
 
 [[known_good]]
 repo = "O6lvl4/ctxgate"
 command = "build"
-tag = "v0.71.3"
-project_sha = "ef6d0afab5c70a96e616b2b1db3e161d682a6c11"
+tag = "v0.71.4"
+project_sha = "c01634cd07b66347cb14a465bfb3ae03f8931eeb"
 
 [[known_good]]
 repo = "O6lvl4/ctxgate"
 command = "check"
-tag = "v0.71.3"
-project_sha = "ef6d0afab5c70a96e616b2b1db3e161d682a6c11"
+tag = "v0.71.4"
+project_sha = "c01634cd07b66347cb14a465bfb3ae03f8931eeb"
 
 [[known_good]]
 repo = "O6lvl4/ctxgate"
 command = "test"
-tag = "v0.71.3"
-project_sha = "ef6d0afab5c70a96e616b2b1db3e161d682a6c11"
+tag = "v0.71.4"
+project_sha = "c01634cd07b66347cb14a465bfb3ae03f8931eeb"
 
 [[known_good]]
 repo = "O6lvl4/golemide"
 command = "build"
-tag = "v0.71.3"
-project_sha = "09457cd27eae2ec4f1e338a173ac35d5d4ad91e3"
+tag = "v0.71.4"
+project_sha = "570314efb81771bc91917f2b22761c6caa80bba5"
 
 [[known_good]]
 repo = "O6lvl4/golemide"
 command = "check"
-tag = "v0.71.3"
-project_sha = "09457cd27eae2ec4f1e338a173ac35d5d4ad91e3"
+tag = "v0.71.4"
+project_sha = "570314efb81771bc91917f2b22761c6caa80bba5"
 
 [[known_good]]
 repo = "O6lvl4/golemide"
 command = "test"
-tag = "v0.71.3"
-project_sha = "09457cd27eae2ec4f1e338a173ac35d5d4ad91e3"
+tag = "v0.71.4"
+project_sha = "570314efb81771bc91917f2b22761c6caa80bba5"
 
 [[known_good]]
 repo = "O6lvl4/gramide"
 command = "check"
-tag = "v0.71.3"
-project_sha = "60edaeb12d6d048b276dabdcbef926383d00d7a8"
+tag = "v0.71.4"
+project_sha = "38039c85003c0df02d3e894421c52d72848343fd"
 
 [[known_good]]
 repo = "O6lvl4/gramide"
 command = "test"
-tag = "v0.71.3"
-project_sha = "60edaeb12d6d048b276dabdcbef926383d00d7a8"
+tag = "v0.71.4"
+project_sha = "38039c85003c0df02d3e894421c52d72848343fd"
 
 [[known_good]]
 repo = "O6lvl4/gramide-almide"
 command = "check"
-tag = "v0.71.3"
-project_sha = "ca627e00c25a9cf77c98722190a2c3ca8867e7f7"
+tag = "v0.71.4"
+project_sha = "526c12a374ccfa1f0775a4d60ad368ddbe9b88fc"
 
 [[known_good]]
 repo = "O6lvl4/gramide-almide"
 command = "test"
-tag = "v0.71.3"
-project_sha = "ca627e00c25a9cf77c98722190a2c3ca8867e7f7"
+tag = "v0.71.4"
+project_sha = "526c12a374ccfa1f0775a4d60ad368ddbe9b88fc"
 
 [[known_good]]
 repo = "O6lvl4/gramide-cli"
 command = "build"
-tag = "v0.71.3"
-project_sha = "0eea9e69dc4fb9bb34c10fdfe00e68aacb07e11d"
+tag = "v0.71.4"
+project_sha = "1efa7bf5349d861cab90990edd621041b59b3533"
 
 [[known_good]]
 repo = "O6lvl4/gramide-cli"
 command = "check"
-tag = "v0.71.3"
-project_sha = "0eea9e69dc4fb9bb34c10fdfe00e68aacb07e11d"
+tag = "v0.71.4"
+project_sha = "1efa7bf5349d861cab90990edd621041b59b3533"
 
 [[known_good]]
 repo = "O6lvl4/gramide-cli"
 command = "test"
-tag = "v0.71.3"
-project_sha = "0eea9e69dc4fb9bb34c10fdfe00e68aacb07e11d"
+tag = "v0.71.4"
+project_sha = "1efa7bf5349d861cab90990edd621041b59b3533"
 
 [[known_good]]
 repo = "O6lvl4/gramide-go"
 command = "check"
-tag = "v0.71.3"
-project_sha = "49bedd32f0405032d95fcc9c33f6020bad919e75"
+tag = "v0.71.4"
+project_sha = "80c028c14d4fb33cb2348033ae33ccb8e28c721e"
 
 [[known_good]]
 repo = "O6lvl4/gramide-go"
 command = "test"
-tag = "v0.71.3"
-project_sha = "49bedd32f0405032d95fcc9c33f6020bad919e75"
+tag = "v0.71.4"
+project_sha = "80c028c14d4fb33cb2348033ae33ccb8e28c721e"
 
 [[known_good]]
 repo = "O6lvl4/gramide-javascript"
 command = "check"
-tag = "v0.71.3"
-project_sha = "491bbacfec0df9530874f86c3c83fac37c36312b"
+tag = "v0.71.4"
+project_sha = "eef574a85571dbe9e71e170b65d3a0fd4e703939"
 
 [[known_good]]
 repo = "O6lvl4/gramide-javascript"
 command = "test"
-tag = "v0.71.3"
-project_sha = "491bbacfec0df9530874f86c3c83fac37c36312b"
+tag = "v0.71.4"
+project_sha = "eef574a85571dbe9e71e170b65d3a0fd4e703939"
 
 [[known_good]]
 repo = "O6lvl4/gramide-python"
 command = "check"
-tag = "v0.71.3"
-project_sha = "ef47d3b9e9c16d6b14a469c7108ecfb593460493"
+tag = "v0.71.4"
+project_sha = "5e81fa3c1b3a8104852340d355645cc81a43eeca"
 
 [[known_good]]
 repo = "O6lvl4/gramide-python"
 command = "test"
-tag = "v0.71.3"
-project_sha = "ef47d3b9e9c16d6b14a469c7108ecfb593460493"
+tag = "v0.71.4"
+project_sha = "5e81fa3c1b3a8104852340d355645cc81a43eeca"
 
 [[known_good]]
 repo = "O6lvl4/gramide-rust"
 command = "check"
-tag = "v0.71.3"
-project_sha = "284311e345fda9d827040283570c4b1663d33ff8"
+tag = "v0.71.4"
+project_sha = "e4583c8508c561ada14a2e34ee730fe72d755761"
 
 [[known_good]]
 repo = "O6lvl4/gramide-rust"
 command = "test"
-tag = "v0.71.3"
-project_sha = "284311e345fda9d827040283570c4b1663d33ff8"
+tag = "v0.71.4"
+project_sha = "e4583c8508c561ada14a2e34ee730fe72d755761"
 
 [[known_good]]
 repo = "O6lvl4/gramide-typescript"
 command = "check"
-tag = "v0.71.3"
-project_sha = "80822a498823dd8b569ce3c41bdbbff8df9512bd"
+tag = "v0.71.4"
+project_sha = "98f4283268343fd563d484d4d59ebd0180b223ca"
 
 [[known_good]]
 repo = "O6lvl4/gramide-typescript"
 command = "test"
-tag = "v0.71.3"
-project_sha = "80822a498823dd8b569ce3c41bdbbff8df9512bd"
+tag = "v0.71.4"
+project_sha = "98f4283268343fd563d484d4d59ebd0180b223ca"
 
 [[known_good]]
 repo = "O6lvl4/hew"
 command = "build"
-tag = "v0.71.3"
-project_sha = "e0b3f5f811f125442df46b62476710f7575a7b24"
+tag = "v0.71.4"
+project_sha = "14b501a927dac96f5669f455e27b78ad1cfaff66"
 
 [[known_good]]
 repo = "O6lvl4/hew"
 command = "check"
-tag = "v0.71.3"
-project_sha = "e0b3f5f811f125442df46b62476710f7575a7b24"
+tag = "v0.71.4"
+project_sha = "14b501a927dac96f5669f455e27b78ad1cfaff66"
 
 [[known_good]]
 repo = "O6lvl4/hew"
 command = "test"
-tag = "v0.71.3"
-project_sha = "e0b3f5f811f125442df46b62476710f7575a7b24"
+tag = "v0.71.4"
+project_sha = "14b501a927dac96f5669f455e27b78ad1cfaff66"
 
 [[known_good]]
 repo = "O6lvl4/ogumatic-module-design"
 command = "build"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "2c154d35e03c841907a810344d2d5bb044b2fd92"
 
 [[known_good]]
 repo = "O6lvl4/ogumatic-module-design"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "2c154d35e03c841907a810344d2d5bb044b2fd92"
 
 [[known_good]]
 repo = "O6lvl4/onogoro"
 command = "build"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "fa6f0e8c5f502bf7f0d2ca371c3544faadcc89f3"
 
 [[known_good]]
 repo = "O6lvl4/onogoro"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "fa6f0e8c5f502bf7f0d2ca371c3544faadcc89f3"
 
 [[known_good]]
 repo = "O6lvl4/onogoro"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "fa6f0e8c5f502bf7f0d2ca371c3544faadcc89f3"
 
 [[known_good]]
 repo = "O6lvl4/tocsin-almd"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "f388e6008839df4d048ca109ec8024cecf3e124d"
 
 [[known_good]]
 repo = "O6lvl4/tocsin-almd"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "f388e6008839df4d048ca109ec8024cecf3e124d"
 
 [[known_good]]
 repo = "almide-ai/almai"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "f60567cd1ff145d74253de4efaf2028ba65e6890"
 
 [[known_good]]
 repo = "almide-ai/almai"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "f60567cd1ff145d74253de4efaf2028ba65e6890"
 
 [[known_good]]
 repo = "almide-ai/homullus"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "c9e26eb5186c7c9b0657f9cc51cba001616786a9"
 
 [[known_good]]
 repo = "almide-ai/manus"
 command = "build"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "14795ca1ecbd772d06cb32564ca0f0364520a689"
 
 [[known_good]]
 repo = "almide-ai/manus"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "14795ca1ecbd772d06cb32564ca0f0364520a689"
 
 [[known_good]]
 repo = "almide-ai/manus"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "14795ca1ecbd772d06cb32564ca0f0364520a689"
 
 [[known_good]]
 repo = "almide/aes"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "239fa1f11d3d0404c77a3f8148a2be34afef77ab"
 
 [[known_good]]
 repo = "almide/aes"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "239fa1f11d3d0404c77a3f8148a2be34afef77ab"
 
 [[known_good]]
 repo = "almide/almide-bindgen"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "b030c84804e1a7b462a1d7e5798b9d2b904e74b5"
 
 [[known_good]]
 repo = "almide/almide-bindgen"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "b030c84804e1a7b462a1d7e5798b9d2b904e74b5"
 
 [[known_good]]
 repo = "almide/almide-dojo"
 command = "check"
-tag = "v0.71.3"
-project_sha = "fe0f937346e1a2e839a579c27153e453ff98365b"
+tag = "v0.71.4"
+project_sha = "cb79ca2a764b386a3d318bf76a472ca4ccb090a9"
 
 [[known_good]]
 repo = "almide/almide-grammar"
 command = "build"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "085aced3d7176ae74ed1b7d9b39454d530934689"
 
 [[known_good]]
 repo = "almide/almide-grammar"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "085aced3d7176ae74ed1b7d9b39454d530934689"
 
 [[known_good]]
 repo = "almide/almide-grammar"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "085aced3d7176ae74ed1b7d9b39454d530934689"
 
 [[known_good]]
 repo = "almide/almide-sqlite"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "668ae5179e09227c74b2d8f3e0f1bf538060a2d5"
 
 [[known_good]]
 repo = "almide/almide-sqlite"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "668ae5179e09227c74b2d8f3e0f1bf538060a2d5"
 
 [[known_good]]
 repo = "almide/almide-wasm-bindgen"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "fde131c5c3dc7fb30405c086485bc146e9e1590d"
 
 [[known_good]]
 repo = "almide/almide-wasm-bindgen"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "fde131c5c3dc7fb30405c086485bc146e9e1590d"
 
 [[known_good]]
 repo = "almide/almide-web"
 command = "check"
-tag = "v0.71.3"
-project_sha = "4375d8b7a761d5936dfb6cb5631859063b427504"
+tag = "v0.71.4"
+project_sha = "5a3647de5d85be59d140d175c89ea2ca8c980f35"
 
 [[known_good]]
 repo = "almide/base64"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "355d693cd1883a95f77a8e360d393d8fe8c070a6"
 
 [[known_good]]
 repo = "almide/base64"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "355d693cd1883a95f77a8e360d393d8fe8c070a6"
 
 [[known_good]]
 repo = "almide/bigint"
 command = "check"
-tag = "v0.71.3"
-project_sha = "c40673eb5e855ee166068245e7a9d0943e1baadd"
+tag = "v0.71.4"
+project_sha = "76ac58ca163ff54f267fee948cdfc1665289d32c"
 
 [[known_good]]
 repo = "almide/bigint"
 command = "test"
-tag = "v0.71.3"
-project_sha = "c40673eb5e855ee166068245e7a9d0943e1baadd"
+tag = "v0.71.4"
+project_sha = "76ac58ca163ff54f267fee948cdfc1665289d32c"
 
 [[known_good]]
 repo = "almide/csv"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "73d03dee9d5bf8cae4e9022b0d9208b80efc779f"
 
 [[known_good]]
 repo = "almide/csv"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "73d03dee9d5bf8cae4e9022b0d9208b80efc779f"
 
 [[known_good]]
 repo = "almide/dfa"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "2b773ce0374b3883223872cb20157722473836c8"
 
 [[known_good]]
 repo = "almide/dfa"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "2b773ce0374b3883223872cb20157722473836c8"
 
 [[known_good]]
 repo = "almide/parsegen"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "d39dc61fbd2cdc1cb6358cd62719f312414e8180"
 
 [[known_good]]
 repo = "almide/parsegen"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "d39dc61fbd2cdc1cb6358cd62719f312414e8180"
 
 [[known_good]]
 repo = "almide/porta"
 command = "build"
-tag = "v0.71.3"
-project_sha = "ca0d21d17870a78e5d3e4bd1c6ca205008c7f117"
+tag = "v0.71.4"
+project_sha = "6e8486cd93074a2344acabb171874d08199e9a1e"
 
 [[known_good]]
 repo = "almide/porta"
 command = "check"
-tag = "v0.71.3"
-project_sha = "ca0d21d17870a78e5d3e4bd1c6ca205008c7f117"
+tag = "v0.71.4"
+project_sha = "6e8486cd93074a2344acabb171874d08199e9a1e"
 
 [[known_good]]
 repo = "almide/porta"
 command = "test"
-tag = "v0.71.3"
-project_sha = "ca0d21d17870a78e5d3e4bd1c6ca205008c7f117"
+tag = "v0.71.4"
+project_sha = "6e8486cd93074a2344acabb171874d08199e9a1e"
 
 [[known_good]]
 repo = "almide/rsa"
 command = "check"
-tag = "v0.71.3"
-project_sha = "e33bc9dd571d47bb6124c4aaef3f9217037e701b"
+tag = "v0.71.4"
+project_sha = "94fd94334bf0231572089cfeeabacb5d25356655"
 
 [[known_good]]
 repo = "almide/rsa"
 command = "test"
-tag = "v0.71.3"
-project_sha = "e33bc9dd571d47bb6124c4aaef3f9217037e701b"
+tag = "v0.71.4"
+project_sha = "94fd94334bf0231572089cfeeabacb5d25356655"
 
 [[known_good]]
 repo = "almide/sha1"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "6d587eea9a10d6f3f8bcfc51929a7998a3c4947d"
 
 [[known_good]]
 repo = "almide/sha1"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "6d587eea9a10d6f3f8bcfc51929a7998a3c4947d"
 
 [[known_good]]
 repo = "almide/svg"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "63c014036b32b86719eed631843800369889027c"
 
 [[known_good]]
 repo = "almide/svg"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "63c014036b32b86719eed631843800369889027c"
 
 [[known_good]]
 repo = "almide/toml"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "29970662aad618a9cf988d13f53e30abe7a85dd7"
 
 [[known_good]]
 repo = "almide/toml"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "29970662aad618a9cf988d13f53e30abe7a85dd7"
 
 [[known_good]]
 repo = "almide/vscode-almide"
 command = "check generator/main.almd"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "bb820f5e94b50808eac662e03fafba4b6a910042"
 
 [[known_good]]
 repo = "almide/yaml"
 command = "check"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "fbacd85fff6a7f207d2241d43d8430074d67ac7b"
 
 [[known_good]]
 repo = "almide/yaml"
 command = "test"
-tag = "v0.71.3"
+tag = "v0.71.4"
 project_sha = "fbacd85fff6a7f207d2241d43d8430074d67ac7b"
