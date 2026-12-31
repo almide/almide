@@ -11,15 +11,15 @@
 #           whenever the nightly scripts/check-ledger-counts.sh reports drift).
 # A fixture or contract PR must NOT refresh it. Measurement recipes:
 # scripts/lib/ledger-counts.sh.
-date                       = "2026-12-27"
-contracts                  = 499
-contracts_active           = 499
+date                       = "2026-12-31"
+contracts                  = 502
+contracts_active           = 502
 contracts_flagged          = 0
-contracts_spec_keyed       = 499
-wasm_cross_fixtures        = 1122
+contracts_spec_keyed       = 502
+wasm_cross_fixtures        = 1129
 interp_abstains            = 11
-conformance_sections       = 164
-conformance_fixtures       = 1408
+conformance_sections       = 165
+conformance_fixtures       = 1418
 stdlib_functions           = 1262
 stdlib_modules             = 54
 spec_test_files            = 632
