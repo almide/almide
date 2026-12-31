@@ -134,6 +134,13 @@ VALUES = {
     "Path": "value.root()",
     "Value": JSON_DOC,
     "List[Value]": "[value.int(1), value.int(2), value.int(3), value.int(4), value.int(5)]",
+    # The byte types of epoch 15: a Span reads a Bytes, a Buf is a buffer of
+    # its own, and a Reader is a Bytes and a position.
+    "Span": "bytes.from_list([1, 2, 3, 4, 5])",
+    "Buf": "bytes.thaw(bytes.from_list([1, 2, 3, 4, 5]))",
+    "Reader": "bytes.reader(bytes.from_list([1, 2, 3, 4, 5]))",
+    "IntForm": "U16Le",
+    "FloatForm": "F16Le",
 }
 
 # Length of the collection each receiver type carries, for the derived edges.
@@ -148,6 +155,17 @@ RECV_LENS = {
     "List[Value]": RECV_LEN,
     "Value": 3,       # JSON_DOC has three elements
     "Path": 3,        # a path is applied to JSON_DOC, so its far edge is the same
+    "Span": RECV_LEN,
+    "Buf": RECV_LEN,
+    "Reader": RECV_LEN,
+}
+
+# What a `mut` argument holds after the call. A function that writes in place
+# answers Unit, so without this a write that landed in the wrong place, or on
+# one leg only, printed the same "unit" on both.
+AFTER = {
+    "Buf": '"${{bytes.to_list(bytes.to_bytes({v}))}}"',
+    "Reader": 'int.to_string({v}.pos)',
 }
 
 # How to render a result of each return type as a printable digest. A return
@@ -161,6 +179,8 @@ RENDER = {
     "Bool": '(if {e} then "t" else "f")',
     "String": '{e}',
     "Bytes": 'int.to_string(bytes.len({e}))',
+    "Buf": 'int.to_string(bytes.len({e}))',
+    "Span": 'int.to_string(bytes.len({e}))',
     "List[Int]": 'int.to_string(list.len({e}))',
     "List[String]": 'int.to_string(list.len({e}))',
     "List[Float]": 'int.to_string(list.len({e}))',
@@ -222,6 +242,12 @@ def render_for(ty, e):
             ok, err = render_for(parts[0], "x"), render_for(parts[1], "m")
             if ok and err:
                 return f'(match {e} {{ ok(x) => "ok:" + {ok}, err(m) => "err:" + {err} }})'
+    if ty.startswith("(") and ty.endswith(")") and "->" not in ty:
+        parts = [p.strip() for p in split_top(ty[1:-1])]
+        names = [f"t{i}" for i in range(len(parts))]
+        digests = [render_for(p, n) for p, n in zip(parts, names)]
+        if all(digests):
+            return f'(match {e} {{ ({", ".join(names)}) => {" + \",\" + ".join(digests)} }})'
     return None
 
 # Modules that need an explicit import in the generated program.
@@ -328,7 +354,7 @@ def build_program(sig, target_idx, value):
     """
     if sig["unreadable"]:
         return None, sig["unreadable"]
-    args, recv_len, lets = [], None, []
+    args, recv_len, lets, after = [], None, [], []
     for i, (pname, ty) in enumerate(sig["params"]):
         if i == target_idx:
             args.append(str(value))
@@ -340,12 +366,18 @@ def build_program(sig, target_idx, value):
         if pname.startswith("mut "):
             lets.append(f"  var v{i} = {arg}")
             arg = f"v{i}"
+            if ty in AFTER:
+                after.append(f"  println({AFTER[ty].format(v=arg)})")
         args.append(arg)
         if recv_len is None:
             recv_len = RECV_LENS.get(ty)
 
     # An effect fn is called with `!` from an effect main (ADR-0008).
     call = f'{sig["module"]}.{sig["fn"]}({", ".join(args)}){"!" if sig["effect"] else ""}'
+    # A Span is a view: only a `let` may hold what a call answers (E140).
+    if sig["ret"] == "Span":
+        lets.append(f"  let view = {call}")
+        call = "view"
     rendered = render_for(sig["ret"], call)
     if rendered is None:
         return None, f"unrenderable: no RENDER entry for return type `{sig['ret']}`"
@@ -354,7 +386,7 @@ def build_program(sig, target_idx, value):
         body = f"  let _ = {call}\n  println(\"unit\")"
     else:
         body = f'  println({rendered})'
-    body = "\n".join(lets + [body])
+    body = "\n".join(lets + [body] + after)
     # Every module the program MENTIONS is imported, not just the one under
     # test: a `value` cell renders through `json.stringify`.
     imports = "".join(f"import {mod}\n" for mod in sorted(NEEDS_IMPORT) if f"{mod}." in body)

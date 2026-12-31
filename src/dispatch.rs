@@ -946,7 +946,7 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
             let file = resolve_file(file);
             cli::cmd_bench(&file, runs, target.as_deref(), &program_args);
         }
-        Commands::Build { file, gpu, o, target, release, fast, target_cpu, print_release_rustflags, unchecked_index, no_check, locked: _, repr_c, cdylib, emit_unverified, allow_incomplete_verification, verified: _, no_verified, wasm_opt, component, heap_cap, host, debug, explain_copies, buf_memory, json: _ } => {
+        Commands::Build { file, gpu, o, target, release, fast, target_cpu, print_release_rustflags, no_check, locked: _, repr_c, cdylib, emit_unverified, allow_incomplete_verification, verified: _, no_verified, wasm_opt, component, heap_cap, host, debug, explain_copies, buf_memory, json: _ } => {
             cli::set_allow_incomplete(allow_incomplete_verification);
             cli::gpu::ask(gpu, target.as_deref());
             let file = if print_release_rustflags { file.unwrap_or_default() } else { resolve_file(file) };
@@ -959,7 +959,6 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
                 fast,
                 target_cpu: target_cpu.as_deref(),
                 print_release_rustflags,
-                unchecked_index,
                 no_check,
                 repr_c,
                 cdylib,

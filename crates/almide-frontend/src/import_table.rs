@@ -84,12 +84,18 @@ impl ImportTable {
 
     /// Resolve a short name to its canonical module name.
     /// Returns the canonical name, or the input name if it's a direct stdlib/accessible module.
+    /// No source spells an identifier with a dot, so a dotted `name` is a
+    /// canonical one: a default argument reaches the modules its own file
+    /// imports by it (`lib.helpers`, `.json`), from a file that does not
+    /// import them (#5560).
     pub fn resolve(&self, name: &str) -> Option<Sym> {
         let s = sym(name);
         if let Some(&canonical) = self.aliases.get(&s) {
             Some(canonical)
         } else if self.stdlib.contains(&s) || self.accessible.contains(&s) {
             Some(s)
+        } else if name.contains('.') {
+            Some(sym(name.trim_start_matches('.')))
         } else {
             None
         }

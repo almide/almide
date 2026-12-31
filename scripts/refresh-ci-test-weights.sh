@@ -20,7 +20,7 @@ fi
 
 gh_escape_flag() {
   # shellcheck disable=SC2086
-  if gh $1 --help 2>&1 | grep -q -- '--allow-escape-sequences'; then
+  if [[ "$(gh $1 --help 2>&1)" == *--allow-escape-sequences* ]]; then
     echo "--allow-escape-sequences"
   fi
 }

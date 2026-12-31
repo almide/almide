@@ -798,7 +798,6 @@ fn collect_residual_fixes(file: &str, source: &str) -> (Vec<ManualDiag>, Vec<Fix
     let residual: Vec<&Diagnostic> = diagnostics.iter()
         .chain(parser.errors.iter())
         .filter(|d| d.level == diagnostic::Level::Error && d.repair.is_some())
-        .filter(|d| d.machine_fix().is_none())
         .collect();
 
     let manual = residual.iter().map(|d| ManualDiag {
