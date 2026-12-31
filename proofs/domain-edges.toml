@@ -108,8 +108,20 @@
 
 wasm_budget_bytes = 1073741824
 native_budget_bytes = 8589934592
-count = 17
+count = 20
 skip_count = 100
+
+[[divergence]]
+cell   = "bytes.buf:n:i32_max"
+reason = "`bytes.buf(n)` is `bytes.zeros(n)`: contracted divergence (C-197) at the declared wasm budget (#2387): a 2 GiB request (1-byte element at i32_max) exceeds wasm_budget_bytes, so the wasm leg takes the defined abort structurally while native answers; unpinned, this cell read AGREE and DIVERGE from one binary minutes apart"
+
+[[divergence]]
+cell   = "bytes.buf:n:two_pow_32"
+reason = "`bytes.buf(n)` is `bytes.zeros(n)`: contracted divergence (C-197, ratified A 2026-08-17): each leg allocates to its own structural bound and aborts with the same defined line beyond it; this cell sits between the two bounds, so the narrower leg aborts while the wider one answers"
+
+[[divergence]]
+cell   = "bytes.buf:n:u32_max"
+reason = "`bytes.buf(n)` is `bytes.zeros(n)`: contracted divergence (C-197, ratified A 2026-08-17): each leg allocates to its own structural bound and aborts with the same defined line beyond it; this cell sits between the two bounds, so the narrower leg aborts while the wider one answers"
 
 [[divergence]]
 cell   = "bytes.pad_end:n:i32_max"
