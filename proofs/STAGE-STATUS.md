@@ -13,7 +13,7 @@ by `scripts/gen-ledger-counts.sh` (a release step, or the answer to the nightly
 re-measured 2026-08-12) and `proofs/TOR.md` (the operational contract).
 
 <!-- stages:generated:start — derived from the proofs/ ledgers by scripts/gen-claims.sh; DO NOT EDIT between the markers -->
-<!-- counts:generated:start (as of 2026-12-31) — stamped totals from proofs/ledger-counts.toml; refreshed only by scripts/gen-ledger-counts.sh, never by a fixture/contract PR; DO NOT EDIT between the markers -->
+<!-- counts:generated:start (as of 2027-01-02) — stamped totals from proofs/ledger-counts.toml; refreshed only by scripts/gen-ledger-counts.sh, never by a fixture/contract PR; DO NOT EDIT between the markers -->
 > **Stage 1 (accept-and-wrong extinction): audits COMPLETE and gated** —
 > scalar-read 69 arms / 0 UNGUARDED;
 > platform-libm 1 sites classified. New entries cannot land unclassified.
@@ -24,7 +24,7 @@ re-measured 2026-08-12) and `proofs/TOR.md` (the operational contract).
 > **Stage 3 (semantics freeze): 502/502 contracts spec-keyed; syntax-element coverage
 > 73/73 sectioned (0 UNWRITTEN, shrink-only — the freeze precondition is 0).**
 >
-> **Stage 4 (durability): fuzz true-green streak = 0 day(s)** (dated meter;
+> **Stage 4 (durability): fuzz true-green streak = 2 day(s)** (dated meter;
 > the correctness-only night verdict shipped 2026-08-12 — 90 days is the milestone).
 >
 > **Stage 5 (auditability): 29 release seal(s); 177 verification gates classified

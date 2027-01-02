@@ -17,3 +17,4 @@ row, and the refresh it opens carries the row with the restamped counts.
 | measured (UTC) | streak (days) | streak start | latest run day |
 |---|---|---|---|
 | 2026-08-10 | 0 | - | 2026-08-10 |
+| 2027-01-02 | 2 | 2026-12-31 | 2027-01-01 |
